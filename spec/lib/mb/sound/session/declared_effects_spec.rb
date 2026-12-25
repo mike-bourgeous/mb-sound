@@ -201,6 +201,7 @@ RSpec.describe('live knobs M5: effects, printed and saved', :aggregate_failures)
     expect { s.turn(:'x/reverb/shift', 3) }.to raise_error(ArgumentError, /its own shift in the code \(a Range\): write one number/)
     expect { s.turn(:'x/reverb/diffusion_shift', 3) }.to raise_error(ArgumentError, /\(an Array\)/)
     %i[low_cut shift_low_cut].each { |n| expect { s.turn(:"x/reverb/#{n}", 50) }.to raise_error(ArgumentError, /highpass: cuts the loops' bass as it plays/) }
+    expect { s.turn(:'x/reverb/input_low_cut', 90) }.to raise_error(ArgumentError, /another one is a new reverb/)
     expect { s.turn(:'x/reverb/shift_dc_block', 9) }.to raise_error(ArgumentError, /built into the loops/)
     # (what the message suggests)
     expect { played(&track(effect { |x| x.reverb(room_size: 0.2, shift: [MB::Sound.knob(:up, 3, range: 0..9), -2]) })) }.not_to raise_error

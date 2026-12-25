@@ -33,7 +33,7 @@ module MB
       # metadata the set and its named pieces carry (`meta` lines at the
       # end; Meta), the session's captures (a `captures` line after the
       # clips), and knobs following a node as `turn` lines.  Not
-      # saved: the journal, undo, markers, snapshots, and
+      # saved: the journal, undo, markers, and
       # the MIDI log (takes keep those); what was playing only as the
       # `playing` line, which starts nothing until the next start.  Scene blocks print as their
       # source when they hold only Loader::SCENE_COMMANDS (`scene(:gap) {
@@ -226,6 +226,7 @@ module MB
           body.concat(tracks)
           body.concat(row_lines)
           body.concat(wire_lines)
+          body.concat(stage_lines)
           after = follow_lines
           after.concat(control_lines)
           after.concat(scenes)
@@ -237,6 +238,7 @@ module MB
           body = wired(body, after, above: above, clocks: clocks)
           scheduled_wires
           lost = lost_knob_lines(body + clocks)
+          snaps = snap_lines
 
           if @leave_out && @problems.empty? && !@track_problems.empty? && (kept_tracks.keys - @track_problems.keys).any?
             why = @track_problems.to_h { |n, list| [n, list.map { |t| t.delete_prefix("track #{n.inspect}: ") }.uniq.join('; ').gsub(/\s+/, ' ')] }
@@ -262,7 +264,7 @@ module MB
             header << "asset #{e.name.inspect}#{", sha256: #{e.sha256.inspect}" if e.sha256}"
           end
           header.concat(@warnings.uniq.map { |w| "# WARNING(graph-io): #{w}" })
-          (header + [''] + body).join("\n") + "\n"
+          (header + [''] + body + snaps).join("\n") + "\n"
         end
 
         # The first lines of a set without some of its tracks.
@@ -353,6 +355,7 @@ module MB
         # track's `with`) prints it, else what the code wrote.
         def saved_against(knob)
           c = knob.cell or return nil
+          return Filter::FourPole::DEFAULT_DRIVE_MODE if unsaid_mode?(knob)
           return nil unless c.literal? && c.container && @session.saved_sound?(c.container.name)
           library = library_sound?(c.container.name)
           v = (printed_first(knob) unless library) || (library || @placed.include?(knob) ? c.defined : c.written)
@@ -459,6 +462,12 @@ module MB
           end
           lines << "quant #{lit(@arrangement.quant)}" unless @arrangement.quant == 1
           lines
+        end
+
+        # What is on the stage (format 47): each picture's line, and one for
+        # its effects.  Its knobs have lines of their own.
+        def stage_lines
+          Stage::Board.of(@session).elements.each_value.reject { |e| e.kind == :code }.flat_map { |e| [e.to_ruby, (e.fx_ruby unless e.fx.empty?)].compact }
         end
 
         # The session's clocks as header lines (after the knobs their
@@ -908,6 +917,26 @@ module MB
           lines + @session.link_lines(links) # (format 42)
         end
 
+        # The set's snapshots (format 45), after everything whose knobs they
+        # name.  They read none, so no number needs a line of its own for them.
+        def snap_lines
+          left = ->(name, gone) {
+            whose = gone.map { |n| @session.whose(n) }.uniq
+            @warnings << "snap #{name.inspect} is saved without the knobs of #{whose.map(&:inspect).join(', ')}, which #{whose.length == 1 ? "isn't" : "aren't"} in the set"
+          }
+          @session.snap_lines(left) { |n| snap_saved?(n) }
+        end
+
+        # True if the text has what knob +name+ of a snapshot belongs to: a
+        # track, a bus, the master, or the set itself.
+        def snap_saved?(name)
+          return false if left_out?(name)
+          nm = Session::Name[name]
+          return true if nm.plain? || @session.on_send?(nm)
+          owner = nm.owner
+          kept_tracks.key?(owner) || owner == :master || @session.bus_definitions.key?(owner) || (!@session.knob_named(name).nil? && !@session.container?(owner))
+        end
+
         # The knobs whose links the set saves: inner numbers of library tracks
         # too, which have no knob line at their definitions.
         def saved_links(only)
@@ -968,8 +997,12 @@ module MB
         end
 
         # Track +tr+'s own clip (a Clip or Kit, the one before a track
-        # clock's view of it), or nil.
+        # clock's view of it), or nil.  Nil too where a clip plays alone
+        # (`track :bass, seq(...)` over an instrument's track, which keeps the
+        # clip it had aside): two on a line don't load.
         def track_clip(tr)
+          return nil if tr.patch.nil? && (tr.graph.is_a?(Sequence::Clip) || tr.graph.is_a?(Sequence::Kit))
+
           c = tr.clip
           return nil unless c.is_a?(Sequence::Clip) || c.is_a?(Sequence::Kit)
           tr.clocked&.each { |src, view| return src if view.equal?(c) }
@@ -1059,6 +1092,19 @@ module MB
         # (Session::Container#copies_hold?), or nil.
         def held_copies(name) = @session.container?(name)&.method(:copies_hold?)
 
+        # True for the drive_mode switch of a filter made by type
+        # (`filter(:lp4, ...)`, `slope: 24`) that sits before the filter
+        # since its set is from before format 46: that call has no place for
+        # the mode (`lp4` says it), so the switch's knob line does, against
+        # the default the code makes when it loads again.
+        def unsaid_mode?(k)
+          c = k.cell&.container
+          return false unless c && k.name.end_with?('/drive_mode') && @arrangement.tracks.key?(c.name)
+          c.entries.each_value.any? { |e|
+            e.knob.equal?(k) && e.nodes.any? { |n, _| n.is_a?(GraphNode::FourPole) && n.unsaid_drive_mode }
+          }
+        end
+
         # True for a cell of a track's sound (a node's parameter,
         # :"a/lp4/cutoff") that plays its definition, which the code
         # printed holds (#definitions): it needs no knob line, and loads at
@@ -1066,6 +1112,7 @@ module MB
         # one with a controller, live cables, or a move under way, keeps
         # its knob line (its live value).
         def at_definition?(k)
+          return false if unsaid_mode?(k)
           c = k.cell or return false
           return false unless c.literal? && c.container && @session.saved_sound?(c.container.name)
           return false if k.cc || !k.cables.empty? || printed_first(k)

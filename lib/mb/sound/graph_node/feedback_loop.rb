@@ -311,6 +311,10 @@ module MB
           true
         end
 
+        # [wet, dry] of #output_mix, or nil: what the loop's node puts out is
+        # the loop's own output times wet plus its input times dry.
+        def output_mix_gains = @mix&.first(2)
+
         # Returns +count+ samples of the loop's output (a reused buffer), or
         # nil once an input (or a delay time) ends.
         def sample(count)

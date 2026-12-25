@@ -623,7 +623,8 @@ RSpec.describe('live cables in a saved set', :aggregate_failures) do
     it 'says a per-note cable whose knob no voice reads itself any more, and saves it once one does' do
       code = ->(&cut) { -> { track(:lead, events([0r, 1/16r, 48, 0.9], length: 1/4r).loop) { |c| c.synth(voices: 2) { |v| v.hz.saw.lp4(cut.(param(:cutoff, (100.0..9000.0).at(900.0)))) * v.amp_env(0.01, 0.1, 0.5, 0.1) } } } }
       plain = code.(&:itself)
-      sums = code.() { |c| c * 0.5 + 100 }
+      # (arithmetic takes a cable, a block of Ruby doesn't)
+      sums = code.() { |c| c.proc { |v| v * 0.5 + 100 } }
       s = set_up(plain, -> { wire :"lead/cutoff", :velocity, 0.3; wire :"lead/cutoff", 3.hz.lfo, 1.oct })
       line = 'wire :"lead/cutoff", :velocity, 0.3'
       expect(text_of(s)).to include("\n#{line}\n")

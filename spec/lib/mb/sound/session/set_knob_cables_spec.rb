@@ -86,10 +86,11 @@ RSpec.describe('cables on set and rack knobs', :aggregate_failures) do
   describe 'a rack in a synth\'s voices' do
     # Track +name+ through rack :dub inside its one voice, or (+inside+ false)
     # after it.
+    # (outside a voice, after a drum kit: no notes a cable could follow)
     def dubbed(name, inside: true, level: 1)
       proc {
         dub = arack(:dub) { |sig| sig.lp4(knob(:cut, 900.0, range: 200.0..8000.0, curve: :exp)) }
-        track(name, seq(MB::Sound::C3).n8.loop) { |c| (inside ? c.synth(voices: 1, seed: 3) { |v| dub.(v.hz.saw) * v.amp_env } : dub.(c.tone.saw)) * level }
+        track(name, seq(MB::Sound::C3).n8.loop) { |c| (inside ? c.synth(voices: 1, seed: 3) { |v| dub.(v.hz.saw) * v.amp_env } : dub.(tr808(c))) * level }
       }
     end
 
@@ -125,7 +126,7 @@ RSpec.describe('cables on set and rack knobs', :aggregate_failures) do
       go(s, 250)
       run(s) { turn :'pad/dub/cut', 2000 }
       go(s)
-      expect { run(s) { wire :'dub/cut', :velocity, 1.oct } }.to output(/no voice reads :"pad\/dub\/cut" directly/).to_stderr
+      expect { run(s) { wire :'dub/cut', :velocity, 1.oct } }.to output(/wire :"pad\/dub\/cut", :velocity: no notes play what reads it/).to_stderr
       go(s)
       expect([cables(s, :'keys/dub/cut'), cables(s, :'pad/dub/cut')]).to eq([[:velocity], []])
       run(s) { undo 1, on: :now }

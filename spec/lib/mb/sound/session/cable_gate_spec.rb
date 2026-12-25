@@ -56,6 +56,42 @@ RSpec.describe(MB::Sound::GraphNode::Knob::Gate, :aggregate_failures) do
       end
     end
 
+    # (a name before a slash is a track's, or a rack's, a bus's, or nobody's)
+    {
+      "a set's knob" => [:m, ->(_) { knob(:m, 0.5, range: 0..2) }],
+      "a set's knob with a slash" => [:"my/m", ->(_) { knob(:"my/m", 0.5, range: 0..2) }],
+      "a rack's knob" => [:"dub/m", ->(_) { arack(:dub) { |x| x * knob(:m, 0.5, range: 0..2) } }],
+      "a bus's effect" => [:"b/around/base", ->(_) { bus(:b) { |b| b * 1.constant.around(0.5, 0) } }, ->(_) { feed :x, :b, 0.db }],
+      'a send' => [:"x>b", ->(_) { bus(:b) { |b| b * 1 } }, ->(_) { feed :x, :b, 0.5 }],
+      "a track's level" => [:"x/level", nil, ->(_) { level :x, 0.5 }],
+      "the master's effect" => [:"master/around/base", ->(_) { master { |m| m * 1.constant.around(0.5, 0) } }],
+    }.each do |name, (path, before, after)|
+      it "fades on #{name}" do
+        s = session(64)
+        node = run(s) { before && instance_exec(nil, &before) }
+        run(s) {
+          track(:x, seq(MB::Sound::C3).n1.loop) { |_|
+            case name
+            when /slash|set's/ then 1.constant * knob(path)
+            when /a rack/ then node.(1.constant * 1)
+            else 1.constant * 1
+            end
+          }
+          bg :x
+        }
+        run(s) { instance_exec(nil, &after) } if after
+        was = play(s, 24_000)[-1]
+        cable = nil
+        [-> { cable = wire(path, 1.constant * 1, 0.3) }, -> { unwire cable }].each do |line|
+          run(s, &line)
+          part = play(s, 4800)
+          expect((part[-1] - was).abs).to be > 0.05
+          expect((part - Numo::SFloat[was].concatenate(part[0..-2])).abs.max).to be < (part[-1] - was).abs / 100
+          was = part[-1]
+        end
+      end
+    end
+
     it 'has no step where lines come faster than it fades, and leaves nothing behind' do
       s = session(64)
       run(s) { track(:x, seq(MB::Sound::C3).n1.loop, &PAD); bg :x }

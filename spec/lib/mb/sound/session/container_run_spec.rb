@@ -52,6 +52,23 @@ RSpec.describe('containers that run what they hold', :aggregate_failures) do
     play(s, 96_000)
   end
 
+  # (m7-voices-1 with the voices' own sources: the note that goes on in another
+  # lane takes what its voice held along)
+  it "keeps each voice's own LFO going as the line is typed again with another number of voices" do
+    out = [nil, 5, 3].map { |count|
+      s = session
+      line = ->(n) { run(s) { track(:lead, events([0r, 8r, 48, 0.8], [1/32r, 7r, 52, 0.8], [1/16r, 7r, 55, 0.8], length: 8r).loop) { |c| c.synth(voices: n) { |v| PLAIN_VOICE.(v, 800) } } } }
+      line.(count == 3 ? 8 : 4)
+      run(s) { bg :lead; wire :"lead/lp4/cutoff", track.lfo(5), 1.oct }
+      play(s, 60_000)
+      line.(count) if count
+      play(s, 120_000)
+    }
+    expect(out[0].abs.max).to be > 0.05
+    expect(far(out[1], out[0])).to be < 1e-3
+    expect(far(out[2], out[0])).to be < 1e-3
+  end
+
   {
     'an LFO at its note' => ->(v) { v.hz.lfo }, 'an LFO of its own' => ->(v) { v.lfo(5) }, 'its velocity' => ->(v) { v.velocity },
     'an envelope times its key' => ->(v) { v.keytrack * v.env(0.1, 0.2, 0.3, 0.1) },

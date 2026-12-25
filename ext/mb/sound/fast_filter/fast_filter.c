@@ -163,14 +163,14 @@ static VALUE ruby_four_pole(int argc, VALUE *argv, VALUE self)
 		.mix = { m0, m1, m2, m3, m4 },
 		.curve = curve, .drive_mode = drive_mode, .clip = clip, .normalize = 0, .tuning = tuning, .drive_falls = drive_falls,
 	};
-	double st[5] = { s0, s1, s2, s3, drive_mode == FP_DRIVE_BIAS && RARRAY_LEN(state) > 5 ? mb_finite_entry(state, 5) : 0.0 };
+	double st[5] = { s0, s1, s2, s3, drive_mode >= FP_DRIVE_OUTPUT && RARRAY_LEN(state) > 5 ? mb_finite_entry(state, 5) : 0.0 };
 	long fk = mb_flush_count_read(state, 4);
 	mb_four_pole_run(&args, data, data, length, &fc_in, &res_in, live_drive ? &drive_in : NULL, st, &fk);
 	for (int j = 0; j < 4; j++) {
 		rb_ary_store(state, j, rb_float_new(st[j]));
 	}
 	rb_ary_store(state, 4, rb_float_new((double)fk));
-	if (drive_mode == FP_DRIVE_BIAS) {
+	if (drive_mode >= FP_DRIVE_OUTPUT) {
 		rb_ary_store(state, 5, rb_float_new(st[4]));
 	}
 
@@ -654,14 +654,14 @@ static VALUE ruby_diode_ladder(int argc, VALUE *argv, VALUE self)
 		.mix = { 0, 0, 0, 0, 1 },
 		.curve = curve, .drive_mode = drive_mode, .clip = clip, .normalize = normalize, .tuning = tuning, .drive_falls = drive_falls,
 	};
-	double st[5] = { s0, s1, s2, s3, drive_mode == FP_DRIVE_BIAS && RARRAY_LEN(state) > 5 ? mb_finite_entry(state, 5) : 0.0 };
+	double st[5] = { s0, s1, s2, s3, drive_mode >= FP_DRIVE_OUTPUT && RARRAY_LEN(state) > 5 ? mb_finite_entry(state, 5) : 0.0 };
 	long fk = mb_flush_count_read(state, 4);
 	mb_diode_ladder_run(&args, data, data, length, &fc_in, &res_in, live_drive ? &drive_in : NULL, st, &fk);
 	for (int j = 0; j < 4; j++) {
 		rb_ary_store(state, j, rb_float_new(st[j]));
 	}
 	rb_ary_store(state, 4, rb_float_new((double)fk));
-	if (drive_mode == FP_DRIVE_BIAS) {
+	if (drive_mode >= FP_DRIVE_OUTPUT) {
 		rb_ary_store(state, 5, rb_float_new(st[4]));
 	}
 

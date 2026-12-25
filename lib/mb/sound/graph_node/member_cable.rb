@@ -148,16 +148,20 @@ module MB
           # where +map+ went (the cable's before it, once there is one).
           # +followers+ are the source's Notes nodes (see #commit_lane), and
           # +pressures+ two of them (#pressures).
-          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan, :kept, :followers, :pressures, :root)
+          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan, :kept, :followers, :pressures, :root) do
+            # The number of its voice (0 after the voices: SharedPlace).
+            def index = stream.respond_to?(:index) ? stream.index : 0
+          end
 
           # Sources a member cable takes by name, each a method of a lane's
           # Notes and its arguments: per-note ones (velocity, key tracking in
-          # octaves from C4, poly or channel aftertouch), then the
+          # octaves from C4, poly or channel aftertouch, and whether the key is
+          # down, which moves as smoothly as a controller), then the
           # controllers of the track's own notes, which every voice hears
           # alike (his note of 2026-12-22: "I would like it as an alias, along
           # with other non-key-specific events"), 0..1, the bend -1..1.
           SOURCES = {
-            velocity: [:velocity], keytrack: [:keytrack], key: [:keytrack], aftertouch: [:aftertouch], pressure: [:aftertouch],
+            velocity: [:velocity], keytrack: [:keytrack], key: [:keytrack], aftertouch: [:aftertouch], pressure: [:aftertouch], gate: [:newest, :gate],
             modwheel: [:cc, 1], mod: [:cc, 1], breath: [:cc, 2], foot: [:cc, 4], expression: [:cc, 11], sustain: [:cc, 64], bend: [:bend],
           }.freeze
 
@@ -165,6 +169,97 @@ module MB
           # controller), or nil.
           def self.source(word)
             SOURCES[word] || (n = word.to_s[/\Acc(\d{1,3})\z/, 1]&.to_i and n < 128 ? [:cc, n] : nil)
+          end
+
+          # Calls the block with [node, place, value] for each place of +nodes+
+          # (those of a voice, or of the graph after the voices) that a cable
+          # can enter by: a declared parameter (its name), or an input of
+          # arithmetic that reads a knob (its number: WiredInputs).  None for a
+          # cable's own node, nor for arithmetic a parameter does itself on the
+          # knob it was given (an envelope time's GM scaling): the cable enters
+          # by the parameter.  A cable that is in an input already isn't seen
+          # here (its Lane#root says where).
+          def self.places(nodes)
+            own = nil
+            nodes.each do |node|
+              next if node.is_a?(MapNode) && node.live_cable
+
+              if node.is_a?(Declared)
+                node.declared.each { |pname, d| yield node, pname, node.declared_value(pname) unless d.option? || !d.writer }
+              end
+              next unless node.is_a?(WiredInputs)
+
+              node.wired_inputs.each_with_index do |v, i|
+                next unless GraphNode.climb_tee_tree(v).is_a?(Reader)
+
+                own ||= own_nodes(nodes)
+                yield node, i, v unless own.key?(node)
+              end
+            end
+          end
+
+          # The nodes that parameters of +nodes+ given a knob read it through
+          # ({ node => true }): what is between the knob and the node, by the
+          # port of the parameter's name, or by any where none has it (an
+          # envelope stage's `segment[3]/time` is port t4).
+          def self.own_nodes(nodes)
+            found = {}.compare_by_identity
+            nodes.each do |node|
+              next unless node.is_a?(Declared)
+
+              ports = nil
+              node.declared.each do |pname, d|
+                next if d.option? || !d.writer
+
+                v = GraphNode.climb_tee_tree(node.declared_value(pname))
+                next unless v.is_a?(Reader) || v.is_a?(Knob)
+
+                ports ||= node.sources
+                from = ports.key?(pname) ? [ports[pname]] : ports.values
+                # (read as it is: nothing between)
+                next if from.any? { |n| n.respond_to?(:sample) && GraphNode.climb_tee_tree(n).equal?(v) }
+
+                seen = {}.compare_by_identity
+                from.each { |n| between(n, v, seen, found) }
+              end
+            end
+            found
+          end
+
+          # Adds to +found+ the nodes from +node+ down to +knob+ (a Knob, or the
+          # one Reader of it); true if +node+ reads it.
+          def self.between(node, knob, seen, found)
+            return node.equal?(knob) || (knob.is_a?(Knob) && node.knob.equal?(knob)) if node.is_a?(Reader)
+            return node.equal?(knob) if node.is_a?(Knob)
+            return false if node.is_a?(MapNode) || !node.respond_to?(:sources)
+            return seen[node] if seen.key?(node)
+
+            seen[node] = false # (a loop)
+            reads = node.sources.each_value.map { |s| between(s, knob, seen, found) }.any?
+            found[node] = true if reads
+            seen[node] = reads
+          end
+
+          # The readers of knob +knob+ below +node+ (other cables' map nodes
+          # aren't searched).
+          def self.readers_below(node, knob)
+            found = []
+            seen = {}.compare_by_identity
+            todo = node.respond_to?(:sources) ? node.sources.values : []
+            until todo.empty?
+              n = todo.pop
+              next if seen.key?(n)
+
+              seen[n] = true
+              if n.is_a?(Reader)
+                found << n if n.knob.equal?(knob)
+                next
+              end
+              next if n.is_a?(MapNode) || n.is_a?(Knob) || !n.respond_to?(:sources)
+
+              todo.concat(n.sources.values)
+            end
+            found
           end
 
           include Printed
@@ -175,8 +270,9 @@ module MB
           # +knob+ the parameter's knob (a cell), +name+ the cable's word
           # under it (:velocity, or :"velocity[1]"), +word+ the source's
           # (see .source), +amount+ its amount knob, +curve+ :linear,
-          # :pitch, or :db, +lanes+ a callable returning [node, param name,
-          # the lane's note stream, its sample rate] for each lane's node
+          # :pitch, or :db, +lanes+ a callable returning [node, place (.places),
+          # the lane's note stream, its sample rate, its Synth or the
+          # SharedPlace after the voices] for each lane's node
           # (+builds+: a callable returning the ids of the builds there are)
           # to wire (see #attach!).
           def initialize(knob:, name:, word:, amount:, curve:, lanes:, builds: nil)
@@ -353,7 +449,7 @@ module MB
             rescue StandardError
               # (nothing of it stays in the voices, nor of the lanes to come)
               list.each { |x| x.amount.release! }
-              l.synth&.unfollow_lane(l.stream.index, l.followers)
+              l.synth&.unfollow_lane(l.index, l.followers)
               detach!
               raise
             end
@@ -430,7 +526,7 @@ module MB
               l.amount.on = false
               l.amount.settle! if asleep?(l)
               l.amount.release!
-              l.synth&.unfollow_lane(l.stream.index, l.followers)
+              l.synth&.unfollow_lane(l.index, l.followers)
               at = chain(l) { |v| v.equal?(l.map) } or next
 
               l.node, l.pname = at
@@ -565,31 +661,13 @@ module MB
           # envelope time's GM scaling; nil unless there is exactly one;
           # other cables' map nodes aren't searched)
           def inner_reader(node)
-            found = nil
-            seen = {}.compare_by_identity
-            todo = node.respond_to?(:sources) ? node.sources.values : []
-            until todo.empty?
-              n = todo.pop
-              next if seen.key?(n)
-
-              seen[n] = true
-              if n.is_a?(Reader)
-                next unless n.knob.equal?(@knob)
-                return nil if found
-
-                found = n
-                next
-              end
-              next if n.is_a?(MapNode) || n.is_a?(Knob) || !n.respond_to?(:sources)
-
-              todo.concat(n.sources.values)
-            end
-            found
+            found = MemberCable.readers_below(node, @knob)
+            found[0] if found.length == 1
           end
 
           # (true while nothing reads lane +l+'s node: its voice, or the
           # layer of it that the node is in, sleeps)
-          def asleep?(l) = !!l.synth&.asleep?(l.stream.index, l.root[0])
+          def asleep?(l) = !!l.synth&.asleep?(l.index, l.root[0])
 
           # Has lane +l+'s Synth keep the branches of controllers that its
           # node read (+kept+) and those it reads instead in step until a
@@ -598,7 +676,7 @@ module MB
             old = kept.select { |b| GraphNode.climb_tee_tree(b).is_a?(MB::Sound::Notes::Node) }
             return if l.synth.nil? || old.empty?
 
-            l.synth.follow_handover(l.stream.index, l.root[0], old, branches_of(l.root[0], old.map(&:owner_tee)))
+            l.synth.follow_handover(l.index, l.root[0], old, branches_of(l.root[0], old.map(&:owner_tee)))
           end
 
           # The branches of +tees+ that +node+ reads through what scales
@@ -678,7 +756,7 @@ module MB
           # itself where it is read through a Tee (an envelope's sustain, a
           # filter's drive, a glide's time), else the value as it is.
           def value_at(at)
-            v = at[0].declared_value(at[1])
+            v = at[1].is_a?(Integer) ? at[0].wired_inputs[at[1]] : at[0].declared_value(at[1])
             m = GraphNode.climb_tee_tree(v)
             cable_map?(m) ? m : v
           end
@@ -688,13 +766,17 @@ module MB
           def rewire(l, at, value)
             return write(at, value) unless l.synth
 
-            l.synth.rewire_lane(l.stream.index, at[0]) { write(at, value) }
+            l.synth.rewire_lane(l.index, at[0]) { write(at, value) }
           end
 
           # (makes parameter +at+ ([node, name]) read +value+)
           def write(at, value)
             Tee.at_rate(value, at[0].sample_rate) # (a knob's reader back in its place: made at the session's)
-            Recipe.quietly { at[0].instance_exec(value, &at[0].declared.fetch(at[1]).writer) }
+            Recipe.quietly {
+              next at[0].rewire_input(at[1], value) if at[1].is_a?(Integer)
+
+              at[0].instance_exec(value, &at[0].declared.fetch(at[1]).writer)
+            }
           end
 
           # The node lane +l+'s map node takes the place of at +at+: the
@@ -716,7 +798,10 @@ module MB
             l.root = [node, pname]
             at = place(l) or return nil
 
-            src = notes.public_send(*MemberCable.source(@word))
+            l.node, l.pname = at
+            l.old = replaced(at)
+
+            src = synth.is_a?(SharedPlace) ? synth.source(notes, @word) : notes.public_send(*MemberCable.source(@word))
             ar = AmountReader.new(@amount, on: @on, fade_in: fade_in && @on)
             m = MapNode.new(src, base: @knob, amount: ar, curve: @curve)
             m.container_path = Session::Name.join(@knob.name, @name)
@@ -725,8 +810,6 @@ module MB
             l.amount = ar
             l.followers = [src, *src.graph(include_tees: true)].grep(MB::Sound::Notes::Node).uniq
             l.pressures = pressures(l.followers, stream, synth)
-            l.node, l.pname = at
-            l.old = replaced(at)
             l
           end
 
@@ -739,11 +822,20 @@ module MB
             voices && [own, voices]
           end
 
+          # Has what follows the newest note start from those that sound now.
+          def start_newest(l)
+            list = l.followers.grep(MB::Sound::Notes::Newest)
+            return if list.empty? || l.synth.nil?
+
+            now = l.synth.notes_now(l.index)
+            list.each { |n| n.start_from(now) }
+          end
+
           # Has the cable start at the pressure held now where its voice
           # reads that itself.
           def start_pressure(l)
             own, voices = l.pressures
-            own.start_from(voices) if own && l.synth.reads?(l.stream.index, voices)
+            own.start_from(voices) if own && l.synth.reads?(l.index, voices)
           end
 
           # (puts a prepared lane's map node in its place in the lane's chain
@@ -766,8 +858,9 @@ module MB
             at = place(l, inside) or return l.amount.release!
             Tee.at_rate(l.map, at[0].sample_rate) # (made at the session's; the voice may be inside `.oversample`)
             l.rendered = l.synth&.rendered_frames
-            l.synth&.follow_lane(l.stream.index, l.followers, l.root[0])
+            l.synth&.follow_lane(l.index, l.followers, l.root[0])
             start_pressure(l)
+            start_newest(l)
             l.amount.settle! if asleep?(l)
             v = value_at(at)
             unless l.node.equal?(at[0]) && (v.equal?(l.old) || GraphNode.climb_tee_tree(v).equal?(l.old) || v.equal?(@knob))
@@ -792,6 +885,13 @@ module MB
               # writer's structural changes rebuilt every lane on the
               # render thread (`wire :"lead/decay", :velocity, 0.5` on the
               # init voice: a 29 ms block).
+              #
+              # (Where a voice reads one reader of the knob in several places,
+              # `lp4(cut).hp1(cut * 0.5)`, they all pass on the last one's map
+              # node until then; nothing hears the others fade in.)
+              if (other = l.old.follow)
+                @lanes.find { |x| x.map.equal?(other) }&.amount&.settle!
+              end
               l.old.follow!(l.map)
               l.kept = Tee.keeping_destroyed { Plan.changes_as(:follow, l.node, &put) }
               hand_over(l, l.kept)

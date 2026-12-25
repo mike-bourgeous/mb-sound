@@ -289,6 +289,122 @@ RSpec.describe(MB::Sound::Session::ChainSounds, :aggregate_failures) do
     end
   end
 
+  # (a set loaded over a bus of other code took over that code's number with the
+  # bus's knob: saved again its line said `written: 6.0`, the shimmer's, and the
+  # next load refused the 15; a wire of the other set's stayed on)
+  describe 'a set loaded over buses and a master that play' do
+    after { MB::Sound.bpm 120 }
+
+    saved = 'bpm 480; bus(:verb) { |x| x.reverb(:hall, mix: param(:wet, (0.0..1.0).at(0.8))).lp4(3000) }; master { |m| m.compress(threshold: -20.db, ratio: 3) }; ' \
+            'track(:keys, seq(48).n4.loop, send: { verb: 0.db }) { |c| c.tone.saw * c.amp_env }; bg :keys'
+    edits = 'turn :"verb/reverb/decay", 15; turn :"verb/wet", 0.6; turn :"master/compress/ratio", 7; wire :"verb/lp4/cutoff", 0.3.hz.lfo, 1.oct; link :"master/compress/makeup", :"verb/lp4/resonance"'
+
+    def typed(session, text) = line(session) { instance_eval(text) }
+    def lines_of(session) = MB::Sound::GraphIO.dump(session.arrangement).lines.grep_v(/^graph |^playing /).sort
+
+    let(:document) do
+      other = MB::Sound::Session.new(realtime: false, raise_errors: true)
+      typed(other, saved)
+      run(3, session: other)
+      typed(other, edits)
+      run(8, session: other, size: 4000)
+      MB::Sound::GraphIO.dump(other.arrangement)
+    ensure
+      other&.close
+    end
+
+    {
+      'the same code' => '',
+      'the same code, turned and wired' => 'turn :"verb/reverb/shimmer", 0.4; turn :"verb/reverb/decay", 3; turn :"verb/wet", 0.1; wire :"verb/reverb/mix", 2.hz.lfo, 0.1; turn :"master/compress/threshold", 0.5',
+      'other code' => 'bus(:verb) { |x| x.reverb(:shimmer, mix: 1) }; master { |m| m.compress(threshold: -10.db, ratio: 5).softclip(0.5, 0.9) }; turn :"verb/reverb/decay", 2',
+    }.each do |what, over|
+      (what == 'other code' ? [false, true] : [false]).each do |waits|
+        it "holds what it was saved with, over #{what}#{', waiting for its bar' if waits}, and undo brings the other back" do
+          MB::Sound.live = true
+          text = document
+          session = s
+          typed(s, saved)
+          run(3)
+          typed(s, over)
+          waits ? run(1) : run(8, size: 4000)
+          before = lines_of(s)
+          expect(capture_stdout { line { MB::Sound::GraphIO.load(text, session: session) } }).not_to match(/puts it back|kept your/)
+          run(8, size: 4000)
+          expect(lines_of(s)).to eq(text.lines.grep_v(/^graph |^playing /).sort)
+          expect(value(:"verb/reverb/decay")).to eq(15)
+          line { revert :verb; revert :master }
+          run(8, size: 4000)
+          expect([value(:"verb/reverb/decay"), value(:"master/compress/ratio")]).to match([be_within(0.01).of(7.04), 3])
+          steps = 0
+          (line { undo }; run(8, size: 4000); steps += 1) until lines_of(s) == before || steps > 20
+          expect(lines_of(s)).to eq(before)
+        ensure
+          MB::Sound.live = false
+        end
+      end
+    end
+
+    # (its bus line runs once the block is over; the review of bus-load-1)
+    it "holds what it was saved with, loaded by a block at a bar, with no knob of the lines left over" do
+      text = document
+      typed(s, saved)
+      typed(s, 'turn :"verb/reverb/decay", 3')
+      run(8, size: 4000)
+      session = s
+      line { at_bar(session.send(:bar_of, session.transport.position).to_i + 2) { MB::Sound::GraphIO.load(text, session: session) } }
+      run(24, size: 4000)
+      expect(lines_of(s)).to eq(text.lines.grep_v(/^graph |^playing /).sort)
+      expect([s.container?(:verb).table[:"verb/reverb/decay"].latest_value, s.loose_knob(:"verb/reverb/decay")]).to eq([15, nil])
+    end
+
+    it "leaves nothing for the next set where the block that loads one raises" do
+      text = document
+      typed(s, saved)
+      run(8, size: 4000)
+      session = s
+      line { at_bar(session.send(:bar_of, session.transport.position).to_i + 2) { MB::Sound::GraphIO.load(text, session: session); raise 'after it' } }
+      expect { run(24, size: 4000) }.to raise_error(/after it/)
+      typed(s, 'bus(:verb) { |x| x.reverb(:hall, mix: 1, decay: 2) }')
+      run(8, size: 4000)
+      plain = MB::Sound::GraphIO.dump(s.arrangement)
+      line { MB::Sound::GraphIO.load(plain, session: session) }
+      run(8, size: 4000)
+      expect([value(:"verb/reverb/decay"), s.loose_knob(:"verb/reverb/decay")]).to eq([2, nil])
+    end
+
+    it 'keeps the controller of a number, and gives one that only a track reads its value' do
+      reads = 'track(:keys, seq(48).n4.loop, send: { verb: 0.db }) { |c| c.tone.saw * c.amp_env * knob(:"verb/size") }; bg :keys'
+      other = MB::Sound::Session.new(realtime: false, raise_errors: true)
+      typed(other, 'bpm 480; knob :"verb/size", 0.3, range: 0.0..1.0; bus(:verb) { |x| x.lp4(900) }; ' + reads)
+      run(3, session: other)
+      typed(other, 'turn :"verb/size", 0.7; turn :"verb/lp4/cutoff", 400')
+      run(3, session: other)
+      text = MB::Sound::GraphIO.dump(other.arrangement)
+      typed(s, 'bpm 480; bus(:verb) { |x| x.lp4(900) * param(:size, (0.0..1.0).at(0.5)) }; ' + reads)
+      run(3)
+      s.knob_midi = MB::Sound::MIDI::Stream.new(MIDIListSource.new)
+      typed(s, 'knob :"verb/lp4/cutoff", cc: 22')
+      session = s
+      line { MB::Sound::GraphIO.load(text, session: session) }
+      run(8, size: 4000)
+      expect([value(:"verb/size"), s.loose_knob(:"verb/size"), value(:"verb/lp4/cutoff"), s.knob_named(:"verb/lp4/cutoff").cc]).to eq([0.7, nil, 400, 22])
+    ensure
+      other&.close
+    end
+  end
+
+  # (it named the level of what goes in `lp4/input/new.level`, by the input the
+  # writer builds the block with, and left that knob in the set)
+  it 'makes no knob as it saves a bus or a master whose first effect is a filter' do
+    play
+    line { master { |m| m.lp4(9000) } }
+    run(130)
+    before = s.knobs.keys
+    MB::Sound::GraphIO.dump(s.arrangement)
+    expect(s.knobs.keys - before).to eq([])
+    expect(before).to include(:"verb/lp4/input/mix_source.level", :"master/lp4/input/mix_source.level")
+  end
+
   it 'prints a bus and the master as the lines that play them as they are' do
     play
     line { master { |m| m.softclip(0.5, 0.9) }; turn :"verb/reverb/decay", 2; turn :"master/softclip/limit", 0.8 }

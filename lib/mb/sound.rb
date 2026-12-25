@@ -39,6 +39,7 @@ require_relative 'sound/fast_texture'
 require_relative 'sound/fast_ui'
 require_relative 'sound/fast_audio'
 require_relative 'sound/fast_midi'
+require_relative 'sound/no_devices'
 require_relative 'sound/fast_recipe'
 require_relative 'sound/fast_latency'
 require_relative 'sound/process_stats'
@@ -105,6 +106,7 @@ require_relative 'sound/meta_methods'
 require_relative 'sound/transport_methods'
 require_relative 'sound/knob_methods'
 require_relative 'sound/clock_methods'
+require_relative 'sound/stage_methods'
 require_relative 'sound/key_methods'
 require_relative 'sound/bus_methods'
 require_relative 'sound/sidechain_methods'
@@ -132,6 +134,7 @@ require_relative 'sound/tracker_methods'
 require_relative 'sound/dropout_methods'
 require_relative 'sound/sysex_methods'
 require_relative 'sound/surface_methods'
+require_relative 'sound/bound_inputs'
 require_relative 'sound/fit_patch'
 require_relative 'sound/hand_tune'
 require_relative 'sound/reference'
@@ -164,6 +167,7 @@ module MB
     extend TransportMethods
     extend KnobMethods
     extend ClockMethods
+    extend StageMethods
     extend KeyMethods
     extend BusMethods
     extend SidechainMethods
@@ -189,6 +193,7 @@ module MB
     extend DropoutMethods
     extend SysExMethods
     extend SurfaceMethods
+    extend BoundInputs
     extend HelpAutoload
 
     # Speed of sound for wavelength calculations, in meters per second.
@@ -301,6 +306,7 @@ require_relative 'sound/arrangement/one_synth'
 require_relative 'sound/form'
 require_relative 'sound/midi/export' # (MIDI files of clips, songs, and takes; after Take, Form, Drums)
 
+require_relative 'sound/stage'
 require_relative 'sound/plot_output'
 require_relative 'sound/filter'
 require_relative 'sound/loudness'

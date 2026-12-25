@@ -190,6 +190,18 @@ module MB
           [value, group.changes]
         end
 
+        # Runs the block as #command does, but keeps no undo step (a deck's
+        # slides: Stage::Show).  Returns [the block's value, the changes].
+        def unkept_command
+          group = Session.context&.command
+          return [yield, group.changes] if group && group.session.equal?(self)
+
+          group = CommandGroup.new(self)
+          value = Session.with_context_fields(command: group) { yield.tap { @arrangement&.sync_copies } }
+          @arrangement&.sync_arms
+          [value, group.changes]
+        end
+
         # Records Set-level state around the current command (see #command)
         # for undo: +participant+ must respond to #restore_undo_state(state).
         def note_undo_extra(participant, before, after)
@@ -466,12 +478,12 @@ module MB
         end
 
         # True if +step+ changes knobs and their cables and nothing else
-        # (turns, `wire` lines, and their undos; no Set-level extras but an
+        # (turns, `wire` and `snap` lines, and their undos; no Set-level extras but an
         # amount's, no cancelled changes of other commands): #revert_step
         # lands it at once by default.
         def knob_step?(step)
           !step.changes.empty? && step.extras.all? { |participant, before, after| amount_extra?(participant, before, after) } &&
-            (step.cancelled.nil? || step.cancelled.empty?) && step.changes.all? { |c| knob_change?(c) || cable_change?(c) }
+            (step.cancelled.nil? || step.cancelled.empty?) && step.changes.all? { |c| knob_change?(c) || cable_change?(c) || snap_change?(c) }
         end
 
         # True for what a `wire` or `unwire` line notes of its amount's knob:

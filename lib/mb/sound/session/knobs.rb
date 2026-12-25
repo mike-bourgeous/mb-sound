@@ -513,15 +513,23 @@ module MB
         # span.  A cable that lands on it then fades in, and one that comes with
         # the sound (a set's, a scene's) is there from its first sample.
         # (+started+: a carried graph's own first sample is still to come.)
+        #
+        # A sound's knob is heard once that sound plays, a track's level or send
+        # once the track does, and any other (a set's, a rack's :"dub/cut", the
+        # master's) once anything does.
         def knob_heard?(k)
+          sound = k.sound
           names = names_moved_by(k)
           effects = names.select { |n| chain_name?(n) }
-          sound = k.sound
+          tracks = effects.empty? ? names - nobodys(names) : []
           @mutex.synchronize {
-            any = @players.each_value.any?(&:started)
-            next any if names.empty?
-            effects.any? { |n| (c = chains_of(n)) ? c.any? { |x| x.started && (sound.nil? || x.container.equal?(sound)) } : any } ||
-              @players.each_value.any? { |p| p.started && (sound ? p.container.equal?(sound) : names.include?(p.name)) }
+            if sound
+              @players.each_value.any? { |p| p.started && p.container.equal?(sound) } || effects.any? { |n| chains_of(n)&.any? { |c| c.started && c.container.equal?(sound) } }
+            elsif tracks.empty?
+              @players.each_value.any?(&:started)
+            else
+              @players.each_value.any? { |p| p.started && tracks.include?(p.name) }
+            end
           }
         end
 
@@ -1062,13 +1070,17 @@ module MB
 
         # Remembers every knob's value (or where it is heading, while it
         # ramps) as snapshot +name+, when the launch point arrives (now by
-        # default).  Returns the Change.
-        def snap(name, at: nil, on: nil, in: nil, start_time: nil, knobs: nil)
+        # default).  With +values+ ({ knob name or path => value }) it
+        # remembers those instead (Snaps).  Returns the Change.
+        def snap(name, at: nil, on: nil, in: nil, start_time: nil, knobs: nil, values: nil)
           point = LaunchPoint.of(binding) or return nil
           raise ArgumentError, "Snapshot names must be Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
           only = knobs&.map { |n| knob!(n).name }
+          given = values&.to_h { |n, v| [n.to_sym, v] }&.freeze
 
           time = start_time ? start_time.to_r : launch_time(point, [], default: nil)
+          return change(:snap, name, time, data: { knobs: given.keys }) { |_t| put_snapshot(name, given) } if given
+
           change(:snap, name, time, data: only ? { knobs: only } : {}) { |_t|
             frame = @landing_frame || @frame
             list = self.knobs
@@ -1078,7 +1090,7 @@ module MB
             list = list.reject { |n, k| k.state_at(frame)[0] == :follow && send_named(n) } unless only
             list = list.reject { |_, k| link_of(k) } # (it goes where its leader goes)
             values = list.transform_values { |k| st = k.state_at(frame); st[0] == :follow ? k.value : st[1] }
-            @knob_lock.synchronize { @snapshots[name] = values.freeze }
+            put_snapshot(name, values.freeze)
           }
         end
 

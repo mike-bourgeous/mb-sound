@@ -32,6 +32,7 @@
 #     play 220.hz.saw.at(0.2).adsr(0.3, 0.3, 0.8, 1.5, hold: 2).reverb(:hall, shift: 0.1.hz.lfo.at(-8..8), mix: 0.5)
 #     play tr808(grid(16, kick: 'x...x...', snare: '....x...').loop).reverb(room_size: 0.1, decay: 2.5, damping: 0.05, mod: false, shift: 2, mix: 0.4)  # a small shift takes the metal out of a small room
 #     play tr808(grid(16, kick: 'x...x...', snare: '....x...').loop).reverb(room_size: 0.1, decay: 2.5, damping: 0.05, mod: false, shift: 2, shift_low_cut: 100, mix: 0.5)  # a bass cut: the kick's tail doesn't cancel itself
+#     play tr808(grid(16, kick: 'x...x...', snare: '....x...').loop).reverb(room_size: 0.1, decay: 2.5, damping: 0.05, mod: :seasick, input_low_cut: true, mix: 0.5)  # no bass sent in: the kick stays the beat's
 #     play 220.hz.saw.at(0.2).adsr(0.3, 0.3, 0.8, 0.5, hold: 1.5).reverb(:hall, shift: 2, freeze: 0.constant.until(2.5).and_then(1.constant), dry: 0, wet: 1, extra_time: 60)  # a frozen cloud that holds
 
 require 'bundler/setup'

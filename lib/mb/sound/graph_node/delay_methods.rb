@@ -488,7 +488,9 @@ module MB
         #   Hash of +:depth:+, +:rate:+, +:shape:+, +:spread:+
         # - in the feedback loop: +:damping:+ (+:damping_design:+) or
         #   +:lowpass:+, +:highpass:+, +:drive:+ (+:drive_mode:+), +:crush:+,
-        #   +:shimmer:+ (+:shimmer_pitch:+), +:freeze:+, +:stretch:+,
+        #   +:shimmer:+ (+:shimmer_pitch:+; +shimmer_mode: :spectral+ makes
+        #   its octaves once, before the loop: no buzz, and the :shimmer
+        #   preset's way), +:freeze:+, +:stretch:+,
         #   +:low_cut:+ (a steep bass cut in every pass: true is 80 Hz, on
         #   by default with the :lush, :chorus, and :seasick modulations)
         # - frequency shifts: +:shift:+ (Hz per pass of the feedback lines;
@@ -497,6 +499,9 @@ module MB
         #   up), or an Array (one amount per line, repeating: [2, -2]);
         #   +:shift_low_cut:+ (a bass cut while shifting: true is 100 Hz),
         #   +:shift_dc_block:+
+        # - before the network: +:input_low_cut:+ (a bass cut on what goes
+        #   in, the dry sound untouched: true is 150 Hz; for drums, with
+        #   +low_cut: true+ if it shifts)
         # - after the network: +:duck:+, +:gate:+, +:threshold:+
         #
         # Live parameters (numbers or nodes, read every sample, so a bound
@@ -521,6 +526,7 @@ module MB
         #     play file_input('sounds/piano0.flac').reverb(room_size: 0.8, decay: 4, damping: 0.6, output_channels: 2)
         #     play file_input('sounds/piano0.flac').reverb(:hall, mod: :lush, shimmer: 0.4, output_channels: 2)
         #     play file_input('sounds/drums.flac').reverb(room_size: 0.1, decay: 2.5, damping: 0.05, mod: false, shift: 2)
+        #     play tr808(grid(16, kick: 'x...x...', snare: '....x...').loop).reverb(room_size: 0.1, decay: 2.5, damping: 0.05, mod: false, shift: 2, low_cut: true, input_low_cut: true, mix: 0.5)
         def reverb(preset = nil, output_channels: 1, **options)
           MB::Sound::GraphNode::Reverb.reverb(preset, input: self, output_channels: output_channels, **options)
         end

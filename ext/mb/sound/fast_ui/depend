@@ -5,3 +5,4 @@ gvl_yield.o: $(srcdir)/../include/mb_thread_sched.h
 # installed gem, whose extconf.rb finds the mb-term gem's copy ($(wildcard):
 # no rule needed for a missing file; design/notes/release.md)
 fast_ui.o: $(wildcard $(srcdir)/../../../../gems/mb-term/ext/mb/term/include/mb_term_grid.h)
+light.o: $(wildcard $(srcdir)/../../../../gems/mb-term/ext/mb/term/include/mb_term_grid.h)

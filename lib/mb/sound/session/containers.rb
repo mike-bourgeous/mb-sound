@@ -154,11 +154,14 @@ module MB
           @adopted = ObjectSpace::WeakMap.new # (synths whose lanes were adopted; live knobs M4 wires member cables into their lanes)
           @seen = nil
           @last_seen = []
-          @voiced = nil # (the knobs the voices of the build read directly: #voiced?)
+          @voiced = nil # (the knobs the voices of the build read, or what is after them: #voiced?)
+          @shared_builds = nil
+          @sharing = nil # (#voices_share?)
           @last_voiced = nil
           @comparing = nil
           @cables = []
           @same_sound = false
+          @drive_mode = nil # (see #drive_mode)
           @saved = Set.new
           @read_names = Set.new # (knobs of the track's that its code reads itself: #list_unplaced!)
           # (all of them set here, nil until used, so every container has one
@@ -178,8 +181,9 @@ module MB
         # The sound is the track's now (Session#take_sound): it lets go of the
         # one before.
         def made!
+          was = @after
           @after = nil
-          take_in!
+          take_in!(was)
         end
 
         # True while it is built, before its line is accepted (#made!).
@@ -206,14 +210,20 @@ module MB
 
         # The Session's knobs that are cells of this sound (a set document's lines
         # for it, a bound number, one of the user's that its code reads) are its
-        # own from here: called once a build of it is accepted.
-        def take_in!
+        # own from here: called once a build of it is accepted.  One that takes the
+        # place of a knob of +was+, the sound before, follows its controller, as
+        # one made for this sound does (#knob_made).
+        def take_in!(was = nil)
           prefix = "#{@name}/"
           wanted, lines = @lock.synchronize { [@wanted || [], @lines || {}].tap { @wanted = @lines = nil } }
           lines.each { |n, k| @session.share_knob(k, self) unless @table.key?(n) }
           @session.loose_knobs.each { |k|
             next unless k.name.to_s.start_with?(prefix) && !k.of_track
-            @session.own_knob(k, self) if k.cell&.container.equal?(self) || wanted.any? { |w| w.equal?(k) }
+            next unless k.cell&.container.equal?(self) || wanted.any? { |w| w.equal?(k) }
+
+            before = was&.table&.[](k.name)
+            k.take_controller(before) if before && k.cc.nil?
+            @session.own_knob(k, self)
           }
           self
         end
@@ -312,6 +322,18 @@ module MB
           self
         end
 
+        # Where the drive of this track's lp4 and diode filters that don't
+        # say sits (Filter::FourPole.default_drive_mode): nil (the
+        # default) or :input, on a track of a set saved before format 46,
+        # so a library sound whose drive that set turned plays as it did.
+        # Each definition of the track sets it (Arrangement#track), and undo
+        # brings it back with the sound (#sound_state).
+        def drive_mode = @lock.synchronize { @drive_mode }
+        def drive_mode=(mode)
+          mode = MB::Sound::Filter::FourPole.drive_mode_value(mode) unless mode.nil?
+          @lock.synchronize { @drive_mode = mode }
+        end
+
         # Marks this container's sound as the one a set of format 38 or later
         # plays.  A set from before 38, loaded and saved until 2026-12-24, could
         # keep in its `with` a name of its own format that nothing has now
@@ -397,6 +419,9 @@ module MB
           @same_sound = false
         end
 
+        # True inside #same_sound.
+        def same_sound? = @same_sound
+
         # Prints a Rerun's lines at the console (dim live; plain in
         # scripts), if it has any.
         def self.say(rerun)
@@ -454,13 +479,24 @@ module MB
         # after the patch, whose build's list (#end_build) hasn't them, and
         # they are part of the sound that a check which plays has built
         # (PatchCheck#check_build).
-        def insert_built!
+        def insert_built!(graph)
           @lock.synchronize { @seen = (@last_seen || []).dup }
           panel_scan
           @lock.synchronize {
             @last_seen = @seen if @seen
             @seen = nil
           }
+          wire_insert!(graph)
+        end
+
+        # Gives the notes' cables on the settings of a track's effect insert
+        # their places in +graph+, the patch through its insert: #adopt had the
+        # patch alone, so such a cable went dead as the track was built again.
+        def wire_insert!(graph)
+          roots = (graph.respond_to?(:outputs) && !graph.respond_to?(:sample) ? graph.outputs : Array(graph)).select { |x| x.respond_to?(:sample) }
+          all = Container.walk(roots)
+          insert = Arrangement::Fx.insert_nodes(roots, all: all)
+          wire_shared_cables(all.select { |n| insert.key?(n) }, all: all) unless insert.empty?
         end
 
         # Puts back what the container held before its latest build, which
@@ -475,9 +511,9 @@ module MB
 
         # What the container holds of its sound, for #restore_sound: its
         # routes, each cell's numbers and declaration, and which of the
-        # track's knobs are cells, with what TrackKnobs noted for its panel
-        # (not the knobs' values: those are turns, with their own undo; but a
-        # switch's place in its list, #rechoose).
+        # track's knobs are cells, with what TrackKnobs noted for its panel,
+        # and its filters' drive mode (not the knobs' values: those are turns,
+        # with their own undo; but a switch's place in its list, #rechoose).
         def sound_state
           noted = Arrangement::TrackKnobs.noted(@session, @name)
           @lock.synchronize {
@@ -487,7 +523,7 @@ module MB
               c = k&.cell or next
               cells[k] ||= [c, c.written, c.defined, c.next_written, c.base, k.spec, k.spec.choices? ? k.latest_value : nil, c.kind] if c.container.equal?(self)
             end
-            { copies: @copies, seen: @last_seen, voiced: @last_voiced, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells, noted: noted, owned: noted.keys.map { |k| [k, k.cell] } }
+            { copies: @copies, seen: @last_seen, voiced: @last_voiced, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells, noted: noted, drive_mode: @drive_mode, owned: noted.keys.map { |k| [k, k.cell] } }
           }
         end
 
@@ -497,6 +533,7 @@ module MB
         def restore_sound(state, specs: true)
           @lock.synchronize {
             @last_seen = state[:seen]
+            @drive_mode = state[:drive_mode]
             @copies = state[:copies]
             @new_copies = nil
             @last_voiced = state[:voiced]
@@ -767,6 +804,10 @@ module MB
         # [[knob, cable], ...] of its live cables.
         def live_cables = @table.values.flat_map { |k| k.cables.map { |cb| [k, cb] } }
 
+        # True for a sound with a drum kit in it, whose voices are built as
+        # they play.
+        def kit? = !!@kit
+
         # The cells (knobs) of this container, in path order.
         def knobs
           entries.values.map(&:knob).compact.uniq
@@ -827,6 +868,7 @@ module MB
           note_old_withs(mine.map { |s| lanes.whole(s) }, chain, [*lanes.keys.values.flatten(1), *keys].map(&:first))
           adopt_lanes(lanes)
           adopt_keyed(keys, replan: true, order: chain) unless chain.empty?
+          wire_shared_cables(order)
           # (the rest too, if something the graph doesn't show plays one)
           waiting.each(&:prepare_lanes)
           self
@@ -927,39 +969,93 @@ module MB
         # plans install.
         # +only+ ({ knob => true }) leaves out parameters that read another.
         def wire_member_cables(synth, idx, order, only: nil)
-          voiced = @lock.synchronize { @voiced ||= {}.compare_by_identity }
-          order.each do |node|
-            next unless node.is_a?(GraphNode::Declared)
+          each_place(order) do |node, at, v|
+            next if voices_share?(synth, node)
 
-            node.declared.each do |pname, d|
-              next if d.option? || !d.writer
-
-              kn = GraphNode::Declared.knob_of(node.declared_value(pname)) or next
-              next if only && !only.key?(kn)
-              voiced[kn] = true
-              at = [node, pname, synth.lanes[idx], synth.sample_rate, synth]
-              waiting = kn.waiting_cables
-              if Run.enabled
-                v = synth.voice(idx)
-                v.session_here = @session
-                (kn.cables + waiting).each { |cb| v.placed(cb) if cb.is_a?(Wire) && cb.member? }
-                next
-              end
-              # (one that lands meanwhile is attached by now)
-              late = waiting.reject { |cb| cb.prepare_more(*at) }
-              (kn.cables + late).uniq.each do |cb|
-
-                # (a second cable on the knob goes inside the first's map node: MemberCable#place)
-                cb.add_lane(*at) if cb.member? && cb.attached? && !(waiting - late).include?(cb)
-              end
-            end
+            wire_place(node, at, v, only) { [synth.lanes[idx], synth.sample_rate, synth] }
           end
         end
 
-        # False if no voice of the latest build reads knob +k+ directly, so
-        # that a per-note cable on it moves nothing there and can't be wired
-        # again (Session#wire_member): the knob is in the instrument's
-        # arithmetic, `param(:cutoff) * 2`.  True too for a build whose
+        # The same for what reads a knob after the voices, or in a sound
+        # without a synth: +nodes+ are the graph's, those in voices among them
+        # or not.
+        def wire_shared_cables(nodes, only: nil, all: nodes)
+          inside = @session.in_voices(all)
+          places = {}.compare_by_identity
+          # (the level of a filter's plain input is a strip of its own)
+          strips = nodes.select { |n| n.respond_to?(:input_strip!) }.map { |n| GraphNode.climb_tee_tree(n.sources[:input]) }
+          each_place((nodes | strips).reject { |n| inside.key?(n) }) do |node, at, v|
+            # (another sound's: it hears the knob, not its cables)
+            r = GraphNode.climb_tee_tree(v)
+            next if r.is_a?(GraphNode::Knob::Reader) && r.by_name? && r.knob.sound
+
+            wire_place(node, at, v, only) {
+              place = places.fetch(node) { places[node] = GraphNode::Knob::SharedPlace.at(node, all, inside) }
+              place && [place.stream, place.rate, place]
+            }
+          end
+          @sharing = nil
+          list = places.each_value.compact.map(&:__id__)
+          @lock.synchronize { @shared_builds = [*@shared_builds, *list].last(SHARED_BUILDS) } unless list.empty?
+        end
+
+        # True for a node that several voices of +synth+ read (kept for the
+        # synth asked about last: its lanes are asked one after another).
+        def voices_share?(synth, node)
+          sharing = @sharing
+          sharing = @sharing = [synth, @session.between_voices(synth)] unless sharing && sharing[0].equal?(synth)
+          sharing[1].key?(node)
+        end
+        private :voices_share?
+
+        # How many builds' places after the voices are remembered as there.
+        SHARED_BUILDS = 64
+
+        # The ids of the places after the voices of the latest builds
+        # (Session#cable_builds).
+        def shared_builds = @lock.synchronize { @shared_builds.to_a }
+
+        # The places of +nodes+ (MemberCable.places), all found before the
+        # first is wired: a cable that lands changes what a parameter reads.
+        def each_place(nodes, &)
+          list = []
+          GraphNode::Knob::MemberCable.places(nodes) { |node, at, v| list << [node, at, v] if GraphNode::Declared.knob_of(v) }
+          list.each(&)
+        end
+        private :each_place
+
+        # Wires the cables of the knob that place +at+ of +node+ reads
+        # (+value+), if it reads one; the block gives the lane there ([note
+        # stream, rate, Synth]), or nil where no notes play.
+        def wire_place(node, at, value, only)
+          kn = GraphNode::Declared.knob_of(value) or return
+          return if only && !only.key?(kn)
+
+          lane = yield or return
+          return if Run.enabled && !lane[2].is_a?(MB::Sound::Synth) # (a voice holds them, nothing after the voices yet)
+
+          @lock.synchronize { (@voiced ||= {}.compare_by_identity)[kn] = true }
+          at = [node, at, *lane]
+          waiting = kn.waiting_cables
+          if Run.enabled
+            v = lane[2].voice(lane[0].index)
+            v.session_here = @session
+            (kn.cables + waiting).each { |cb| v.placed(cb) if cb.is_a?(Wire) && cb.member? }
+            return
+          end
+          # (one that lands meanwhile is attached by now)
+          late = waiting.reject { |cb| cb.prepare_more(*at) }
+          (kn.cables + late).uniq.each do |cb|
+            # (a second cable on the knob goes inside the first's map node: MemberCable#place)
+            cb.add_lane(*at) if cb.member? && cb.attached? && !(waiting - late).include?(cb)
+          end
+        end
+        private :wire_place
+
+        # False if nothing of the latest build reads knob +k+ where a cable
+        # of the notes' can enter (MemberCable.places), so that one on it moves
+        # nothing there and can't be wired again (Session#wire_member): the
+        # number is taken as the sound is built.  True too for a build whose
         # voices this container didn't adopt.
         def voiced?(k) = @last_voiced.nil? || @last_voiced.key?(k)
 
@@ -1121,6 +1217,7 @@ module MB
           case node
           when GraphNode::FourPole then node.kernel_filter.mode == :diode ? 'diode' : 'lp4'
           when GraphNode::MapNode then 'around'
+          when GraphNode::PitchShifter then 'pitch_shift'
           when MB::Sound::Envelope then 'env'
           # (an anonymous class, a spec's or a script's own node: no name to
           # make a word of; every track's sums have wires named so since
@@ -2494,7 +2591,9 @@ module MB
           return Name[k.name].parts.last.to_s.sub(/\[\d+\]\z/, '') if k.is_a?(GraphNode::Knob) && k.name
           # (made by `new` where a loaded set reads the bus first)
           return word_of(n) if n.is_a?(GraphNode::BusTap)
-          return 'mix_source' if n.is_a?(GraphNode::MixSource::Channel) # (what a bus or the master is given)
+          # (what a bus or the master is given; a save builds its block with one
+          # of its own)
+          return 'mix_source' if n.is_a?(GraphNode::MixSource::Channel) || n.is_a?(GraphNode::MixSource)
           call = GraphNode::Recipe.record_of(n)&.call
           w = call&.name&.to_s
           w = PlayerWords.call_word(n) if !old && PlayerWords::OLD.include?(w)

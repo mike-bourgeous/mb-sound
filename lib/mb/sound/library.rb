@@ -51,7 +51,18 @@ module MB
       # it (`clip :walk, seq(A2, C3, key: :a).n8.loop`), and a seq without
       # key: is written in the key where the shelf is read, in older files
       # too (no special case: "Use consistent behavior").
-      FORMAT = 5
+      # Format 7 (filter-drive-output-1, 2026-12-23; 6 is gen-harmony-2's): lp4's and the diode's
+      # drive saturates after the filter by default (GraphIO::FORMATS
+      # :drive_after_filter); older files' calls with a drive and without
+      # drive_mode: load with `drive_mode: :input`, and statements copied
+      # out of them gain it (FileLoader.upgrade).
+      #
+      # Format 8 (his RV2, 2026-12-24; 6 is gen-harmony-2's): the
+      # :shimmer reverb makes its octaves once (GraphIO::FORMATS
+      # :spectral_shimmer); older files' `reverb(:shimmer)` calls load with
+      # the settings it had, and statements copied out of them gain them
+      # (FileLoader.upgrade).
+      FORMAT = 8
 
       # Words of graph document names that become tags (the genre prefix of
       # the persona panel's presets: dnb_reese is tagged dnb).
@@ -330,6 +341,7 @@ require_relative 'library/entry'
 require_relative 'library/composed'
 require_relative 'library/kit_entry'
 require_relative 'library/variants'
+require_relative 'library/former'
 require_relative 'library/index'
 require_relative 'library/presettable'
 require_relative 'library/saving'
@@ -340,6 +352,7 @@ require_relative 'library/heads'
 require_relative 'library/finder'
 require_relative 'library/audition'
 require_relative 'library/bench'
+require_relative 'library/source'
 require_relative 'library/generators'
 require_relative 'library/generator_morph'
 

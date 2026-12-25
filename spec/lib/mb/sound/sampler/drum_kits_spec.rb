@@ -255,6 +255,29 @@ RSpec.describe 'SoundFont kits by name and role', :aggregate_failures do
     (ups.length - 1) * 48000.0 / (ups.last - ups.first)
   end
 
+  # save-reads-back-1: the set held `L.kit.jazz.with(env: { velocity_low: 1.0 })`
+  # for a turned inner number, which `with` refused, so it didn't load.
+  it "loads a set with a sampled kit's inner number turned" do
+    SF2Writer.drum_kit(File.join(dir, 'Blonde_Bop_HR_LV2.sf2'), keys: 35..61, name: 'Blonde Bop')
+    sessions = Array.new(2) { MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800) }
+    s, loaded = sessions
+    text = MB::Sound::Session.with_context(session: s) {
+      MB::Sound.track(:drums, MB::Sound::L.kit.jazz, MB::Sound.grid(4, 'x.x.').loop)
+      MB::Sound.bg(:drums)
+      2.times { s.process_buffer }
+      MB::Sound.turn(:"drums/env/velocity_low", 0.4)
+      s.process_buffer
+      MB::Sound::GraphIO.dump(s.arrangement, name: 'kit')
+    }
+    expect(text).to include('L.kit.jazz.with(env: { velocity_low: ')
+    MB::Sound::Session.with_context(session: loaded) { MB::Sound::GraphIO.load(text, session: loaded) }
+    expect(loaded.knobs[:"drums/env/velocity_low"].latest_value).to eq(0.4)
+    expect { MB::Sound::L.kit.jazz.with(kick: { decay: 1 }) }.to raise_error(ArgumentError, /takes tune: only/)
+  ensure
+    sessions&.each(&:close)
+    MB::Sound.rewind
+  end
+
   it 'tunes a kit by kind: tune: pitches every drum (the same key, the same drum), the track knob :"drums/tune" rebuilds it' do
     # (a snare that is a 1 kHz sine at its key, so pitch shows)
     sine = Array.new(96_000) { |i| 0.5 * Math.sin(2 * Math::PI * 1000 * i / 48000.0) }

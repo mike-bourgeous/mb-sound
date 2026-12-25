@@ -13,7 +13,7 @@ module MB
         # caches, references to the stream and other nodes), left out of
         # check mode snapshots.
         PLAN_SKIP = [
-          :@stream, :@notes, :@reader, :@buf, :@steady, :@steady_value, :@steady_others, :@slots, :@smoother, :@jumps,
+          :@stream, :@notes, :@reader, :@start_cursor, :@buf, :@steady, :@steady_value, :@steady_others, :@slots, :@smoother, :@jumps,
           :@step, :@step_count, :@step_rate, :@rate_r, :@outs, :@bufs,
           :@node_type_name, :@graph_node_name, :@named, :@graph_recipe, :@graph_io_document, :@channel_group,
           :@feedback_sources, :@internal_tee, :@handled_spies, :@curve, :@gm_time,
@@ -271,7 +271,7 @@ module MB
       end
 
       [
-        Gate, Number, Velocity, Lift, Trigger, LegatoTrigger, KeyTrigger, Choke, EnvelopeInputs, Glide, FadeIn, PolyPressure,
+        Gate, Number, Velocity, Lift, Trigger, LegatoTrigger, KeyTrigger, Choke, EnvelopeInputs, Glide, FadeIn, PolyPressure, Newest,
         Bend, Control, ParamControl, Pressure,
         # (held note marks like Velocity, whose feed they share; fuse-more-1)
         Accent, PitchMark, FlamMark,
@@ -322,6 +322,13 @@ module MB
 
       class PolyPressure
         # Note events (NoteNode) and poly pressure.
+        def plan_relevant?(event)
+          super || event.type == :poly_pressure
+        end
+      end
+
+      class Newest
+        # Note events, and poly pressure for :pressure.
         def plan_relevant?(event)
           super || event.type == :poly_pressure
         end

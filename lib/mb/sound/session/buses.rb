@@ -168,6 +168,12 @@ module MB
           @mutex.synchronize { @buses.keys.to_h { |n| [n, @bus_defs[n]] } }.merge(back).compact
         end
 
+        # The newest effect chain (a Master::Chain, waiting or playing) of
+        # :master and of each bus that has one, by name.
+        def newest_chains
+          @mutex.synchronize { { master: @master_chains&.last, **@buses.transform_values { |b| b.chains.last } }.compact }
+        end
+
         # The routing of every player name for saving: name => { to: a bus
         # name or nil (the master), send: { bus => level } }, each level the
         # send's held value (a linear gain), or the name of the Session knob

@@ -13,6 +13,7 @@ require_relative 'session/undo' # (before the modules registering undo subjects)
 require_relative 'session/strip'
 require_relative 'session/bad_numbers'
 require_relative 'session/holds'
+require_relative 'session/holdings'
 require_relative 'session/faders'
 require_relative 'session/handover'
 require_relative 'session/master'
@@ -61,6 +62,8 @@ require_relative 'session/transport_pause'
 require_relative 'session/safety_limiter'
 require_relative 'session/rows'
 require_relative 'session/links'
+require_relative 'session/snaps'
+require_relative 'session/silent_run'
 require_relative 'session/bus_removal'
 require_relative 'session/wire_order'
 require_relative 'session/buses'
@@ -149,6 +152,8 @@ module MB
       include Warming
       include Rows
       include Links
+      include Snaps
+      include SilentRun
       include BusRemoval
       include WireOrder
       include Buses # (strip rules and steps, undo subjects: registered, so include order doesn't matter)
@@ -554,6 +559,7 @@ module MB
         @exact_lanes = nil
         @input_lock = nil
         @ring = nil
+        @drive_mode = nil
         @stems = nil
         @master_block = nil
         @master_preset = nil
@@ -1424,6 +1430,16 @@ module MB
         @ring = mode.nil? ? nil : GraphNode::Mixer.ring_value(mode)
       end
 
+      # Where the drive of an lp4 or diode filter that doesn't say
+      # (+drive_mode:+) sits in graphs built for this Session: nil (the
+      # default, Filter::FourPole::DEFAULT_DRIVE_MODE) or a mode, :input
+      # while a take from before 2026-12-23 replays (Take::Replay).
+      attr_reader :drive_mode
+
+      def drive_mode=(mode)
+        @drive_mode = mode.nil? ? nil : Filter::FourPole.drive_mode_value(mode)
+      end
+
       # Stops calling a block given to #add_tap.
       def remove_tap(block)
         @mutex.synchronize { @taps.delete(block) }
@@ -2043,7 +2059,7 @@ module MB
             # a kind that starts fresh; voices that changed alone crossfade)
             if !carry.full? && (carry.uncarried > 0 || carry.left > 0) && spill && spillable?(carried_from)
               spiller = carried_from
-              voices = carry.matched == carry.stateful
+              voices = carry.matched == carry.stateful && carry.changed == 0
               broke = carry_apply(name, carry, give_back: voices)
               # (the old voices choke over Envelope::CHOKE_TIME while the new
               # ones fade in as long)
@@ -2051,8 +2067,10 @@ module MB
             else
               broke = carry_apply(name, carry)
               carried_from.handed = true
+              alone = carry.voices_alone? && !broke # (one reader of the old Synths)
+              Carry.hand_over(carry, Fades::DECLICK_SECONDS) if alone
               # (else the declick crossfade: the nodes that start fresh)
-              fade = carry.full? && !broke ? nil : declick_bars
+              fade = (carry.full? || alone) && !broke ? nil : declick_bars
             end
             @last_carry = carry
           elsif carry

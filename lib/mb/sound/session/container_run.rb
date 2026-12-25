@@ -501,10 +501,18 @@ module MB
           attr_reader :synth, :index, :frame_here
 
           # [the node old synth +o+'s voice held, the one +n+'s holds] for each
-          # source both have (Carry.plan).
-          def self.held_pairs(o, n)
-            return [] unless o.voices_held && n.voices_held
-            o.voices_held.zip(n.voices_held).flat_map { |a, b| a && b ? a.held_nodes.filter_map { |given, x| (y = b.held_nodes[given]) && [x, y] } : [] }
+          # source both have (Carry.plan); +map+ ({ old voice => new voice })
+          # where they don't go on by their numbers (Carry::Voices#lanes).
+          def self.held_pairs(o, n, map = nil)
+            old = o.voices_held
+            new = n.voices_held
+            return [] unless old && new
+
+            (map || old.each_index.to_h { |i| [i, i] }).flat_map { |i, j|
+              a = old[i]
+              b = new[j]
+              a && b ? a.held_nodes.filter_map { |given, x| (y = b.held_nodes[given]) && [x, y] } : []
+            }
           end
 
           # { what a wire was given => the node this voice has for it }

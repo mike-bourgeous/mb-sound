@@ -37,7 +37,8 @@ module MB
           end
 
           # Pairs nodes of the same class at the same place, from the pairs
-          # in +queue+ on: through the same source names, and through Tees.
+          # in +queue+ on: through the same source names (or those its
+          # #carry_names gives: a unison with more copies), and through Tees.
           def places(queue)
             counted = []
             until queue.empty?
@@ -50,16 +51,16 @@ module MB
               pair(o, n)
               if o.is_a?(Synth)
                 @synths << [o, n]
-                # (what its voices hold goes with them; where they are counted
-                # anew it starts fresh)
-                queue.concat(Container::Voice.held_pairs(o, n)) unless anew
+                queue.concat(Container::Voice.held_pairs(o, n)) unless anew # (what its voices hold is carried with them; else Voices#land)
               end
               counted << [o, n] if anew
               next unless o.respond_to?(:sources) && n.respond_to?(:sources)
               os = o.sources
+              n.carry_from(o) if Carry.counts? && n.respond_to?(:carry_from)
+              names = Carry.counts? && n.respond_to?(:carry_names) ? n.carry_names(o) : nil
               n.sources.each do |name, src|
                 next if anew && name != :gain
-                next if src.is_a?(Numeric) || !(old = os[name]) || old.is_a?(Numeric)
+                next if src.is_a?(Numeric) || !(old = os[names ? names[name] : name]) || old.is_a?(Numeric)
                 queue << [old, src]
               end
             end
@@ -111,9 +112,20 @@ module MB
               @seen[x.__id__] = true
               @pairs << [partner, x]
             end
+            tones(olds, news) if Carry.counts?
           end
 
           private
+
+          # An oscillator of voice +olds+ that has no partner (the line has it
+          # in another place: `v.hz.saw` became `v.hz.saw + ...`) goes on as the
+          # first new one of its wave: one each, so one added starts as new.
+          def tones(olds, news)
+            kind = ->(x) { [x.class, x.wave_type] }
+            free = olds.select { |x| x.is_a?(Tone) && !@taken[x.__id__] }.group_by(&kind)
+            return if free.empty?
+            news.each { |x| (o = !@seen[x.__id__] && x.is_a?(Tone) && free[kind.(x)]&.shift) && pair(o, x) }
+          end
 
           # Leaves what the voices of synth +n+ hold as it was built (else every
           # new voice took the state of the old one's first, and played its note).

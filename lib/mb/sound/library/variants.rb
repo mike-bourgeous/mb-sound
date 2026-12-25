@@ -177,7 +177,7 @@ module MB
           panel, inner = split(entry)
           unless panel.empty?
             free = panel.reject { |k, _| kwargs.key?(k) }
-            held = MB::Sound::Arrangement::TrackKnobs.current ? MB::Sound::Arrangement::TrackKnobs.entry_knobs(entry, free.keys) : {}
+            held = MB::Sound::Arrangement::TrackKnobs.current || MB::Sound::Arrangement::TrackKnobs.saving? ? MB::Sound::Arrangement::TrackKnobs.entry_knobs(entry, free.keys) : {}
             kwargs = free.merge(held).merge(kwargs)
           end
           unless inner.empty?
@@ -266,7 +266,10 @@ module MB
               # :"env/attack", since every track's inner numbers are cells
               # and values never go unsaved: live knobs M3b, his K16; a new
               # instrument's value landing at its launch isn't an edit)
-              next if same?(cell.defined, b) && !Variants.edited?(k, session)
+              # (nor is a drive mode the track gave its filters, on a set from
+              # before format 46: said here, the next load keeps it)
+              implied = e.nodes.any? { |n, p| p == :drive_mode && n.is_a?(GraphNode::FourPole) && n.implied_drive_mode }
+              next if same?(cell.defined, b) && !implied && !Variants.edited?(k, session)
               # (a tempo length's cell holds whole notes; a plain number
               # there doesn't load)
               spec = session.sound_spec(k)
@@ -277,6 +280,11 @@ module MB
             end
           end
           own = unheld(entry, c, held)
+          # (a sound with its old tuning says so, Former: what its `with` gave
+          # is what it was built with, no edit)
+          if (mode = Former.given_mode(entry)) && !settings.key?(path = "#{Former.sound(entry).filter}/drive_mode")
+            settings[path] = mode
+          end
           return nil if settings.empty? && own.empty? && entry.given.empty?
 
           nest = own

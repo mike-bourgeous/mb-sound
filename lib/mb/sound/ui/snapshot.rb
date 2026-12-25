@@ -231,12 +231,13 @@ module MB
       # midi-events-1: +midi_log+ (a MidiLogView on the Session's MIDI log,
       # the same object every snapshot; nil without a Session).
       # knobs-fixes-1: +learning+ (the knob a learn waits for, a Symbol, or
-      # nil: the status row shows it while it waits).
+      # nil: the status row shows it while it waits).  stage-1: +long_scope+
+      # (as +scope+, Feed::LONG_SCOPE samples, while a pane needs :long_scope).
       Snapshot = Data.define(
         :seq, :time, :frame, :pos, :bar, :beat, :bpm, :bar_length, :playing, :paused,
         :sample_rate, :buffer_size, :load, :load_max, :parts, :master, :scope,
         :underruns, :knobs, :slow, :latency, :bus_levels, :send_levels, :notes, :sounding, :queue, :queue_base, :midi_chart, :midi_log,
-        :learning
+        :learning, :long_scope
       ) do
         # Defaults for every field (a stopped transport at bar 1).
         def self.defaults
@@ -245,7 +246,7 @@ module MB
             sample_rate: 48000, buffer_size: 800, load: nil, load_max: nil, parts: [].freeze, master: nil, scope: nil,
             underruns: nil, knobs: [].freeze, slow: Slow.empty, latency: 0.0,
             bus_levels: nil, send_levels: nil, notes: [].freeze, sounding: nil, queue: nil, queue_base: nil, midi_chart: nil, midi_log: nil,
-            learning: nil,
+            learning: nil, long_scope: nil,
           }
         end
 
@@ -536,6 +537,10 @@ module MB
         # Samples per channel kept for scope panes.
         SCOPE_LENGTH = 1024
 
+        # ... and for a pane that needs :long_scope (three cycles of a bass
+        # note from where one starts).
+        LONG_SCOPE = 4096
+
         # (#build's bus and send levels without a :buses pane)
         NO_BUS_LEVELS = [nil, nil].freeze
 
@@ -574,6 +579,7 @@ module MB
           @latest = nil
           @published = 0
           @parts = @record = nil # (a capture waiting to be published)
+          @long_scope = nil # (made while a pane needs it)
           @wave_tap = nil
           @knob_values = [].freeze # (the last snapshot's KnobValues, see #knob_values)
           @knob_objects = [] # (the knobs they were read from)
@@ -654,6 +660,9 @@ module MB
             @scope ||= ScopeRing.new(mix.length, @scope_length)
             @scope.write(mix)
           end
+          if @needs.include?(:long_scope)
+            (@long_scope ||= ScopeRing.new(mix.length, LONG_SCOPE)).write(mix)
+          end
           @wave_tap&.publish
 
           return unless @parts && @record
@@ -713,7 +722,8 @@ module MB
             queue: queue_base && out.queue_limit, queue_base: queue_base,
             midi_chart: session.respond_to?(:midi_chart) ? session.midi_chart : nil,
             midi_log: midi_log_view(session),
-            learning: session.respond_to?(:controls) ? session.controls.learning : nil
+            learning: session.respond_to?(:controls) ? session.controls.learning : nil,
+            long_scope: @needs.include?(:long_scope) && @long_scope ? @long_scope.to_a : nil
           )
         end
 

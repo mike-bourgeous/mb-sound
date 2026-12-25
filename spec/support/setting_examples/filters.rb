@@ -42,10 +42,14 @@ SettingStates.example('MB::Sound::GraphNode::ChannelMixer::Balance', 'balance', 
 SettingStates.example('MB::Sound::GraphNode::ChannelMixer::Width', 'width', after: true) { |x| MB::Sound.stereo(x, x.lp4(700)).width(0.61) }
 SettingStates.example('MB::Sound::GraphNode::ChannelMixer::Position', 'position', after: true) { |x| x.place(x: -0.3, y: 0.41) }
 SettingStates.example('MB::Sound::GraphNode::ChannelMixer::Matrix', 'matrix', after: true) { |x| MB::Sound.stereo(x, x.lp4(700)).matrix([[0.7, 0.31], [-1, 1]]).mono }
-SettingStates.example('MB::Sound::GraphNode::FourPole', 'lp4', silent: { 'lp4/drive_makeup' => 'the drive is 0' }) { |v| v.hz.saw.lp4(800, quality: 4) }
+# (each of the five drive modes turned away from or to: output to input here,
+# feedback to input, input to stages, bias to input)
+SettingStates.example('MB::Sound::GraphNode::FourPole', 'lp4') { |v| v.hz.saw.lp4(800, quality: 4, drive: 2.3) }
 SettingStates.example('MB::Sound::GraphNode::FourPole', 'lp4', silent: { 'lp4/drive_makeup' => 'saturated feedback needs no makeup' }) { |v| v.hz.saw.lp4(800, resonance: 0.71, drive: 2.3, drive_mode: :feedback, clip: :hard) }
+SettingStates.example('MB::Sound::GraphNode::FourPole', 'lp4') { |v| v.hz.saw.lp4(800, resonance: 0.4, drive: 2.3, drive_mode: :input) }
+SettingStates.example('MB::Sound::GraphNode::FourPole', 'lp4') { |v| v.hz.saw.lp4(800, resonance: 0.4, drive: 2.3, drive_mode: :bias) }
 SettingStates.example('MB::Sound::GraphNode::FourPole', 'diode') { |v| v.hz.saw.diode(800, resonance: 0.71, drive: 12) }
-SettingStates.example('MB::Sound::GraphNode::FourPole', 'filter', silent: { 'filter/drive_makeup' => 'the drive is 0' }) { |v| v.hz.saw.filter(:lp2, cutoff: 800, resonance: 0.7) }
+SettingStates.example('MB::Sound::GraphNode::FourPole', 'filter', silent: { 'filter/drive_makeup' => 'the drive is 0', 'filter/drive_mode' => 'the drive is 0: both places are the same' }) { |v| v.hz.saw.filter(:lp2, cutoff: 800, resonance: 0.7) }
 SettingStates.example('MB::Sound::GraphNode::FilterBank', 'filter_bank', after: true) { |x| x.filter_bank([310, 870], width: 1.3, gain: [1, 0.6], pan: [-0.4, 0.55], normalize: true) }
 SettingStates.example('MB::Sound::GraphNode::FilterBank', 'bandpass_series') { |v| v.hz.saw.bandpass_series(331, count: 3, ratio: 1.5, width: 3) }
 SettingStates.example('MB::Sound::GraphNode::FilterBank', 'peq', written: ->(n, x) { ->(v) { v.hz.saw.peq(400 => n.end_with?('gain') ? x : [9.db, x], 1300 => [-9.db, 0.5]) } if n.match?(/\[0\]\/(gain|width)/) && x }) { |v| v.hz.saw.peq(400 => 9.db, 1300 => [-9.db, 0.5]) }
@@ -54,7 +58,7 @@ SettingStates.example('MB::Sound::GraphNode::CurveShaper', 'ease') { |v| v.hz.sa
 SettingStates.example('MB::Sound::GraphNode::CurveShaper', 'aease') { |v| v.hz.saw.aease(:back, in: -0.8..0.7, overshoot: 0.3, edges: :mirror) }
 SettingStates.example('MB::Sound::GraphNode::DbShaper', 'shape_db') { |v| v.hz.saw.shape_db(-30.db => -24.db, -20.db => -9.db, -12.db => -14.db, mix: 0.7) }
 SettingStates.example('MB::Sound::GraphNode::Chebyshev', 'chebyshev', leaves: [*(2..14).step(2).map { |n| "h#{n}" }, "drive"].to_h { |n| ["chebyshev/#{n}", 'the filter that takes out DC settles from where the turn left it'] }) { |v| v.hz.sine.chebyshev(1, 0.3, 0.21, drive: 0.9) }
-SettingStates.example('MB::Sound::GraphNode::BlendMethods', 'blend', silent: { 'blend/lp4/drive_makeup' => 'the drive is 0' },
+SettingStates.example('MB::Sound::GraphNode::BlendMethods', 'blend', silent: { 'blend/lp4/drive_makeup' => 'the drive is 0', 'blend/lp4/drive_mode' => 'the drive is 0: both places are the same' },
                       leaves: { 'blend/saw/phase' => 'a voice falls asleep with its last note in the filter, whose phase the turn moved: a block of the next' }) { |v| v.hz.saw.blend(0.31, curve: :power) { |s| s.lp4(700, resonance: 0.4) } }
 WAVESETS_LEAVE = %w[omit_chance reverse_chance repeat multiply quirk band_low envelope_units substitute envelope].to_h { |n| ["wavesets/#{n}", 'what it wrote ahead of the turn back plays out'] }.freeze
 SettingStates.example('MB::Sound::GraphNode::Wavesets', 'wavesets', after: true, leaves: WAVESETS_LEAVE) { |x| x.wavesets(repeat: 2, omit_chance: 0.2, reverse_chance: 0.1, seed: 4) }

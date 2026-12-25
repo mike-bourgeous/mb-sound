@@ -68,7 +68,10 @@ module MB
           # (marked: the inspector shows the insert apart; built as the
           # track's insert, so library effects' params are its knobs)
           owner = patch.respond_to?(:knob_owner) ? patch.knob_owner : nil
-          Fx.apply_marked(fx, patch.call(clip), track: owner && name, session: owner&.last)
+          graph = Fx.apply_marked(fx, patch.call(clip), track: owner && name, session: owner&.last)
+          # (the container that took the patch: a warm-up's copy has its own, .building_sound)
+          (Session.context&.session || owner&.last || Session.current).container?(name)&.wire_insert!(graph) unless fx.nil? || fx.empty?
+          graph
         end
 
         # +clip+ on the track's clock (the same clocked copy each time, so
@@ -533,8 +536,10 @@ module MB
         # on another machine need, and says so; fixes-24)
         if voice.is_a?(MIDI::Destination) && voice.lookup
           return MB::Sound.live_error(ArgumentError.new("track #{name.inspect} wasn't changed: #{voice.to_ruby} matches several ports (listed above); give one of the names shown")) if voice.lookup == :ambiguous
-          warn "track #{name.inspect} plays nothing: #{voice.to_ruby} #{voice.lookup == :not_found ? 'found no port (above)' : "didn't open its port (above)"}; give the track line again once the port is there (midi_ports :out lists them)"
+          warn "track #{name.inspect} plays nothing: #{voice.to_ruby} #{voice.lookup == :not_found ? 'found no port (above)' : "didn't open its port (above)"}; give the track line again once the port is there (midi_ports :out lists them)" unless NoDevices.unsaid?
         end
+        # (an older set's or take's line: the tuning the sound had then)
+        entry = Library::Former.entry(entry) if entry
         patch = InstrumentPatch.patch(entry) if entry
         # (a sampler instrument plays the track's clips: InstrumentPatch.voice?)
         patch = InstrumentPatch.voice_patch(voice) if voice
@@ -577,6 +582,11 @@ module MB
         # (else the sound changes in place: its routes and numbers before, for
         # undo; #sound_change)
         state = was_sound.sound_state if was_sound && patch && !sound
+        # (its lp4s' drive sits where this code was written for; undone with
+        # the sound)
+        drive_was = if sound then sound.drive_mode = Filter::FourPole.given_drive_mode
+                    elsif patch || entry then take_drive_mode(name, had)
+                    end
         # (the document loading now: its lines for the knobs there already)
         @session.land_lines(name) if TrackKnobs.loading? && !sound
         # (not playing, its knobs turn at once, in the line's command below, so
@@ -624,12 +634,12 @@ module MB
             }
           }
         rescue PatchCheck::PatchError => e
-          forget_failed_build(name, knobs_before, had, aside: sound)
+          forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
           note_failed_track(name, e)
           raise
         end
         unless ok
-          forget_failed_build(name, knobs_before, had, aside: sound)
+          forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
           return note_failed_track(name, @last_patch_error)
         end
         @mutex.synchronize { @failed_tracks.delete(name) }
@@ -645,7 +655,7 @@ module MB
         @checked_graph = nil
         begin
           unless @session.names.claim(name, :track)
-            forget_failed_build(name, knobs_before, had, aside: sound)
+            forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
             return nil
           end
           if trigger || @session.trigger_track?(name)
@@ -658,7 +668,7 @@ module MB
           MB::Sound.live_error(ArgumentError.new(e.message))
         rescue StandardError
           # (refused after its build, `to:` a bus that isn't there: nothing changes)
-          forget_failed_build(name, knobs_before, had, aside: sound)
+          forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
           raise
         end
 
@@ -1302,18 +1312,36 @@ module MB
       # M1b, bug 6: `knobs :x` listed the init voice's panel after "nothing
       # was changed"): the knobs named under +name+ that weren't there
       # before (+knobs_before+, names), and the track's container when the
-      # track didn't exist (+had+ nil).  A new sound (+aside+) leaves with its
+      # track didn't exist (+had+ nil); the one it had gets back
+      # +drive_was+ (#take_drive_mode).  A new sound (+aside+) leaves with its
       # own knobs: nobody else has seen it.
-      def forget_failed_build(name, knobs_before, had, aside: nil)
+      def forget_failed_build(name, knobs_before, had, drive_was = nil, aside: nil)
         prefix = "#{name}/"
         fresh = @session.knobs.keys.select { |n| n.to_s.start_with?(prefix) } - knobs_before
         @session.forget_knobs(fresh) unless fresh.empty?
         return if aside
         # (a build refused once it was over, its insert's or its width's
         # error, has changed the container already)
-        had.nil? ? @session.forget_container(name) : @session.container?(name)&.abandon_build
+        return @session.forget_container(name) if had.nil?
+        c = @session.container?(name) or return
+        c.abandon_build
+        c.drive_mode = drive_was
       end
       private :forget_failed_build
+
+      # Gives track +name+'s container the drive mode its new patch's
+      # filters have without a `drive_mode:` (Session::Container#drive_mode:
+      # :input while a set from before format 46 loads, else nil), which its
+      # later builds keep; returns the one it had (+had+: the track before,
+      # or nil).
+      def take_drive_mode(name, had)
+        mode = Filter::FourPole.given_drive_mode
+        return nil if had.nil? && mode.nil?
+        c = @session.container_track(name)
+        return c.drive_mode if c.same_sound? # (a save playing what it saved)
+        c.drive_mode.tap { c.drive_mode = mode }
+      end
+      private :take_drive_mode
 
       def note_failed_track(name, error)
         return nil if error.nil?
