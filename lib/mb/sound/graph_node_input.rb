@@ -45,6 +45,7 @@ module MB
         @handled_spies = {}
         @synths = nil
         @drones = nil
+        @slotted = nil
         @node_set = nil
         @knob_readers = nil
       end
@@ -86,6 +87,13 @@ module MB
       def drones?
         @drones = @nodes.any? { |n| GraphNode::RingHint.drone?(n) } if @drones.nil?
         @drones
+      end
+
+      # Asks #drones? again if the graph has a slot, whose content may have
+      # been swapped since (Session#look_at_drones; not for the render thread).
+      def look_at_drones
+        @drones = nil if (@slotted ||= graph.any?(GraphNode::Slot::Output) ? 1 : 0) == 1
+        drones?
       end
 
       # Session#add's preparations on the building thread, from one walk of

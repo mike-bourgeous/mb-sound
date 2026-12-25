@@ -961,6 +961,7 @@ module MB
           bind_bus_taps(nodes, name, found: found) or return nil
           attach_bus_spies(name, nodes, found: found) if @bus_only.key?(name)
 
+          look_at_drones(name) if spill
           c = change(:bg, name, time, data: { description: description, fade: fade }, starts: timeline_nodes, graph: input, split: !carried.nil?, spill: spill, hold: hold,
                      follows: follows) { |t|
             add_now(name: name, input: input, description: description, timeline_nodes: timeline_nodes, start: t, fade: fade, explicit_fade: explicit_fade,
@@ -2186,6 +2187,13 @@ module MB
       # together: the two crossfade instead.
       def spillable?(p)
         p.timeline_nodes.any? { |n| n.is_a?(MIDI::ClipSource) } && !(p.input.respond_to?(:drones?) && p.input.drones?)
+      end
+
+      # Has the graphs playing as +name+ looked at again before a change that may
+      # let them ring out (GraphNodeInput#look_at_drones), on the thread that
+      # makes the change.
+      private def look_at_drones(name)
+        @mutex.synchronize { @players.each_value.select { |p| p.name == name }.map(&:input) }.each { |i| i.look_at_drones if i.respond_to?(:look_at_drones) }
       end
 
       # True if the current player named +name+ has started and can spill
