@@ -23,6 +23,7 @@ RSpec.describe(MB::Sound::Session::Context, :aggregate_failures) do
     mb_sound_plan_deferral: 'the plan rebuild deferral of the render (render path)',
     mb_sound_render_session: 'the Session whose render thread this is (Session::Reconnect: a write to a gone output ends the thread there)',
     mb_sound_tee_new_branches: 'Tee.collect_branches: branches made while building',
+    mb_sound_one_trace: 'Internal.one_trace: the creation trace of everything a step makes (a container adopting a sound, a warm-up)',
     mb_sound_tee_kept: 'Tee.keeping_destroyed: branches a live cable\'s writer dropped, destroyed once no plan reads them',
     mb_sound_plan_changes_as: 'Plan.changes_as: structural changes a live cable\'s writer makes, announced as the kind its caller gives',
     mb_sound_build_reads: 'Arrangement::BuildKnobs#reading_build_knobs: the build knobs a track\'s new build reads',

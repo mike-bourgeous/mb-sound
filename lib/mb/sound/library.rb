@@ -172,9 +172,21 @@ module MB
         # Graph document files directly in +dir+ (plain documents, then
         # bundles of names without a plain document), sorted by name.
         def document_paths(dir)
-          names = Dir[File.join(dir, "*#{GraphIO::EXTENSION}")].select { |p| File.file?(p) }.map { |p| File.basename(p).delete_suffix(GraphIO::EXTENSION) }
-          names += Dir[File.join(dir, '*.mbg')].select { |p| File.directory?(p) }.map { |p| File.basename(p).delete_suffix('.mbg') }
-          names.uniq.sort.filter_map { |n| document_path(dir, n) }
+          # (each time the library is named at the console: one name and one
+          # path a document)
+          plain = {}
+          names = []
+          Dir.each_child(dir) do |file|
+            next if file.start_with?('.')
+
+            path = File.join(dir, file)
+            if file.end_with?(GraphIO::EXTENSION)
+              plain[file.delete_suffix(GraphIO::EXTENSION)] = path if File.file?(path)
+            elsif file.end_with?('.mbg')
+              names << file.delete_suffix('.mbg') if File.directory?(path)
+            end
+          end
+          (plain.keys | names).sort.filter_map { |n| plain[n] || document_path(dir, n) }
         end
 
         # The document for preset +name+ in +dir+ (a plain document, else a
@@ -311,11 +323,12 @@ module MB
           {}
         end
 
-        # Reads the shelves' files again on next use (see Index#reload!).
-        def reload!
+        # Reads the shelves' files again on next use (see Index#reload!;
+        # +saved+: only that file changed).
+        def reload!(saved: nil)
           @shelves = nil
           GraphIO.forget_project_dirs
-          index.reload!
+          index.reload!(saved: saved && File.expand_path(saved))
           changed!
         end
 

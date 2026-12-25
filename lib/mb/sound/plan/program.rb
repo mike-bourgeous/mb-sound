@@ -340,7 +340,9 @@ module MB
               end
 
               # Free operands that die here (after the destination is taken)
-              op.operands.uniq.each do |o|
+              reads = op.operands
+              reads = reads.uniq if reads.length > 1
+              reads.each do |o|
                 next unless last_use[o] == i
                 next if @reserved[o]
                 slot = @regs[o]&.last

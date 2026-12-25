@@ -466,7 +466,12 @@ module MB
         end
 
         def sources
-          { source: source, base: @base, amount: @amount }.select { |_, v| v.respond_to?(:sample) }
+          s = {}
+          src = source
+          s[:source] = src if src.respond_to?(:sample)
+          s[:base] = @base if @base.respond_to?(:sample)
+          s[:amount] = @amount if @amount.respond_to?(:sample)
+          s
         end
 
         # The next +count+ samples: the base moved by the source times the

@@ -614,7 +614,7 @@ The struck and plucked strings are modal banks: `MB::Sound.studio_string` makes 
 ## Open and deferred
 
 - Facet vocabularies (`Entry#facets` is reserved and empty): "tags first"; comes back when tags no longer find things.
-- Hot reload of shelves by modification time: files are read after a shelf change or `Library.reload!`; comes back with live safety for edited library files.
+- Hot reload of shelves by modification time: files are read after a shelf change or `Library.reload!` (a save's `reload!(saved: path)` keeps the headers of the other documents while their time and size stay); comes back with live safety for edited library files.
 - Names: the word heads (`L.inst`, `L.fx`, ...) and `collect`/`promote` are provisional; they change if a better word turns up in use.
 - SQ-80 params as track knobs: they stay numbers while SQ-80 stays out of demos; comes back when that ban lifts.
 - More Reese controls: a filter mix or leak control ("a mix control on the microkorg's filter to leak through some of the higher frequencies"), an EQ stage, a sub oscillator; comes back when the reese is tuned again.

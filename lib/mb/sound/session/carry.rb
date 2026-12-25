@@ -261,8 +261,8 @@ module MB
         # carry-1's carry check found dnb_neuro's squeeze crossover cut with
         # its filter state left behind).  +found+: see .plan.
         def graph_nodes(roots, found = nil)
-          list = (found || roots.flat_map { |r| [r, *(r.respond_to?(:graph) ? r.graph : [])] }).uniq(&:__id__)
-          seen = list.to_h { |n| [n.__id__, true] }
+          list = (found || GraphNode.graphs(roots)).uniq(&:__id__)
+          seen = list.each_with_object({}) { |n, h| h[n.__id__] = true }
           list.each do |n|
             next unless n.is_a?(GraphNode::NodeOutput) && !n.is_a?(GraphNode::Tee::Branch)
             o = n.instance_variable_get(:@owner)
@@ -285,12 +285,18 @@ module MB
           NodeTraits.of(node).uncarried?
         end
 
+        # { class => #notes_side? }
+        NOTES_SIDE = ObjectSpace::WeakKeyMap.new
+        private_constant :NOTES_SIDE
+
         # True for a voice's note-following nodes (Notes nodes, note
         # envelopes, note frequencies), not its oscillators: a new one
         # starts as new (`v.hz.saw`, a Notes::KeyedTone, took the state of the
         # voice's first, so nothing seemed new and the handover cut: a click).
         def notes_side?(node)
-          node.class.name.to_s.start_with?('MB::Sound::Notes::') && !(counts? && node.is_a?(Tone))
+          side = NOTES_SIDE[node.class]
+          side = NOTES_SIDE[node.class] = node.class.name.to_s.start_with?('MB::Sound::Notes::') if side.nil?
+          side && !(counts? && node.is_a?(Tone))
         end
 
         # True if +node+ keeps running state that carries through its plan

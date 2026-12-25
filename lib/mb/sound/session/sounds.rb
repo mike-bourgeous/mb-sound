@@ -262,6 +262,7 @@ module MB
           owner = sound_owner(name)
           c = owner && sound_meant(owner) # (before the lock: it may take the render lock)
           k = @knob_lock.synchronize { c&.table&.[](name) || @knobs[name] }
+          k ||= sandbox_knob(name) if @uncopied
           return k if k || !Thread.current[:mb_sound_names_mean].is_a?(OldLine)
           @containers[owner]&.table&.[](name)
         end
@@ -334,7 +335,7 @@ module MB
         def loose_knobs = @knob_lock.synchronize { @knobs.values }
 
         # The Session's own knob +name+, or nil.
-        def loose_knob(name) = @knob_lock.synchronize { @knobs[name] }
+        def loose_knob(name) = @knob_lock.synchronize { @knobs[name] } || (sandbox_knob(name) if @uncopied)
 
         # The knob of a set document's `knob` line for +name+, a number of a
         # track the document defines and the Session has: the Session's until the

@@ -371,7 +371,7 @@ module MB
         # (Session#graph_nodes).  Yields each Session knob that the graph's own
         # knob joined now (not those it read already).
         def adopt_knobs(sound, player: nil, found: nil)
-          found ||= to_nodes(sound).flat_map { |n| [n, *n.graph] }
+          found ||= GraphNode.graphs(to_nodes(sound))
           readers = found.grep(GraphNode::Knob::Reader)
           own = {}.compare_by_identity
           (readers.map(&:knob) + found.grep(GraphNode::Knob)).each { |k| own[k] = true }

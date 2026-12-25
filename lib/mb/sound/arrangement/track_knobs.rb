@@ -531,7 +531,7 @@ module MB
         # names with a "/" (CUE's :"acid/cue").
         def follow_params(session, name, nodes)
           return {} unless session && name.is_a?(Symbol) && !Session::Name.path?(name)
-          found = Array(nodes).flat_map { |n| n.respond_to?(:graph) ? [n, *n.graph] : [n] }
+          found = GraphNode.graphs(Array(nodes))
           docs = found.grep(GraphNode::Constant).filter_map(&:param_of).uniq(&:object_id) # (also inside other nodes: preset(...).at(-6.db))
           return {} if docs.empty?
 
@@ -756,7 +756,7 @@ module MB
         # .restore_noted: part of the sound a refused line or an undo puts
         # back (Session::Container#sound_state).
         def noted(session, name)
-          session.knobs.each_value.select { |k| Session::Name.under?(k.name, name) }.to_h { |k| [k, [written_values[k], preset_values[k]]] }.compare_by_identity
+          session.knobs.each_value.with_object({}.compare_by_identity) { |k, h| h[k] = [written_values[k], preset_values[k]] if Session::Name.under?(k.name, name) }
         end
 
         # Puts back +notes+ (.noted).

@@ -33,7 +33,7 @@ RSpec.describe('Loading a library instrument onto a playing track', :aggregate_f
     s = playing_session(:init)
     lock = s.instance_variable_get(:@render_lock)
     walks = []
-    allow(MB::Sound::GraphNode).to receive(:graph).and_wrap_original { |m, *a, **k|
+    allow(MB::Sound::GraphNode).to receive(:graph_with_sources).and_wrap_original { |m, *a, **k|
       if lock.mon_owned?
         trace = caller_locations(1, 16).map(&:to_s)
         # (the specs' structure check, Strip.structure_check, walks the

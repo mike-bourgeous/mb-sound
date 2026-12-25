@@ -2427,22 +2427,24 @@ module MB
       # other inputs of the tone, each either a number or a signal
       # generator.
       def sources
-        {
-          frequency: @frequency,
-          phase: @phase,
-          phase_mod: @phase_mod,
-          width: @width,
-          pivot: @pivot.respond_to?(:sample) ? @pivot : nil,
-          sync: @sync_source,
-          reset: @reset,
-          reset_to: @reset_to.respond_to?(:sample) ? @reset_to : nil,
-          timeline_jumps: @lock,
-          timeline_phase: @lock_phase,
-          scan: @scan.respond_to?(:sample) ? @scan : nil,
-          feedback: @feedback.respond_to?(:sample) ? @feedback : nil,
-          feedback_gain: @feedback && @feedback_gain.respond_to?(:sample) ? @feedback_gain : nil,
-          gain: @out_gain.respond_to?(:sample) ? @out_gain : nil,
-        }.compact
+        # (only what is there: a graph's walks call this for every tone, and
+        # a Hash of more than eight costs a table)
+        s = {}
+        s[:frequency] = @frequency unless @frequency.nil?
+        s[:phase] = @phase unless @phase.nil?
+        s[:phase_mod] = @phase_mod unless @phase_mod.nil?
+        s[:width] = @width unless @width.nil?
+        s[:pivot] = @pivot if @pivot.respond_to?(:sample)
+        s[:sync] = @sync_source unless @sync_source.nil?
+        s[:reset] = @reset unless @reset.nil?
+        s[:reset_to] = @reset_to if @reset_to.respond_to?(:sample)
+        s[:timeline_jumps] = @lock unless @lock.nil?
+        s[:timeline_phase] = @lock_phase unless @lock_phase.nil?
+        s[:scan] = @scan if @scan.respond_to?(:sample)
+        s[:feedback] = @feedback if @feedback.respond_to?(:sample)
+        s[:feedback_gain] = @feedback_gain if @feedback && @feedback_gain.respond_to?(:sample)
+        s[:gain] = @out_gain if @out_gain.respond_to?(:sample)
+        s
       end
 
       # Returns a second-order low-pass Filter with this Tone's frequency as its

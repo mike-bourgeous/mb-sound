@@ -424,7 +424,7 @@ module MB
           source.read_ahead = GraphNode::ReadAhead.prepare(list, source, source.sample_rate)
 
           with_render_lock { listen_to_held(chain.nodes.uniq) } if Container::Run.enabled
-          chain.timeline_nodes = chain.nodes.uniq.flat_map { |n| [n, *n.graph] }.grep(Sequence::TimelineNode).uniq
+          chain.timeline_nodes = GraphNode.graphs(chain.nodes.uniq).grep(Sequence::TimelineNode).uniq
           found = graph_nodes(chain.nodes.uniq).uniq(&:__id__)
           read_by_name(found, chain.container&.name)
           knob_readers_of(chain, found) if @wire_taps

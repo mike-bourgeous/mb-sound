@@ -138,6 +138,8 @@ module MB
         warm_up_plans(buffer)
         warm_up_slots(buffer)
         warm_up_live_output
+        # (the first `lp4(quality:)` works out its table, 30,000 Complex numbers)
+        Filter::FourPole.musical_quality_table(false) if cables
         warm_up_cables if cables && ENV['MB_SOUND_WARM_CABLES'] != '0'
         warm_up_carries if cables
         warm_up_changes(buffer) if cables

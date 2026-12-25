@@ -77,7 +77,7 @@ module MB
         # Track#build makes no knobs of.
         def check_fx(tr, chain, what:, rebuild: false)
           return true if chain.nil? || chain.empty? || (tr.fx || []) == chain
-          if rebuild && tr.patch.respond_to?(:knob_owner) && tr.patch.knob_owner && (again = carry_check(tr.name, tr.clip))
+          if rebuild && tr.patch.respond_to?(:knob_owner) && tr.patch.knob_owner && (again = carry_check(tr.name, tr.clip, notes: false))
             return carry_reach(tr.name) { check_build(tr.name, tr.patch, again[0], what: what, fx: chain, carry: again[1]) }
           end
           check_patch(tr.name, tr.patch, tr.clip, what: what, fx: chain)
@@ -179,11 +179,13 @@ module MB
         # the seeds it draws]; nil where it has to build for itself, and
         # #check_patch checks: the line gives other notes than the ones that
         # play (the patch is checked with those), or the track's first build
-        # isn't known.
-        def carry_check(name, source)
+        # isn't known.  Without +notes+ (`fx`, which gives none) another clip
+        # that a swap put in since doesn't matter: the rebuild builds for the
+        # playing build's either way (#start_track).
+        def carry_check(name, source, notes: true)
           seeds = @mutex.synchronize { @build_rngs[name] } or return nil
           clip = @session.built_clip(name) or return nil
-          return nil unless PatchCheck.same_notes?(clip, source)
+          return nil unless notes ? PatchCheck.same_notes?(clip, source) : clip.is_a?(Sequence::Kit) == source.is_a?(Sequence::Kit)
 
           [clip, seeds]
         end
@@ -258,6 +260,77 @@ module MB
           return if cb.after.nil?
           Internal.restore_rng(cb.start[0], cb.start[1]) if Internal.root_rng == cb.after && Internal.root_seed == cb.after_seed
         end
+
+        # A check of library instrument +patch+ for track +name+, which doesn't
+        # play, given clip +source+: built as the `bg` that follows would build
+        # it, for that one to take (#take_kept_build).  A new sound was built
+        # twice, by `track :x, clip, L.inst.y` and again by `bg :x`: half of what
+        # the two lines made (line-garbage-1).  The random state is kept, as
+        # #check_patch does.  Returns what #check_patch does, and the
+        # CheckedBuild (nil for none).
+        def check_ahead(name, patch, source, fx: nil, hint: nil)
+          ok = check_build(name, patch, source, fx: fx, hint: hint)
+          cb = checked_build
+          self.checked_build = nil
+          return [ok, nil] unless ok && cb
+
+          Internal.restore_rng(cb.start[0].dup, cb.start[1])
+          @checked_graph = cb.graph # (as #build_checked)
+          [ok, build_turn_waits?(name) ? nil : cb]
+        end
+
+        # Keeps build +cb+ (#check_ahead) for track +name+'s play.
+        def keep_build(name, cb)
+          now = kept_stamp(name)
+          stale = @mutex.synchronize {
+            old = @kept_builds
+            @kept_builds = old.select { |n, (_, stamp)| n != name && stamp[0] == now[0] }.merge(name => [cb, now])
+            old.keys - @kept_builds.keys
+          }
+          stale.each { |n| @session.prune_cable_voices(n) }
+        end
+
+        # The nodes of the builds kept for a play to come (#keep_build).
+        def kept_nodes
+          graphs = @mutex.synchronize { @kept_builds.each_value.map { |cb, _| cb.graph } }
+          graphs.flat_map { |g| GraphNode.graphs(g.respond_to?(:outputs) ? g.outputs : [g]) }
+        end
+
+        # The build kept for track +tr+ playing +clip+ (#keep_build), taken,
+        # with the root generator where that build left it; nil if a build now
+        # would be another: something was changed or drew a seed since.
+        def take_kept_build(tr, clip)
+          cb, stamp = @mutex.synchronize { @kept_builds.delete(tr.name) }
+          return nil unless cb && cb.patch.equal?(tr.patch) && cb.source.equal?(clip) && (cb.fx || []) == (tr.fx || [])
+          return nil unless Internal.root_rng == cb.start[0] && Internal.root_seed == cb.start[1]
+          return nil if stamp != kept_stamp(tr.name) || build_turn_waits?(tr.name)
+
+          Internal.restore_rng(cb.after.dup, cb.after_seed)
+          cb
+        end
+
+        # True if the build of library instrument +entry+ through effect chain
+        # +fx+ can be kept for a later line: it reads only what #kept_stamp
+        # has.  A block of the user's (an effect's, an instrument file's of
+        # their own) may read anything, a variable changed between the lines.
+        def keepable?(entry, fx)
+          [entry, *fx].all? { |e| e.is_a?(Library::Entry) && e.shelf.shipped? }
+        end
+
+        # What a build of track +name+ depends on beside its patch, clip, and
+        # seeds: every change issued to the Session, what those issued before
+        # change as they land (tempo, meter, key), what isn't a change, and the
+        # instrument's file.
+        def kept_stamp(name)
+          t = @session.tuning
+          tr = @session.transport
+          knobs = build_knobs_of(name).to_h { |n| [n, @session.knob_named(n)&.build_value] }
+          file = InstrumentPatch.entry_of(tracks[name]&.patch)&.location
+          file = File.file?(file) ? File.stat(file).then { |st| [st.mtime, st.size] } : nil if file
+          [@session.journal.last_seq, knobs, keys_of(name), tr.bpm, tr.bar_length, tr.key, @session.sample_rate, @session.buffer_size,
+           @session.ring || GraphNode::Mixer.ring_mode, t.note, t.frequency, Library.generation, file]
+        end
+        private :kept_stamp
 
         # The build of #check_patch (separate, so only the patch's own
         # errors, and its effect insert's, are rescued).

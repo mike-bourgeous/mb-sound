@@ -175,6 +175,7 @@ module MB
         @build_knobs = {} # (BuildKnobs: knob name => tracks whose patches read it while building)
         @build_rngs = {} # (#build_patch: track name => [root generator, seed] its last build started from)
         @checked_builds = {}.compare_by_identity # (PatchCheck#check_build, by thread: the build #build_patch takes next)
+        @kept_builds = {} # (PatchCheck#keep_build: track name => [the build its `track` line checked, what it depends on])
         @build_for = nil # (#building_for: [track name, clip] #track's check builds for)
         @checked_graph = nil # (PatchCheck: the graph #check_patch built last, for #unread_track_knobs)
         @build_knob_lock = Mutex.new
@@ -611,6 +612,7 @@ module MB
         kept = fx.equal?(KEEP_FX) ? (patch && !voice.is_a?(MIDI::Destination) ? had&.fx : nil) : fx
         hint = "its effects stay through a new #{entry || voice ? 'instrument' : 'patch'}: give fx: with it (fx: :off) or change them first (fx #{name.inspect}, ...)" if fx.equal?(KEEP_FX) && kept
         made = [] # (the knobs the new patch makes or reuses: TrackKnobs.collecting)
+        for_play = nil # (the check's build, for the play to come: PatchCheck#check_ahead)
         ok = nil
         build_reads = nil # (the build knobs the new build reads: #unread_track_knobs)
         knobs_before = @session.knobs.keys
@@ -625,6 +627,9 @@ module MB
                   if again then carry_reach(name) { check_build(name, patch, again[0], fx: kept, hint: hint, carry: again[1]) }
                   elsif (playing || ahead) && source then check_build(name, patch, source, fx: kept, hint: hint)
                   elsif source.nil? && patch && !playing && !sound && check_rest(name, patch, kept) then true # (#ready takes it)
+                  elsif entry && source && !sound && keepable?(entry, kept) && !TrackKnobs.loading? # (a document's knob lines come after its track's)
+                    passed, for_play = check_ahead(name, patch, source, fx: kept, hint: hint)
+                    passed
                   else check_patch(name, patch, source, fx: kept, hint: hint)
                   end
                 }
@@ -731,12 +736,20 @@ module MB
         # keeps and says what it couldn't; live knobs M1a)
         settle.call
         ready(tr)
+        # (its `bg` takes the build the check made)
+        keep_build(name, for_play) if for_play && !@session.playing_after_queue?(name)
         name
       ensure
         @session.stop_ahead(specs) if specs
         drop_checked_build unless ahead
         # (after the kept build's: one for a play to come is wired too)
-        @session.prune_cable_voices(name) unless ahead
+        # (a build kept by an earlier line of the track goes first, also where
+        # this one was refused: its voices are among those let go, and played
+        # then, their cables would answer no `unwire` or `mute`)
+        unless ahead || (for_play && @kept_builds[name]&.first.equal?(for_play))
+          @mutex.synchronize { @kept_builds.delete(name) }
+          @session.prune_cable_voices(name)
+        end
       end
 
       # Track +name+'s cells after a redefinition of it (see #track).
@@ -1095,11 +1108,10 @@ module MB
       # The names of the Session knobs read by +nodes+ and the graphs
       # behind them.
       def knob_names_in(nodes)
-        LiteralBinding.nodes(Array(nodes)).flat_map { |n|
-          if n.is_a?(GraphNode::Knob::Reader) then [n.knob.name]
-          elsif n.is_a?(GraphNode::Knob) then [n.name]
-          elsif n.is_a?(GraphNode::Declared) then n.delivered_cells.map(&:name) # (a switch's, which hands its choice over: no reader)
-          else []
+        LiteralBinding.nodes(Array(nodes)).each_with_object([]) { |n, names|
+          if n.is_a?(GraphNode::Knob::Reader) then names << n.knob.name
+          elsif n.is_a?(GraphNode::Knob) then names << n.name
+          elsif n.is_a?(GraphNode::Declared) then n.delivered_cells.each { |k| names << k.name } # (a switch's, which hands its choice over: no reader)
           end
         }.uniq
       end
@@ -1591,7 +1603,10 @@ module MB
       # Track +name+ set to +track+ (a Track), or taken out (nil): #untrack
       # and its undo.
       private def put_track(name, track)
-        @mutex.synchronize { track ? @tracks[name] = track : @tracks.delete(name) }
+        @mutex.synchronize {
+          @kept_builds.delete(name)
+          track ? @tracks[name] = track : @tracks.delete(name)
+        }
       end
 
       # The Set state for undo (see Session#note_undo_extra).
@@ -2385,7 +2400,7 @@ module MB
       # for its attack (the time times CC 73's factor), so its time as
       # given counts (CC 73 at its center).
       def attack_lead(graph)
-        envs = @session.send(:to_nodes, graph).flat_map { |n| [n, *n.graph] }.grep(MB::Sound::Envelope).uniq
+        envs = GraphNode.graphs(@session.send(:to_nodes, graph)).grep(MB::Sound::Envelope).uniq
         amp = envs.select { |e| e.preset_name == :amp_env }
         times = (amp.empty? ? envs : amp).filter_map { |e| envelope_attack(e) }
         (times.max || 0).to_f.seconds
@@ -2591,6 +2606,11 @@ module MB
           # effect insert, drawing what this build would have)
           @mutex.synchronize { @build_rngs[tr.name] = checked.start }
           return checked.graph
+        end
+        if !carry && (kept = take_kept_build(tr, clip))
+          # (the same, by the `track` line before this one)
+          @mutex.synchronize { @build_rngs[tr.name] = kept.start }
+          return kept.graph
         end
         start = [Internal.root_rng.dup, Internal.root_seed]
         graph = build.call

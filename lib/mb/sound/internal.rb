@@ -126,6 +126,46 @@ module MB
         Thread.current[key] = old
       end
 
+      # The Prism::DefNode of the method defined at +line+ of +file+, its
+      # parameters complete but its body empty, or nil: only the lines of its
+      # signature are parsed (a whole library file is 20,000 objects).
+      def signature_at(file, line)
+        source = File.read(file)
+        from = 0
+        (line - 1).times { from = (source.byteindex("\n", from) || (return nil)) + 1 }
+        to = from
+        SIGNATURE_LINES.times do
+          return nil if to >= source.bytesize
+
+          to = (source.byteindex("\n", to) || source.bytesize - 1) + 1
+          text = source.byteslice(from, to - from)
+          next if text.count('(') > text.count(')') # (its parameters go on)
+
+          ["#{text}\nend", text].each do |code|
+            parsed = Prism.parse(code)
+            next unless parsed.success?
+
+            node = parsed.value.statements.body.first
+            node = node.arguments&.arguments&.first if node.is_a?(Prism::CallNode) # (`private def ...`)
+            return node if node.is_a?(Prism::DefNode)
+          end
+        end
+        nil
+      end
+
+      # The most lines .signature_at takes a signature to have.
+      SIGNATURE_LINES = 40
+
+      # Runs the block with everything made in it given the .creation_trace of
+      # here: for a step that makes hundreds of branches of its own (a
+      # container adopting a sound), each at a place in it that says less than
+      # who asked for the step.  Reading the stack for each was a tenth of what
+      # a typed line made (line-garbage-1).
+      def one_trace(&block)
+        return yield if Thread.current[:mb_sound_one_trace]
+        with_local(:mb_sound_one_trace, creation_trace, &block)
+      end
+
       # Runs the block (work a command does before queueing its change:
       # a drum kit's playback tables, a generator clip's first cycles)
       # with the calling thread handing the GVL to +session+'s render
@@ -273,7 +313,12 @@ module MB
       # Array of Locations kept 25 for the graph's life (~50k old objects
       # per tunnel_vision run), and allocates about as much while it runs
       # (the same caller_locations, the String, cached line numbers).
+      #
+      # Inside .one_trace, that one.
       def creation_trace(skip: nil, library: 4, outside: 5, depth: 24)
+        shared = Thread.current[:mb_sound_one_trace]
+        return shared if shared
+
         s = String.new(capacity: 512)
         lib = 0
         out = 0

@@ -182,7 +182,7 @@ module MB
           seen = {}.compare_by_identity
           (players + kept).each_with_index do |p, i|
             idle = i >= players.length
-            p.input.nodes.flat_map { |n| [n, *n.graph] }.each do |n|
+            GraphNode.graphs(p.input.nodes).each do |n|
               next unless n.is_a?(GraphNode::Slot::Output)
               sl = n.owner_slot
               next if seen[sl] || sl.instance_of&.name != name
@@ -279,7 +279,7 @@ module MB
             chain = s.build(block)
           end
           chain.block = content
-          found = chain.nodes.uniq(&:__id__).flat_map { |n| [n, *n.graph] }
+          found = GraphNode.graphs(chain.nodes.uniq(&:__id__))
           adopt_knobs(chain.nodes, player: s.player, found: found)
           read_by_name(found, Name[s.player].owner)
           adopt_slots(found, player: s.player) # (slots inside the new content)
@@ -321,7 +321,7 @@ module MB
             fresh.block = block
             chain.recipe = fresh
           end
-          found = chain.nodes.uniq(&:__id__).flat_map { |n| [n, *n.graph] }
+          found = GraphNode.graphs(chain.nodes.uniq(&:__id__))
           adopt_knobs(chain.nodes, player: sl.player, found: found)
           read_by_name(found, Name[sl.player].owner)
           adopt_slots(found, player: sl.player) # (the new definition's slots take the old ones' names)

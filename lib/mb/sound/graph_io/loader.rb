@@ -130,6 +130,10 @@ module MB
           'StringConcatNode' => 'string concatenation',
         }.freeze
 
+        # The same by node class ({ Prism::IfNode => 'if ...' }), as the check
+        # looks them up (#check_shape).
+        FORBIDDEN_CLASSES = Prism::Node.subclasses.to_h { |c| [c, FORBIDDEN_NODES[c.name.split('::').last]] }.compare_by_identity.freeze
+
         attr_reader :path, :document
 
         # +text+ is the document; +path+ its file (for errors and relative
@@ -637,21 +641,25 @@ module MB
         # forbidden syntax anywhere in the document before anything runs.
         def check_shape(root)
           count = 0
-          stack = [[root, 0]]
+          stack = [root]
+          depths = [0] # (beside the stack: a big document has tens of thousands of nodes)
           until stack.empty?
-            node, depth = stack.pop
+            node = stack.pop
+            depth = depths.pop
             count += 1
             raise error(node, "the document has more than #{@limits[:nodes]} syntax nodes") if count > @limits[:nodes]
             raise error(node, "the document nests deeper than #{@limits[:depth]} levels") if depth > @limits[:depth]
 
-            kind = node.class.name.split('::').last
-            if (what = FORBIDDEN_NODES[kind])
+            if (what = FORBIDDEN_CLASSES.fetch(node.class) { |c| FORBIDDEN_NODES[c.name.split('::').last] })
               raise error(node, "#{what} isn't allowed")
             end
             if node.is_a?(Prism::CallNode)
               check_call_name(node)
             end
-            node.compact_child_nodes.each { |c| stack << [c, depth + 1] }
+            node.each_child_node { |c|
+              stack << c
+              depths << depth + 1
+            }
           end
         end
 
@@ -660,7 +668,7 @@ module MB
           if Registry::FORBIDDEN.include?(name) || (node.receiver.nil? && Registry::KERNEL.include?(name))
             raise error(node, "`#{name}` is never allowed in graph documents")
           end
-          if node.call_operator == '&.'
+          if node.safe_navigation?
             raise error(node, 'safe navigation (&.) is flow control and isn\'t allowed')
           end
         end

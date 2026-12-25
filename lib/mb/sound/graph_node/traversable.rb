@@ -39,6 +39,14 @@ module MB
         # whatever its name.
         MAIN_INPUT = /\A(input|in|sig|signal|source|stream|body|channel|voice|owner|inputs|allocator|parent|sources)(_\d+)*\z/
 
+        # { word => [nil, :word_1, :word_2, ...] }, filled as asked for (.port).
+        PORTS = Hash.new { |h, word| h[word] = [] }
+        private_constant :PORTS
+
+        # The name of input +i+ of the inputs called +word+ (:input and 2 give
+        # :input_2), made once: a graph's walks ask every node for its #sources.
+        def self.port(word, i) = PORTS[word][i] ||= :"#{word}_#{i}"
+
         # Side inputs (role :side).
         SIDE_INPUT = /\A(side|sidechain)(_\d+)*\z/
 
@@ -53,9 +61,8 @@ module MB
         # The role of input +name+ (a key of #sources): :main, :side, or
         # :param (overridden by nodes whose inputs are named otherwise).
         def port_role(name)
-          n = name.to_s
-          return :side if n.match?(SIDE_INPUT)
-          return :main if n.match?(MAIN_INPUT)
+          return :side if name.match?(SIDE_INPUT)
+          return :main if name.match?(MAIN_INPUT)
           :param
         end
 

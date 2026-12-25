@@ -16,13 +16,14 @@ module MB
       class Container
         # Notes which nodes the unisons of +order+ (one voice's graph, or the
         # chain after it) built alike in every copy: { :"unison/lp4" =>
-        # ["lp4", "lp4[1]", ...] }, from each node's key (+keys+).
-        def note_copies(keys, order)
+        # ["lp4", "lp4[1]", ...] }, from each node's key (+keys+).  +routes+ are
+        # its Routes, when it has them.
+        def note_copies(keys, order, routes = nil)
           mixers = order.grep(GraphNode::ChannelMixer::Unison)
           return if mixers.empty?
 
           key = keys.each_with_object({}.compare_by_identity) { |(n, k), h| h[n] = k }
-          places = Routes.new(order) { |n| keyable?(n) }.places
+          places = (routes || routes_of(order)).places
           found = Container.copies_in(order, places, key)
           return if found.empty?
           @lock.synchronize {
@@ -107,7 +108,7 @@ module MB
             x = stack.pop
             next if set.key?(x) || !inside.key?(x)
             set[x] = true
-            stack.concat(x.sources.values.reject { |y| y.is_a?(Numeric) }) if x.respond_to?(:sources)
+            x.sources.each_value { |y| stack << y unless y.is_a?(Numeric) } if x.respond_to?(:sources)
           end
           set
         end

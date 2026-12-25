@@ -477,7 +477,7 @@ module MB
         # Every node of every lane's graph (see #unread_branch?)
         @lane_graphs = @lanes.each_with_index.map { |outs, idx|
           w = walks[idx]
-          w && w[1] == changes ? w[0] : outs.flat_map { |o| o.graph(include_tees: true) }.uniq
+          w && w[1] == changes ? w[0] : lane_graph(outs)
         }
         @lane_graphs.each_with_index { |g, idx| @notes[idx].rests = g.none? { |n| ends_voice?(n) } }
         @in_lanes = {}
@@ -568,7 +568,7 @@ module MB
 
       # Every node of each lane's graph (an Array per lane; Tees included).
       def lane_graphs
-        @lane_graphs || @lanes.map { |outs| outs.flat_map { |o| o.graph(include_tees: true) }.uniq }
+        @lane_graphs || @lanes.map { |outs| lane_graph(outs) }
       end
 
       # Makes a live change to what +node+ of lane +idx+ reads (a cable
@@ -893,7 +893,7 @@ module MB
         list = {}
         @lanes.each_with_index do |outs, idx|
           outs.each_with_index do |o, c|
-            list[outs.length == 1 ? :"voice_#{idx + 1}" : :"voice_#{idx + 1}_#{c + 1}"] = o
+            list[outs.length == 1 ? GraphNode::Traversable.port(:voice, idx + 1) : :"voice_#{idx + 1}_#{c + 1}"] = o
           end
         end
         list[:gain] = @gain if @gain
@@ -1038,7 +1038,11 @@ module MB
         @zeros = nil
 
         graphs = @lane_graphs
-        sets = graphs.map { |g| g.to_h { |n| [n.__id__, true] } }
+        sets = graphs.map { |g| g.each_with_object({}) { |n, h| h[n.__id__] = true } }
+        # (the nodes that more than one lane has)
+        once = {}
+        shared = {}
+        sets.each { |set| set.each_key { |id| once.key?(id) ? shared[id] = true : once[id] = true } }
 
         # Lanes whose nodes could all run in plan regions (#lane_fusable?)
         # are never skipped, planned or not: lane groups compute every lane
@@ -1053,7 +1057,7 @@ module MB
         # installed regions (which MB_SOUND_PLAN and rebuilds change).
         @skippable_base = graphs.each_with_index.map { |g, idx|
           @skip_idle && g.none? { |n| NodeTraits.blocks_sleep?(n) } && g.any? { |n| n.is_a?(Notes::Node) && n.notes.equal?(@notes[idx]) } &&
-            !lane_fusable?(graphs, sets, idx)
+            !lane_fusable?(g, shared)
         }
         @skippable_base = Synth.prefer_lane_groups(@skippable_base, graphs, @parts)
 
@@ -1063,7 +1067,7 @@ module MB
         @idle_nodes = graphs.each_with_index.map { |g, idx|
           next [] unless @skippable_base[idx]
 
-          NodeTraits.idle_checked(g.reject { |n| sets.each_with_index.any? { |set, j| j != idx && set[n.__id__] } })
+          NodeTraits.idle_checked(g.reject { |n| shared.key?(n.__id__) })
         }
         # Those that don't end with a volume envelope (Notes#end_voice_with:
         # asked when the lane's voice has ended, #track_lane_cells)
@@ -1082,7 +1086,7 @@ module MB
         @catch_base = graphs.each_with_index.map { |g, idx|
           next [].freeze unless @skippable_base[idx]
 
-          NodeTraits.catching_up(g.reject { |n| sets.each_with_index.any? { |s, j| j != idx && s[n.__id__] } })
+          NodeTraits.catching_up(g.reject { |n| shared.key?(n.__id__) })
         }
         @catch_ups = @catch_base.dup
         @slept = Array.new(@lanes.length, 0)
@@ -1158,6 +1162,9 @@ module MB
         without.none? ? without : base
       end
 
+      # Every node of the graphs of lane outputs +outs+, once.
+      def lane_graph(outs) = GraphNode.graphs(outs, itself: false).uniq
+
       # Readies lane graph +outs+ (lane Notes +v+) for idle skipping while
       # building it, before the lane graphs are looked at: sub-lanes'
       # zone value indices (GraphNode::SubLane.prepare), and zone values
@@ -1168,11 +1175,11 @@ module MB
       # have changed them), true if the preparations may have changed any
       # graph].
       def prepare_skipping(outs, v)
-        g = outs.flat_map { |o| o.graph(include_tees: true) }.uniq
+        g = lane_graph(outs)
         changed = false
         if Synth.sub_lanes && GraphNode::SubLane.prepare(outs, v, graph: g)
           changed = true
-          g = outs.flat_map { |o| o.graph(include_tees: true) }.uniq
+          g = lane_graph(outs)
         end
         return [g, changed] unless g.any? { |n| n.is_a?(GraphNode::ZoneValue) }
 
@@ -1337,19 +1344,14 @@ module MB
         !@in_lanes[b.__id__] && !!@built_branches[b]
       end
 
-      # True if every graph node of lane +idx+'s graph (+graphs+, with the
-      # id sets +sets+; MIDI streams aren't graph nodes) other than wiring
-      # (Tees and their branches: NodeTraits' +wiring+) and nodes shared
-      # with other lanes is of a type plans can fuse in
-      # its current settings (Plan.fusable_type?), whether or not plans are
-      # on: such lanes are never skipped while idle (see
-      # #setup_idle_skipping).
-      def lane_fusable?(graphs, sets, idx)
-        graphs[idx].all? { |n|
-          !n.is_a?(GraphNode) || NodeTraits.of(n).wiring ||
-            sets.each_with_index.any? { |set, j| j != idx && set[n.__id__] } ||
-            Plan.fusable_type?(n)
-        }
+      # True if every node of lane graph +graph+ (MIDI streams aren't graph
+      # nodes) other than wiring (Tees and their branches: NodeTraits'
+      # +wiring+) and nodes shared with other lanes (+shared+, by __id__) is of
+      # a type plans can fuse in its current settings (Plan.fusable_type?),
+      # whether or not plans are on: such lanes are never skipped while idle
+      # (see #setup_idle_skipping).
+      def lane_fusable?(graph, shared)
+        graph.all? { |n| !n.is_a?(GraphNode) || NodeTraits.of(n).wiring || shared.key?(n.__id__) || Plan.fusable_type?(n) }
       end
 
       # Lanes with regions in lane groups are computed every buffer (user

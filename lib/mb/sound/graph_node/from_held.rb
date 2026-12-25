@@ -136,7 +136,9 @@ module MB
 
         def sources
           return { value: @nodes } if @nodes
-          @inputs.each_with_index.filter_map { |s, i| [i == 0 ? :value : :"value_#{i + 1}", s] unless s.is_a?(Numeric) }.to_h
+          list = {}
+          @inputs.each_with_index { |s, i| list[i == 0 ? :value : Traversable.port(:value, i + 1)] = s unless s.is_a?(Numeric) }
+          list
         end
 
         def sample(count)

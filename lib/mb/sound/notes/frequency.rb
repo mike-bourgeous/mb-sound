@@ -79,7 +79,7 @@ module MB
 
         def sources
           s = { number: @number }
-          @offsets.each_with_index { |o, idx| s[:"offset_#{idx + 1}"] = o }
+          @offsets.each_with_index { |o, idx| s[GraphNode::Traversable.port(:offset, idx + 1)] = o }
           s[:transpose] = @transposition if @transposition
           s
         end

@@ -184,16 +184,16 @@ module MB
           all = all.select { |e| e.family == family } if family
           all = without_listed_documents(all) if documents && !family
           return all if shadowed
-          seen = {}
-          all.each { |e| seen[[e.family, e.name]] ||= e }
-          seen.values
+          seen = Hash.new { |h, name| h[name] = {} }
+          all.select { |e| (names = seen[e.family]).key?(e.name) ? false : names[e.name] = true }
         end
 
         # Every entry in search order, shadowed ones included.
         def all_entries(documents: true)
           code = @lock.synchronize { @code.values }
           list = session_entries + file_entries + (documents ? document_entries : []) + code
-          list.each_with_index.sort_by { |e, i| [e.shelf.rank, i] }.map(&:first)
+          by_rank = list.group_by { |e| e.shelf.rank }
+          by_rank.keys.sort.flat_map { |r| by_rank[r] }
         end
 
         # Names in +family+ (winning entries).
@@ -292,12 +292,17 @@ module MB
         ### Loading
 
         # Reads the library files and document headers again on next use.
-        def reload!
+        # With +saved+ (the path of a file just saved, or its bundle's), the
+        # headers of the other documents are kept while their files stay as
+        # they were (#document_entry): each save had the next line that named
+        # the library read all of them again (135 shipped ones, 235,000
+        # objects; line-garbage-1).
+        def reload!(saved: nil)
           @lock.synchronize do
             @files_key = nil
             @files = []
             @pins = []
-            @documents.clear
+            saved ? @documents.delete_if { |path, _| path == saved || path.start_with?("#{saved}/") } : @documents.clear
             @document_list = nil
             @problems.clear
           end

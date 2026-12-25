@@ -345,9 +345,10 @@ module MB
         # The inputs and node parameters (for graph traversal and sample rate
         # changes).
         def sources
-          @inputs.map.with_index { |inp, idx| [:"input_#{idx + 1}", inp] }.to_h.merge(
-            @param_values.select { |_, v| v.respond_to?(:sample) }
-          )
+          s = {}
+          @inputs.each_with_index { |inp, idx| s[Traversable.port(:input, idx + 1)] = inp }
+          @param_values.each { |name, v| s[name] = v if v.respond_to?(:sample) }
+          s
         end
 
         # Sets the sample rate of the inputs and node parameters.

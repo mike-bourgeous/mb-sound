@@ -1218,7 +1218,7 @@ module MB
         @times.each { |name, src| s[name] = src.node if src.node? }
         s[:hold] = @hold.node if @hold && @hold.node?
         @levels.each { |name, l| s[level_key(name)] = l if l.respond_to?(:sample) }
-        @curves.each { |name, c| s[:"#{name}_curve"] = c if c.respond_to?(:sample) }
+        @curves.each { |name, c| s[curve_key(name)] = c if c.respond_to?(:sample) }
         s[:gate] = @gate if @gate.respond_to?(:sample)
         s[:trigger] = @trigger if @trigger.respond_to?(:sample)
         s[:velocity] = @velocity if @velocity.respond_to?(:sample)

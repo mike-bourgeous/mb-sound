@@ -217,9 +217,12 @@ module MB
         end
         Cable.include(Printed)
 
+        NONE = [].freeze
+        private_constant :NONE
+
         # The knob's live cables (see Cable), in the order they were wired.
         def cables
-          @cables || []
+          @cables || NONE
         end
 
         # Member cables built for this knob that wait to land (for a later
@@ -227,7 +230,8 @@ module MB
         # (Session::Container#wire_member_cables), and their amounts' knobs
         # are kept.
         def waiting_cables
-          @lock.synchronize { @waiting_cables.dup } || []
+          return NONE if @waiting_cables.nil?
+          @lock.synchronize { @waiting_cables.dup } || NONE
         end
 
         # Notes that +cable+ waits to land, until #cable_done.

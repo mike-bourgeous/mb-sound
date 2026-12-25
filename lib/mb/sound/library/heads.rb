@@ -129,7 +129,14 @@ module MB
         # and +find+.
         class Root
           HEADS.each do |head, kind|
-            define_method(head) { Query.new(kind, path: "L.#{head}") }
+            # (the last one again while it would have the same entries: making
+            # one gives it a method for each of its words, about 200)
+            define_method(head) {
+              pool = Library.index.entries(kind: kind)
+              last = (@last ||= {})[kind]
+              next last if last && last.size == pool.length && last.entries.each_with_index.all? { |e, i| e.equal?(pool[i]) }
+              @last[kind] = Query.new(kind, path: "L.#{head}", pool: pool)
+            }
           end
 
           # Every entry (no kind).

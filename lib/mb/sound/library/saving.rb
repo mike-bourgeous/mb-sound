@@ -66,7 +66,7 @@ module MB
           path = GraphIO.save(name, graph, left_out: left_out, **opts)
           # (the name it saved as, for a replay's Saves: see #replay_keep)
           Take.note_choice(:save, given, name)
-          Library.reload!
+          Library.reload!(saved: path)
           committed = Git.commit_save(path, "save #{label(name)}#{' (replaced)' if existed}")
           puts "Saved #{name} to #{shown(path)}#{' (replaced)' if existed}#{' (committed)' if committed}"
           left_out.each do |n, why|
@@ -170,7 +170,7 @@ module MB
           text, entry, changed, unkept = yield(name)
           path = write_text(target, text, entry)
           Take.note_choice(:save, given, name)
-          Library.reload!
+          Library.reload!(saved: path)
           committed = Git.commit_save(path, "save #{label(name)}#{' (replaced)' if existed}")
           what = changed.empty? ? 'as saved' : changed.keys.join(', ')
           # (what the entry leaves out: a designed track's inner edits and
@@ -287,7 +287,7 @@ module MB
           FileUtils.mkdir_p(File.dirname(target))
           File.write(target, text)
           Take.note_choice(:save, name, name)
-          Library.reload!
+          Library.reload!(saved: target)
           committed = Git.commit_save(target, "save #{label(name)}#{' (replaced)' if existed}")
           puts "Saved #{name} to #{shown(target)}#{' (replaced)' if existed}#{' (committed)' if committed}"
           target
