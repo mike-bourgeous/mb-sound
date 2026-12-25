@@ -66,10 +66,15 @@ RSpec.describe('a track run again with another rate inside its voice', :aggregat
         plain = proc { |v| voice.(v, 1) }
         fast = proc { |v| voice.(v, x) }
         want = play(plain, count: 850)
-        want_fast = play(fast)
+        want_fast = play(fast, count: 1130)
         expect_same(play(plain, { 50 => fast }, count: 570), want_fast, 380, 'run again')
         expect_same(play(plain, { 50 => fast, 250 => :undo }, count: 850), want, 660, 'undone')
-        expect_same(play(plain, { 50 => fast, 200 => :undo, 385 => :redo! }), want_fast, 850, 'redone')
+        # (the redone graph reads 0.3 ms ahead for its .oversample and joins the
+        # note on its bar there, which was silent; the voice that played it
+        # starts its next note from another phase, so all settle a bar later)
+        redone = play(plain, { 50 => fast, 200 => :undo, 385 => :redo! }, count: 1130)
+        expect(redone[564..575].map { |b| b.abs.max }.max).to be > 0.02, 'the note on the bar'
+        expect_same(redone, want_fast, 1037, 'redone')
       end
     end
   end
