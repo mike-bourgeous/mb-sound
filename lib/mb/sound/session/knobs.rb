@@ -1461,6 +1461,7 @@ module MB
         # (`amount: 6.db` of ducking is 6 dB down in the code) means what it
         # does in the code (Declared::Declaration#signed; his K101).
         def knob_value(k, value, follow: false)
+          return octave_value(k, value) if value.respond_to?(:octave_range?) && value.octave_range?
           value = k.cell&.container&.entry(k.name)&.declaration&.signed(value) || value if value.is_a?(MB::Sound::Decibels)
           if k.spec.choices? && !follow
             # (an option's cell: the choice, :lp2 or true, or its place)
@@ -1504,6 +1505,20 @@ module MB
             return Length.seconds(value, sample_rate: output_open? ? sample_rate : 48000, transport: @transport).to_f
           end
           refuse_unit_value(k, value, unit)
+        end
+
+        # A signal in octaves (`1.bar.lfo.at(0.oct..6.oct)`) for knob +k+: as
+        # it is on a knob in octaves, times 12 on one in semitones, else
+        # refused as an interval is (nil live).
+        def octave_value(k, value)
+          unit = Param.implied_unit(k.spec, k.name)
+          return value if %w[oct octaves].include?(unit)
+          return value * 12 if %w[st semitones].include?(unit)
+          MB::Sound.live_error(Param::Error.new(
+            "turn #{k.name.inspect}: the signal is in octaves (.at(0.oct..6.oct)) and knob #{k.name.inspect} holds #{unit || 'plain numbers'}; " \
+            "give .at numbers the knob takes, or .around(#{k.typed_text}, 1.oct) to move a frequency by octaves; nothing was changed"
+          ))
+          nil
         end
 
         # The error for a unit value a knob can't read (see #knob_value):
