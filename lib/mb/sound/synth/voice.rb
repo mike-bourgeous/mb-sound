@@ -31,7 +31,7 @@ module MB
         attr_accessor :container
 
         # True if its block built it another way than the first voice, so its
-        # numbers are the code's and no knob turns them
+        # typed numbers stay the code's: only knobs the code names turn them
         # (Session::Container#adopt_lane).
         attr_accessor :uneven
 
@@ -108,6 +108,9 @@ module MB
           @joined_bufs = []
           @piece_bufs = []
         end
+
+        # (its graph and plan printed whole are a million characters)
+        def inspect = "#<#{self.class} #{@index}#{' asleep' if @skipping}#{' ended' if @done}, #{@graph&.length || 'no'} nodes>"
 
         # Its graph has ended: silent from now on.
         def ended!

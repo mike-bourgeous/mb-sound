@@ -854,32 +854,34 @@ module MB
             }
             synth.built_branches(made)
           end
-          say_uneven(lanes.keys.each_key.flat_map { |synth| uneven_words(synth) })
+          say_uneven(lanes.keys.keys)
           lanes.synths.each(&:prepare_lanes)
         end
 
-        # The voices of +synth+ no knob turns (Synth::Voice#uneven), in words:
-        # none, or one.  Counted from 1 and without the spare ones, whose
-        # numbers nobody typed, unless there are no others.
-        def uneven_words(synth)
-          list = synth.voice_list.select(&:uneven).map { |v| v.index + 1 }
-          return [] if list.empty?
+        # Which voices of the Synths +synths+ were built another way than the
+        # first (Synth::Voice#uneven), in words, or nil: by number (from 1)
+        # for a sound of one synth, spare ones only where there are no others.
+        def uneven_words(synths)
+          return nil if synths.none? { |synth| synth.voice_list.any?(&:uneven) }
+          return 'some of its voices another way than the first' if synths.length > 1
 
-          mine = list.select { |n| n <= synth.voices }
-          return ['spare voices'] if mine.empty?
-
-          mine.length == 1 ? ["voice #{mine[0]}"] : ["voices #{mine[0..-2].join(', ')} and #{mine[-1]}"]
+          list = synths[0].voice_list.select(&:uneven).map { |v| v.index + 1 }.select { |n| n <= synths[0].voices }
+          case list.length
+          when 0 then 'its spare voices another way than voice 1'
+          when 1 then "voice #{list[0]} another way than voice 1"
+          else "voices #{list[0..-2].join(', ')} and #{list[-1]} another way than voice 1"
+          end
         end
         private :uneven_words
 
-        # Says once at the console that no knob turns the voices +words+ name:
-        # not again for each build of the same sound.
-        def say_uneven(words)
-          text = words.empty? ? nil : words.join('; ')
-          return if @lock.synchronize { (was = @uneven_said) == (@uneven_said = text) } || text.nil?
+        # Says once at the console which voices the sound's knobs miss: their
+        # numbers stay as the code has them, but for knobs it names itself.
+        # Not again for each build of the same sound.
+        def say_uneven(synths)
+          text = uneven_words(synths)
+          return if @lock.synchronize { @uneven_said == (@uneven_said = text) } || text.nil?
 
-          one = words.length == 1 && words[0].start_with?('voice ')
-          Container.say(Rerun.new(name: @name, kept: [], dropped: ["builds #{text} another way than voice 1: #{one ? 'it keeps' : 'they keep'} the numbers in the code, whatever a knob says (build every voice alike, and knobs turn them all)"]))
+          Container.say(Rerun.new(name: @name, kept: [], dropped: ["builds #{text}: numbers typed there stay as typed, and only a knob named in the code turns them (build every voice alike, and knobs turn them all)"]))
         end
         private :say_uneven
 

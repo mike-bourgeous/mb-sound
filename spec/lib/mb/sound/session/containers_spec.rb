@@ -6,6 +6,7 @@
 # never losing an edit unlisted).
 RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
   CONTAINER_RIFF = MB::Sound.seq(MB::Sound::A3, MB::Sound::C4, MB::Sound::E4).n8.loop.named(:riff)
+  CONTAINER_UNEVEN = ->(v, i) { i == 0 ? v.hz.saw.lp4(800) : v.hz.saw.lp4(800).lp4(900) }
 
   before do
     @sessions = []
@@ -108,7 +109,7 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
     it 'leaves a lane of another shape its numbers, and plays the track' do
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
       @sessions << s
-      once = satisfy('say once that voice 2 keeps its numbers') { |t| t.scan(/^:odd builds voice 2 another way than voice 1: it keeps the numbers/).length == 1 }
+      once = satisfy('say once that voice 2 keeps its numbers') { |t| t.scan(/^:odd builds voice 2 another way than voice 1: numbers typed there stay/).length == 1 }
       # (a knob that turned one voice of two said nothing)
       expect {
         run(s) { track(:odd) { |clip| synth(clip, voices: 2) { |v, i| i == 0 ? v.hz.saw.lp4(800) : v.hz.saw.lp4(800).lp4(900) } }; bg :odd, CONTAINER_RIFF }
@@ -122,6 +123,24 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
       expect(lp4s).not_to be_empty
       expect(lp4s.map { |n| n.cell_of(:cutoff) }.uniq).to eq([k])
       expect(s.knob_named(:"odd/lp4[1]/cutoff")).to be_nil # (voice 1's second lp4: no path)
+    end
+
+    # (each copy of an inner synth repeated the words, and two synths' voices
+    # couldn't be told apart)
+    {
+      'a synth in the voices of another' => ->(c) { MB::Sound.synth(c, voices: 2) { |v, _| v.synth(voices: 2) { |w, j| CONTAINER_UNEVEN.(w, j) } } },
+      'an inner synth that follows the outer voice' => ->(c) { MB::Sound.synth(c, voices: 2) { |v, i| v.synth(voices: 2) { |w, _| CONTAINER_UNEVEN.(w, i) } } },
+      'two synths' => ->(c) { MB::Sound.synth(c, voices: 2, &CONTAINER_UNEVEN) + MB::Sound.synth(c, voices: 3, &CONTAINER_UNEVEN) },
+    }.each do |what, patch|
+      it "says once, without numbers, that voices differ in #{what}" do
+        s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
+        @sessions << s
+        once = satisfy('say it once') { |t| t.scan('another way').length == 1 && t.include?(':odd builds some of its voices another way than the first:') }
+        expect {
+          run(s) { track(:odd, &patch); bg :odd, CONTAINER_RIFF }
+          2.times { s.process_buffer }
+        }.to output(once).to_stdout
+      end
     end
 
     # (every track is a container since M1b: its panel is its knobs; with
