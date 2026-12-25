@@ -19,8 +19,8 @@ module MB
         #   turned to counts once the sound reads it again.
         class FirstTouch
           # What a bind line binds: `bind :pad, delay: :wet, nth: 1`.
-          Call = Data.define(:method, :param, :nth)
-          LINE = /\Abind :[^,]+, (?<method>\w+): :(?<param>\w+)(?:, nth: (?<nth>\d+))?(?<as>, as: .+)?\z/
+          Call = Data.define(:word, :param, :nth)
+          LINE = /\Abind :[^,]+, (?<word>\w+): :(?<param>\w+)(?:, nth: (?<nth>\d+))?(?<as>, as: .+)?\z/
 
           def initialize(session, track)
             @session = session
@@ -40,7 +40,7 @@ module MB
           def entry(n, e)
             return e unless %i[bind rebuild].include?(e.state) && (m = e.line&.match(LINE))
 
-            call = Call.new(method: m[:method].to_sym, param: m[:param].to_sym, nth: m[:nth].to_i)
+            call = Call.new(word: m[:word].to_sym, param: m[:param].to_sym, nth: m[:nth].to_i)
             insert = n.section == :track_fx
             if insert && !@made.empty? && (k = knob(@made[key(call)]))
               return e.with(name: k.name, state: :rebuild, line: nil, value: k.latest_value, param: k.spec.param)
@@ -58,7 +58,7 @@ module MB
           def effect_setting(e)
             return @made.key(e.name) if e.line.nil?
 
-            m = e.line.match(LINE) and key(Call.new(method: m[:method].to_sym, param: m[:param].to_sym, nth: m[:nth].to_i))
+            m = e.line.match(LINE) and key(Call.new(word: m[:word].to_sym, param: m[:param].to_sym, nth: m[:nth].to_i))
           end
 
           private
@@ -66,13 +66,13 @@ module MB
           # The knob that +call+'s number is already, as `bind` refuses it
           # (Arrangement#live_param_line, which begins with its name), or nil.
           def refused(call)
-            line = @session.arrangement.live_param_line(@track, { call.method => call.param }, call.nth)
+            line = @session.arrangement.live_param_line(@track, { call.word => call.param }, call.nth)
             knob(line&.[](/\A:"?([^" ]+)"? is live already/, 1)&.to_sym)
           end
 
           def knob(name) = name && @session.heard_view { @session.knob_named(name) }
 
-          def key(call) = (k = keys[call.method]&.[](call.nth)) && [k, call.param]
+          def key(call) = (k = keys[call.word]&.[](call.nth)) && [k, call.param]
 
           # { method => its calls' keys } of the graph playing, from one walk a
           # graph (90 ms for a voice of 8500 nodes), kept while the graph is.

@@ -77,6 +77,7 @@ RSpec.describe(MB::Sound::Session::Context, :aggregate_failures) do
     mb_sound_declaring: 'Arrangement::TrackKnobs.declaring: which params of the instrument building each knob given to it is',
     mb_sound_knobs_made: 'Arrangement::TrackKnobs.collecting: the knobs a track\'s new patch makes or reuses while it builds (kept by the drop of unread knobs)',
     mb_sound_insert_reset: 'Arrangement::TrackKnobs.insert_resetting: the insert knob names an effect new in its place starts at its values',
+    mb_sound_insert_build: 'Arrangement::Fx.for_track: [track, Session, its insert links] while the chain builds, for the knobs its blocks read once (TrackKnobs.note_build_read)',
     mb_sound_fx_track: 'Arrangement::Fx.for_track: [track, Session, its insert links] while a track\'s effect chain builds',
     mb_sound_generator_homes: 'Library::Generators.with_homes: the defaults of the generator params moving params steer, while an entry builds (motifs density home)',
     mb_sound_hands_build: "Session::Hands.building: the build of a track's graph, whose clip sources get its keys",
