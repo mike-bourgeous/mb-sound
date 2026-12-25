@@ -324,7 +324,9 @@ module MB
         @building = Mutex.new # (one Batch at a time: #build_batch)
         @build_id = 0         # (the newest Batch asked for)
         @unused = Queue.new   # (Batches another took the place of: #drop_batch)
-        @coming = @coming_made = nil # (the voices being built, and their Tee branches)
+        @coming = [].freeze # (voices built that haven't joined, with their Tee branches: #comes)
+        @coming_lock = Mutex.new
+        @asked = nil # (the count last asked for: #ask_voices)
         @retired = false # (voices others play in place of: Growth#join_batch)
         @holding = false # (true once a voice is a container: #voice)
         @skipping_ready = false # (#setup_idle_skipping has run)
@@ -376,6 +378,7 @@ module MB
           priority: priority, glide_mode: glide_mode, retrigger: ALLOCATOR_RETRIGGER.fetch(retrigger, retrigger),
           same_key: same_key, legato: legato, reserve: reserve
         )
+        @asked = @allocator.voices
         @time_start = @allocator.position
 
         @adds = add
@@ -509,7 +512,7 @@ module MB
         v = @voice_list[at.index]
         return v if v&.lane.equal?(at)
 
-        @coming&.find { |x| x.lane.equal?(at) }
+        @coming.each { |list, _| list.each { |x| return x if x.lane.equal?(at) } } && nil
       end
 
       # Takes down the plans of lanes read before their container took them
@@ -850,7 +853,7 @@ module MB
         return true if @rendered_clock.nil?
 
         voice = voice_at(idx)
-        voice.nil? || voice.skipping || !!voice.resting || !!@coming&.include?(voice)
+        voice.nil? || voice.skipping || !!voice.resting || @coming.any? { |list, _| list.include?(voice) }
       end
 
       # The indices of the lanes being skipped right now.
@@ -1407,7 +1410,7 @@ module MB
       # outside the synth count as readers (they may belong to a graph that
       # starts later).
       def unread_branch?(b)
-        (@built_branches.any? { |made| made[b] } || @coming_made&.key?(b)) && @voice_list.none? { |voice| voice.node_ids&.key?(b.__id__) }
+        (@built_branches.any? { |made| made[b] } || @coming.any? { |_, made| made[b] }) && @voice_list.none? { |voice| voice.node_ids&.key?(b.__id__) }
       end
 
       # True if every node of lane graph +graph+ (MIDI streams aren't graph

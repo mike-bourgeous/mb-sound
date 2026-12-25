@@ -94,11 +94,13 @@ module MB
         # that hasn't played has them when this returns.
         def ask_voices(count)
           count = count.round.clamp(1, MOST)
-          return if count == wanted_voices
+          # (asked, not had: a track's keys bring more voices than its knob says,
+          # Allocator#open_reserve, and a turn from there glides from the knob's)
+          return if count == @asked
 
-          @wanted = count
+          @asked = @wanted = count
           @wanted_moved = true
-          return if rendered? || !@prepared || rendering_here? # (not prepared yet: #prepare_lanes does it)
+          return if rendered? || !@prepared || rendering_here? || held? # (not prepared yet: #prepare_lanes does it)
 
           # (a line typed again with another count: the knob gets there as it lands)
           cell = attached_cell(:voices)&.cell
@@ -121,7 +123,7 @@ module MB
           @build_id += 1 # (what a thread is still building for an older turn isn't wanted now)
           @land_at = nil
           batch = Internal.yielding_to_render(@home&.session) { GCQuiet.during { build_batch(count) } } if missing(count).any?
-          raise batch if batch.is_a?(StandardError)
+          raise batch if batch.is_a?(Exception)
           have_batch(batch) if batch
         end
 
@@ -136,6 +138,11 @@ module MB
 
         def rendering_here? = !!@home&.session&.landing_here?
 
+        # True while no voice may join or leave: a line typed again waits for its
+        # bar, and which voice goes on as which is settled (Session#carry_waits?).
+        # The replacement has the count from its first block.
+        def held? = !!@home&.session&.carry_waits?(@home.name)
+
         # The places among +count+ voices (and the spares) that need a new voice.
         def missing(count)
           target = count + @allocator.max_spares
@@ -148,7 +155,7 @@ module MB
         def grow_now(count)
           if missing(count).any?
             batch = build_batch(count)
-            raise batch if batch.is_a?(StandardError)
+            raise batch if batch.is_a?(Exception)
             join_batch(batch)
           end
           limit_voices(count)
@@ -160,6 +167,9 @@ module MB
 
         def build_voices(count)
           target = count + @allocator.max_spares
+          # (first: what joins or lands from here on isn't in it)
+          serial = @joins
+          cables = cables_now
           places = missing(count)
           fresh = made = notes = timeline = peers = nil
           parking = GraphNode::Tee.parked {
@@ -167,13 +177,13 @@ module MB
               made = GraphNode::Tee.collecting
               building {
                 fresh = places.to_h { |i| [i, Voice.new(MIDI::Allocator::Lane.new(@allocator, i))] }
-                @coming = list = fresh.values
+                list = fresh.values
+                comes(list, made)
                 list.each { |voice| build_voice(voice, @adds, target, &@voice_block) }
                 if (odd = list.find { |v| v.outputs.length > @channels })
                   raise ArgumentError, "voice #{odd.index + 1} has #{odd.outputs.length} channels, the others #{@channels}"
                 end
                 @home&.adopt_voices(self, list)
-                @coming_made = made
                 peers = prepare_voices(list)
                 nodes = list.flat_map(&:graph).uniq(&:__id__).reject { |n| @voice_list.any? { |v| v.node_ids.key?(n.__id__) } }
                 notes = nodes.grep(Notes::Node)
@@ -181,11 +191,17 @@ module MB
               }
             }
           }
-          Batch.new(target: target, fresh: fresh, parking: parking, notes: notes, timeline: timeline, made: made, peers: peers, cables: cables_now, serial: @joins)
-        rescue StandardError => e
-          @coming = @coming_made = nil
+          Batch.new(target: target, fresh: fresh, parking: parking, notes: notes, timeline: timeline, made: made, peers: peers, cables: cables, serial: serial)
+        rescue StandardError, ScriptError => e
+          came(made)
           e
         end
+
+        # Voices +list+ are being built, with Tee branches +made+: #came once they
+        # have joined, or never will.  Several sets may be on their way, one
+        # built while another waits.
+        def comes(list, made) = @coming_lock.synchronize { @coming = [*@coming, [list, made]].freeze }
+        def came(made) = @coming_lock.synchronize { @coming = @coming.reject { |_, m| m.equal?(made) }.freeze }
 
         # Runs the block as the track builds its sound (its knobs' names, its
         # Session).
@@ -239,14 +255,18 @@ module MB
             @moved_at = @time_frames
             limit_voices(count) if count < voices # (at once, whatever is still to come)
           end
-          let_retired_go if @retired
-          return let_voices_go if count.nil?
+          held = held?
+          let_retired_go if @retired && !held
+          return (let_voices_go unless held) if count.nil?
+          return counted(count) if @batch.nil? && @land_at.nil? && missing(count).empty?
+          return if held
 
           if (batch = @batch)
             return if @land_at && @time_frames < @land_at
 
             @batch = @land_at = @asked_at = @peak = nil
             take_built(batch)
+            return if @wanted.nil? # (#refused)
           end
           return if @land_at # (its thread is still at it)
 
@@ -295,7 +315,7 @@ module MB
 
         # Takes in what #build_aside built.
         def take_built(batch)
-          return refused(batch) if batch.is_a?(StandardError)
+          return refused(batch) if batch.is_a?(Exception)
           return join_batch(batch) if batch.cables == cables_now && batch.serial == @joins && (0...batch.target).all? { |i| batch.fresh.key?(i) || @voice_list[i] }
 
           drop_batch(batch) # (a cable landed or left meanwhile: once more, with it)
@@ -304,7 +324,8 @@ module MB
         # The voices couldn't be built: the old count plays on.
         def refused(error)
           @wanted = nil
-          MB::Sound.live_error(ArgumentError.new("#{@home ? "#{@home.name.inspect}: " : ''}no new voices, #{voices} play on: #{error.message}"))
+          # (said, not raised, in a script too: raised here it stops the player)
+          warn "#{@home ? "#{@home.name.inspect}: " : ''}no new voices, #{voices} play on: #{error.message}"
         end
 
         # Takes the voices of +batch+ in.  Between blocks, or before the first.
@@ -334,7 +355,7 @@ module MB
           have(list + past)
           let_go(gone) unless gone.empty?
           batch.peers.clear
-          @coming = @coming_made = nil
+          came(batch.made)
           # (what a lone voice read by itself, a controller or an LFO, it shares now)
           single && resettle(single)
           start_timeline(batch.timeline)
@@ -458,11 +479,9 @@ module MB
         # Lets go of a Batch that never joined, with what its cables hold in it.
         # On the render thread.
         def drop_batch(batch)
-          fresh = batch.fresh.values
-          @coming = nil if @coming&.first.equal?(fresh.first)
-          @home&.forget_lanes(fresh.map(&:lane))
+          @home&.forget_lanes(batch.fresh.values.map(&:lane))
           batch.parking.branches.each(&:destroy)
-          @coming_made = nil if @coming_made.equal?(batch.made)
+          came(batch.made)
         end
       end
     end

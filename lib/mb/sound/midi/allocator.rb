@@ -645,7 +645,10 @@ module MB
           @reserve = 0
           @reserve_from = nil
           active = @voice_states.select(&:active?)
-          yield(active).first(MB::M.max(active.length - count, 0)).each { |v| choke(v, @read_to) }
+          # (a protected note goes last, as in a steal)
+          order = yield(active)
+          order = order.partition { |v| unprotected(active).include?(v) }.flatten(1) unless @protect.empty?
+          order.first(MB::M.max(active.length - count, 0)).each { |v| choke(v, @read_to) }
         end
 
         # Adds choke groups (see the class description): +map+ answers

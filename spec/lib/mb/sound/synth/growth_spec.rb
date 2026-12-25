@@ -164,6 +164,64 @@ RSpec.describe(MB::Sound::Synth::Growth) do
     expect(synth(s).voices).to eq(9)
   end
 
+  # (a review's finds: the carry was planned for the voices there were)
+  it 'ends every note where a line typed again waits for its bar as the count turns' do
+    patch = 'v.number * v.amp_env(0.001, 0, 1, 0.05).no_velocity'
+    line = ->(n) { "track(:x, seq([C3, E3, G3, B3]).n1.loop) { |c| c.synth(voices: #{n}, seed: 1) { |v, i| #{patch} * 1.0 } }; bg :x, on: :bar" }
+    # (a number typed anew in the line is what counts, as with any knob)
+    [[8, 8, turn.(12), 12], [8, 8, hand.(12), 12], [8, 10, turn.(12), 10], [8, 8, turn.(9), 9], [12, 12, turn.(4), 4]].each do |from, typed, by, to|
+      s = playing(patch, voices: from)
+      got = notes(s, 900, { 100 => line.(typed), 101 => by })
+      expect(got.values_at(99, 370, 700, 899)).to eq([214] * 4), "#{from}, typed #{typed}, to #{to}: #{got.values_at(99, 370, 700, 899)}"
+      expect(synth(s).voices).to eq(to)
+    end
+
+    # (voices on their way out as the line is typed)
+    s = playing(patch, voices: 12)
+    got = notes(s, 900, { 50 => turn.(5), 300 => line.(12) })
+    expect(got.values_at(99, 370, 700, 899)).to eq([214] * 4)
+  end
+
+  it 'plays on where voices leave while others are built' do
+    s = playing('v.hz.saw.lp4(600) * v.amp_env', voices: 12)
+    play(s, 40, { 20 => turn.(5) })
+    y = synth(s)
+    blocks = nil
+    allow(y).to receive(:prepare_voices).and_wrap_original { |m, list|
+      m.call(list).tap { blocks ||= play(s, 420) } # (2.2 s go by in the build)
+    }
+    type(s, turn.(14))
+    play(s, 200)
+    expect(blocks).not_to be_nil
+    expect(y.voices).to eq(14)
+    expect(synth(s)).to equal(y)
+  end
+
+  it 'stops no note on a turn up where the keys brought more voices than the knob says' do
+    s = playing('v.number * v.amp_env(0.001, 0, 1, 0.05).no_velocity', voices: 5, opts: ', reserve: 3', clip: 'seq([C3, E3, G3, B3, D4]).n1.loop')
+    synth(s).allocator.open_reserve
+    before = notes(s, 100).last
+    expect(synth(s).voices).to eq(8)
+    expect(notes(s, 40, { 0 => 'turn :"x/voices", 12' }).uniq).to eq([before])
+    expect(synth(s).voices).to eq(12)
+  end
+
+  it 'keeps a protected note, as a stolen one does' do
+    s = playing('v.number * v.amp_env(0.001, 0, 1, 0.3).no_velocity', opts: ', protect: :lowest', clip: chord)
+    expect(notes(s, 140, { 100 => turn.(2) }).last).to eq(40 + 50)
+  end
+
+  it 'plays the old count on where a hand asks for voices that fail, and takes the next count' do
+    ['raise("no more")', 'raise(NotImplementedError, "no more")'].each do |bad|
+      s = playing("i > 7 ? #{bad} : v.hz.saw * v.amp_env", voices: 4)
+      play(s, 5)
+      expect { play(s, 200, { 0 => hand.(12) }) }.to output(/:x: no new voices, 4 play on: no more/).to_stderr
+      expect(synth(s).voices).to eq(4)
+      play(s, 200, { 0 => hand.(5) })
+      expect(synth(s).voices).to eq(5)
+    end
+  end
+
   it 'lets go of voices built for a turn that never came' do
     s = playing('v.hz.saw.lp4(600) * v.amp_env', voices: 4)
     play(s, 40, { 10 => 'wire :"x/lp4/cutoff", :velocity, 1.oct' })
@@ -197,7 +255,7 @@ RSpec.describe(MB::Sound::Synth::Growth) do
     expect(lengths[0]).not_to be_empty
   end
 
-  it 'is a knob as any other: undo, redo!, snap and recall, a line typed again, a saved set' do
+  it 'is a knob as any other: undo, redo!, snap and recall, how a saved set writes it' do
     s = playing('v.hz.saw * v.amp_env', voices: 4)
     count = -> { play(s, 80); [synth(s).voices, s.knob_named(:'x/synth/voices').latest_value] }
     type(s, 'turn :"x/voices", 9') # (its short name)
