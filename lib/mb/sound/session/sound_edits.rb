@@ -44,10 +44,13 @@ module MB
         # What waits to land with a sound of the track that +c+ starts, but has
         # no start to follow, follows +c+: the rebuild it followed was
         # superseded or cancelled (two edits within a beat in sound design ended
-        # at the first one's number), or it waited for a stop later than +c+.
+        # at the first one's number), or it waited for a stop later than +c+.  A
+        # line's routing too: superseded by a line for a sooner launch point,
+        # its send landed after that line's, over it.
         def lead_landings(c)
           list = @changes.select { |x|
-            next false unless landing?(x) && !x.equal?(c) && Name[x.knob.name].owner == c.subject
+            next false if x.equal?(c)
+            next false unless landing?(x) ? Name[x.knob.name].owner == c.subject : x.kind == :route && x.subject == c.subject && x.follows
             x.follows ? x.follows.lands.nil? && @changes.none? { |y| y.equal?(x.follows) } : x.time > c.time
           }
           return if list.empty?
@@ -60,6 +63,31 @@ module MB
           }
         end
         private :lead_landings
+
+        # Lands with +stop+ (its Change, nil where nothing played: now), in
+        # order, the numbers and routing that were to land with +starts+, which
+        # it took off the queue with no line in their place: they are what the
+        # track's line says, so its next start has them, and what is typed
+        # after the stop comes after them.  Left to wait, they landed at their
+        # bar or moved to the next start (#lead_landings), over a line typed
+        # since: `track`, `stop`, `track`, `bg` played the first line's cutoff
+        # and send.  (Dropped with the starts, `track`, `stop`, `bg` played the
+        # line before.)  Called with @render_lock held.
+        def land_left(starts, stop)
+          list = @changes.select { |x| (landing?(x) || x.kind == :route) && starts.any? { |c| c.equal?(x.follows) } }
+          return if list.empty?
+
+          # (a take's replay types the stop a little ahead of its time)
+          time = stop && stop.lands.nil? ? stop.time : @transport.position
+          @changes -= list
+          list.each { |x|
+            x.follows = nil
+            x.time = time
+            queue_change(x)
+          }
+          commit_queued_due
+        end
+        private :land_left
 
         # Undo subject of the changes to the live cable named +cable+ on
         # +knob+ (`wire`, `unwire`, `mute`, REVERT): each change carries that
