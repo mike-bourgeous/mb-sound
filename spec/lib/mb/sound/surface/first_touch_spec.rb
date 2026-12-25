@@ -69,19 +69,22 @@ RSpec.describe MB::Sound::UI::Inspect::FirstTouch, :aggregate_failures, render_b
   # turned another setting)
   it 'keeps its page under the hand while its first turn waits for the bar' do
     r = rig
-    r.type 'track :t, seq(C3).n1.loop, L.inst.jungle_keys; bg :t'
-    r.run(0.5)
-    r.page!(0, 1)
+    r.type 'track :t, seq(C3).n1.loop, L.inst.house_bass; bg :t'
+    r.type 'fx :t, ->(s) { s.delay(0.2, feedback: 0.3) }', 2.6
+    _, i, j = r.pages.find { |title, *| title == 'TRACK FX' }
+    r.page!(i, j)
     before = r.columns
-    n = before.index(:'t/sine_phase') + 1
+    r.fader(2, 0.7)
+    r.run(1.1) # (just past a bar)
     [0.7, 0.5, 0.3].each do |v|
-      r.here { r.model.input(:"fader#{n}", :value, v) }
+      r.here { r.model.input(:fader3, :value, v) }
       r.run(0.3)
-      expect(r.columns.first(before.compact.length)).to eq(before.compact)
+      expect(r.columns).to eq(before)
     end
     r.bar
-    expect(r.columns.first(before.compact.length)).to eq(before.compact)
-    expect(r.value(:'t/sine_phase')).to be_within(0.01).of(0.3)
+    expect(r.columns).to eq(before)
+    expect(r.value(:'t/fx/wet')).to be_within(0.01).of(0.3)
+    expect(r.value(:'t/fx/feedback')).to be_within(0.01).of(0.4)
   end
 
   it "has its column in the inspector's row too, before its first touch and after" do
@@ -95,5 +98,51 @@ RSpec.describe MB::Sound::UI::Inspect::FirstTouch, :aggregate_failures, render_b
     r.fader(3, 0.4)
     r.bar
     expect(row.().columns).to include(time: [1, 1], feedback: [1, 2], wet: [1, 3])
+  end
+
+  describe 'in a chain of effects' do
+    # The TRACK FX page of :t with effects +fx+ (Ruby).
+    def effects(r, fx)
+      r.type "fx :t, #{fx}", 2.6
+      _, i, j = r.pages.find { |title, *| title == 'TRACK FX' }
+      r.page!(i, j)
+    end
+
+    def touch(r, n, v)
+      r.fader(n, v)
+      r.bar
+    end
+
+    # (the one touched is :"t/fx/cutoff": the first one's column took it)
+    it 'keeps two cutoffs on their columns, the second touched first' do
+      r = rig
+      r.type 'track :t, seq(C3).n1.loop, L.inst.house_bass; bg :t'
+      effects(r, '->(s) { s.hp1(50).lp4(3000) }')
+      expect(r.columns.first(2)).to eq(%i[t/fx/cutoff t/fx/cutoff])
+      touch(r, 2, 0.6)
+      expect(r.columns.first(2)).to eq(%i[t/fx/cutoff2 t/fx/cutoff])
+      high = r.at(1)
+      touch(r, 1, 0.3)
+      expect(high).not_to be_within(0.05).of(0.3)
+      expect(r.columns.first(2)).to eq(%i[t/fx/cutoff2 t/fx/cutoff])
+      expect { r.type 'ruby :t' }.to output(%r{hp1\(knob\(:"t/fx/cutoff2"\)\)\.lp4\(knob\(:"t/fx/cutoff"\)}).to_stdout
+      expect(r.misturned).to eq([])
+    end
+
+    # (a touched number was found by its effect's place when it was bound)
+    it "goes with its effect when the chain changes, and is no other effect's" do
+      r = rig
+      r.type 'track :t, seq(C3).n1.loop, L.inst.house_bass; bg :t'
+      effects(r, '[->(s) { s.delay(0.2, feedback: 0.3) }]')
+      touch(r, 3, 0.4)
+      expect(r.columns[2]).to eq(:'t/fx/wet')
+      effects(r, '[->(s) { s.lp4(3000) }, *fx(:t).to_a]')
+      expect(r.columns[2]).to eq(:'t/fx/wet')
+      expect(r.columns.count(:'t/fx/wet')).to eq(1)
+      touch(r, 3, 0.7)
+      expect(r.values.select { |k, _| k.to_s.start_with?('t/fx/wet') }).to match(:'t/fx/wet' => be_within(0.01).of(0.7))
+      r.type 'fx :t, :off', 2.6
+      expect(r.places.keys.grep(%r{/fx/})).to eq([])
+    end
   end
 end

@@ -24,18 +24,16 @@ module MB
           def initialize(session, track)
             @session = session
             @track = track
-            # ({ [a call's key, its argument] => the knob it is now })
+            # ({ [a call's key, its argument] => the knob it is now }; the
+            # effect's place in the chain is today's, not the one it was
+            # bound at)
             @made = {}
-            (session.arrangement.tracks[track]&.fx || []).each do |f|
+            (session.arrangement.tracks[track]&.fx || []).each_with_index do |f, i|
               next unless f.respond_to?(:literal_bindings)
 
-              f.literal_bindings.each { |t, kn| @made[[t.key, t.arg]] = kn if t.build? }
+              f.literal_bindings.each { |t, kn| @made[[[:top, :track_fx, i, *Arrangement::LiteralBinding.relative_key(t.key)], t.arg]] = kn }
             end
           end
-
-          # The knobs that numbers of the track's effects are, though no node
-          # reads them ({ name => true }).
-          def effect_knobs = @made.each_value.to_h { |k| [k, true] }
 
           # Entry +e+ of row +n+ (NodeInfo).
           def entry(n, e)
@@ -43,10 +41,10 @@ module MB
 
             call = Call.new(method: m[:method].to_sym, param: m[:param].to_sym, nth: m[:nth].to_i)
             insert = n.section == :track_fx
-            if insert && (k = knob(@made[key(call)]))
+            if insert && !@made.empty? && (k = knob(@made[key(call)]))
               return e.with(name: k.name, state: :rebuild, line: nil, value: k.latest_value, param: k.spec.param)
             end
-            if @session.arrangement.live_param_line(@track, { call.method => call.param }, call.nth)
+            if !insert && @session.arrangement.live_param_line(@track, { call.method => call.param }, call.nth)
               return e.with(state: :fixed, line: nil, reason: "the sound as it plays now doesn't read #{e.label}")
             end
             return e if !insert || m[:as] || knob(e.name)
@@ -66,15 +64,20 @@ module MB
 
           def knob(name) = name && @session.heard_view { @session.knob_named(name) }
 
-          def key(call)
-            @keys ||= Hash.new { |h, m| h[m] = Arrangement::LiteralBinding.keys_of(roots, m) }
-            (k = @keys[call.method][call.nth]) && [k, call.param]
+          def key(call) = (k = keys[call.method]&.[](call.nth)) && [k, call.param]
+
+          # { method => its calls' keys } of the graph playing, from one walk a
+          # graph (90 ms for a voice of 8500 nodes), kept while the graph is.
+          def keys
+            @keys ||= begin
+              g = @session.ui_graphs[@track] || @session.arrangement.idle_graph(@track)
+              root = g && Inspect.roots(g).first
+              root ? KEYS[root] ||= Arrangement::LiteralBinding.keys_by_method(Arrangement::LiteralBinding.nodes(Inspect.roots(g))) : {}
+            end
           end
 
-          def roots
-            g = @session.ui_graphs[@track] || @session.arrangement.idle_graph(@track)
-            g ? Inspect.roots(g) : []
-          end
+          KEYS = ObjectSpace::WeakMap.new
+          private_constant :KEYS
         end
       end
     end

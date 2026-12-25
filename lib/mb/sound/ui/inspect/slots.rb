@@ -253,6 +253,7 @@ module MB
               @key = {}.compare_by_identity
               @named = {}
               @touch = FirstTouch.new(session, info.track)
+              @read = info.knobs.to_h { |k| [k, true] }
               info.nodes.each do |n|
                 n.entries.each do |own|
                   e = @touch.entry(n, own)
@@ -473,13 +474,16 @@ module MB
 
             # +list+ and the instrument's own knobs that no row shows.
             def loose(list)
-              effects = @touch.effect_knobs
               list + @own.select { |k, v|
                 nm = Session::Name[k]
-                !@entry.key?(k) && !effects.key?(k) && Session::Knobs.panel_knob?(v) && !Surface::SessionSide::STRIP_LEAVES.include?(nm.leaf) &&
+                !@entry.key?(k) && !orphan?(nm) && Session::Knobs.panel_knob?(v) && !Surface::SessionSide::STRIP_LEAVES.include?(nm.leaf) &&
                   !@info.insert_knobs.key?(k) && (@voices.nil? || voice_of(nm).nil?)
               }.keys.sort_by { |k| order(k) }
             end
+
+            # True for an effect's knob (:"pad/fx/wet") that nothing in the graph
+            # reads: read as the effect builds, or its effect is gone.
+            def orphan?(name) = name.parts[1].to_s == 'fx' && !@read[name.to_sym]
 
             # TRACK FX, in chain order: each effect's rows by relevance,
             # then its knobs that no row shows.
@@ -614,10 +618,30 @@ module MB
             # in the next (an oscillator's phase, once it is synced).
             def rename(kept, names, here)
               was = (@memory[:marks] ||= {})
+              kept = rename_effects(kept, names, here)
               new = (names - kept).select { |k| mark(k) }.to_h { |k| [mark(k), k] }
               kept = kept.map { |k| here[k] || !(m = was[k]) ? k : new.delete(m) || k } unless new.empty?
               names.each { |k| (m = mark(k)) && was[k] = m }
               kept
+            end
+
+            # The same for the numbers of effects, whose knobs are named as they
+            # are touched: of two cutoffs the one touched first is
+            # :"pad/fx/cutoff", wherever it stands.  A number goes by what it is
+            # (#mark), a knob by its name, wherever its effect moved.
+            def rename_effects(kept, names, here)
+              was = (@memory[:effects] ||= {})
+              effect = names.to_h { |k| [k, mark(k)] }.select { |_, m| m && m[0] == :effect }
+              now = effect.invert
+              stay = kept.select { |k| here[k] && was[k]&.last }.to_h { |k| [k, true] }
+              out = kept.map { |k|
+                next k if stay[k] || !(m = was[k]&.first)
+
+                n = now[m]
+                n && !stay[n] ? n : effect[k] && effect[k] != m ? nil : k
+              }
+              effect.each { |k, m| was[k] = [m, @entry[k].line.nil?].freeze }
+              out
             end
 
             # What setting +k+ is, whatever its name: its row's label and its

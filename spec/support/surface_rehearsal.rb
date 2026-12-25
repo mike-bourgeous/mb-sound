@@ -192,11 +192,17 @@ class SurfaceRehearsal
   # hands let go (over 2 the motors have had their say).
   def misturned(follow: [], wait: 2.2)
     names = columns
-    live, first = names.each_with_index.filter_map { |k, i| [k, i + 1] if k && names.index(k) == i }.partition { |k, _| knob(k) }
+    live = names.each_with_index.filter_map { |k, i| [k, i + 1] if k && names.index(k) == i && knob(k) }
     out = moved_wrong(names, live, follow, wait)
-    first.each { |one| out.concat(moved_wrong(names, [one], follow, wait)) }
+    # (two effects' cutoffs would both be :"pad/fx/cutoff": the second is
+    # named apart once the first is touched)
+    (1..8).each do |n|
+      now = columns
+      k = names[n - 1] && now[n - 1]
+      out.concat(moved_wrong(now, [[k, n]], follow, wait)) if k && !knob(k)
+    end
     now = columns
-    out << "columns now #{now.inspect}, before #{names.inspect}" unless names.zip(now).all? { |a, b| a.nil? || a == b }
+    out << "columns now #{now.inspect}, before #{names.inspect}" unless names.zip(now).each_with_index.all? { |(a, b), i| a.nil? || a == b || (b && names.index(a) != i) }
     out.map { |x| "#{title}: #{x}" }
   end
 
