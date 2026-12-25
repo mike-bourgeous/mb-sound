@@ -74,7 +74,8 @@ module MB
         # new sound queued to land with it, and for an undo's restore of a
         # knob: what a line typed before it lands builds on
         # (SoundEdits#landing_turn).  +clip+ is the clip the graph it starts
-        # was built for (Session#built_clip).  +knob+ is the knob a turn moves
+        # was built for (Session#built_clip), and +line+ what the line that a
+        # carrying rebuild is for gives of its clips (Session#waiting_line).  +knob+ is the knob a turn moves
         # or a cable's change is on: its name may be another's by the time it
         # lands or is undone, or nobody's.  +cable+ is the cable a `wire` line's
         # change lands (a member cable is prepared for it, and canceled with
@@ -99,7 +100,7 @@ module MB
         # didn't know the change (KeyChanges#planned_key_at).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :clip, :knob, :cable, :failed, :under, :target, :through, :container, :waiting, :keeps, :aims, :restores, :known_at,
+          :reissued, :sound, :clip, :knob, :cable, :failed, :under, :target, :through, :container, :waiting, :keeps, :aims, :restores, :known_at, :line,
           keyword_init: true
         )
 

@@ -100,7 +100,8 @@ module MB
 
         # Notes node instance variables kept from the new node on a carry:
         # its own stream's position and generation, frame counts, and grid
-        # bookkeeping (the rest is the old node's held notes and values).
+        # bookkeeping (the rest is the old node's held notes and values; its
+        # settings, which are the new line's, are Notes::Node.settings).
         NOTES_KEEP = %i[@generation @frames_read @tail @grid_end @grid_generation @smooth_generation].freeze
 
         class << self
@@ -119,7 +120,11 @@ module MB
         # play) to +old_input+'s (see the module description).  Returns a
         # Plan.  +found+ is the new graph's nodes when listed already
         # (Session#graph_nodes).
-        def plan(old_input, new_nodes, found: nil)
+        #
+        # +clip+ is the clip the new graph was built for (nil: not a track's), and
+        # +line+ what the line typed again says (.keep_clips); nil for a rebuild
+        # of the line there is (a bind, a build knob).
+        def plan(old_input, new_nodes, found: nil, clip: nil, line: nil)
           old_nodes = old_input.instance_variable_get(:@nodes) || []
           all = graph_nodes(new_nodes, found)
           old_all = nil
@@ -146,6 +151,7 @@ module MB
             if old_sources.all? { |o| o.clip.equal?(first.clip) && pending.(o).equal?(pending.(first)) }
               all.grep(MIDI::ClipSource).each do |x|
                 next if seen[x.__id__]
+                next unless clip.nil? || track_clip?(x, clip) # (a tween the line adds took the melody's clip)
                 seen[x.__id__] = true
                 pairs << [first, x]
               end
@@ -183,6 +189,7 @@ module MB
           adopts, pairs = pairs.partition { |_, n| adopt?(n) }
           unfit = adopts.reject { |o, n| fits?(o, n) }
           adopts -= unfit
+          placed = keep_clips(adopts, pairs, all, clip, line)
 
           # What voices hold that starts fresh or went (VoiceChanges)
           paired = (pairs + adopts + unfit).filter_map { |o, x| [x.__id__, true] unless shift(o, x) }.to_h
@@ -207,12 +214,107 @@ module MB
           end
           handing, forgiven, changed = changes.settle(inside || [])
 
+          matched = (pairs + adopts + unfit).count { |_, x| in_all[x.__id__] && paired[x.__id__] } + forgiven
+          pairs = pairs.reject { |_, n| placed[n.__id__] } unless placed.empty?
           Plan.new(pairs: pairs.freeze, adopts: adopts.freeze, unfit: unfit.freeze, synths: m.synths.freeze, stateful: stateful.length,
                    # (one that a changed setting moves crossfades, as a fresh one)
-                   matched: (pairs + adopts + unfit).count { |_, x| in_all[x.__id__] && paired[x.__id__] } + forgiven,
+                   matched: matched,
                    uncarried: rest.count { |x| uncarried?(x) } + unfit.length, left: gone.length, changed: changed, handing: handing.freeze, outside: outside,
                    old_input: old_input, sleepers: sleepers.freeze, voices: m.voices.freeze, lanes: nil,
                    fresh: (pairs.map(&:last) + m.voices.flat_map(&:copied)).to_h { |x| [x, x.plan_snapshot] }.compare_by_identity)
+        end
+
+        # Tells the new clip sources of +adopts+ (see Plan) which of them play their
+        # own clips (MIDI::ClipSource#keep_clip): a line typed again hands over
+        # what runs, never what it says.  +line+ is :clip if the line gave the
+        # track its clip (+clip+), and :code if only a new patch, whose track
+        # plays on what it plays, a swap included.  Clips the patch makes of its
+        # own (a tween's) are always the new code's, but for one swapped in since
+        # over the same code.  +pairs+ are the pairs whose state is copied, and +all+
+        # the new graph's nodes.
+        #
+        # Returns the ids of those that take no state ({ id => true }): glides
+        # that find their value from the clip's place (Glide#resumes?), whose
+        # clip has other values now, or who start from another.
+        def keep_clips(adopts, pairs, all, clip, line)
+          placed = {}
+          return placed if clip.nil?
+
+          by_source = nil
+          adopts.each do |o, n|
+            next unless n.is_a?(MIDI::ClipSource)
+            given = track_clip?(n, clip)
+            if given && line != :clip
+              remade, root = remade_clip(o, n, clip)
+              n.keep_clip(:other, root: root, clip: remade) if remade
+              next
+            end
+
+            by_source ||= readers_by_source(all)
+            readers = by_source[n] || []
+            tween = readers.any? && readers.all? { |x| x.is_a?(Notes::Glide) && x.resumes? }
+            same = !tween || pairs.all? { |a, b| readers.none? { |x| x.equal?(b) } || b.starts_as?(a) }
+            next if !given && line.nil? && same && reads_same?(n.clip, o.written_clip)
+            root = (n.clip.lineage & track_clips(clip)).first if given
+            next n.keep_clip(:same, root: root) if same && reads_same?(n.clip, o.pending_clip || o.clip)
+
+            if tween
+              n.keep_clip(:placed)
+              readers.each { |x| placed[x.__id__] = true }
+            else
+              n.keep_clip(:other, root: root)
+              readers.each { |x| x.notes_moved! if x.is_a?(Notes::Node) }
+            end
+          end
+          placed
+        end
+
+        # The Notes nodes and Synths of +nodes+ by the source at the root of the
+        # stream they read.
+        def readers_by_source(nodes)
+          nodes.each_with_object({}.compare_by_identity) { |x, by|
+            stream = x.is_a?(Notes::Node) ? x.stream : (x.allocator.stream if x.is_a?(Synth))
+            (by[stream_root(stream)] ||= []) << x if stream
+          }
+        end
+
+        # True if clip source +source+ of a graph built for the track's +clip+ plays
+        # that clip, a row of it, or one the patch made from it.
+        def track_clip?(source, clip)
+          return true if source.port
+
+          own = track_clips(clip)
+          source.clip.lineage.any? { |c| own.any? { |x| x.equal?(c) } }
+        end
+
+        # A track's clip, or its kit's rows.
+        def track_clips(clip) = clip.is_a?(Sequence::Kit) ? clip.rows.values : [clip]
+
+        # The clip that old source +o+ plays, made anew as new source +n+'s code
+        # makes its own of the track's +clip+ (`c.transpose(7)` where it was
+        # `c.transpose(12)`), for a graph that plays on what the track plays,
+        # and the track's clip in it; nil if the code makes the same of it.
+        def remade_clip(o, n, clip)
+          return nil if clip.is_a?(Sequence::Kit)
+
+          places = [o.written_clip, n.clip].map { |c| c.lineage.index { |x| x.equal?(clip) } }
+          return nil if places.any?(&:nil?)
+
+          playing = o.pending_clip || o.clip
+          was, now = [playing, n.clip].zip(places).map { |c, i| c.lineage.first(i) }
+          root = playing.lineage[places[0]]
+          made = ->(steps) { steps.map { |c| c.derivation.map { |x| x.is_a?(Proc) ? x.source_location : x } } }
+          return nil if root.nil? || made.(was) == made.(now)
+          clip = now.reverse.reduce(root) { |c, step| step.rederive(c) }
+          [clip, root] unless reads_same?(clip, playing)
+        end
+
+        # True if clips +a+ and +b+ give a source the same notes at every place.
+        # (One that varies by the cycle is another clip each time it is made.)
+        def reads_same?(a, b)
+          return true if a.equal?(b)
+          a.variations.empty? && b.variations.empty? && a.looping? == b.looping? && a.align == b.align && a.clocking == b.clocking &&
+            !a.controls? && !b.controls? && Arrangement::PatchCheck.same_notes?(a, b)
         end
 
         # True if old node +node+ has something to ring out with, should no new
@@ -332,14 +434,15 @@ module MB
         # A node whose state won't go over (an error) is put back as it was
         # built, if it copies; one that adopts, or a Synth's notes, may have gone
         # over in part.  +failed+ is called with the error, the node, and
-        # whether it starts fresh (nil: the error is raised).
-        def apply(plan, give_back: false, failed: nil)
+        # whether it starts fresh (nil: the error is raised).  +at+ is the time
+        # it lands (whole notes, exact).
+        def apply(plan, give_back: false, failed: nil, at: nil)
           plan = plan.landed
           plan.sleepers.each(&:catch_up_sleepers)
           # (clip sources first: they take the old ones' notes in progress
           # before anything reads the old streams ahead)
           sources, adopts = plan.adopts.partition { |_, n| n.is_a?(MIDI::ClipSource) }
-          sources.each { |o, n| attempt(n, failed) { n.carry_adopt(o) } }
+          sources.each { |o, n| attempt(n, failed) { n.lands(at); n.carry_adopt(o) } }
           adopted = sources.to_h { |o, _| [o.__id__, true] }
           shifts = {}
           plan.synths.each do |o, n|
@@ -414,7 +517,7 @@ module MB
             cursor = reader.cursor
             keep = NOTES_KEEP.to_h { |iv| [iv, n.instance_variable_get(iv)] }
             own = n.sample_rate
-            n.plan_restore(snap)
+            n.carry_restore(snap)
             keep.each { |iv, v| n.instance_variable_set(iv, v) }
             reader.cursor = cursor
             n.state_moved!
@@ -429,6 +532,8 @@ module MB
               n.instance_variable_set(:@pending_chase, nil)
               n.skip_start_chase!
             end
+          elsif n.respond_to?(:carry_restore)
+            n.carry_restore(snap)
           else
             n.plan_restore(snap)
           end

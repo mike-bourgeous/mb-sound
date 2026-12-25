@@ -138,6 +138,7 @@ module MB
         exempt :cycles, "goes with the shape's tables: a swap once shape is"
         exempt :from, 'where the first note comes from: used up by it'
         exempt :resume, :marks, 'how the library wires it, not a setting'
+        settings :@time, :@seconds, :@gm, :@lengths, :@overshoot, :@overshoot_k, :@resume, :@from, :@from_number
 
         def initialize(stream, time:, legato: false, from: nil, overshoot: nil, shape: nil, cycles: nil, resume: false, notes: nil, sample_rate: 48000, marks: false)
           super(stream, notes: notes, sample_rate: sample_rate, marks: marks)
@@ -216,6 +217,15 @@ module MB
           @start = nil
           @length = nil
           @node_type_name = "Notes Glide#{' (legato)' if @legato}#{" #{@curves ? @curves.join(', ') : @curve}" if @curve}"
+        end
+
+        # True for one that finds its place in a glide from its clip's place
+        # (a tween's).
+        def resumes? = @resume
+
+        # True if this glide starts where glide +other+ does, and takes as long.
+        def starts_as?(other)
+          %i[@from_number @seconds].all? { |iv| instance_variable_get(iv) == other.instance_variable_get(iv) }
         end
 
         # The current output note number.

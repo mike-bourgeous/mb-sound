@@ -126,6 +126,8 @@ module MB
       # added to its number; notes without a mark give the same numbers
       # either way.
       class Number < NoteNode
+        settings :@marks, :@chase
+
         def initialize(stream, notes: nil, sample_rate: 48000, marks: false, chase: true)
           super(stream, notes: notes, sample_rate: sample_rate)
           @marks = marks
@@ -321,6 +323,8 @@ module MB
       # (see Notes#accent).
       class Accent < Velocity
         attr_reader :threshold
+
+        settings :@threshold
 
         include GraphNode::Declared
         param :threshold, -> { (0.0..1.0).at(0.8) }, role: :level, place: 0, deliver: true, description: 'Velocity an accent starts at', write: ->(v) { @threshold = v.to_f }
