@@ -202,7 +202,7 @@ module MB
           name = name_or_sound
           tr = s.arrangement.tracks[name]
           return MB::Sound.live_error(ArgumentError.new("bg #{name.inspect}: the track has no clip yet; give it one (`bg #{name.inspect}, clip`)")) if tr.patch? && tr.clip.nil?
-          if s.arrangement.clip_playing?(name)
+          if s.arrangement.clip_playing?(name) && !s.arrangement.rings_out?(name)
             $stdout.puts "bg #{name.inspect}: #{name.inspect} is already playing (`bg #{name.inspect}, clip` changes its clip)" if MB::Sound.live?
             return nil
           end

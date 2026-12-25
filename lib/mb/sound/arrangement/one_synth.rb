@@ -302,6 +302,13 @@ module MB
           "#{e.class}: #{first}"
         end
 
+        # False if the graph kept of track +tr+ (stopped or ringing out) is of
+        # another line, or has another effect: typed since.
+        def kept_build?(tr)
+          rev = @mutex.synchronize { @copy_revs[@session.kept_graph(tr.name)] }
+          rev.nil? || rev == tr.build_rev
+        end
+
         # True if a synth of track +tr+ as it is now is kept, stopped or
         # ringing out, that can play the keys again.
         def kept_synth?(tr)

@@ -1557,10 +1557,22 @@ module MB
         @session.command("bg #{name.inspect}") {
           before = undo_state
           time = start_time ? start_time.to_r : resolve(tr.q || @quant, tr, point)
-          result = set_track(tr, value, time, fade: fade)
+          result = if rings_out?(name) && (value == :on || value == true || tr.clocked_clip(value).equal?(tr.clocked_clip(tr.clip)))
+                     # (its one-shot again, over what still rings of it)
+                     start_track(tr, tr.clocked_clip(tr.clip), time, fade.nil? ? tr.fade : fade, spill: :release)
+                   else
+                     set_track(tr, value, time, fade: fade)
+                   end
           @session.note_undo_extra(self, before, undo_state)
         }
         result && @session.journal[result.seq]
+      end
+
+      # True if track +name+ is over but for its echo or release: it plays a
+      # one-shot that has ended, and no keys.
+      def rings_out?(name)
+        tr = tracks[name]
+        !tr.nil? && tr.patch? && !tr.clip.nil? && clip_playing?(name) && !@session.keys_on?(name) && @session.clips_over_by?(name, @session.now)
       end
 
       # Records a console swap (PlaybackMethods#swap) of +clips+ into
@@ -2604,7 +2616,7 @@ module MB
         end
         musical = time
         time = early(tr, time)
-        if tr.patch? && clip && clip.equal?(tr.clip) && @session.ringing?(tr.name) && !@session.playing_after_queue?(tr.name)
+        if tr.patch? && clip && clip.equal?(tr.clip) && @session.ringing?(tr.name) && !@session.playing_after_queue?(tr.name) && kept_build?(tr)
           # (not an older graph's tail under the one that plays: an `fx` then
           # changed nothing)
           # Still ringing out with this clip: bring the same graph back
