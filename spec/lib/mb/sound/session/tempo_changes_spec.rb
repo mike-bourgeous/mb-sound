@@ -648,4 +648,14 @@ RSpec.describe(MB::Sound::Session::TempoChanges) do
       expect(t.entries.select { |e| e.kind == :tempo }.length).to eq(2)
     end
   end
+
+  # (each made at first use gives Sessions another shape: Ruby warns at 8)
+  it 'makes no instance variable of the Session as the tempo ramps' do
+    session
+    before = session.instance_variables
+    session.add(0.1.constant, name: :a)
+    session.change_tempo_map(150, over: 1)
+    run(session, 4000)
+    expect(session.instance_variables - before).to eq([])
+  end
 end
