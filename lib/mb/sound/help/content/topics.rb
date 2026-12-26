@@ -526,7 +526,7 @@ module MB
       see :dynamics, :mixing
       example 'a dotted-eighth echo' do
         blip = seq(E5, rest, rest, rest, B4, rest, rest, rest).n8.loop
-        bg :try, (blip.tone.triangle.at(-14.db) * blip.amp_env).delay(1.n8.dotted, feedback: 0.5)
+        bg :try, (blip.tone.triangle.at(-14.db) * blip.amp_env).delay(1.n8.dotted, feedback: 0.5, dry: 1)
       end
       example 'a dual delay: 3/16 left, 5/16 right, repeats darkening' do
         blip = seq(E5, rest, rest, rest, B4, rest, rest, rest).n8.loop
