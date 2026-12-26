@@ -122,6 +122,16 @@ module MB
         # this one only fades (or comes back later, by `undo`, with its own).
         def handed_on = @faded_at = @time_frames + FADED * @sample_rate
 
+        # Turns to +count+ voices as a line does, and plays on with the block until
+        # the old ones have left (Session::Warming's exercise: a synth of no track,
+        # so no knob does it).
+        def exercise_voices(count)
+          prepare_setting(:voices, count)
+          @asked = @wanted = count
+          @wanted_moved = true
+          12.times { yield }
+        end
+
         # Builds what a turn to +count+ voices will need, before the turn (see
         # Knob#prepare_delivery).  On the thread that turns it.
         def prepare_setting(name, count)

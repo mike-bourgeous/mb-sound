@@ -249,6 +249,22 @@ RSpec.describe(MB::Sound::Synth::Growth) do
     expect(synth(s)).to equal(y)
   end
 
+  it 'turns in the warm-up too, voices joining and leaving, with nothing left behind' do
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, channels: 2)
+    @sessions << s
+    y = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3).n8.loop.synth(voices: 3) { |v| v.hz.saw.lp4(MB::Sound.per_voice(900.0..1500.0)) * v.amp_env(0.002, 0.02, 0.6, 0.01) }
+    s.add(y, name: :warm)
+    play(s, 3, n: 800)
+    turns = MB::Sound::Session::Warming::VOICE_TURNS
+    counts = Array.new(turns) { |i|
+      y.exercise_voices([5, 3][i % 2]) { s.process_buffer(800) }
+      y.voices
+    }
+    expect(counts).to eq([5, 3] * (turns / 2))
+    play(s, 40, n: 800)
+    expect(y.voice_list.length).to eq(5) # (three and the spares)
+  end
+
   it 'lets go of voices built for a turn that never came' do
     s = playing('v.hz.saw.lp4(600) * v.amp_env', voices: 4)
     play(s, 40, { 10 => 'wire :"x/lp4/cutoff", :velocity, 1.oct' })

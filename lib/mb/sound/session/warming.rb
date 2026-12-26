@@ -656,8 +656,11 @@ module MB
         # as long, 1.7 s of CPU, for 25 fewer blocks at a landing).
         CARRY_EXERCISES = 2
 
+        # How many times it turns a number of voices.
+        VOICE_TURNS = 6
+
         # About how long the carry exercise takes (see #warm_estimate).
-        CARRY_EXERCISE_SECONDS = 1.0
+        CARRY_EXERCISE_SECONDS = 1.25
 
         # Once per process (the console's MB::Sound.warm_up, else a carrying
         # graph's first warm-up): a small chord Synth rebuilt in a sandbox
@@ -666,7 +669,9 @@ module MB
         # compile: an effect added (crossfaded), the same effect again (a
         # cut), another in its place (the old one spills), none (its tail
         # spills), and more voices, then one (the others
-        # spill), and voices that hold less (they hand over in the synth).
+        # spill), and voices that hold less (they hand over in the synth).  Then
+        # voices that join and leave as their number is turned (Synth::Growth):
+        # the first turn of a session took 17 ms of the render thread.
         def warm_carry_exercise
           return if Warming.carry_exercised!
           box = exercise_sandbox
@@ -684,6 +689,12 @@ module MB
                 3.times { box.process_buffer }
               end
             end
+            # (values spread over the count: each turn builds them all again, and
+            # the old ones leave as soon as they are quiet)
+            turned = clip.synth(voices: 3) { |v| v.hz.saw.lp4(MB::Sound.per_voice(900.0..1500.0)) * v.amp_env(0.002, 0.02, 0.6, 0.01) * 0.1 }
+            box.add(turned, name: :warm_voices, start_time: box.transport.position + warm_mid_buffer(box))
+            3.times { box.process_buffer }
+            VOICE_TURNS.times { |i| turned.exercise_voices([5, 3][i % 2]) { box.process_buffer } }
           }
         ensure
           box&.close
