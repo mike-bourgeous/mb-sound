@@ -8,8 +8,11 @@
 require 'open3'
 require 'rbconfig'
 require 'mb/sound/help'
+require_relative '../../../../support/live_play_level'
 
 RSpec.describe MB::Sound::Help::Guide do
+  include LivePlayLevel
+
   chapters = MB::Sound::Help::Guide.chapters
 
   let(:lib) { File.expand_path('../../../../../lib', __dir__) }
@@ -82,6 +85,7 @@ RSpec.describe MB::Sound::Help::Guide do
     if console_examples.any?
       it "#{chapter.number} #{chapter.name}: every console example runs as typed, near the listening level", render_budget: { seconds: 240, reason: 'a chapter of examples, each played for its bars' } do
         session = new_session
+        play_at_live_level
         ref = self.class.reference
         problems = []
         # (files the examples write land in a folder of their own)

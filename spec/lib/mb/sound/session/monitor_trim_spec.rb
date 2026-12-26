@@ -128,7 +128,7 @@ RSpec.describe(MB::Sound::Session::MonitorTrim) do
     live = out_class.new(channels: 2, buffer_size: 800, sleep: :virtual) # a virtual clock: unpaced, the render thread wrote (and this kept) GBs while play waited
     MB::Sound.use_output(live)
     MB::Sound.play(100.hz.sine.at(-20.db).until(0.1), plot: false, quiet: true)
-    expect(peak(live.channel(0))).to be_within(0.05).of(-26) # (beside the mix: no master gain)
+    expect(peak(live.channel(0))).to be_within(0.05).of(-26 + MB::Sound.master_gain.to_db)
   ensure
     MB::Sound::Session.default.close
     MB::Sound.use_output(nil)

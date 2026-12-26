@@ -22,17 +22,15 @@ module MB
       # beside its mix, and the prompt waits until it ends; Ctrl-C stops it
       # (and returns to the prompt).
       # It goes to the phones when the output has a CUE (see
-      # CueMethods#cue_output), else straight to the output: no master gain
-      # or effects, only the monitor trim (#monitor_gain) and a limiter at
-      # -1 dBFS, so a file plays as loud as it is, and #rec_audio and buses don't
-      # hear it (see Session::Aside; a sidechain naming :play still does).  `bg x` plays it in
-      # the mix.  Genre templates and tracker modules set up tracks, so they
-      # play in the mix.  PLAY_OUTPUT=main (Session.play_output = :main)
-      # puts every play back in the mix.
-      #
-      # While it plays, the mix is plotted (see #visualize) unless +plot+
-      # is false, +quiet+ is true, or PLOT=0; +graphical+ and +spectrum+ as
-      # for #visualize.  Returns nil.
+      # CueMethods#cue_output), else straight to the output: no master
+      # effects, only the monitor trim (#monitor_gain) and a limiter at
+      # -1 dBFS, and #rec_audio and buses don't hear it (see Session::Aside; a
+      # sidechain naming :play still does).  A recording (a sound file, a
+      # Sample) plays as loud as it is; anything else is turned down by the
+      # master gain, as loud as on a track.  `bg x` plays in the mix.  Genre
+      # templates and tracker modules set up tracks, so they play in the mix.
+      # Session.play_output = :output plays everything by the monitor trim
+      # alone, and :main (or PLAY_OUTPUT=main) puts every play in the mix.
       #
       # Anything playable plays (see Playable.graph), each in a useful way:
       # - graphs and bundles (oscillators play until Ctrl-C), Pitches and
@@ -138,15 +136,14 @@ module MB
         nil
       end
 
-      # How a foreground #play of +sound+ goes beside the mix (:direct or
-      # :level; see Session::Aside), or nil for one in the mix.  With
-      # Session.play_output :level a recording (a sound file, a Sample or its
-      # Slices, audio arrays) still plays as it is.
+      # How a foreground #play of +sound+ goes beside the mix (:direct as it
+      # is, :level by the master gain; see Session::Aside), or nil for one in
+      # the mix.
       def self.play_aside(sound)
         case Session.play_output
         when :main then nil
-        when :level then recording?(sound) ? :direct : :level
-        else :direct
+        when :output then :direct
+        else recording?(sound) ? :direct : :level
         end
       end
 

@@ -95,13 +95,13 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
       expect(out.channel(0).length).to be >= arp.length
     end
 
-    it 'keeps full scale under the ceiling of the live output' do
-      play_quietly(1.constant.until(0.01))
+    it 'keeps a recording at full scale under the ceiling of the live output' do
+      play_quietly([1.0] * 480)
       expect(out.channel(0).max).to be_within(1e-6).of(MB::Sound::Session::SafetyLimiter::SAFETY_CEILING.to_f)
 
       out.written.clear
       MB::Sound.master(on: :now) { |mix| mix * 1 } # (a chain takes MAIN's limiter off, not this one)
-      play_quietly(1.constant.until(0.01))
+      play_quietly([1.0] * 480)
       expect(out.channel(0).max).to be_within(1e-6).of(MB::Sound::Session::SafetyLimiter::SAFETY_CEILING.to_f)
     end
 
@@ -128,9 +128,10 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
     describe 'beside the mix' do
       let(:tone) { -> { 0.5.constant.until(0.05) } }
 
-      after(:each) { MB::Sound::Session.play_output = :direct }
+      after(:each) { MB::Sound::Session.play_output = :level }
 
-      it 'plays past the master gain and chain, by the monitor trim alone' do
+      it 'plays past the master gain and chain at :output, by the monitor trim alone' do
+        MB::Sound::Session.play_output = :output
         MB::Sound.master(on: :now) { |mix| mix * 0.25 }
         play_quietly(tone.())
         expect(out.channel(0).max).to be_within(1e-6).of(0.5)
@@ -143,23 +144,23 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
         MB::Sound::Session.monitor_gain = 1
       end
 
-      it 'goes back into the mix with Session.play_output = :main, and at :level is as loud as a track' do
+      it 'is as loud as on a track, a recording as it is, and goes back into the mix with Session.play_output = :main' do
         level = MB::Sound.master_gain
-        MB::Sound::Session.play_output = :main
+        MB::Sound.master(on: :now) { |mix| mix * 0.25 }
         play_quietly(tone.())
         expect(out.channel(0).max).to be_within(1e-6).of(0.5 * level)
 
         out.written.clear
-        MB::Sound::Session.play_output = :level
-        MB::Sound.master(on: :now) { |mix| mix * 0.25 }
+        MB::Sound::Session.play_output = :main
         play_quietly(tone.())
-        expect(out.channel(0).max).to be_within(1e-6).of(0.5 * level)
+        expect(out.channel(0).max).to be_within(1e-6).of(0.5 * level * 0.25)
+        MB::Sound::Session.play_output = :level
 
         # (a recording as it is)
         out.written.clear
         play_quietly([0.5] * 2400)
         expect(out.channel(0).max).to be_within(1e-3).of(0.5)
-        expect { MB::Sound::Session.play_output = :phones }.to raise_error(ArgumentError, /:direct, :level, :main/)
+        expect { MB::Sound::Session.play_output = :phones }.to raise_error(ArgumentError, /:level, :output, :main/)
       end
 
       it 'says so when a master chain or a recording makes a difference' do

@@ -19,9 +19,10 @@ module MB
         player on a shared timeline; `play` is the foreground version
         (waits until the sound ends; Ctrl-C to stop).  `play` is a listen
         beside the mix: on CUE when the output has it (`help :cue`), else
-        straight to the output, past the master gain and effects, under a
-        limiter at -1 dBFS (`monitor_gain` turns it down), and no recording
-        hears it; `bg x` plays in the mix.  Commands return
+        straight to the output, past the master effects, and no recording
+        hears it.  It is as loud as on a track, and a sound file or Sample
+        as loud as it was recorded, under a limiter at -1 dBFS
+        (`monitor_gain` turns it down).  `bg x` plays in the mix.  Commands return
         journal entries that say where they land.  Sounds end through
         envelopes, clips, `until` (alias `for`: `.for(2.bars)`), or `stop`
         (`fadeout :pad` fades one track out over 4 bars and `fadein :pad`
@@ -54,7 +55,7 @@ module MB
         play seq(A3, C4, E4, A4, E4, C4, A3.n4).n8, gain: -14.db
       end
       example 'play two seconds of a break as a Sample', bars: 1 do
-        play breakbeat(:jungle).trim(...2.seconds), gain: -10.db
+        play breakbeat(:jungle).trim(...2.seconds), gain: -20.db
       end
       example 'play a grid on a TR-909' do
         play grid(16, kick: 'X...x...', snare: '....x...', hat: 'x.x.x.x.'), gain: -13.5.db

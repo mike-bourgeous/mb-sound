@@ -272,9 +272,12 @@ The render thread gets the Mach time-constraint policy (the maintainer's pick: "
 
 What draws the mix sees it (`Session#drawn_with_aside`: the UI feed's scope and meters, `add_tap(heard: true)`); one on CUE is drawn only by `play`'s own plot.  Only a foreground `play` in the console or a realtime script is beside the mix: in a `render` or scheduled block, a take's replay, and for genre templates and tracker modules (they set up tracks) `play` is in the mix as before.  `bg x` plays in the mix.
 
-`Session.play_output=` (or `PLAY_OUTPUT` in the environment) is the switch: `:direct` (as above), `:level` (beside the mix too, but turned down by the master gain unless it is a recording, so a sound is as loud as on a track), `:main` (in the mix, as before 2026-12-26).
+`Session.play_output=` (or `PLAY_OUTPUT` in the environment) is the switch:
+- `:level` (the default): what is played from notes and graphs is turned down by the master gain (not its effects), so it is as loud as on a track, and a later "keep this as a track" doesn't jump; a recording (`PlaybackMethods.recording?`: a sound file, a Sample or its Slices, audio arrays) plays as it is, so a `rec_audio` file comes back as loud as it was;
+- `:output`: everything by the monitor trim alone, his words to the letter.  At the default master gain that is 10 dB louder than before 2026-12-26 for everything typed: a full-scale tone goes from -10 dBFS to the ceiling;
+- `:main`: in the mix, as before 2026-12-26.
 
-Open: help and guide examples that `play` were leveled through the master gain, so at `:direct` they peak about 10 dB higher than the listening level's rule (`Help::Level::EXAMPLE_PEAK_OVER_TONE_DB`), and the guard specs, which play in non-realtime Sessions, don't see it.  At `:level` they keep it.
+Help and guide examples that `play` are leveled for `:level` (`Help::Level`).  The guard specs play them in non-realtime Sessions, where `play` is in the mix, so `LivePlayLevel` (`spec/support/live_play_level.rb`) gives recordings the master gain back there.
 
 ### Closing at exit
 

@@ -20,10 +20,11 @@ module MB
       # bit-transparent below the ceiling, so the output is untouched
       # otherwise.
       #
-      # The way back is one switch, .play_output (PLAY_OUTPUT=main).
+      # How loud it is there, and the way back into the mix, is one switch:
+      # .play_output (PLAY_OUTPUT=main).
       module Aside
         # Where `play` goes (see .play_output=).
-        PLAY_OUTPUTS = %i[direct level main].freeze
+        PLAY_OUTPUTS = %i[level output main].freeze
 
         # After the last such player the sum's limiter glides out over this
         # (seconds; several of its releases), so MAIN over the ceiling (under
@@ -35,14 +36,15 @@ module MB
         end
 
         module ClassMethods
-          # Where a foreground `play` goes: :direct (beside the mix, by the
-          # monitor trim alone; the default), :level (beside the mix, what
-          # is played from notes and graphs turned down by the master gain,
-          # so it is as loud as on a track without a master chain, and
-          # recordings as they are), or :main (into the mix, as before
+          # Where a foreground `play` goes: :level (beside the mix, what is
+          # played from notes and graphs turned down by the master gain, so
+          # it is as loud as on a track without a master chain, and
+          # recordings as they are; the default), :output (beside the mix,
+          # everything by the monitor trim alone: 10 dB louder at the
+          # default master gain), or :main (into the mix, as before
           # 2026-12-26).  Starts from the environment's PLAY_OUTPUT.
           def play_output
-            @play_output ||= checked_play_output(ENV['PLAY_OUTPUT'].to_s.empty? ? :direct : ENV['PLAY_OUTPUT'])
+            @play_output ||= checked_play_output(ENV['PLAY_OUTPUT'].to_s.empty? ? :level : ENV['PLAY_OUTPUT'])
           end
 
           def play_output=(where)
