@@ -95,15 +95,28 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
     expect(gains(:hall, [:pluck], wet: 1, dry: 0)).to eq(gains(:hall, [:pluck], mix: 1))
   end
 
-  it 'leaves a preset used plainly as it was, whatever goes in and comes out' do
+  # (his pick on :hall, :plate, and :shimmer, 2026-12-26: a plain reverb is as
+  # loud as the dry sound; until then each preset had a balance of its own)
+  it 'plays the dry sound and a reverb as loud when a preset is used plainly, and its old balance with makeup: false' do
+    x = [phrases[:pluck][0][0...24_000]] * 2
     [*described_class.presets.keys, nil].each do |name|
-      [[1, 1], [1, 2], [2, 2]].each do |i, o|
-        x = [phrases[:pluck][0][0...24_000]] * i
-        opts = { output_channels: o, extra_time: 0, **(name ? {} : { room_size: 0.5 }) }
-        now, was = [{}, { makeup: false }].map { |m| rendered(described_class.reverb(name, input: input(x), **opts, **m)) }
-        expect((now[0] - was[0]).abs.max).to be < was[0].abs.max * 0.012, "#{name.inspect} #{i} in, #{o} out" # (0.1 dB)
-      end
+      opts = { output_channels: 2, extra_time: 0, **(name ? {} : { decay: 3 }) }
+      plain, given = [{}, { dry: 1, wet: 1 }].map { |o| rendered(described_class.reverb(name, input: input(x), **opts, **o)) }
+      expect(plain).to eq(given), name.inspect
+      old = described_class.reverb(name, input: input(x), makeup: false, **opts).outputs[0].sources[:reverb]
+      want = described_class::OLD_LEVELS[name]
+      expect([old.wet, old.level]).to eq([want[:wet].to_f, want[:lines] ? described_class.classic_level(*want[:lines]) : 1.0]), name.inspect
     end
+  end
+
+  it 'leaves no dry sound with mix: 1 or dry: 0 (what a send wants), and all of it without' do
+    x = [phrases[:pluck][0]] * 2
+    opts = { input: input(x), output_channels: 2, extra_time: 0, predelay: 0.05 }
+    first = ->(o) { rendered(described_class.reverb(:hall, **opts, input: input(x), **o))[0][0...2400] } # (before the reverb begins)
+    expect(first.({ mix: 1 }).abs.max).to eq(0)
+    expect(first.({ dry: 0 }).abs.max).to eq(0)
+    expect(first.({})).to eq(x[0][0...2400])
+    expect(gains(:hall, [:pluck], dry: 0)).to eq(gains(:hall, [:pluck], mix: 1))
   end
 
   it 'plays the guide\'s reverb bus at the level its send says' do
@@ -276,6 +289,38 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
     [:dnb, :techno].each { |g| expect(MB::Sound.genre(g).to_ruby).to match(/reverb.*makeup: true/) }
   end
 
+  # (the maintainer, 2026-12-26: "it should be clear from docs or usage that dry is included")
+  describe 'a plain reverb on a send' do
+    let(:said) { /bus :verb: its reverb plays the dry sound too, so :p is heard twice.*mix: 1/ }
+    let(:track) { 'track(:p, seq(C4).n4.loop) { |c| c.tone.saw.at(0.1) }' }
+
+    it 'is said once for each time the bus is defined, by feed, by send:, and when the bus comes last' do
+      s = session
+      run(s, "bus(:verb) { |s| s.hp1(200).reverb(:hall) }; #{track}")
+      expect { run(s, 'feed :p, :verb, -6.db') }.to output(said).to_stderr
+      expect { run(s, 'feed :p, :verb, -9.db') }.not_to output.to_stderr
+      expect { run(s, 'bus(:verb) { |s| L.fx.reverb.plate.(s) }') }.to output(said).to_stderr
+      s = session
+      run(s, 'bus(:verb) { |s| s.reverb }')
+      expect { run(s, track.sub('n4.loop', 'n4.loop, send: { verb: -6.db }')) }.to output(said).to_stderr
+    end
+
+    it "isn't said of a bus that means it, one that tracks play into, or a set or an old take" do
+      ['s.reverb(:hall, mix: 1)', 's.reverb(:hall, dry: 0)', 's.reverb(:hall, mix: 0.3)', 's.reverb(:room).compress(threshold: -20.db)', 's.delay(0.2, mix: 1).reverb(:hall)'].each do |fx|
+        s = session
+        expect { run(s, "bus(:verb) { |s| #{fx} }; #{track}; feed :p, :verb, -6.db") }.not_to output.to_stderr
+      end
+      s = session
+      expect { run(s, "bus(:verb) { |s| s.reverb(:room) }; #{track.sub('n4.loop', 'n4.loop, to: :verb')}; track(:q, seq(C3).n1.loop) { |c| c.tone }; feed :q, :verb, -6.db") }.not_to output.to_stderr
+      s = session
+      text = "graph #{first}, name: \"s\", kind: :set\n\nbus :verb do |sig|\n  sig.reverb(:hall)\nend\ntrack :a, seq(A3).n4.loop, send: { verb: 0.5 } do |c|\n  c.hz.sine\nend\n"
+      expect { MB::Sound::Session.with_context(session: s) { io.load(text) } }.not_to output.to_stderr
+      s = session
+      s.reverb_makeup = false
+      expect { run(s, "bus(:verb) { |s| s.reverb(:hall) }; #{track}; feed :p, :verb, -6.db") }.not_to output.to_stderr
+    end
+  end
+
   it 'takes an insert from dry to the reverb alone, as loud, with its mix knob' do
     tk = MB::Sound::Arrangement::TrackKnobs
     described_class.presets.each_value do |e|
@@ -283,7 +328,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
       at = ->(m) { v = mix.convert.call(m); (v.respond_to?(:values) ? v.values : v).values_at(:dry, :wet) }
       expect(at.(0)).to eq([1, 0])
       expect(at.(1)).to eq([0, 1])
-      expect(at.(mix.start)).to match([be_within(1e-9).of(1), be_within(1e-9).of(e.settings[:wet].to_f)])
+      expect(at.(mix.start)).to match([be_within(1e-9).of(1), 1.0])
     end
   end
 
@@ -293,7 +338,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
     x = [phrases[:pluck][0]]
     expect(rendered(e.(input(x)))).to eq(rendered(input(x).reverb(:hall, decay: 3, mix: 0.4)))
     expect(e.settings).not_to include(:wet) # (`ruby` prints them all)
-    expect(MB::Sound::L.fx.hall.with(makeup: false).with(makeup: true).settings[:wet]).to eq(-18.6.db)
+    expect(MB::Sound::L.fx.hall.with(makeup: false).with(makeup: true).settings).not_to include(:wet)
     expect(e.limit.to_ruby).to eq('L.fx.hall.with(decay: 3, mix: 0.4).limit')
     expect { MB::Sound::L.fx.hall.with(decya: 3) }.to raise_error(ArgumentError, /no setting :decya.*decay/m)
     expect { MB::Sound::L.fx.hall.with(mix: 1.hz.lfo) }.to raise_error(ArgumentError, /plain value/)

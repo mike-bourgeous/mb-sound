@@ -26,7 +26,7 @@
 #     k = tr808(grid(16, kick: 'x...x...', clap: '....x...').loop); k[:kick]    # one voice of a kit
 #     # Individual outputs (one named channel per voice), each with its own effects:
 #     o = tr808(grid(16, kick: 'X...x...', snare: '....X...', hat: 'x.x.x.x.', cowbell: '..x..X..').loop, outputs: :separate)
-#     bg :outs, o[:kick].softclip(0.5) + o[:snare].reverb(:room) + o[:closed_hat] + o[:cowbell].delay(3.n16, feedback: 0.45)
+#     bg :outs, o[:kick].softclip(0.5) + o[:snare].reverb(:room, wet: -15.1.db) + o[:closed_hat] + o[:cowbell].delay(3.n16, feedback: 0.45)
 #     play 50.hz.lfo.square.wraps.ping(110, decay: 0.3)                # the resonator under the kick (any trigger)
 #
 # Voices: kick, snare, rimshot, clap, closed_hat (hat), open_hat, cymbal,

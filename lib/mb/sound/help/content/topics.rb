@@ -421,7 +421,9 @@ module MB
 
         The FDN reverb with presets.  `mix:` goes from dry (0) to all
         reverb (1), which is as loud as the dry sound from every preset;
-        `reverb(:hall)` alone has the hall's own balance.  Frequency
+        `reverb(:hall)` alone plays the dry sound too, with a reverb as
+        loud: wet.  `mix: 0.2` is a light one, and on a bus `mix: 1` (or
+        `dry: 0`) leaves the dry sound out.  Frequency
         shifters in its lines: a
         small room that rings metallic: `shift: 2` is the cure.  `shift:
         2` sends the lines both ways in +/- pairs; a Range spreads them
@@ -2301,7 +2303,10 @@ module MB
       about <<~TEXT
         Named buses with their own effects: tracks send a level to them
         (`send:`, `feed`) or play all of their sound into them (`to:`): one
-        kind of bus for reverbs, groups, and returns alike.  `send:` is
+        kind of bus for reverbs, groups, and returns alike.  A track that
+        sends is still heard itself, so an effect on a send plays only its
+        own sound: `reverb(:hall, mix: 1)` (or `dry: 0`), since a plain
+        `reverb(:hall)` passes the dry sound too.  `send:` is
         post-fader; `pre_send: { verb: -6.db }` is pre-fader (after fades,
         before the level), so `level :lead, 0` silences the dry sound while
         the reverb still gets it, though a muted track sends nothing;
@@ -3205,7 +3210,8 @@ module MB
         `L.inst.init.with(filter: { drive: 6.db })` (a node its code
         names), `L.kit.tr909.with(tune: -2, kick: { decay: 0.4 })`; a set
         saves a track whose sound you wrote with `update!` the same way.  Effects
-        go after a sound: `sig.then(&L.fx.hall)`, or on a bus; `play
+        go after a sound: `sig.then(&L.fx.hall)`, or on a bus (a reverb
+        there without its dry sound: `L.fx.hall.with(mix: 1)`); `play
         L.fx.hall` plays a demo phrase through one.  Node methods on an
         effect make a new effect, saved as written: `fx :drums,
         L.fx.room_smash.limit`, `master L.fx.hall.lp4(3000)`.  `audition L.inst.x`

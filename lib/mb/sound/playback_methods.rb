@@ -830,7 +830,7 @@ module MB
       #
       # Example (bin/sound.rb):
       #     master { |mix| mix.softclip(0.5, 0.95) }
-      #     master { |mix| mix.filter(:highpass, cutoff: 30).reverb(:room).softclip(0.5, 0.95) }
+      #     master { |mix| mix.filter(:highpass, cutoff: 30).reverb(:room, mix: 0.15).softclip(0.5, 0.95) }
       #     master { |l, r| [l, r.delay(0.012)] }   # Haas widening
       #     master :club                             # loud dance master, -0.5 dBTP
       #     master :streaming, platform: :apple, ride: true

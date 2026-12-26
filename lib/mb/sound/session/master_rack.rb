@@ -7,7 +7,7 @@ module MB
       # the master can be saved as a rack document and played again on the
       # master or on a track.
       #
-      #     master { |mix| mix.hp1(30).reverb(:room).softclip }
+      #     master { |mix| mix.hp1(30).reverb(:room, mix: 0.15).softclip }
       #     master.save_rack :glue      # a rack document; rack :glue in the session
       #     master :glue                # back on the master later
       #     fx :drums, :glue            # or on a track
@@ -60,7 +60,7 @@ module MB
           # Returns the Rack, or nil when nothing was saved.  +tags:+ and
           # +about:+ describe it for Library find.
           #
-          #     master { |mix| mix.hp1(30).reverb(:room).softclip }
+          #     master { |mix| mix.hp1(30).reverb(:room, mix: 0.15).softclip }
           #     master.save_rack :glue
           #     master :glue              # later, or in another session
           #     fx :drums, :glue          # on a track

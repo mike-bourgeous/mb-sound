@@ -28,14 +28,14 @@ One FDN reverb (from the reverb video) serves every channel count.  Convolution 
 
 ### Presets
 
-- **Classic presets** `:room`, `:hall`, `:stadium`, `:space`, `:default` keep their original structure and sound: they keep the old loop timing with `loop_extra: CLASSIC_LOOP_EXTRA` (1024 samples at 48 kHz; each line is read at its tap for the output and 21.3 ms later for the loop).  By his ear, `:room`'s plain balance is what was then -10 dB (0 dB was too wet, -16 too low) and `:hall` uses compact loops (`loop_extra: 0`).
+- **Classic presets** `:room`, `:hall`, `:stadium`, `:space`, `:default` keep their original structure and sound: they keep the old loop timing with `loop_extra: CLASSIC_LOOP_EXTRA` (1024 samples at 48 kHz; each line is read at its tap for the output and 21.3 ms later for the loop).  By his ear, `:hall` uses compact loops (`loop_extra: 0`).
 - **Compact loops:** `loop_extra: 0` gives compact loops, gains retuned from `tuned_loop_extra` so each line keeps its decay per second (a little more energy and denser early sound).
 - **Room-size presets:** `:plate`, `:shimmer`, `:grit`, `:lofi`, `:gated`, `:drone`.
 - **Channel counts:** other channel counts than stereo in and out get `Reverb.channel_trim` = 2 / sqrt(inputs x outputs) (mono in or out +3 dB each, the old levels; the reverb answers the inputs' mean power and spreads one total wet energy over its outputs, so 6 outputs are -4.8 dB each and 8 voice inputs -6 dB each).
 
 ### Friendly form and inputs
 
-Without a preset, `room_size:` (0..1), `decay:` (RT60, any Length), `damping:` (0..1) build a room-size layout (`Reverb.room_params`: stratified log-random delays rejecting near-integer ratios, diffusion 1-15 ms and feedback 15-120 ms scaled by 0.3 + 0.7 room_size; 8 lines, 4 stages, `loop_extra: 0`, subtle modulation, wet 3.7 dB; `ROOM_DEFAULTS`).  `decay:` works with any preset too (line gains 10^(-3 loop/decay)); `mix:` (0..1) like the chorus's.  `room_size:`/`decay:`/`damping:` of the room form are fixed when built (they size the network).
+Without a preset, `room_size:` (0..1), `decay:` (RT60, any Length), `damping:` (0..1) build a room-size layout (`Reverb.room_params`: stratified log-random delays rejecting near-integer ratios, diffusion 1-15 ms and feedback 15-120 ms scaled by 0.3 + 0.7 room_size; 8 lines, 4 stages, `loop_extra: 0`, subtle modulation; `ROOM_DEFAULTS`).  `decay:` works with any preset too (line gains 10^(-3 loop/decay)); `mix:` (0..1) like the chorus's.  `room_size:`/`decay:`/`damping:` of the room form are fixed when built (they size the network).
 
 Every input, a single node too, is padded with `extra_time` of silence so the tail rings out.  With several inputs, one that ends plays silence until they all have (`Reverb::PaddedInput`, as in Dynamics; a short buffer is an input's last), and the reverb ends on the exact sample where the last one did.
 
@@ -47,25 +47,26 @@ Energy-normalized: inputs on their lines at 1/sqrt(lines per input), Hadamard st
 
 His words: "I do think it's worth normalizing the wet level across reverb presets" (a steady saw at `mix: 1` came back 19 dB down from `:hall` and 9 dB up from `:shimmer`).  Two things were wrong: `mix:` multiplied the preset's own `wet:`, and a network is louder the longer it decays.
 
-- **`mix:` takes the place of the preset's balance** (dry 1 - mix, wet mix); `wet:` given takes the place of its wet.  Plainly used, a preset has its own `wet:`, the balance it always had, to 0.05 dB:
+- **Used plainly, a reverb is as loud as the dry sound,** which it passes too (`dry: 1, wet: 1`): his pick on `:hall`, `:plate`, and `:shimmer`, over keeping the balance each preset had.  `reverb(:hall)` is much wetter than it was (18.6 dB), `reverb(:plate)` drier (5 dB).
+- **`mix:` is the balance** (dry 1 - mix, wet mix), in place of what a library preset of his own says.  **On a send or a bus that is sent to, use only the wet: `mix: 1`, or `dry: 0`** (neither leaves any dry sound); the sender is heard by itself, so a plain `reverb(:hall)` there doubles it.  A bus that tracks play into (`to:`) is right to keep the dry sound.  The console says it once when something sends to a bus whose chain ends in a reverb that nobody told how much dry to pass, with only filters and gains before it (`Buses#say_dry_send`, `Reverb#dry_on?`); not for a bus with a `to:`, after a delay, a loading set, or an old take.
 
-| preset | plain wet, dB beside the dry sound | `level:` | at `mix: 1` before (stereo out, six phrases) | now |
+| preset | its plain wet until 2026-12-26, dB beside the dry sound | `level:` | at `mix: 1` before (stereo out, six phrases) | now, at `mix: 1` and plainly |
 |---|---|---|---|---|
-| `:room` | -15.1 | | -15 | 0 |
-| `:hall` | -18.6 | | -19 | 0 |
-| `:stadium` | -17.2 | | -17 | 0 |
+| `:room` | -15.1 |  | -15 | 0 |
+| `:hall` | -18.6 |  | -19 | 0 |
+| `:stadium` | -17.2 |  | -17 | 0 |
 | `:space` | 0.7 | 1.5 | +1 | 0 |
-| `:default` | -4.9 | | -5 | 0 |
-| `:plate` | 5.1 | | +4 | -1 |
+| `:default` | -4.9 |  | -5 | 0 |
+| `:plate` | 5.1 |  | +4 | -1 |
 | `:shimmer` | 5.4 | -1.4 | +5 | 0 |
 | `:grit` | 1.7 | 3 | +2 | 0 |
 | `:lofi` | -0.6 | 1 | 0 | 0 |
 | `:gated` | 4.8 | -1 | +5 | 0 |
 | `:drone` | 5.4 | 3 | +5 | 0 |
-| `:spin` | 5.7 | | +5 | 0 |
-| `:rise` | 6.1 | | +5 | -1 |
+| `:spin` | 5.7 |  | +5 | 0 |
+| `:rise` | 6.1 |  | +5 | -1 |
 | `:fall` | 3.0 | 3 | +3 | 0 |
-| no preset (room form) | 3.7 | | +4 | 0 |
+| no preset (room form) | 3.7 |  | +4 | 0 |
 
 - **`Reverb::Makeup`** works the network's level out from its layout: the diffusion and the feedback matrix keep energy, so the lines hold 1 / (1 - k) of an input of 1, with k the mean of what each keeps from pass to pass (gain, damping, `highpass:`, `lowpass:`, `low_cut:`), averaged over five bands from 125 Hz to 5 kHz.  (Solving the lines' energies as a linear system gave the same within 0.2 dB.)  A decay longer than a phrase isn't filled by it, so it counts for less (`phrase_share`, from gated loudness over an 8 s phrase and its tail), and past 60 s, or with a loop that never dies, as one of 60 s.  The gain sits in the output scales: it costs nothing while it plays.
 - **It can't know** what drive, crush, a gate, shifts, or a shimmer do to the level, since those depend on the sound: presets built on them have a `level:`, measured.  `drive:` or `shimmer:` given to another preset moves its level as before.
@@ -115,7 +116,7 @@ The two in the loop are the same 12 dB/octave highpass (one biquad per feedback 
 
 `mix:`, `wet:`, `dry:`, and `level:` are numbers or nodes, applied after the network (wet x mix x level x each output's scale, dry x (1 - mix); a `mix:` node clamped to 0..1).  All numbers fold (`Reverb#wet`/`#dry` are the gains after the mix); with a node, `#live_gains` computes per-sample gains in double, rounded to float, then the same products and sum as the numeric C path, so a node at a float32-exact constant gives the numbers' samples bit for bit (spec'd for mix, wet+dry, level+mix, predelay).  A node buffer holding one value (a knob at rest; a frozen steady buffer recognized by `FrozenView::Key`, else one `Kernels.min_max` scan) mixes as that number.  A node `predelay:` goes through `#delay`'s smoothed read position (glides at its 0.5 s/s slew limit; `extra_time` still makes the tail, so keep long predelays within it).  `Reverb#sources` lists the gain and predelay nodes (bind and graph traversal find them).
 
-**Mix knob on a track insert:** the presets give `wet:`/`dry:`, so a reverb insert's `:"<track>/fx/mix"` knob starts at the mix those levels give on the reverb's law (`Reverb::MIX_LAW` :linear; `Reverb.preset_levels`, `BlendMethods.mix_of`: hall 0.105, room 0.149, space 0.52, plate 0.64), and a turn gives `wet:` and `dry:` on straight lines from there to only the dry sound at 0 and only the reverb, as loud, at 1 (`Reverb.balance`) instead of `mix:` (arrangement.md, Effect insert knobs), so knobs bound to either don't jump: the output step follows the turn.
+**Mix knob on a track insert:** the presets give `wet:`/`dry:`, so a reverb insert's `:"<track>/fx/mix"` knob starts at the mix those levels give on the reverb's law (`Reverb::MIX_LAW` :linear; `Reverb.preset_levels`, `BlendMethods.mix_of`: 0.5 for every shipped preset), and a turn gives `wet:` and `dry:` on straight lines from there to only the dry sound at 0 and only the reverb, as loud, at 1 (`Reverb.balance`) instead of `mix:` (arrangement.md, Effect insert knobs), so knobs bound to either don't jump: the output step follows the turn.
 
 ### Convolution: `#convolve`
 

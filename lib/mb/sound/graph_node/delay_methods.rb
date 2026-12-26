@@ -457,7 +457,11 @@ module MB
         end
         alias multitap_delay multitap
 
-        # Appends a reverb to this node (see GraphNode::Reverb).  Named presets
+        # Adds a reverb beside the dry sound, as loud; mix: 1 is only the reverb.
+        # (See GraphNode::Reverb.)  <tt>mix: 0.2</tt> is
+        # less of it; <tt>mix: 1</tt> (or <tt>dry: 0</tt>) is only the reverb, what a
+        # send wants: <tt>bus(:verb) { |s| s.reverb(:hall, mix: 1) }</tt>, or the bus
+        # plays the dry sound a second time.  Named presets
         # change default parameters, but you can override any of the preset's
         # parameters.
         #
@@ -484,9 +488,8 @@ module MB
         # - mix: +:mix:+ (0 dry to 1 all reverb), or +:wet:+ and +:dry:+.
         #   A wet level of 1 is as loud as the dry sound, from every preset
         #   and at every decay time (Reverb::Makeup), so on a bus (mix: 1) a
-        #   send says how loud the reverb is.  Without them each preset has a
-        #   balance of its own.  <tt>makeup: false</tt> is the level each network has
-        #   by itself, with +:mix:+ a share of the balance it had then
+        #   send says how loud the reverb is.  Without them both are 1.
+        #   <tt>makeup: false</tt> is the level each network has by itself, with +:mix:+ a share of the balance it had then
         #   (sets and takes from before 2026-12-25).  +:extra_time:+ is
         #   silence added to inputs so the tail rings out
         # - modulation: +:modulation:+ (alias +:mod:+; feedback lines) and

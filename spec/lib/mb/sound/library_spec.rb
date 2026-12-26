@@ -129,7 +129,7 @@ RSpec.describe MB::Sound::Library do
 
     it 'keep the class presets as they were (bit for bit)' do
       g = MB::Sound::GraphNode
-      expect(g::Reverb.preset_settings(:hall)[:wet]).to eq(-18.6.db)
+      expect(g::Reverb.preset_settings(:hall)).to include(loop_extra: 0, seed: 5)
       expect(g::Reverb.presets[:plate].about).to eq('Dense and bright, a short plate (room-size layout)')
       expect(g::Chorus.mode(:juno)).to eq(rates: [0.513], min: 0.00166, max: 0.00535)
       expect(g::ModalResonator.from_preset(:tam_tam).glide).to eq(0.8)

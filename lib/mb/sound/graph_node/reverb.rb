@@ -149,7 +149,7 @@ module MB
           modulation: :subtle,
           predelay: 0,
           dry: 1,
-          wet: 3.7.db,
+          wet: 1,
           seed: 0,
         }.freeze
 
@@ -327,11 +327,10 @@ module MB
         # `reverb :name, room_size: ..., decay: ...` lines): known-reasonable
         # parameters for the reverb algorithm (plus an
         # extra_time value for roughly how long it takes for the reverb to ring
-        # out).  +:wet:+ is how loud the reverb is beside the dry sound when
-        # the call gives no +mix:+ or +wet:+, 0 dB being as loud (Makeup).  The
-        # numbers are the balances the presets had before that gain, the ones
-        # picked by ear among them (:room, 2026-10-11), to 0.05 dB.  Presets
-        # with a +:level:+ have what the gain can't work out, measured
+        # out).  Used plainly (`reverb(:hall)`) each plays the dry sound and a
+        # reverb as loud (+dry: 1+, +wet: 1+; the maintainer's pick on :hall,
+        # :plate, and :shimmer, 2026-12-26).  Until then each had a balance of
+        # its own (OLD_LEVELS).  Presets with a +:level:+ have what the gain can't work out, measured
         # (saturation, a gate, shifts: design/notes/reverbs.md, Levels).
         # The classic presets (:room, :hall, :stadium, :space,
         # :default) keep their 2026-01 structure; since 2026-10-10 (user's
@@ -354,7 +353,7 @@ module MB
         param :shift, 0.0, range: 0.0..100.0, unit: 'Hz', description: 'Frequency shift in the feedback lines (Hz, lines in +/- pairs; 0 off)'
         param :diffusion_shift, 0.0, range: 0.0..100.0, unit: 'Hz', description: 'Frequency shift in the diffusion lines (Hz, lines in +/- pairs; 0 off)'
 
-        preset :room, about: 'Subtle in-room reverb', tags: %i[small subtle],
+        preset :room, about: 'A small room', tags: %i[small subtle],
           channels: 8,
           stages: 4,
           diffusion_range: 0.01,
@@ -365,7 +364,6 @@ module MB
           tuned_loop_extra: CLASSIC_LOOP_EXTRA,
           predelay: 0,
           dry: 1,
-          wet: -15.1.db,
           seed: 0,
           extra_time: 1
 
@@ -382,7 +380,6 @@ module MB
           tuned_loop_extra: CLASSIC_LOOP_EXTRA,
           predelay: 0,
           dry: 1,
-          wet: -18.6.db,
           seed: 5,
           extra_time: 6
 
@@ -398,7 +395,6 @@ module MB
           tuned_loop_extra: CLASSIC_LOOP_EXTRA,
           predelay: 0,
           dry: 1,
-          wet: -17.2.db,
           seed: 13,
           extra_time: 8
 
@@ -413,14 +409,12 @@ module MB
           tuned_loop_extra: CLASSIC_LOOP_EXTRA,
           predelay: 0.01,
           dry: 1,
-          wet: 0.7.db,
           level: 1.5.db,
           seed: 0,
           extra_time: 36
 
         preset :plate, about: 'Dense and bright, a short plate (room-size layout)', tags: %i[bright dense short],
           room_size: 0.35,
-          wet: 5.1.db,
           decay: 2.2,
           damping: 0.34,
           modulation: :subtle,
@@ -430,7 +424,6 @@ module MB
         preset :shimmer, about: 'A big space whose tail climbs in octaves', tags: %i[big octaves dreamy],
           room_size: 0.8,
           decay: 6,
-          wet: 5.4.db,
           level: -1.4.db,
           damping: 0.6,
           highpass: 150,
@@ -442,7 +435,6 @@ module MB
 
         preset :grit, about: 'A tail that saturates and crumbles as it decays', tags: %i[dirty saturated],
           room_size: 0.6,
-          wet: 1.7.db,
           level: 3.0.db,
           decay: 4,
           damping: 0.22,
@@ -455,7 +447,6 @@ module MB
         preset :lofi, about: 'Wobbly, dark, and bit crushed', tags: %i[dark wobbly crushed],
           room_size: 0.5,
           decay: 3,
-          wet: -0.6.db,
           level: 1.0.db,
           lowpass: 3000,
           highpass: 200,
@@ -468,7 +459,6 @@ module MB
         preset :gated, about: '1980s gated reverb: a big room cut off 0.25 s after the hit', tags: %i[eighties short],
           room_size: 0.7,
           decay: 2.5,
-          wet: 4.8.db,
           level: -1.0.db,
           damping: 0.34,
           gate: 0.25,
@@ -478,7 +468,6 @@ module MB
 
         preset :drone, about: 'Endless ambient wash (30 s decay)', tags: %i[endless ambient],
           room_size: 1.0,
-          wet: 5.4.db,
           level: 3.0.db,
           decay: 30,
           damping: 0.72,
@@ -490,7 +479,6 @@ module MB
         preset :spin, about: 'A warm hall whose modes never settle: a subtle frequency shift breaks up ringing', tags: %i[big smooth shift],
           room_size: 0.7,
           decay: 4,
-          wet: 5.7.db,
           damping: 0.5,
           shift: 0.7,
           modulation: false,
@@ -500,7 +488,6 @@ module MB
           room_size: 0.8,
           decay: 8,
           damping: 0.6,
-          wet: 6.1.db,
           highpass: 60,
           shift: 14..26,
           modulation: :subtle,
@@ -510,7 +497,6 @@ module MB
           room_size: 0.8,
           decay: 8,
           damping: 0.35,
-          wet: 3.0.db,
           level: 3.0.db,
           highpass: 80,
           shift: -26..-14,
@@ -528,7 +514,6 @@ module MB
           tuned_loop_extra: CLASSIC_LOOP_EXTRA,
           predelay: 0,
           dry: 1,
-          wet: -4.9.db,
           seed: 0,
           extra_time: 2
 
@@ -769,6 +754,7 @@ module MB
             **params
           )
             .tap { |n| n.named((preset || :reverb).to_s) }
+          node.dry_unsaid = (options.keys & %i[mix wet dry]).empty? && !params.key?(:mix) && !(shipped == false && params.key?(:dry))
           live_decay(cells, node, params[:decay]) if cells.live?
           cells.hand(:duck, cells.signed(:duck, params[:duck])) { |v| node.network.duck = node.duck_db(v) } unless params[:duck].nil?
           cells.built(output_channels > 1 ? Channels.new(node.outputs) : node)
@@ -1390,6 +1376,27 @@ module MB
 
         # The make-up gain on the wet sound (Makeup; 1 without one).
         attr_reader :makeup, :makeup_law
+
+        # True where neither the call nor its preset said how much of the dry
+        # sound goes on (`reverb(:hall)`: all of it), so a send may not have
+        # meant it (#dry_on?).
+        attr_accessor :dry_unsaid
+
+        # The nodes between a bus's input and its reverb that leave the sound
+        # what it is (with a bus's gain nodes and its settings' knobs).
+        PLAIN_NODES = %w[Channel Tee Branch NodeSequence Silence Multiplier MapNode Strip SampleWrapper FourPole FilterBank
+                         Constant FromHeld Setting Live Knob Reader].freeze
+
+        # True if this reverb plays its input's own dry sound beside it without
+        # being asked to, with nothing before it but filters and gains (after a
+        # delay its dry sound is the echoes).
+        def dry_on?
+          !!@dry_unsaid && @upstreams.all? { |u|
+            u.graph.all? { |n|
+              n.is_a?(Numeric) || (PLAIN_NODES.include?(n.class.name.to_s.split('::').last) && !n.instance_variable_get(:@base_filter).is_a?(MB::Sound::Filter::Delay))
+            }
+          }
+        end
 
         # Whether it has one.
         def makeup? = !@makeup_settings.nil?
