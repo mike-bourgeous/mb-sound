@@ -261,7 +261,7 @@ RSpec.describe(MB::Sound::Synth::Growth) do
       y.voices
     }
     expect(counts).to eq([5, 3] * (turns / 2))
-    play(s, 40, n: 800)
+    play(s, 130, n: 800) # (voices past the count go once it has rested Growth::LEAVE, 2 s)
     expect(y.voice_list.length).to eq(5) # (three and the spares)
   end
 
