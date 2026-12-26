@@ -12,7 +12,7 @@ module MB
     # false+ the timeline seeks there first (Session#seek, like `seek :drop`
     # in the console), which is faster for a section late in a long song,
     # but starts with fresh state: no tails from before, the form plays on
-    # from the section as a seek would, parts that would have ended by then
+    # from the section as a seek would, parts that surely ended by then
     # (Ends) are left out, and one still playing there starts from its
     # beginning.
     module RenderWindow

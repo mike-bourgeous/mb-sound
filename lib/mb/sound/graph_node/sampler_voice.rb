@@ -105,6 +105,9 @@ module MB
         # notes.
         def once? = @once
 
+        # Semitones added to every note.
+        def semitones = @transpose
+
         # The random seed for round robins.
         attr_reader :seed
 

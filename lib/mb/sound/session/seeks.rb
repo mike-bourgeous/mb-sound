@@ -52,7 +52,7 @@ module MB
         # the next buffer runs what was scheduled before it (offline sessions:
         # RenderWindow.seek).
         def skip_over_parts
-          @drop_over = true
+          @drop_over = @transport.bpm # (the tempo everything before it starts with)
           self
         end
 
@@ -187,10 +187,11 @@ module MB
         # part from the beginning (carols-fixes-1: a render from bar 9 played
         # every earlier part at once).  Once, for #skip_over_parts.
         def drop_over_parts(from)
-          @drop_over = false
+          seconds = @transport.bpm == @drop_over && @transport.tempo_map.static?
+          @drop_over = nil
           over = @mutex.synchronize { @players.values }.select { |p|
-            !p.started && p.start < from && p.input.respond_to?(:nodes) &&
-              RenderWindow::Ends.over_by?(p.input.nodes, p.start, from, transport: @transport)
+            !p.started && !p.carried && p.start < from && p.input.respond_to?(:nodes) &&
+              RenderWindow::Ends.new(@transport, seconds: seconds).over_by?(p.input.nodes, p.start, from)
           }
           over.each { |p| retire(p) }
         end

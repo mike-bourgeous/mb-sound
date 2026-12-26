@@ -79,6 +79,7 @@ module MB
         # reading it on its own transport; see #key_notes).
         def initialize(clip, channel: 0, transport: nil, follow_key: true)
           raise ArgumentError, "Expected a Clip (got #{clip.class})" unless clip.is_a?(Sequence::Clip)
+          @swapped = false
           @clip = clip
           @written_clip = clip
           @follow_key = follow_key
@@ -323,6 +324,7 @@ module MB
         # the old ClipNode's did.
         def swap_clip(clip, time: nil)
           raise ArgumentError, "Expected a Clip (got #{clip.class})" unless clip.is_a?(Sequence::Clip)
+          @swapped = true
           if @ring_clip
             # Ringing out: the clip to play again changes (see #ring_out)
             @ring_clip = clip
@@ -331,6 +333,10 @@ module MB
           end
           self
         end
+
+        # True once a clip was swapped in: this one's times don't count from
+        # the graph's start.
+        def swapped? = @swapped
 
         # The clip waiting to be swapped in by #swap_clip, or nil.
         def pending_clip
@@ -393,6 +399,7 @@ module MB
           else
             @pending_swap = nil
             @clip = clip
+            @swapped = true
             note_param_nodes(clip)
             reset_flams
           end

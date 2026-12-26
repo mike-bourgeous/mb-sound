@@ -499,7 +499,7 @@ module MB
         @buffer_size = buffer_size
         @realtime = realtime
         @advance_idle = false
-        @drop_over = false # (see Seeks#skip_over_parts)
+        @drop_over = nil # (see Seeks#skip_over_parts)
         @raise_errors = raise_errors
         @paused = false
         @render_error = nil # (see #render_error)
