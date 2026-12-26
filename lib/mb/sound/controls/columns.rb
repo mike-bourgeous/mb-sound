@@ -244,7 +244,13 @@ module MB
 
           # (a kit's drums before its own settings)
           first = pages[:source]&.any?(&:voice) ? %i[source amp] : %i[amp source]
-          here ||= [*first, :filter, :mod, :fx, :track_fx].each { |sec| i = pages[sec]&.index { |c| !c.empty? } and break [sec, i] }
+          order = [*first, :filter, :mod, :fx, :track_fx]
+          # (one with nothing but how many voices there are comes last)
+          here ||= [->(c) { !c.empty? && !only_voices?(c) }, ->(c) { !c.empty? }].each { |ok|
+            at = nil
+            order.each { |sec| i = pages[sec]&.index(&ok) and break at = [sec, i] }
+            break at if at
+          }
           return nil unless here[0].is_a?(Symbol) && here[1].is_a?(Integer)
 
           key = UI::Inspect::Slots.key(here[0], pages[here[0]][here[1]])
@@ -254,6 +260,8 @@ module MB
           end
           here
         end
+
+        def only_voices?(page) = page.slots.compact.all? { |x| x.name.to_s.end_with?('/voices') }
 
         # The page last shown: where it is now, or while it's gone the one
         # that stands in for it (Slots.near), which stays once a hand moved
