@@ -199,6 +199,8 @@ RSpec.describe(MB::Sound::RenderWindow) do
       'a sample played slower' => -> { long.(5).to_instrument.node(transpose: -12) },
       'a note longer than its clip' => -> { MB::Sound.seq(60).n1.legato(12).synth(&voice) },
       'a long release' => -> { MB::Sound.seq(60).n1.synth { |v| voice.(v, 20) } },
+      "a voice's level that never falls silent" => -> { MB::Sound.seq(60).n1.synth { |v| v.hz.sine * (v.env(0.01, 0.1, 1, 0.01) + 0.5) * 0.1 } },
+      "a voice's level put in a range" => -> { MB::Sound.seq(60).n1.synth { |v| v.hz.sine * v.env(0.01, 0.1, 1, 0.01).at(0.05..0.1) } },
       "a stream's echoes" => -> { MB::Sound.seq(60).n1.stream.echo(3.bars, 3).synth(&voice) },
       'an echo of a cut sound' => -> { 200.hz.sine.at(0.1).for(1.bars).ringdown.delay(7.bars, dry: 1) },
     }.each do |what, part|

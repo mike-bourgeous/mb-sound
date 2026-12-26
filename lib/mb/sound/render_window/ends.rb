@@ -14,7 +14,8 @@ module MB
       # - an envelope whose gate comes from a clip that doesn't loop, once its
       #   release after the last note is over.  Only that: a clip's pitch and
       #   velocity hold their last value, and samples and resonators ring on
-      #   after their notes;
+      #   after their notes.  In a synth's voices it only falls silent, so a
+      #   part of a voice's level that stays (`amp_env + 0.1`) sounds on;
       # - a product when its first factor ends, a sum when its last part does,
       #   a sequence after its parts, and an effect TAIL_SECONDS after its
       #   input.
@@ -36,6 +37,7 @@ module MB
           @seconds = seconds
           @memo = {}.compare_by_identity
           @effects = false
+          @voice = false
         end
 
         # True if every one of +nodes+ (a player's channels), started at
@@ -78,20 +80,37 @@ module MB
           when GraphNode::SamplerVoice
             after(start, once_seconds(node))
           when Synth
-            all(node.sources.values, start).max || NEVER
+            in_voice { all(node.sources.values, start).max || NEVER }
+          when GraphNode::MapNode
+            return NEVER if @voice
+            effect_end(node, start)
           when Envelope
             envelope_end(node, start)
           when GraphNode::Multiplier
             node.stop_early? ? all(node.sources.values, start).min || NEVER : NEVER
           when GraphNode::Mixer
-            ends = all(node.sources.values.reject { |n| STEADY.any? { |k| k === GraphNode.climb_tee_tree(n) } }, start)
+            steady, moving = node.sources.values.partition { |n| STEADY.any? { |k| k === GraphNode.climb_tee_tree(n) } }
+            return NEVER if @voice && !steady.empty?
+            ends = all(moving, start)
             (node.stop_early? ? ends.min : ends.max) || NEVER
           when Tone
             all(node.sources.values, start).reject { |t| t == NEVER }.max || NEVER
           else
-            @effects = true
-            all(node.sources.select { |name, _| name.match?(GraphNode::Traversable::MAIN_INPUT) }.values, start).max || NEVER
+            effect_end(node, start)
           end
+        end
+
+        def effect_end(node, start)
+          @effects = true
+          all(node.sources.select { |name, _| name.match?(GraphNode::Traversable::MAIN_INPUT) }.values, start).max || NEVER
+        end
+
+        def in_voice
+          was = @voice
+          @voice = true
+          yield
+        ensure
+          @voice = was
         end
 
         def all(nodes, start) = nodes.map { |n| ends_at(n, start) }
