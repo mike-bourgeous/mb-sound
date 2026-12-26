@@ -12,6 +12,7 @@ module MB
       # the list of its nodes.
       class Arrivals
         include Sequence::TimelineNode
+        node_traits memory: :none, timeline: :events
 
         # +timeline+ (a graph's timeline nodes) with the Arrivals of its nodes
         # +found+ at the end, if it has any.

@@ -71,12 +71,13 @@ module MB
 
           def initialize(parent)
             super
-            @starting = false
+            @starting = false # (or the session frame it starts on)
             @fresh = true # (nothing of it was heard: it takes the controllers that stand)
             @missed = {}
             @lead = 0r
             @ahead = nil
-            @seen_frame = nil # (the player's frame at the last read, and where it read from)
+            @seen_block = nil # (the player's frame in the last block)
+            @seen_frame = nil # (a session frame, and where this read from there)
             @seen_from = nil
             @node_type_name = 'place'
           end
@@ -114,17 +115,23 @@ module MB
 
           private
 
-          def timeline_start(_time, _origin)
-            @starting = true
+          # (the frame it starts on: a slot's content may start partway through
+          # the block that its player reads)
+          def timeline_start(time, _origin)
+            span = Session.span
+            @starting = span&.moving ? span.frame_of(time) : true
           end
 
           def read_events(from, to)
             span = Session.span
-            caught = @starting && span ? arrive(from, span) : nil
+            caught = nil
             if span
               frame = span.session.player_frame || span.frame
-              unless frame == @seen_frame
-                @seen_frame = frame
+              unless frame == @seen_block && !@starting
+                at = @starting.is_a?(Integer) && @starting > frame ? @starting : frame
+                caught = arrive(from, span, at) if @starting
+                @seen_block = frame
+                @seen_frame = at
                 @seen_from = from
               end
             end
@@ -134,11 +141,11 @@ module MB
 
           # Moves on to the stream's present if the graph rested, or is new.
           # Returns what it still needs of what it left out, at +from+, or nil.
-          def arrive(from, span)
+          def arrive(from, span, frame)
             @starting = false
             session = span.session
             rate = span.sample_rate
-            now = present(session, session.player_frame || span.frame, rate) + input_late
+            now = present(session, frame, rate) + input_late
             place = from + input_late
             shared = session.source_shared?(midi_roots)
             return nil unless @fresh || shared || now - place > AHEAD
