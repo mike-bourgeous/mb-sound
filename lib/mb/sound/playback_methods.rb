@@ -1423,7 +1423,8 @@ module MB
       # buffer size the whole render has); stems start there too.
       # +preroll: false+ seeks there instead (Session#seek, as `seek :drop`
       # in the console): faster for a section late in a long song, with
-      # fresh state (no tails from before).  See RenderWindow.
+      # fresh state: no tails from before, parts over by then left out, and
+      # one still playing there from its beginning.  See RenderWindow.
       #
       #     render 'drop.flac', from: :drop, bars: 8 { my_song }
       #     render 'drop.flac', from: :drop, to: :breakdown, preroll: false { my_song }

@@ -499,6 +499,7 @@ module MB
         @buffer_size = buffer_size
         @realtime = realtime
         @advance_idle = false
+        @drop_over = false # (see Seeks#skip_over_parts)
         @raise_errors = raise_errors
         @paused = false
         @render_error = nil # (see #render_error)
@@ -1891,6 +1892,7 @@ module MB
         # Changes landing in this span, after scheduled blocks (which may
         # queue some for it)
         commit_due(from, to, per_sample)
+        drop_over_parts(from) if @drop_over # (a render's --seek: Seeks)
         # (what the keys play on each track, wherever they were aimed)
         follow_keys(@frame, count)
 

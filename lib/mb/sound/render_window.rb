@@ -11,8 +11,10 @@ module MB
     # random draws are what they are in the whole song.  With +preroll:
     # false+ the timeline seeks there first (Session#seek, like `seek :drop`
     # in the console), which is faster for a section late in a long song,
-    # but starts with fresh state (no tails from before; the form plays on
-    # from the section as a seek would).
+    # but starts with fresh state: no tails from before, the form plays on
+    # from the section as a seek would, parts that would have ended by then
+    # (Ends) are left out, and one still playing there starts from its
+    # beginning.
     module RenderWindow
       # A render window edge the song doesn't have (scripts print it as one
       # line; see ScriptingMethods).
@@ -154,6 +156,7 @@ module MB
       def seek(session, from)
         session.seek(from)
         session.process_buffer(0)
+        session.skip_over_parts
         session.transport.position
       end
     end

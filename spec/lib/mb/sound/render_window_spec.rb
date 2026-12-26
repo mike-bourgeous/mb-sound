@@ -155,4 +155,37 @@ RSpec.describe(MB::Sound::RenderWindow) do
       expect { scheduled('ended', at: 1, from: 30, bars: 1, &tone) }.to raise_error(ArgumentError, /from: 30.*the song ended/)
     end
   end
+
+  describe 'preroll: false (--seek) and parts from before' do
+    parts = {
+      'cut at a length' => -> { 200.hz.sine.at(0.1).for(2.bars) },
+      'cut at a length in seconds' => -> { 200.hz.sine.at(0.1).for(2) },
+      'cut before an effect with an LFO' => -> { 200.hz.sine.at(0.1).for(2.bars).lp4(3.hz.lfo.sine.at(300..900)) },
+      'a sum' => -> { 200.hz.sine.at(0.1).for(1.bars) + 300.hz.sine.at(0.1).for(2.bars) },
+      'a sequence' => -> { MB::Sound.silence(1).and_then(200.hz.sine.at(0.1).for(1)) },
+      'a one-shot envelope' => -> { 200.hz.sine.adsr(0.01, 0.1, 0.5, 0.1) * 0.2 },
+      'a clip that ends' => -> { MB::Sound.seq(60, 64).n1.synth { |v| v.hz.sine * v.env(0.01, 0.1, 1, 0.01) * 0.1 } },
+      'a sample' => -> { MB::Sound::Sample[Numo::SFloat.new(96000).fill(0.1)] },
+    }
+
+    parts.each do |what, part|
+      it "leaves out #{what}, over by then, and keeps it where it would still play" do
+        [1, 2].each do |at|
+          levels = bar_levels(scheduled('over', at: at, from: 8, bars: 2, preroll: false, &part))
+          expect(levels).to all(be_between(0.005, 0.008)), "from bar #{at}: #{levels}"
+        end
+        expect(scheduled('on', at: 7, from: 7.25r, bars: 2, preroll: false, &part).abs.max).to be > 0.05
+      end
+    end
+
+    {
+      'an oscillator' => -> { 200.hz.sine.at(0.1) },
+      'a loop' => -> { MB::Sound.seq(60, 64).n1.loop.synth { |v| v.hz.sine * v.env(0.01, 0.1, 1, 0.01) * 0.1 } },
+      'an ended part under one that goes on' => -> { 200.hz.sine.at(0.1).for(1.bars) + 300.hz.sine.at(0.1) },
+    }.each do |what, part|
+      it "plays #{what} from bar 2" do
+        expect(bar_levels(scheduled('on', at: 2, from: 8, bars: 2, preroll: false, &part))).to all(be > 0.03)
+      end
+    end
+  end
 end
