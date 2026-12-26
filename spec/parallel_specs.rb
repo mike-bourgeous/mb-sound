@@ -233,6 +233,14 @@ module ParallelSpecs
     ok && edits.empty?
   end
 
+  # The spec file that ran +example+ (a report's Hash).  Its id names it; its
+  # file_path is the spec/support/ file of a shared example, whose time would
+  # then belong to no spec file (tests-combine-1: 25 files had none, so the
+  # split and spec:quick:map guessed).
+  def spec_file(example)
+    (example['id'] || example['file_path']).delete_prefix('./').sub(/\[[\d:]+\]\z/, '')
+  end
+
   # Prints the summary of a run of +groups+ (lists of files), whose
   # processes ended with +statuses+ (Process::Status), and writes the
   # measured file times.  A process without a readable JSON report crashed
@@ -261,7 +269,7 @@ module ParallelSpecs
     end
 
     file_times = Hash.new(0.0)
-    examples.each { |e| file_times[e['file_path'].delete_prefix('./')] += e['run_time'] }
+    examples.each { |e| file_times[spec_file(e)] += e['run_time'] }
     File.write(times_path, JSON.pretty_generate(known_times(times_path).merge(file_times.transform_values { |t| t.round(3) })) + "\n")
 
     failed = examples.select { |e| e['status'] == 'failed' }

@@ -44,6 +44,7 @@ RSpec.describe(QuickSelection) do
         'spec/big_spec.rb' => { 'lib/a.rb' => b.(1, 2, 3, 4, 5, 6, 7, 8, 9, 10) },
         'spec/small_spec.rb' => { 'lib/a.rb' => b.(2, 3, 4, 5, 6, 7, 8, 9) },
         'spec/tail_spec.rb' => { 'lib/a.rb' => b.(10), 'bin/x.rb' => b.(1, 2) },
+        '/tmp/written_spec.rb' => { 'lib/a.rb' => b.(11, 12) }, # (written and run by a spec)
       },
       'all' => {}
     ))
@@ -51,5 +52,11 @@ RSpec.describe(QuickSelection) do
     expect(map['branches']).to eq(9) # (branch 1 runs while loading; bin/ isn't counted)
     expect(map['cover']).to eq(['spec/small_spec.rb', 'spec/tail_spec.rb'])
     expect(map['seconds']).to eq(2.0)
+    expect(map['specs_known']).to eq(QuickSelection.spec_files)
+
+    # Coverage kept from an earlier run: a spec file added since is still new
+    File.write(File.join(dir, QuickSelection::RUN_FILE), JSON.dump('generated' => '2026-01-02', 'sha' => 'abc1234', 'specs' => ['spec/big_spec.rb']))
+    kept = QuickSelection.build_map(dir, {})
+    expect(kept.values_at('generated', 'sha', 'specs_known')).to eq(['2026-01-02', 'abc1234', ['spec/big_spec.rb']])
   end
 end

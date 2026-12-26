@@ -516,10 +516,11 @@ namespace :spec do
       keep = ENV['QUICK_COV']
       Dir.mktmpdir('quick-map') do |tmp|
         dir = keep || tmp
-        if keep && Dir[File.join(keep, '*.json')].any?
+        if keep && Dir[File.join(keep, '*.json')].any? { |f| File.basename(f) != QuickSelection::RUN_FILE }
           puts "spec:quick:map: reusing the coverage in #{keep}"
         else
           FileUtils.mkdir_p(dir)
+          QuickSelection.note_run(dir)
           ENV['MB_SOUND_COVERAGE_PER_FILE'] = dir
           ENV['MB_SOUND_SPEC_BUDGET'] = 'report' # (coverage makes examples slower than their budgets)
           ok = ParallelSpecs.run_default

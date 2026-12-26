@@ -27,6 +27,7 @@ module QuickSelection
   ROOT = File.expand_path('..', __dir__)
   MAP_PATH = File.join(ROOT, 'spec', 'quick_map.json')
   TARGET = 0.95
+  RUN_FILE = 'run.json' # (in a coverage directory: see #note_run)
 
   ALWAYS = %w[
     spec/spec_hygiene_spec.rb
@@ -183,17 +184,34 @@ module QuickSelection
     end
   end
 
+  # What a coverage run started now covers: its date, commit, and spec files.
+  def this_run
+    { 'generated' => Time.now.strftime('%Y-%m-%d'), 'sha' => git('rev-parse', '--short', 'HEAD').strip, 'specs' => spec_files }
+  end
+
+  # Notes #this_run in +cov_dir+, as its coverage run starts.
+  def note_run(cov_dir)
+    File.write(File.join(cov_dir, RUN_FILE), JSON.pretty_generate(this_run))
+  end
+
   # Reads a per-file coverage directory (spec/support/per_file_coverage.rb)
   # and +times+ ({ spec file => seconds }) and returns the map: the cheapest
   # spec files reaching TARGET of the lib/ branches the suite reaches
   # (lazy greedy set cover, most new branches per second first).
+  #
+  # The map names the commit and the spec files of the coverage run (#note_run),
+  # not of today, for coverage kept and read again later.
   def build_map(cov_dir, times, target: TARGET)
+    run_path = File.join(cov_dir, RUN_FILE)
+    run = File.exist?(run_path) ? JSON.parse(File.read(run_path)) : this_run
     branches = Hash.new { |h, k| h[k] = Set.new }
     free = Set.new
     Dir[File.join(cov_dir, '*.json')].grep(%r{/\d+\.json\z}).each do |f|
       d = JSON.parse(File.read(f))
       d['baseline'].each { |p, c| c['b'].each { |k| free << "#{p}\0#{k}" } if p.start_with?('lib/') }
       d['files'].each do |spec, h|
+        next if spec.start_with?('/') # (a spec file a spec wrote and ran: parallel_specs_spec)
+
         h.each { |p, c| c['b'].each { |k| branches[spec] << "#{p}\0#{k}" } if p.start_with?('lib/') }
       end
     end
@@ -225,13 +243,13 @@ module QuickSelection
     end
     {
       'about' => 'Covering set for rake spec:quick: the cheapest spec files reaching `target` of the lib/ branches the suite reaches (per-file coverage, spec/support/per_file_coverage.rb); `rake spec:quick:map` regenerates it.  See spec/quick_selection.rb.',
-      'generated' => Time.now.strftime('%Y-%m-%d'),
-      'sha' => git('rev-parse', '--short', 'HEAD').strip,
+      'generated' => run['generated'],
+      'sha' => run['sha'],
       'target' => target,
       'branches' => ids.size,
       'seconds' => order.sum { |s| times[s] || 0 }.round(1),
       'suite_seconds' => times.values.sum.round(1),
-      'specs_known' => spec_files,
+      'specs_known' => run['specs'],
       'cover' => order.sort,
     }
   end

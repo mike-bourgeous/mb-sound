@@ -48,6 +48,13 @@ RSpec.describe(ParallelSpecs) do
     expect(JSON.parse(File.read(times_path))).to eq('spec/a_spec.rb' => 0.5, 'spec/b_spec.rb' => 0.25)
   end
 
+  it "counts a shared example's time for the spec file that ran it" do
+    shared = ->(i, time) { example('spec/support/shared.rb', time).merge('id' => "./spec/part_#{i}_spec.rb[1:2:1]") }
+    write_json(0, [shared.(1, 0.5), shared.(1, 0.25), shared.(2, 1.0)])
+    report([['spec/part_1_spec.rb', 'spec/part_2_spec.rb']], [status])
+    expect(JSON.parse(File.read(times_path))).to eq('spec/part_1_spec.rb' => 0.75, 'spec/part_2_spec.rb' => 1.0)
+  end
+
   it 'reports errors outside examples, such as a spec file that does not load (dropouts-2)' do
     write_json(0, [example('spec/a_spec.rb', 0.5)])
     File.write(File.join(out_dir, '1.json'), JSON.generate('examples' => [example('spec/b_spec.rb', 0.25)], 'summary' => { 'errors_outside_of_examples_count' => 1 }))
