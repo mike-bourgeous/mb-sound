@@ -195,6 +195,13 @@ module MB
         def present(session, frame, rate) = @parent.source.present(session, frame, rate) - input_late
         def time_at(session, frame, rate) = (t = @parent.source.time_at(session, frame, rate)) && t - input_late
 
+        # Says that the next read is of what a graph missed as it rested, which
+        # nobody hears: a transform that makes notes by itself needn't make all
+        # of them (Arp: minutes of steps took a dropout).
+        def catch_up
+          @parent.source.catch_up if @parent.source.is_a?(Transform)
+        end
+
         # How much later (seconds) this reads its input than its own time.
         def input_late = @late || 0
 

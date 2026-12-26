@@ -197,6 +197,27 @@ RSpec.describe(MB::Sound::MIDI::Transform::Place, :aggregate_failures) do
     end
   end
 
+  # (166 ms after five minutes: every step it missed was made)
+  it 'counts the steps an arpeggio of its own missed in a long rest' do
+    s = session
+    n = keys(s, length: 2000r, count: 1)
+    arp = MB::Sound::MIDI::Transform::Arp
+    steps = 0
+    allow_any_instance_of(arp).to receive(:play_step).and_wrap_original { |m, *args| steps += 1; m.call(*args) }
+    a, b = numbers(n.arp(:up, 16, octaves: 3), pan: -1), numbers(n.arp(:up, 16, octaves: 3), pan: 1)
+    run(s, -> { bg :a, a, at: :now; bg :b, b, at: :now })
+    play(s, 1)
+    run(s, -> { mute :b, fade: 0 })
+    play(s, 20)
+    run(s, -> { unmute :b, fade: 0 })
+    before = steps
+    l, r = s.process_buffer(800).map(&:dup)
+    expect(steps - before).to be < 8
+    l, r = 60.times.map { s.process_buffer(800).map(&:dup) }.transpose.map { |x| Numo::SFloat.concatenate(x) }
+    expect(notes_in(l).length).to be > 5
+    expect(notes_in(r)).to eq(notes_in(l))
+  end
+
   it 'is not there for a synth that nobody shares anything with' do
     stream = nil
     play_alone = ->(place) {

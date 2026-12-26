@@ -151,6 +151,7 @@ module MB
             # never goes back)
             return fresh ? standing_now(from) : nil if place == target || (place > target && !fresh)
 
+            catch_up if target - place > AHEAD
             gap = place < target ? @input.events(place, target) : []
             @input.cursor = target
             @late = target - from

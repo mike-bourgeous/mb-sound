@@ -50,6 +50,7 @@ module MB
 
           def midi_roots = @inputs.flat_map { |s| s.source.midi_roots }.uniq(&:__id__)
           def present(session, frame, rate) = @inputs.map { |s| s.source.present(session, frame, rate) }.max
+          def catch_up = @inputs.each { |s| s.source.catch_up if s.source.is_a?(Transform) }
           def time_at(session, frame, rate) = @inputs.filter_map { |s| s.source.time_at(session, frame, rate) }.max
           def standing_epoch = @inputs.sum(&:standing_epoch)
 
