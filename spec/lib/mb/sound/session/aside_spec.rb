@@ -160,6 +160,17 @@ RSpec.describe(MB::Sound::Session::Aside, :aggregate_failures) do
     expect(run(s, 2)[0][0][-1]).to be_within(1e-6).of(0.1)
   end
 
+  it 'is beside the mix again when undo takes back what replaced it' do
+    s = session
+    MB::Sound::Session.with_context_fields(session: s, audition: :direct) { MB::Sound.bg(:play, 0.3.constant, on: :now, fade: 0) }
+    run(s, 2)
+    MB::Sound::Session.with_context(session: s) { MB::Sound.bg(:play, 0.4.constant, on: :now, fade: 0) }
+    expect(run(s, 2)[0][0][-1]).to be_within(1e-6).of(0.2)
+    MB::Sound::Session.with_context(session: s) { MB::Sound.undo(1, on: :now) }
+    expect(run(s, 2)[0][0][-1]).to be_within(1e-6).of(0.3)
+    expect(s.aside?(:play)).to eq(true)
+  end
+
   it 'takes the master gain at :level, not its effects' do
     s = session
     s.master(on: :now) { |mix| mix * 0.1 }

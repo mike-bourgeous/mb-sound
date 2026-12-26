@@ -56,7 +56,10 @@ module MB
 
         # A graph a cancelled change would have started (see
         # #restore_superseded), standing in for a Player in a PlayerState.
-        PendingGraph = Data.define(:input, :description, :timeline_nodes, :container)
+        PendingGraph = Data.define(:input, :description, :timeline_nodes, :container) do
+          # (a rebuild of a track: in the mix, never a `play` beside it; Aside)
+          def aside = nil
+        end
 
         # How undo snapshots and restores one subject type: +snapshot+ and
         # +restore+ name Session methods, called as
