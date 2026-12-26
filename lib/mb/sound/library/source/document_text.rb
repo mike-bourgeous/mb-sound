@@ -38,7 +38,7 @@ module MB
 
           # The document format that made each change that FileLoader.upgrade
           # makes from a library format on ({ change => library format }).
-          CHANGES = { tween_one_shot: 2, voice_ends: 3, sf2_dc: 4, drive_after_filter: 7, spectral_shimmer: 8, touching_strikes: 9 }.freeze
+          CHANGES = { tween_one_shot: 2, voice_ends: 3, sf2_dc: 4, drive_after_filter: 7, spectral_shimmer: 8, touching_strikes: 9, even_reverbs: 10 }.freeze
 
           # Document text +text+ with what later formats changed written out.
           def current(text)

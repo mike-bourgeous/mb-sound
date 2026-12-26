@@ -64,7 +64,9 @@ module MB
         # (see GraphIO::Loader#old_drive_arguments), `reverb(:shimmer)` its
         # settings before format 8 (GraphIO::Loader#old_shimmer_arguments), legato
         # envelopes hold through touching notes before format 9
-        # (GraphIO::Loader#old_legato_arguments), and a
+        # (GraphIO::Loader#old_legato_arguments), reverbs and reverb presets
+        # without `makeup:` gain `makeup: false` before format 10
+        # (GraphIO::Loader#old_reverb_arguments), and a
         # `library N` line names the current format.  Text without changes to make
         # comes back as it was.
         def self.upgrade(text, version)
@@ -101,6 +103,7 @@ module MB
                 end
               end
               inserts.concat(old_legato_calls(n, args, kw)) if version < 9
+              inserts.concat(old_reverb_calls(n, args, kw)) if version < 10
             end
             stack.concat(n.compact_child_nodes)
           end
@@ -175,8 +178,29 @@ module MB
           }
         end
 
+        # What keeps Prism call +n+ at the level reverbs had before format 10
+        # (GraphIO::Loader#old_reverb_arguments), as .old_legato_calls gives
+        # it: `makeup: false` for a reverb or a library file's own reverb
+        # preset, `.with(makeup: false)` for a shipped one (`L.fx.hall`).
+        def self.old_reverb_calls(n, args, kw)
+          if n.name == :reverb
+            return [] if keyword?(kw, 'makeup') || (n.receiver && fx_head?(n))
+            return [[n.message_loc.end_offset, '(makeup: false)', 0, true]] if args.empty? && !n.closing_loc
+            at = args.empty? ? n.closing_loc.start_offset : args.last.is_a?(Prism::BlockArgumentNode) ? nil : n.arguments.location.end_offset
+            return at ? [[at, "#{', ' unless args.empty?}makeup: false"]] : []
+          end
+          return [] unless args.empty? && n.receiver && fx_head?(n.receiver) && GraphNode::Reverb::OLD_LEVELS_OF.include?(n.name)
+          [[n.message_loc.end_offset, '.with(makeup: false)', 0, true]]
+        end
+
+        # True for `L.fx` and `L.fx.reverb`.
+        def self.fx_head?(n)
+          n = n.receiver if n.is_a?(Prism::CallNode) && n.name == :reverb && n.arguments.nil?
+          n.is_a?(Prism::CallNode) && n.name == :fx && n.receiver.is_a?(Prism::ConstantReadNode) && n.receiver.name == :L
+        end
+
         def self.in_place(node) = [node.location.start_offset, ':touching', node.location.length]
-        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_calls, :old_legato_settings, :in_place
+        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_calls, :old_legato_settings, :old_reverb_calls, :fx_head?, :in_place
 
         # Library entry +entry+'s statement with its meaning in the current
         # format: what anything but this loader reads of it (printing, copying),
@@ -228,6 +252,8 @@ module MB
               @old_shimmer = version < 8
               # (format 8 legato envelopes held through touching notes)
               @old_legato = version < 9
+              # (format 9 reverbs played at their networks' own levels)
+              @old_reverb = version < 10
               next
             end
             if st.is_a?(Prism::LocalVariableWriteNode)
@@ -281,6 +307,7 @@ module MB
           index = kwargs.slice(*ENTRY_KEYS)
           given = kwargs[:meta] # (read as plain values: Loader#call_args)
           kwargs = kwargs.except(*ENTRY_KEYS, :meta)
+          kwargs = old_reverb_arguments(nil, node.name, kwargs) if @old_reverb
           tags = Array(index[:tags])
           raise error(node, "#{name}: tags: are words (%i[dark wide])") unless tags.all? { |t| t.is_a?(Symbol) || t.is_a?(String) }
           about = index[:about]

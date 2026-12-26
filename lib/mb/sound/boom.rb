@@ -282,7 +282,7 @@ module MB
         return out unless amount?(s[:tail])
         type = s[:reverb].to_sym
         raise ArgumentError, "Unknown boom reverb #{type.inspect} (#{REVERBS.map(&:inspect).join(', ')})" unless REVERBS.include?(type)
-        opts = { decay: s[:tail_length], wet: s[:tail], dry: 1, output_channels: 2 }
+        opts = { decay: s[:tail_length], wet: s[:tail], dry: 1, makeup: false, output_channels: 2 }
         if amount?(s[:tail_tone])
           opts[:lowpass] = Float(s[:tail_tone])
         else

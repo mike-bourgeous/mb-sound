@@ -410,7 +410,7 @@ module MB
           d = k[:room_decay]
           tail = h.env(d * ROOM_NETWORK_DECAY / (d * -1 + ROOM_NETWORK_DECAY), attack: ROOM_ATTACK, velocity: false) * k[:room]
           wets = [tail * (k[:room_size] * -1 + 1), tail * k[:room_size]]
-          rooms = ROOM_SIZES.zip(wets).map { |size, wet| x.reverb(room_size: size, decay: ROOM_NETWORK_DECAY, damping: 0.6, wet: wet, dry: 0) }
+          rooms = ROOM_SIZES.zip(wets).map { |size, wet| x.reverb(room_size: size, decay: ROOM_NETWORK_DECAY, damping: 0.6, wet: wet, dry: 0, makeup: false) }
           x + (rooms[0] + rooms[1]).filter(:highpass, cutoff: k[:room_tone], quality: 0.7)
         end
 

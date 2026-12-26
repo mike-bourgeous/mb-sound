@@ -64,7 +64,7 @@ module MB::Sound
         closed_hat: { decay: 0.045, tone: 0.75, level: 0.3 },
         open_hat: { decay: 0.25, tone: 0.7, level: 0.3 },
         accent: 8.db, velocity_curve: :grid, seed: 165
-      ).reverb(:room, mix: 0.18).softclip(0.5, 0.95)
+      ).reverb(:room, dry: 0.82, wet: -27.0.db).softclip(0.5, 0.95)
     }
   end
 
@@ -142,7 +142,7 @@ module MB::Sound
     at_bar(13) {
       bg :breaks, breaks.(chops[:roll]) * 2.8, fade: 0
       stop :bass, fade: 1
-      bg :pad, (pad.node * 1.6).reverb(:hall, mix: 0.3, output_channels: 2), fade: 0
+      bg :pad, (pad.node * 1.6).reverb(:hall, dry: 0.7, wet: -29.1.db, output_channels: 2), fade: 0
     }
     at_bar(17) {
       bg :breaks, breaks.(chops[:b]) * 3.6, fade: 0

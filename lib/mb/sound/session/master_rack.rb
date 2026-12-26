@@ -162,7 +162,8 @@ module MB
         def label(effect)
           case effect
           when Rack then effect.name ? "rack(#{effect.name.inspect})" : "an #{effect.constructor}"
-          when Library::Entry, Library::Composed then effect.head_path
+          when Library::Entry then effect.given_path
+          when Library::Composed then effect.head_path
           else effect.inspect
           end
         end

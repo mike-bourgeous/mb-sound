@@ -171,7 +171,7 @@ module MB
         def self.room_of(input, room, channels)
           return input if room.is_a?(Numeric) && room == 0
 
-          wet = input.reverb(:room, dry: 0, wet: room, output_channels: channels)
+          wet = input.reverb(:room, dry: 0, wet: room, makeup: false, output_channels: channels) # (tuned at the network's own level)
           wet = wet.mono_below(MONO_BELOW) if channels == 2
           input + wet
         end

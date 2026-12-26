@@ -567,6 +567,7 @@ module MB
         @ring = nil
         @drive_mode = nil
         @old_strikes = false
+        @reverb_makeup = true
         @stems = nil
         @master_block = nil
         @master_preset = nil
@@ -1537,6 +1538,11 @@ module MB
       # True while a take from before set format 49 replays: touching notes
       # don't strike (MIDI::Touching.old?, Library::Former.holds?).
       attr_accessor :old_strikes
+
+      # False while a take from before set format 50 replays: reverbs that
+      # don't say play at their networks' own level
+      # (GraphNode::Reverb.default_makeup).
+      attr_accessor :reverb_makeup
 
       # Stops calling a block given to #add_tap.
       def remove_tap(block)

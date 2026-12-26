@@ -160,7 +160,7 @@ module MB::Sound
   # +fsustain+, +frelease+), the sum times +drive+ into a softclipper,
   # under an amplitude envelope (+attack+, +decay+, +sustain+,
   # +release+).  Dry: its song played it through the stadium reverb at mix
-  # 0.35 (`L.fx.stadium.(braam, mix: 0.35)`).
+  # 0.35 (as it was then: `L.fx.stadium.(braam, dry: 0.65, wet: -26.3.db)`).
   def self.braam(midi, cutoff: 180.0, sweep: 3.5, resonance: 0.35, detune: 0.25, saw: 1.6, sub: 0.6, drive: 1.0,
                  fattack: 0.08, fdecay: 1.2, fsustain: 0.35, frelease: 1.5, attack: 0.03, decay: 2.0, sustain: 0.6, release: 1.8)
     synth(midi, voices: 2) { |v|

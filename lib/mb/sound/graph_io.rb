@@ -283,6 +283,14 @@ module MB
       # (Loader#old_legato_arguments), so they play as saved and save again in the new
       # form.
       #
+      # Format 50 (2026-12-25; the maintainer: "I do think it's worth
+      # normalizing the wet level across reverb presets"): a reverb's
+      # `mix:` and `wet:` count from the dry sound's own loudness
+      # (GraphNode::Reverb::Makeup), and a `mix:` takes the place of the
+      # preset's own balance.  Older documents' reverbs load with `makeup:
+      # false`, the levels they had, and save again with it
+      # (Loader#old_reverb_arguments).
+      #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
       # table.
@@ -333,6 +341,7 @@ module MB
         47 => :pictures,
         48 => :spectral_shimmer,
         49 => :touching_strikes,
+        50 => :even_reverbs,
       }.freeze
       FORMAT = FORMATS.keys.max
 

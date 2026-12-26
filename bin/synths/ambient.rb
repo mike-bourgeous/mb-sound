@@ -115,7 +115,7 @@ module MB::Sound
   def self.ambient_room(sig, space: 0.5, decay: 8, room_size: 0.9)
     return sig.and_then(silence(decay * 2)) if space.is_a?(Numeric) && space == 0
 
-    wet = sig.reverb(room_size: room_size, decay: decay, damping: 0.55, predelay: 0.03, dry: 0, wet: 1)
+    wet = sig.reverb(room_size: room_size, decay: decay, damping: 0.55, predelay: 0.03, dry: 0, wet: 1, makeup: false)
     sig.and_then(silence(decay * 2)) + wet * space
   end
 

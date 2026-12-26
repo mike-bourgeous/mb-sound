@@ -174,7 +174,7 @@ module MB
 
         # The Ruby that makes it: "L.fx.room_smash.limit(ceiling: -1.db)".
         def to_ruby
-          "#{entry.head_path}#{steps.map(&:to_ruby).join}"
+          "#{entry.given_path}#{steps.map(&:to_ruby).join}"
         end
         alias_method :head_path, :to_ruby
         alias_method :label, :to_ruby

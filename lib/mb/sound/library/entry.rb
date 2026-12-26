@@ -119,8 +119,9 @@ module MB
         # instrument's panel by its params (`L.inst.house_bass.with(cutoff:
         # 300.hz)`), a node its code names as a Hash (`L.inst.init.with(filter:
         # { drive: 6.db })`), a kit's tune and voices (`L.kit.tr909.with(kick:
-        # { decay: 0.4 })`).  A new frozen entry; on a track, where its
-        # knobs start (its definition).
+        # { decay: 0.4 })`), a reverb's options (`L.fx.hall.with(decay: 3)`).
+        # A new frozen entry; on a track, where its knobs start (its
+        # definition).
         def with(**settings)
           Variants.with(self, settings)
         end
@@ -144,7 +145,7 @@ module MB
           return p if !p.respond_to?(:call) && given.empty?
           LAZY_PARAMS[self] ||= begin
             p = p.call.freeze if p.respond_to?(:call)
-            if given.empty? then p
+            if given.empty? || kind == :effect then p
             else (kind == :kit ? KitEntry.params(self, p) : Variants.params(self, p)).freeze
             end
           end
@@ -364,6 +365,12 @@ module MB
           Library::Bench.run(self, **options)
         end
 
+        # The Ruby that names it with the settings given (an effect's
+        # `L.fx.hall.with(decay: 3)`), its #head_path without any.
+        def given_path
+          given.empty? ? head_path : "#{head_path}.with(#{RubyValue.kwargs(given) { |x| RubyValue.text(x) || x.inspect }})"
+        end
+
         # A label for messages: "reverb :hall" or "preset :dnb_reese".
         def label
           "#{family} #{name.inspect}"
@@ -387,7 +394,7 @@ module MB
 
         def to_s
           extra = tags.empty? ? '' : " [#{tags.join(', ')}]"
-          set = given.empty? ? '' : ": #{kind == :kit ? KitEntry.text(self) : "#{head_path}.with(#{RubyValue.kwargs(given) { |x| RubyValue.text(x) || x.inspect }})"}"
+          set = given.empty? ? '' : ": #{kind == :kit ? KitEntry.text(self) : given_path}"
           "#{name} (#{kind}, #{family})#{extra} #{shelf.name}#{set}"
         end
 

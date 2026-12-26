@@ -67,7 +67,12 @@ module MB
       # `.legato` strikes on a note that only touches the last; older files'
       # `.legato` and `acid_env` load as `.legato(:touching)`, and
       # statements copied out of them gain it (FileLoader.upgrade).
-      FORMAT = 9
+      #
+      # Format 10 (GraphIO::FORMATS :even_reverbs): a reverb's `mix:` and
+      # `wet:` count from the dry sound's loudness; older files' reverbs and
+      # reverb presets load with `makeup: false`, and statements copied out
+      # of them gain it (FileLoader.upgrade).
+      FORMAT = 10
 
       # Words of graph document names that become tags (the genre prefix of
       # the persona panel's presets: dnb_reese is tagged dnb).

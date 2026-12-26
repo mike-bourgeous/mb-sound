@@ -208,6 +208,9 @@ module MB
           # before the filter (documents before format 46, when :input was
           # the default; see #old_drive_arguments)
           @old_drive = false
+          # Whether reverbs without makeup: play at their networks' own level
+          # (documents before format 50; see #old_reverb_arguments)
+          @old_reverb = false
           @path = path
           @label = path || '(graph document)'
           @given_inputs = inputs.transform_keys(&:to_sym)
@@ -473,7 +476,9 @@ module MB
             run = @old_drive ? -> { Filter::FourPole.with_drive_mode(:input, &load) } : load
             # (and before 49 acid's touching notes are one: said on its track)
             held = @old_legato ? -> { Library::Former.holding(&run) } : run
-            Arrangement::TrackKnobs.owning(owned) { @old_ring ? GraphNode::Mixer.with_ring(:first, &held) : held.call }
+            # (and before 50 an effect it names, `fx: :hall`, is the reverb of then)
+            even = @old_reverb ? -> { GraphNode::Reverb.with_makeup(false, &held) } : held
+            Arrangement::TrackKnobs.owning(owned) { @old_ring ? GraphNode::Mixer.with_ring(:first, &even) : even.call }
             legacy_osc_levels if @legacy_paths
             # (the track line may have given the lines to a sound of its own)
             @reopened&.each { |c| (@session.container?(c.name) || c).list_unplaced! }
@@ -714,6 +719,7 @@ module MB
               @old_release = !GraphIO.since?(version, :sample_release)
               @old_drive = !GraphIO.since?(version, :drive_after_filter)
               @old_legato = !GraphIO.since?(version, :touching_strikes)
+              @old_reverb = !GraphIO.since?(version, :even_reverbs)
               @comment_notes = GraphIO.since?(version, :metadata)
               @document.read_graph_line(kwargs, offsets: @header_offsets || {})
             when :inputs
@@ -1524,6 +1530,7 @@ module MB
           when Prism::CallNode
             v = eval_call(node, scope)
             say_new_shimmer(v) if @old_shimmer && v.is_a?(Library::Entry)
+            v = GraphNode::Reverb.with_makeup(false) { GraphNode::Reverb.entry_as_of(v) } if @old_reverb && v.is_a?(Library::Entry)
             if @note_comments
               Comments.note(v, @note_comments[node]) if @note_comments.key?(node)
               Comments.args(v, @arg_comments[node]) if @arg_comments.key?(node)
@@ -1676,6 +1683,7 @@ module MB
           kwargs = old_shimmer_arguments(name, args, kwargs) if @old_shimmer
           kwargs = old_release_arguments(receiver, name, kwargs) if @old_release
           kwargs = old_drive_arguments(name, kwargs) if @old_drive
+          kwargs = old_reverb_arguments(receiver, name, kwargs) if @old_reverb
           args, kwargs = old_legato_arguments(receiver, name, args, kwargs) if @old_legato
           kwargs = old_mix_arguments(receiver, name, kwargs) if @legacy_paths
           # (before format 38 `lp4(800, quality: 4)` was saved with its cell's
@@ -1801,6 +1809,16 @@ module MB
           kwargs.merge(drive_mode: :input)
         end
         OLD_DRIVE_CALLS = %i[lp4 four_pole lowpass4 diode diode_ladder].freeze
+
+        # Keywords for a reverb in a document older than format 50, when each
+        # network played at its own level and `mix:` was a share of the
+        # preset's own balance: `makeup: false` where it gave none (so it
+        # plays as it did, and saves again with it).  A library reverb it
+        # names (`L.fx.hall`) is given it the same way (Reverb.entry_as_of).
+        def old_reverb_arguments(receiver, name, kwargs)
+          return kwargs unless name == :reverb && !kwargs.key?(:makeup) && !receiver.is_a?(Library::Heads::Query)
+          kwargs.merge(makeup: false)
+        end
 
         # Arguments for a call making an envelope legato in a document older
         # than format 49, when that held through touching notes as through

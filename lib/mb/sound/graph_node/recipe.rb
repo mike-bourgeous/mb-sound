@@ -343,6 +343,7 @@ module MB
             note(called, call, result)
             note_implied_ring(result, call) if result.is_a?(Mixer)
             note_implied_drive_mode(result, call) if result.is_a?(FourPole) || result.is_a?(Channels)
+            note_implied_makeup(result, call) if call.name == :reverb && !Reverb.default_makeup
             result
           end
 
@@ -361,6 +362,16 @@ module MB
             return if call.kwargs[:drive_mode] || !%i[lp4 four_pole lowpass4 diode diode_ladder].include?(call.name)
             return unless record_of(node)&.call.equal?(call)
             call.kwargs = call.kwargs.merge(drive_mode: mode)
+          end
+
+          # A reverb made without the make-up gain because an older take or
+          # document is playing (Reverb.default_makeup) prints with that, so
+          # what is saved from there keeps its level.
+          def note_implied_makeup(result, call)
+            return if call.kwargs.key?(:makeup)
+            node = result.is_a?(Channels) ? result.instance_variable_get(:@outputs).first&.instance_variable_get(:@owner) : result
+            return unless node.is_a?(Reverb) && !node.makeup?
+            call.kwargs = call.kwargs.merge(makeup: false)
           end
 
           # A sum made where sums end with their first input (see

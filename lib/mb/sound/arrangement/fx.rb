@@ -113,7 +113,7 @@ module MB
         # +track+ naming the track in messages.
         def chain(value, track: :x)
           return [].freeze if OFF.include?(value)
-          Array(value.is_a?(Hash) ? [value] : value).flat_map { |v| one(v, track) }.freeze
+          Array(value.is_a?(Hash) ? [value] : value).flat_map { |v| one(v, track) }.map { |v| GraphNode::Reverb.entry_as_of(v) }.freeze
         end
 
         # The effect entry (or Proc) for one insert value.
@@ -236,7 +236,8 @@ module MB
           return 'off' if chain.nil? || chain.empty?
           chain.map { |f|
             case f
-            when Library::Entry, Library::Composed then f.head_path
+            when Library::Entry then f.given_path
+            when Library::Composed then f.head_path
             when Rack then f.name ? "rack(#{f.name.inspect})" : "an #{f.constructor}"
             else where && (at = block_location(f)) ? "a block #{at}" : 'a block'
             end
@@ -277,7 +278,7 @@ module MB
         # One link of a chain as set_value prints it, or nil for a block or
         # an anonymous rack.
         def link_value(e)
-          return e if e.is_a?(Library::Composed)
+          return e if e.is_a?(Library::Composed) || (e.is_a?(Library::Entry) && !e.given.empty?)
           return nil unless e.is_a?(Library::Entry) || e.is_a?(Rack) && e.name
           family = e.is_a?(Rack) ? :preset : e.family
           hits = Library.index.entries(kind: :effect).select { |x| x.name == e.name }

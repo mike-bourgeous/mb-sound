@@ -21,7 +21,7 @@
 #     bg :pan, 330.hz.triangle.at(0.2).pan(1.bar.lfo)                  # pans left and right every bar
 #     bg :wide, stereo(220.hz.ramp.at(0.2), 220.7.hz.ramp.at(0.2)).width(1.5)
 #     bg :echo, (seq(C4, E4, G4).n8.loop.then { |c| c.tone.at(0.3) * c.env(0, 0.1, 0, 0.1) }).delay(channels(3.n16, 1.n4), feedback: -6.db, dry: 1)
-#     master { |mix| mix.reverb(:hall, wet: -8.db).softclip(0.6, 0.98) }     # the whole mix through one stereo reverb
+#     master { |mix| mix.reverb(:hall, wet: -6.6.db).softclip(0.6, 0.98) }     # the whole mix through one stereo reverb
 #     l, r = stereo(1.constant, 2.constant)                                   # bundles destructure like Arrays
 #     (110.hz.ramp.at(1).stereo.filter(:lowpass, cutoff: channels(500, 900)) * 0.5).draw   # a box per channel at each stereo step
 
@@ -64,7 +64,7 @@ module MB::Sound
       bass.env(0.003, 0.15, 0.6, 0.08)) * 0.16
     hat_synth = (noise.at(1).filter(:highpass, cutoff: 8000) * hats.env(0, 0.03, 0, 0.02, sensitivity: 0.2..1, curve: :linear) * 0.1).pan(0.4)
 
-    master { |mix| mix.reverb(:hall, wet: -10.db).softclip(0.6, 0.98) }
+    master { |mix| mix.reverb(:hall, wet: -8.6.db).softclip(0.6, 0.98) }
 
     bg :pad, pad, fade: 1
     at_bar(2) { bg :pluck, pluck, fade: 0 }

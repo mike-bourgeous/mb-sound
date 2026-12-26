@@ -362,7 +362,8 @@ module MB
         s = { room_size: room_size, decay: decay, **absorb }
         s[:channels] = @lines if @lines && @lines != LINES.first
         s[:highpass] = highpass if highpass
-        s.merge(predelay: 0, wet: 1, dry: 0, seed: SEED)
+        # (the fit finds the level itself: Reverb::Makeup would count it twice)
+        s.merge(predelay: 0, wet: 1, dry: 0, makeup: false, seed: SEED)
       end
 
       def fit

@@ -122,7 +122,7 @@ module MB::Sound
     bass = c[:bass].synth(voices: 6) { |v| transforms_pluck(v, cutoff: 160, decay: 0.35, level: 0.9) }
     strum = c[:chords2].stream.strum(1.n16, :alternate).synth(voices: 12) { |v| transforms_pad(v) }
 
-    master { |mix| mix.reverb(:hall, wet: -10.db).softclip(0.6, 0.98) }
+    master { |mix| mix.reverb(:hall, wet: -8.6.db).softclip(0.6, 0.98) }
 
     parts = { bloom: bloom, drums: drums, arp: arp, bass: bass, strum: strum }
     if part != :all
