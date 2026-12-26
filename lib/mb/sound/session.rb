@@ -1915,6 +1915,7 @@ module MB
         @mutex.synchronize { players.clear; @players.each_value { |p| players << p } }
         @span_players = players # for Strip#asleep_reads
         @span_graphs = nil
+        players.each { |p| wake_ringing_clips(p) if !p.started && p.start < to }
         # Graphs waiting to start keep in step with shared nodes (see Strip;
         # before the knobs, whose cables read some)
         note_cables
@@ -2685,6 +2686,7 @@ module MB
           p.timeline_nodes.each { |n| n.clock_resync(again) if n.respond_to?(:clock_resync) }
         end
 
+        fade_for_ring(p) if p.ring&.active && p.ring.stop_frame.nil? && p.stop_at && (p.stop_at < to || (p.stop_at <= from && to == from))
         ringing = p.ring&.active && !p.fade_out
         # (on a paused transport, from == to: a stop landing there is due;
         # TransportPause)

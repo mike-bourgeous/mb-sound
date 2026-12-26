@@ -78,6 +78,10 @@ module MB
             @ahead = nil
             @own_ahead = 0r # (#own_ahead, as it was applied last)
             @join_in = false
+            @ring = nil # (what #ring_out was given, until its stop comes)
+            @back = nil # (what #end_ring_out was given, until that comes)
+            @silent_to = nil
+            @silent_from = nil # (the stream time from which it takes no more notes)
             @seen_block = nil # (the player's frame in the last block)
             @seen_frame = nil # (a session frame, and where this read from there)
             @seen_from = nil
@@ -96,6 +100,29 @@ module MB
             @join_in = true
             self
           end
+
+          # Ends this synth's notes at timeline position +time+ and leaves out
+          # those that start later, for a track that rings out while others play
+          # the clip on (Session::Tails): MIDI::ClipSource#ring_out, for one
+          # reader.  (+keys+ and +stay+ are a track's own clip's.)
+          def ring_out(time, choke: false, keys: false, stay: false)
+            @ring = [time, choke]
+            @back = nil
+            self
+          end
+
+          # Takes notes again: from +time+ on, or from where it starts next.
+          # Without +replay+ (an undo) those in progress there sound too.
+          def end_ring_out(time: nil, replay: true)
+            if time && @silent_from then @back = [time, replay]
+            else @silent_from = @back = nil
+            end
+            @ring = nil
+            self
+          end
+
+          # (a synth's place has no keys beside its notes: MIDI::ClipSource#port)
+          def port = nil
 
           # (what stands is sent as the synth starts to read: #arrive)
           def standing_controls = []
@@ -147,8 +174,49 @@ module MB
                 @seen_from = from
               end
             end
+            return ring_events(from, to, span, caught) { super } if span && (@ring || @back)
             events = super
             caught ? caught.concat(events) : events
+          end
+
+          # A read in which a ring-out may begin or end (the block reads the
+          # events, past #process).
+          def ring_events(from, to, span, caught)
+            if @ring && (at = ring_time(@ring[0], from, to, span))
+              choke = @ring[1]
+              @ring = nil
+              @silent_from = at
+            elsif @back && (back = ring_time(@back[0], from, to, span))
+              replay = @back[1]
+              @back = nil
+              @silent_to = back
+            end
+            events = [*caught, *yield]
+            if at
+              # (the ends in this read are of notes from before: those that
+              # started later are left out)
+              events, after = events.partition { |e| e.time < at }
+              events.concat(after.map { |e| e.type == :note_off ? e.at(at) : e }.sort_by.with_index { |e, i| [e.time, i] })
+              held = @parent.standing(at + input_late).select { |e| e.type == :note_on && !@missed.key?([e.channel, e.note]) }
+              ends = held.map { |e| Event.note_off(e.note, channel: e.channel, time: at) }
+              ends.concat((held + after).map(&:channel).compact.push(0).uniq.map { |c| Event.cc(ClipSource::ALL_SOUND_OFF, 0, channel: c, time: at) }) if choke
+              # (left out from here: what sounds again if an undo brings it back)
+              held.each { |e| @missed[[e.channel, e.note]] = 1 }
+              i = events.index { |e| e.time > at } || events.length
+              events.insert(i, *ends)
+            elsif back
+              @silent_from = @silent_to = nil
+              events.insert(events.index { |e| e.time >= back } || events.length, *joined(back + input_late, back)) unless replay
+            end
+            events
+          end
+
+          # The stream time in the read [from, to) at which the graph is at
+          # timeline position +time+ (+from+, if that has passed), or nil.
+          def ring_time(time, from, to, span)
+            here = span.moving ? Sequence::Transport.position_at(span.pos, @seen_frame - span.frame, span.per_sample) : span.pos
+            at = @seen_from - @lead + span.session.transport.seconds_of((time || here).to_r - here)
+            at < to ? MB::M.max(at, from) : nil
           end
 
           # Moves on to the stream's present if the graph rested, or is new.
@@ -247,9 +315,14 @@ module MB
 
           # Drops the ends of the notes it left out.
           def process(events, _from, _to)
-            return events if @missed.empty?
+            return events if @missed.empty? && @silent_from.nil?
 
             events.reject { |e|
+              if e.type == :note_on && @silent_from && e.time >= @silent_from && (@silent_to.nil? || e.time < @silent_to)
+                key = [e.channel, e.note]
+                @missed[key] = (@missed[key] || 0) + 1
+                next true
+              end
               forget(e)
               # (a key that was let go unheard is pressed again: its end is this one's)
               @missed.delete([e.channel, e.note]) if e.type == :note_on && realtime_input?
