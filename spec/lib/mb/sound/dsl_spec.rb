@@ -67,16 +67,19 @@ RSpec.describe('mb/sound/dsl') do
     expect(Integer(out[/frames (\d+)/, 1])).to be >= 1.25 * 48000
   end
 
-  it "says at once when a file's own helper has a command's name, and lets def self replace it" do
+  it "lets a file's own helper win over the command of its name, and says so once" do
     helper = tmp_path('helper.rb')
-    File.write(helper, "def spectrum(x) = x\n")
+    File.write(helper, "def spectrum(x) = \"spectrum \#{x}\"\n")
     out, status = run_song(<<~RUBY)
       require_relative 'helper'
       require 'mb/sound/dsl'
 
+      puts "before: \#{bar(2)}"
       def tune(a, b) = a + b
-      def play(x) = x
+      def play(x) = "played \#{x}"
       def tune(a, b) = a * b
+      def bpm(x = nil) = x ? super(x * 2) : super()
+      def bar = :mine
       def my_own(x) = x + 1
       def self.key(a, b) = a + b
       class Reel
@@ -84,22 +87,27 @@ RSpec.describe('mb/sound/dsl') do
       end
 
       def chord_of(x) = key(x, 2) + my_own(3)
-      puts "own: \#{chord_of(1)}"
-      begin
-        puts "theirs: \#{tune(1, 2)}"
-      rescue ArgumentError
-        puts 'ours'
+      puts "own: \#{chord_of(1)} \#{tune(3, 4)} \#{[1].map { |x| play(x) }[0]} \#{spectrum(2)} \#{bar}"
+      bpm 60
+      puts "ours: \#{bpm} \#{MB::Sound.bpm} \#{MB::Sound.bar(3)}"
+
+      # (the library calls its own, and one it gains later doesn't win)
+      def later_word = :mine
+      module MB::Sound::LaterMethods
+        def later_word = :ours
+        def another_word = :ours
       end
+      MB::Sound.extend(MB::Sound::LaterMethods)
+      puts "later: \#{another_word} \#{later_word}"
     RUBY
     expect(status).to be_success, out
     expect_script_warnings(/is also a word of mb-sound's/)
     expect(out.lines.grep(/word of mb-sound's/)).to eq([
-      ['helper.rb:1', :spectrum], ['song.rb:4', :tune], ['song.rb:5', :play],
+      ['helper.rb:1', :spectrum], ['song.rb:5', :tune], ['song.rb:6', :play], ['song.rb:8', :bpm], ['song.rb:9', :bar], ['song.rb:22', :later_word],
     ].map { |at, name|
-      "#{at}: `#{name}` is also a word of mb-sound's, and calling it here gets mb-sound's, not this def: " \
-        "give yours another name, or write `def self.#{name}` to use yours\n"
+      "#{at}: `#{name}` is also a word of mb-sound's; from here on it is yours (mb-sound's: `MB::Sound.#{name}`, or `super` inside yours)\n"
     })
-    expect(out).to include("own: 7\nours\n")
+    expect(out).to include("before: bar(2)\n", "own: 7 12 played 1 spectrum 2 mine\n", "later: ours mine\n").and match(/^ours: 120(\.0)? 120(\.0)? bar\(3\)$/)
   end
 
   it "doesn't wait again after an explicit wait, and ends right away on an exception" do

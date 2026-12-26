@@ -91,6 +91,25 @@ file and in `--report`; `master_gain 0.db` at the top of the song turns
 that off.  `--master` adds a mastering preset; leaving it out means no
 preset, not unity gain.
 
+## Your own words
+
+A part you want twice, or a sound with settings of its own, can be a word
+you make, with Ruby's `def`:
+
+<!-- check: program -->
+```ruby
+require 'mb/sound/dsl'
+
+def buzz(clip, cutoff) = clip.tone.saw.lp4(cutoff, resonance: 0.4).at(-12.db) * clip.amp_env
+
+bg :low, buzz(seq(A1, rest, A1, C2).n8.repeat(4), 500)
+bg :high, buzz(seq(A3, C4, E4, C4).n8.repeat(4), 2000)
+```
+
+Name it what you like.  If mb-sound has that word already (`tune`, `play`,
+`key`), yours wins in your song from the `def` on, and a line says so when
+the song starts; mb-sound's is still there as `MB::Sound.tune`.
+
 ## Your own options
 
 Give `song_script` settings of your own and they become options too.
