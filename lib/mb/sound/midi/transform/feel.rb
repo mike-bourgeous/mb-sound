@@ -305,7 +305,7 @@ module MB
             raise ArgumentError, "Strum direction must be one of #{DIRECTIONS.map(&:inspect).join(', ')} (got #{direction.inspect})" unless DIRECTIONS.include?(direction)
             @spread = Param.wrap(spread, 'Strum spread')
             unless Param.param?(@spread)
-              raise ArgumentError, "Strum spread must not be negative (got #{spread.inspect})" if seconds_of(spread) < 0
+              raise ArgumentError, "Strum spread must not be negative (got #{spread.inspect}); the direction is its own word: :up strums from the top note, :down from the bottom" if seconds_of(spread) < 0
             end
             raise ArgumentError, "Strum window must not be negative (got #{window.inspect})" if seconds_of(window) < 0
 

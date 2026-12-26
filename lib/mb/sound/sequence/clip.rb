@@ -131,6 +131,7 @@ module MB
           @repeated_loop = nil
           @source = nil
           @derivation = nil
+          @other_stroke = nil # (see #bake_alternating)
           @graph_recipe = nil
           @graph_io_document = nil
           # (stable: notes starting together keep their order, the same on
@@ -344,8 +345,15 @@ module MB
         # #repeat (take-friction-2; the maintainer, 2026-12-14: "Mean
         # repeat(n)"), with no note about the loop ending, since the count
         # says so.
+        #
+        # An odd number of chords strummed `:alternate` makes a loop twice as
+        # long, which plays them down, then up.
         def loop(count = nil, seed: @seed, align: @align)
           return repeated(count) unless count.nil?
+          if @other_stroke
+            both = strokes_in_turn(2)
+            return Clip.new(both.events, length: both.length, loop: true, seed: seed, align: align, performed: @performed)
+          end
           Clip.new(@events, length: @length, loop: true, seed: seed, align: align, variations: @variations, performed: @performed, values: @values, controls: @controls)
         end
 
@@ -1826,6 +1834,7 @@ module MB
         # row, unmarked (see #repeat).
         def repeated(count)
           raise ArgumentError, "Repeat count must be a positive Integer (got #{count.inspect})" unless count.is_a?(Integer) && count > 0
+          return strokes_in_turn(count) if @other_stroke && count > 1
           # Variations and cycle conditions unroll: copy c plays cycle c's
           # version (probabilities stay, decided per copy as before)
           Clip.new(

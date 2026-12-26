@@ -1270,6 +1270,16 @@ module MB
         end
         nil
       end
+
+      # The commit of the code this process runs (40 hex digits), or nil for
+      # an installed gem.  Read once, here, as mb-sound loads: HEAD later is
+      # whatever was checked out since.
+      # (Text git keeps that Ruby can't read must not stop the load.)
+      LOADED_COMMIT = begin
+        (git_head(GEM_ROOT, length: 40) if File.exist?(File.join(GEM_ROOT, '.git'))).freeze
+      rescue ArgumentError, EncodingError
+        nil
+      end
     end
   end
 end

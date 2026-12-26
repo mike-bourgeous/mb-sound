@@ -12,11 +12,13 @@ module MB
       # they can be tied to a version for now"): no second behavior is kept
       # for an old take.
       #
-      # +commit+ is the checkout's HEAD (read from git's files, never by
-      # starting git; nil for an installed gem), +dirty+ whether the
+      # +commit+ is the checkout's HEAD as mb-sound loaded (read from git's
+      # files, never by starting git; nil for an installed gem), so a
+      # checkout while the console is open doesn't put the new commit on
+      # what the old code played; +dirty+ whether the
       # checkout had uncommitted changes to tracked files when the process
-      # first looked (nil until that lookup finishes, or when git can't
-      # tell; every save and autosave waits for it, off the console's thread), +mb_sound+ the gem version,
+      # first looked (nil until that lookup finishes, when git can't
+      # tell, or when HEAD had moved by then; every save and autosave waits for it, off the console's thread), +mb_sound+ the gem version,
       # +graph_format+ GraphIO::FORMAT, +library_format+ Library::FORMAT,
       # +take_format+ Versions::FORMAT.
       module Versions
@@ -59,10 +61,9 @@ module MB
             v
           end
 
-          # The checkout's HEAD commit (9 hex digits), or nil.
+          # The commit of the code loaded (9 hex digits), or nil.
           def commit
-            dir = Internal.checkout_dir
-            dir && Internal.git_head(dir, length: 9)
+            Internal.checkout_dir && Internal::LOADED_COMMIT&.slice(0, 9)
           end
 
           # Whether the checkout has uncommitted changes to tracked files
@@ -128,7 +129,7 @@ module MB
 
           def lookup_dirty
             dir = Internal.checkout_dir
-            return nil unless dir
+            return nil unless dir && Internal.git_head(dir, length: 40) == Internal::LOADED_COMMIT
             out, _err, status = Starter.capture('git', '-C', dir, 'status', '--porcelain', '--untracked-files=no', timeout: STATUS_TIMEOUT)
             status&.success? ? !out.strip.empty? : nil
           rescue StandardError

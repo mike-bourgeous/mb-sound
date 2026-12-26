@@ -874,14 +874,11 @@ module MB
           @rack_documents[rack] = doc
         end
 
-        # mb-sound's version, with the git commit when the library is a
-        # checkout (read from git's files: saving a document while a set
-        # plays must not start a process; see Internal.main_checkout).
+        # mb-sound's version, with the commit it was loaded from when the
+        # library is a checkout (Internal::LOADED_COMMIT).
         def library_version
           @library_version ||= begin
-            root = File.expand_path('../..', __dir__)
-            head = File.join(root, '..', '.git')
-            commit = File.exist?(head) ? Internal.git_head(root) : nil
+            commit = Internal::LOADED_COMMIT&.slice(0, 7)
             commit ? "#{MB::Sound::VERSION} (#{commit})" : MB::Sound::VERSION
           end
         end
