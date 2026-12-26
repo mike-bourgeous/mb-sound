@@ -92,6 +92,9 @@ module MB
         # leaves what plays or waits (a mute's): of START_KINDS, it keeps the
         # timeline moving until it lands, and starts nothing.  +aims+ are the
         # MIDI inputs that play the track once it lands (TrackKeys#aim_keys).
+        # +rest+ is, for a swap or an undo of a player, the silent clip that its
+        # clip sources play once it lands, false where they play another or none,
+        # nil where it leaves them (TrackKeys#rest_after_queue).
         # +restores+ is the change whose +before+ an undo of the session key
         # puts back (KeyChanges#planned_key_at reads the key it will bring
         # while both still wait).  +known_at+ is, for a change a replayed take
