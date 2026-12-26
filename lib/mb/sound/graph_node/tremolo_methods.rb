@@ -294,7 +294,11 @@ module MB
         # The curve through +rows+ of [x, y] points (two rows at one x are a
         # jump).
         def self.curve_of_rows(rows)
-          return MB::Sound::Curve[MB::Sound::Curve::Points.from_rows(rows)] if rows.any? && rows.all? { |r| r.is_a?(Array) && r.length == 2 }
+          if rows.any? && rows.all? { |r| r.is_a?(Array) && r.length == 2 }
+            # (a level in dB there was its gain, a number like the others)
+            rows = rows.map { |r| r.map { |v| v.is_a?(Decibels) ? v.to_f : v } }
+            return MB::Sound::Curve[MB::Sound::Curve::Points.from_rows(rows)]
+          end
           raise ArgumentError, "A drawn tremolo shape is a curve by its points, shape: Curve[0 => 1, 0.25 => -1, 1 => -1] (got #{rows.inspect})"
         end
 

@@ -413,7 +413,7 @@ module MB
         bg :try, keys.synth(voices: 2) { |v| v.hz.saw.at(-15.db).lp4(v.keytrack.around(1200.hz, 2.oct, curve: Curve[-2 => -1, 0 => 0, 2 => 0.2])) * v.amp_env }.until(2.bars)
       end
       example 'a tremolo with a jump in it: a chop, then a swell' do
-        bg :try, 110.hz.saw.at(-16.db).lp4(1500).tremolo(1.n4, depth: 0, law: :linear, shape: Curve[0 => 1, 0.25 => [0.6, -1], 0.5 => -1, 1 => 1]).until(2.bars)
+        bg :try, 110.hz.saw.at(-16.db).lp4(1500).tremolo(1.n4, depth: 0, law: :linear, shape: Curve[0 => 1, 0.25 => [0.6, -1], 0.5 => -1, 1 => 1], smooth: 3.ms).until(2.bars)
       end
       example 'a wavefolder drawn by its points' do
         bg :try, 110.hz.sine.at(0.3.hz.lfo.at(0.2..1)).ease(Curve[-1 => 0.1, -0.5 => -0.1, 0 => 0.1, 0.5 => -0.1, 1 => 0.1]).until(2.bars)

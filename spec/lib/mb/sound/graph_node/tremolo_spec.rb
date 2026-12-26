@@ -341,6 +341,8 @@ RSpec.describe(MB::Sound::GraphNode::Tremolo, :aggregate_failures) do
       loaded = MB::Sound::GraphIO.load("graph 49\n1.constant.tremolo(3, shape: #{rows.inspect}, mix: 0.7)\n")
       expect(take(loaded, 4800)).to eq(ref)
       expect(MB::Sound::GraphIO.dump(loaded)).to include('shape: Curve[0 => 1, 0.3 => [-1, 0.5], 1 => -0.2]').and match(/^graph (5[2-9]|[6-9]\d)/)
+      db = MB::Sound::GraphIO.load("graph 49\n1.constant.tremolo(3, shape: [[0, 1], [0.5, -6.db], [1, -1]])\n")
+      expect(take(db, 4800)).to eq(take(1.constant.tremolo(3, shape: MB::Sound::Curve[0 => 1, 0.5 => 10**(-6 / 20.0), 1 => -1]), 4800))
       expect { MB::Sound::GraphIO.load("graph 49\n1.constant.tremolo(3, shape: [[0.5, 0], [0.2, 1]])\n") }.to raise_error(MB::Sound::GraphIO::LoadError, /left to right/)
       expect { 1.constant.trem(3, shape: [1, 2]) }.to raise_error(ArgumentError, /Curve\[0 => 1/)
     end

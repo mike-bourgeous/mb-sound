@@ -41,18 +41,19 @@ module MB
 
         # A stretch from (+x+, +y+), +width+ wide, moving by +rise+ along
         # +curve+ (nil for a straight line); with +log+, by e ** +rise+.
-        Stretch = Struct.new(:x, :y, :width, :rise, :curve, :log) do
+        # It is entered at +edge+ (.edge_of).
+        Stretch = Struct.new(:x, :y, :width, :rise, :curve, :log, :edge) do
           def at(v)
             return y + rise * (v - x) / width unless curve || log
             t = (v - x) / width
-            t = curve.call(t) if curve
+            t = curve.call(t < 0 ? 0.0 : t) if curve
             log ? y * Math.exp(rise * t) : y + rise * t
           end
 
           def map(v)
             return (v - x) * rise / width + y unless curve || log
             t = (v - x) / width
-            t = curve.map(t) if curve
+            t = curve.map(t.clip(0.0, 1.0)) if curve
             log ? Numo::NMath.exp(t * rise) * y : t * rise + y
           end
         end
@@ -99,13 +100,15 @@ module MB
             c = curves[i % curves.length]
             c = nil if c.equal?(Curve.linear)
             y0 = from[1]
+            edge = Points.edge_of(x0)
             case @unit
-            when :hz then Stretch.new(x0, y0, x1 - x0, Math.log(to[1] / y0), c, true)
-            when :db then Stretch.new(x0, y0, x1 - x0, (to[2] - from[2]) * Math.log(10) / 20, c, true)
-            else Stretch.new(x0, y0, x1 - x0, to[1] - y0, c, false)
+            when :hz then Stretch.new(x0, y0, x1 - x0, Math.log(to[1] / y0), c, true, edge)
+            when :db then Stretch.new(x0, y0, x1 - x0, (to[2] - from[2]) * Math.log(10) / 20, c, true, edge)
+            else Stretch.new(x0, y0, x1 - x0, to[1] - y0, c, false, edge)
             end
           }.freeze
           # (without shapes of their own, all in one go)
+          @end_edge = Points.edge_of(@domain.end)
           @columns = @stretches.none?(&:curve) ? %i[x y width rise].map { |k| Numo::DFloat.cast(@stretches.map(&k)).freeze } : nil
 
           ups = @rows.all? { |_, a, b| b >= a } && @stretches.all? { |s| s.rise >= 0 && (s.curve.nil? || s.curve.monotonic?) }
@@ -118,6 +121,11 @@ module MB
             @key = [:points, text, @rows].freeze # (a note's name is another frequency in another tuning)
           end
         end
+
+        # Where a signal has reached +x+: +x+, or the single-precision number
+        # just under it that a signal has for it (0.7 is 0.69999999 there, and
+        # a jump at 0.7 has happened at a knob on 0.7).
+        def self.edge_of(x) = [x, Numo::SFloat[x][0].to_f].min
 
         # +x+ as a Float (a graph document's param is its number).
         def self.number(x)
@@ -167,8 +175,8 @@ module MB
           if side == :left && (row = @rows.find { |r| r[0] == x })
             return row[1]
           end
-          return @rows[-1][2] if x >= @domain.end
-          (@stretches.reverse_each.find { |s| x >= s.x } || @stretches[0]).at(x)
+          return @rows[-1][2] if x >= @end_edge
+          (@stretches.reverse_each.find { |s| x >= s.edge } || @stretches[0]).at(x)
         end
 
         # This curve over 0 to 1, for what goes from one value to another
@@ -178,7 +186,12 @@ module MB
           @progress ||= begin
             lo = @domain.begin
             width = @domain.end - lo
-            Points.new(@points.map { |x, v| [width == 0 ? 0.0 : (Points.number(x) - lo) / width, v] }, curve: @written_curve)
+            # (a note or a param as the number it was when this was drawn)
+            fixed = ->(v, n) { v.is_a?(GraphNode) ? (@unit == :hz ? n.hz : n) : v }
+            drawn = @points.zip(@rows).map { |(_, v), (x, a, b)|
+              [width == 0 ? 0.0 : (x - lo) / width, v.is_a?(Array) ? [fixed.(v[0], a), fixed.(v[1], b)] : fixed.(v, b)]
+            }
+            Points.new(drawn, curve: @written_curve)
           end
         end
 
@@ -284,18 +297,18 @@ module MB
           lowest, highest = x.minmax
           from = stretch_at(lowest)
           to = stretch_at(highest)
-          inside = lowest >= @domain.begin && highest < @domain.end
+          inside = lowest >= @domain.begin && highest < @end_edge
           return @stretches[from].map(x) if from == to && inside
 
           if @columns
             i = Numo::Int32.new(x.length).fill(from)
-            (from + 1..to).each { |k| i.inplace + Numo::Int32.cast(x.ge(@stretches[k].x)) }
+            (from + 1..to).each { |k| i.inplace + Numo::Int32.cast(x.ge(@stretches[k].edge)) }
             x0, y0, width, rise = @columns.map { |c| c[i] }
             y = @unit == :hz || @unit == :db ? Numo::NMath.exp((x - x0) / width * rise) * y0 : (x - x0) * rise / width + y0
           else
             y = @stretches[from].map(x)
             (from + 1..to).each do |k|
-              at = x.ge(@stretches[k].x)
+              at = x.ge(@stretches[k].edge)
               y[at] = @stretches[k].map(x[at]) if at.any?
             end
           end
@@ -303,7 +316,7 @@ module MB
 
           low = x.lt(@domain.begin)
           y[low] = first if low.any?
-          high = x.ge(@domain.end)
+          high = x.ge(@end_edge)
           y[high] = last if high.any?
           y
         end
@@ -311,7 +324,7 @@ module MB
         # The index of the stretch +x+ is in, or nearest to.
         def stretch_at(x)
           i = @stretches.length - 1
-          i -= 1 while i > 0 && !(x >= @stretches[i].x)
+          i -= 1 while i > 0 && !(x >= @stretches[i].edge)
           i
         end
 

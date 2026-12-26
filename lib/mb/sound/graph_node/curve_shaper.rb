@@ -115,6 +115,7 @@ module MB
         # +source+'s sampler where the caller has one.
         def initialize(source, curve:, input: nil, output: nil, edges: :clamp, symmetric: false, antialias: true, written: nil, branch: nil)
           @source = branch || source.get_sampler
+          @reads_real = !branch.nil? # (a cable reads a complex source's real part: MapNode)
           @sample_rate = @source.sample_rate
           @curve = curve.is_a?(MB::Sound::Curve) ? curve : MB::Sound::Curve.from(curve)
           raise ArgumentError, 'A curve shaper needs a curve' if @curve.nil?
@@ -133,6 +134,9 @@ module MB
           @steady_in = nil
           @symmetric = !!symmetric
           @antialias = !!antialias
+          if symmetric && input.nil? && @curve.domain.begin != 0
+            raise ArgumentError, "A symmetric curve shaper reads a curve from 0 up (this one starts at #{@curve.domain.begin}; in: gives another range)"
+          end
           @input = input ? CurveShaper.range(input, 'input') : CurveShaper.own_input(@curve)
           @output = CurveShaper.range(output || (0.0..1.0), 'output')
 
@@ -262,9 +266,8 @@ module MB
         def refresh
           # (over 0 to 1: a drawn curve's x are stretched to the input range)
           @whole = @curve.progress
-          own = @curve.points && @input == CurveShaper.own_input(@curve)
+          own = @curve.points && @input == CurveShaper.own_input(@curve) && !(@symmetric && @input.begin != 0)
           if @symmetric
-            raise ArgumentError, "A symmetric curve shaper reads a curve from 0 up (this one starts at #{@input.begin}; in: gives another range)" if own && @input.begin != 0
             @in_lo = 0.0
             m = [@input.begin.abs, @input.end.abs].max
             raise ArgumentError, 'A symmetric curve shaper needs a nonzero input range' if m == 0
@@ -315,7 +318,10 @@ module MB
           follow_settings(count) if @follows
           data = @source.sample(count)
           return nil if data.nil?
-          raise ArgumentError, 'Curve shapers take real signals' if data.is_a?(Numo::SComplex) || data.is_a?(Numo::DComplex)
+          if data.is_a?(Numo::SComplex) || data.is_a?(Numo::DComplex)
+            raise ArgumentError, 'Curve shapers take real signals' unless @reads_real
+            data = data.real
+          end
 
           @buf = Numo::SFloat.zeros(data.length) if @buf.nil? || @buf.length != data.length
           unless @antialias

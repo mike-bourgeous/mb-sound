@@ -345,7 +345,8 @@ module MB
       private def overlay_arrays(data, samples = 960)
         if data.is_a?(Curve)
           # (a drawn one over its own x, a jump as the two points it is)
-          xs = Numo::DFloat.linspace(data.domain.begin, data.domain.end, samples).to_a
+          over = GraphNode::CurveShaper.own_input(data)
+          xs = Numo::DFloat.linspace(over.begin, over.end, samples).to_a
           at = data.points ? data.rows.flat_map { |x, a, b| [[x, a], [x, b]] } : []
           at += xs.map { |x| [x, data.call(x)] }
           return at.uniq.each_with_index.sort_by { |(x, _), i| [x, i] }.map(&:first).transpose.map { |v| Numo::DFloat.cast(v) }

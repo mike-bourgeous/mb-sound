@@ -65,6 +65,10 @@ RSpec.describe(MB::Sound::GraphNode::MapNode, :aggregate_failures) do
       a = lfo.().around(800.hz, 1.oct, curve: bend)
       b = lfo.().aease(bend).around(800.hz, 1.oct)
       3.times { expect(a.sample(800)).to eq(b.sample(800)) }
+      # (a complex source's real part, as without a curve)
+      c = 100.hz.complex_sine.around(800.hz, 1.oct, curve: bend)
+      d = 100.hz.complex_sine.real.around(800.hz, 1.oct, curve: bend)
+      expect(c.sample(800)).to eq(d.sample(800))
     end
 
     it 'is one cable, named by its source, whose number turns and prints as typed' do

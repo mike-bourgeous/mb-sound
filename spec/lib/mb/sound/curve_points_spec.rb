@@ -109,6 +109,16 @@ RSpec.describe('MB::Sound::Curve[x => value]', :aggregate_failures) do
     expect(curve[0 => 1.hz, 1 => 2.hz]).to equal(curve[0 => 1.hz, 1 => 2.hz])
   end
 
+  it 'keeps the notes it was drawn with in another tuning, over 0 to 1 too' do
+    c = MB::Sound.module_eval('Curve[0 => C4, 2 => C5]')
+    was = c.(0)
+    MB::Sound.tuning(a4: 432)
+    expect(c.progress.(0)).to eq(was)
+    expect(MB::Sound.module_eval('Curve[0 => C4, 2 => C5]').(0)).to be_within(1e-6).of(was * 432 / 440)
+  ensure
+    MB::Sound.tuning(a4: 440)
+  end
+
   it 'says what is wrong with a curve it cannot draw' do
     {
       -> { curve[] } => /a name .* or points/,
@@ -138,6 +148,13 @@ RSpec.describe('MB::Sound::Curve[x => value]', :aggregate_failures) do
         c = curve[0 => 0, n => [0, 1], 61 => 1]
         expect(input(n - 1, n).aease(c).sample(2).to_a).to eq([0, 1]), "at #{n}"
       end
+      # (0.7 and 0.9 are a hair less in a signal)
+      (1..99).each do |n|
+        x = n / 100.0
+        c = curve[0 => 0, x => [0, 1], 1 => 1]
+        expect(input(x - 0.001, x).aease(c).sample(2).to_a).to eq([0, 1]), "at #{x}"
+        expect(input(x).aease(curve[0 => 0, x => 0.5, 1 => 1, curve: :hold]).sample(1)[0]).to eq(0.5), "held at #{x}"
+      end
       expect(input(-1, 0, 1).aease(curve[0 => 0, 0.5 => 1, 1 => 0], in: -1..1, out: 100..300).sample(3).to_a).to eq([100, 300, 100])
       expect(input(-2, -1, 1, 2).aease(curve[0 => 0, 1 => 1, 2 => 0.5], symmetric: true).sample(4).to_a).to eq([-0.5, -1, 1, 0.5])
     end
@@ -160,7 +177,7 @@ RSpec.describe('MB::Sound::Curve[x => value]', :aggregate_failures) do
         y = node.sample(4800)
         mid = (ramp[1..] + ramp[0...-1]) * 0.5 * width + lo
         near = (y[1..] - Numo::SFloat.cast(c.map(mid))).abs.sort
-        expect(near[-200]).to be < 3e-3 * [c.extent[1] - c.extent[0], 1e-3].max, c.to_ruby # (all but the samples at jumps)
+        expect(near[-10]).to be < 3e-3 * [c.extent[1] - c.extent[0], 1e-3].max, c.to_ruby # (all but the samples at jumps)
 
         node = MB::Sound::ArrayInput.new(data: [wide]).ease(c)
         y = node.sample(2400).dup
@@ -189,6 +206,10 @@ RSpec.describe('MB::Sound::Curve[x => value]', :aggregate_failures) do
       expect { 1.constant.ease(hz, out: 0..10) }.to raise_error(ArgumentError, /gives Hz already/)
       expect { 1.constant.ease(0 => 0, 1 => 2.hz) }.to raise_error(ArgumentError, /ease\(Curve\[0 => 0, 1 => 2\.hz\]\)/)
       expect { 1.constant.ease(curve[1 => 0, 2 => 1], symmetric: true) }.to raise_error(ArgumentError, /from 0 up/)
+      s = 0.5.constant.aease(curve[0.5 => 0, 1 => 1], symmetric: true, in: 0..1)
+      s.turn_range(0, 0.5) # (its own x now, which start above 0)
+      expect(s.sample(1)[0]).to eq(0.5)
+      expect(input(-0.5, 0.5).aease(curve[-1 => 0, 1 => 1], symmetric: true, in: -1..1).sample(2).to_a).to eq([-0.5, 0.5])
       expect { 1.constant.lp4(1.constant.ease(curve[0 => 0.oct, 1 => 2.oct])) }.to raise_error(ArgumentError, /octaves/)
     end
   end
@@ -197,6 +218,7 @@ RSpec.describe('MB::Sound::Curve[x => value]', :aggregate_failures) do
     x, y = MB::Sound.send(:overlay_arrays, curve[1 => 0, 2 => [1, 4], 3 => 5], 9)
     expect(x.to_a).to eq([1, 1.25, 1.5, 1.75, 2, 2, 2.25, 2.5, 2.75, 3])
     expect(y.to_a).to eq([0, 0.25, 0.5, 0.75, 1, 4, 4.25, 4.5, 4.75, 5])
+    expect(MB::Sound.send(:overlay_arrays, curve[3 => 4], 2).map(&:to_a)).to eq([[3, 4], [4, 4]])
     expect(MB::Sound.overlay_chart(curve[0 => 0, 3 => 5], curve[:smooth]).title).to eq('Curve[0 => 0, 3 => 5] vs Curve[:smoothstep]')
   end
 end
