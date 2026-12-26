@@ -168,6 +168,25 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
         expect { MB::Sound.play(tone.(), plot: false) }.to output(/past the master effects \(bg plays it in the mix\)/).to_stderr
       end
 
+      it 'is in no recording, and says so; a render block\'s play is in its file' do
+        dir = Dir.mktmpdir
+        MB::Sound.bg(:set, 0.1.constant, fade: 0)
+        expect { MB::Sound.rec_audio(File.join(dir, 'rec.wav')) }.to output(/Recording/).to_stdout
+        expect { MB::Sound.play(tone.(), plot: false) }.to output(/not in the recording \(bg plays it in the mix\)/).to_stderr
+        MB::Sound.stop_rec_audio
+        wait_until! { MB::Sound::Internal.wait_audio(MB::Sound::Session.current, 0.05); MB::Sound::Session.current.recording_audio.empty? }
+        MB::Sound::Session.current.recordings.last.wait
+        rec = MB::Sound.read(File.join(dir, 'rec.wav'))[0]
+        expect(rec.length).to be > 2400
+        expect(rec.max).to be_within(1e-3).of(0.1 * MB::Sound.master_gain)
+
+        file = File.join(dir, 'render.wav')
+        MB::Sound.render(file, seconds: 0.05, gain: 0.5) { MB::Sound.play(0.5.constant) }
+        expect(MB::Sound.read(file)[0].max).to be_within(1e-3).of(0.25)
+      ensure
+        FileUtils.remove_entry(dir) if dir
+      end
+
       it 'comes back beside the mix with resume, and bg :play puts it in the mix' do
         thread = Thread.new { MB::Sound.play(0.5.constant, plot: false, quiet: true) }
         wait_until! { MB::Sound.players.key?(:play) }
