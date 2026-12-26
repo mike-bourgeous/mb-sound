@@ -100,7 +100,7 @@ module MB
         # didn't know the change (KeyChanges#planned_key_at).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :clip, :knob, :cable, :failed, :under, :target, :through, :container, :waiting, :keeps, :aims, :restores, :known_at, :line,
+          :reissued, :sound, :clip, :knob, :cable, :failed, :under, :target, :through, :container, :waiting, :keeps, :aims, :restores, :known_at, :line, :rest,
           keyword_init: true
         )
 

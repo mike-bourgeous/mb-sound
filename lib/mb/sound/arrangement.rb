@@ -1787,7 +1787,7 @@ module MB
       # Track, whole, so a new option of its line is undone too.
       def undo_state
         @mutex.synchronize {
-          { tracks: @tracks.transform_values(&:dup), scene: @current_scene, arms: (@arms || {}).dup, resting: @resting.dup }
+          { tracks: @tracks.transform_values(&:dup), scene: @current_scene, arms: (@arms || {}).dup }
         }
       end
 
@@ -1800,7 +1800,6 @@ module MB
         moved = @mutex.synchronize {
           @current_scene = state[:scene]
           @arms = state[:arms].dup if state[:arms]
-          @resting = state[:resting].dup if state[:resting]
           state[:tracks].filter_map { |n, was|
             tr = @tracks[n] or next
             had = [tr.graph, tr.ahead]
@@ -1820,7 +1819,6 @@ module MB
         @mutex.synchronize {
           @current_scene = before[:scene] if @current_scene == after[:scene]
           @arms = before[:arms].dup if @arms == after[:arms]
-          @resting = before[:resting].dup if @resting == after[:resting]
           before[:tracks].each do |n, was|
             tr = @tracks[n] or next
             done = after[:tracks][n] or next
@@ -2713,7 +2711,6 @@ module MB
           land_numbers(tr.name, last_change(tr.name), sound) if numbers
           note_copy_build(tr.name, tr.build_rev) if one_synth?
           @mutex.synchronize { tr.clip = clip } unless carry || rest
-          @mutex.synchronize { rest ? @resting[tr.name] = clip : @resting.delete(tr.name) } unless carry
         elsif @session.resumable?(tr.name) && @session.keeps_graph?(tr.name, tr.graph)
           clip = nil unless plays_clips?(tr)
           @session.resume(tr.name, start_time: time, fade: fade || 0)

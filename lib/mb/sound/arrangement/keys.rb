@@ -84,6 +84,20 @@ module MB
         # The tracks armed on keyboard +input+.
         def home_tracks(input) = arms.select { |_, a| !a.wired? && a.input == input }.keys
 
+        # True if a keyboard is armed on track +name+ to play it, wherever its
+        # keys are now (a wire is no keyboard).
+        def keyboard_on?(name) = (a = arms[name]) && a.monitor && !a.wired? && a.problem.nil? ? true : false
+
+        # Gets track +name+, whose keys may have no synth to play (`stop :all`),
+        # one for them, at +time+ (nil: now).  No undo step: it sounds with the
+        # first key.
+        def keys_ready(name, time = nil)
+          tr = tracks[name]
+          return if tr.nil? || !tr.patch? || keys_of(name).empty? || @session.playing_after_queue?(name)
+          Session.with_context_fields(command: nil) { start_rest(tr, time) }
+          sync_keys
+        end
+
         # The keyboards lent to track +name+.
         def keys_on(name) = lent_keys.select { |_, t| t == name }.keys
 
@@ -241,9 +255,7 @@ module MB
         # took it, from where that lands.
         def restart_lent
           lent_keys.each_value.to_a.uniq.each { |n|
-            tr = tracks[n]
-            next if tr.nil? || !tr.patch? || @session.playing_after_queue?(n)
-            Session.with_context_fields(command: nil) { start_rest(tr, @session.last_queued(n)&.time) }
+            keys_ready(n, @session.last_queued(n)&.time)
           }
         end
 

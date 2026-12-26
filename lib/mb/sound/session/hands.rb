@@ -1,3 +1,5 @@
+require 'weakref'
+
 module MB
   module Sound
     class Session
@@ -68,7 +70,15 @@ module MB
         # levels.
         def self.rest_for(clip)
           return @rest ||= silence unless clip.is_a?(Sequence::Kit)
-          RESTS[clip] ||= Sequence::Kit.new(clip.rows.transform_values { silence }).tap { |k| k.rows.each_value { |c| RESTING[c] = true } }
+          RESTS[clip] ||= Sequence::Kit.new(clip.rows.transform_values { silence }).tap { |k| k.rows.each_value { |c| RESTING[c] = WeakRef.new(k) } }
+        end
+
+        # The clip or kit of .rest_for's that +clip+ is, is a row of, or was
+        # made from; nil for any other clip.
+        def self.rest_of(clip)
+          last = clip&.lineage&.last
+          k = last && RESTING[last] or return nil
+          k == true || !k.weakref_alive? ? last : k.__getobj__
         end
 
         # True if +clip+ is one of .rest_for's, or a row of one, or made from it.

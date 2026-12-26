@@ -74,6 +74,14 @@ module MB
           !list.empty? && list.all? { |s| resting_source?(s) }
         end
 
+        # The silent clip or kit (Hands.rest_for) that is all player +name+ plays
+        # of clips once the changes waiting in the queue have landed, or nil:
+        # it plays one, or doesn't play.  The clip sources say so themselves,
+        # which undo puts back with their player, so nothing else keeps it.
+        def rest_after_queue(name)
+          @render_lock.synchronize { rest_before(name, nil) if playing_after_queue?(name) }
+        end
+
         # True if the player kept for +name+, stopped or ringing out, is a
         # synth that waits for keys.
         def rest_kept?(name) = @mutex.synchronize { !(p = @stopped[name] || ringing_player(name)).nil? && waits_for_keys?(p) }
@@ -100,6 +108,45 @@ module MB
         def hidden_rest?(name, p) = waits_for_keys?(p) && @arrangement&.clip_of(name).nil?
 
         def resting_source?(s) = Hands.rest?(s.ring_clip || s.pending_clip || s.clip)
+
+        # #rest_after_queue as of queued Change +change+, before it lands (nil:
+        # after the last one).  Called with @render_lock held.
+        def rest_before(name, change)
+          p = @mutex.synchronize { @players.each_value.select { |x| x.name == name && x.current? }.last }
+          rest = p && rest_of_nodes(p.timeline_nodes)
+          graph = p&.input
+          @changes.each do |c|
+            next if c.subject != name || c.aims || (change && c.seq >= change.seq)
+            case c.kind
+            when :stop then rest = graph = nil
+            when :swap then rest = c.rest || nil unless c.rest.nil?
+            when :restore
+              rest = c.rest || nil unless c.rest.nil?
+              graph = :unknown unless c.keeps
+            when *Changes::START_KINDS
+              # (a carrying rebuild is dropped where its graph is gone, and
+              # plays on what that one plays, but for a line's own clip)
+              next if c.split && graph != :unknown && !c.carries.equal?(graph)
+              graph = c.graph || :unknown
+              rest = c.starts && rest_of_nodes(c.starts) unless c.split && c.line != :clip
+            end
+          end
+          rest
+        end
+
+        # The silent clip that clip sources +nodes+ play, or nil.
+        def rest_of_nodes(nodes)
+          first = nil
+          nodes.each do |n|
+            next unless n.is_a?(MIDI::ClipSource) && n.port
+            return nil unless resting_source?(n)
+            first ||= n
+          end
+          first && Hands.rest_of(first.ring_clip || first.pending_clip || first.clip)
+        end
+
+        # The silent clip or kit that all of +clips+ are of, or false.
+        def rest_in(clips) = !clips.empty? && clips.all? { |c| Hands.rest?(c) } && Hands.rest_of(clips[0])
 
         def init_track_keys
           @hands = {}.freeze

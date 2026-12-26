@@ -556,6 +556,7 @@ module MB
           c.reissued.under = c.under
           c.reissued.target = c.target
           c.reissued.keeps = c.keeps
+          c.reissued.rest = c.rest
           c.reissued.aims = c.aims
           c.reissued
         end
@@ -598,7 +599,10 @@ module MB
           # Strip#catch_up_waiting)
           change(:restore, subject.name, time, data: {}, undoes: (original || superseded).seq, starts: state.player.timeline_nodes, graph: superseded.graph) { |t|
             restore_player(subject.name, state, t, spill: spill)
-          }.tap { |c| c.container = superseded.container }
+          }.tap { |c|
+            c.container = superseded.container
+            c.rest = rest_in_state(state)
+          }
         end
 
         # A PlayerState whose player is the graph queued change +c+ starts
@@ -671,6 +675,10 @@ module MB
           spill = !!first.spill
           look_at_drones(subject.name) if spill
           sound = later ? later.container : state.player&.container if known && swaps
+          # (+first+ may not have landed: a replay's lines run ahead)
+          rest = if known then rest_in_state(swaps ? state : changed_state(list), all: state)
+                 else @render_lock.synchronize { rest_before(subject.name, first) } || false
+                 end
           c = change(:restore, subject.name, time, data: {}, undoes: first.seq, starts: (state.player.timeline_nodes if known && swaps && state.player)) { |t|
             state = changed_state(list) || first.before
             restore_player(subject.name, state, t, spill: spill, graph: changed_graph?(list) && !later&.lands)
@@ -678,6 +686,7 @@ module MB
           }
           c.container = sound
           c.keeps = known && !swaps
+          c.rest = rest
           c
         end
 
@@ -703,6 +712,14 @@ module MB
             st.stopped = nil if after.stopped.equal?(before.stopped)
             st.clips = before.clips.reject { |n, clip| after.clips[n].equal?(clip) }
           }
+        end
+
+        # What Change#rest is for a change that puts back PlayerState +state+: the
+        # silent clip its player's sources play, false for another or none, nil
+        # where it touches no clip.  +all+: the whole state it is a part of.
+        def rest_in_state(state, all: state)
+          return nil if state.nil? || (state.clips.empty? && !state.equal?(all))
+          rest_in(all.clips.select { |n, _| n.port }.values)
         end
 
         # The start of a graph that waited as change +original+ landed

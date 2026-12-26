@@ -80,7 +80,7 @@ module MB
           end
           change(:swap, name, time, data: { clip: clip_label(clips) }) { |t|
             swap_now(name, clips, stopped ? nil : t, plan)
-          }
+          }.rest = rest_in(planned.map(&:last))
 
           count
         end
