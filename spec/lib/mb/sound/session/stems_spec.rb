@@ -13,6 +13,20 @@ RSpec.describe(MB::Sound::Session::Stems) do
     MB::Sound.read(path).map { |c| Numo::DFloat.cast(c) }
   end
 
+  it 'names the stem that could not be written and leaves no ffmpeg waiting' do
+    real = MB::Sound::FFMPEGOutput.method(:new)
+    opened = []
+    allow(MB::Sound::FFMPEGOutput).to receive(:new) { |path, **o|
+      o[:codec] = 'no_such_codec' if path.end_with?('keys.flac')
+      real.call(path, **o).tap { |out| opened << out }
+    }
+    expect {
+      MB::Sound.render(tmp_path('mix.flac'), bars: 60, stems: tmp_path('stems')) { song }
+    }.to raise_error(RuntimeError, %r{stems/keys\.flac failed: .*no_such_codec})
+    expect(opened.length).to eq(4)
+    expect(opened).to all(be_closed)
+  end
+
   it 'writes one aligned file per player that sums to the mix' do
     dir = tmp_path('stems')
     MB::Sound.render(tmp_path('mix.flac'), bars: 3, stems: dir) { song }

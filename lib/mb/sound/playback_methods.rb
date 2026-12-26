@@ -1935,9 +1935,13 @@ module MB
         failed = true
         raise
       ensure
-        session&.stems&.close(session.frame - (hold&.trimmed || 0))
-        hold&.flush
-        session&.close
+        begin
+          session&.stems&.close(session.frame - (hold&.trimmed || 0))
+        ensure
+          # (a mix whose ffmpeg quit was closed by the error being raised)
+          hold&.flush unless failed && hold.respond_to?(:closed?) && hold.closed?
+          session&.close
+        end
         # An error before the first frame (a --from the song lacks, a patch
         # that raises) leaves no empty file behind (ux-fix-2), but a file
         # the render didn't open (FileExists without overwrite: +output+

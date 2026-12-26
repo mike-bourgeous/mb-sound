@@ -70,6 +70,21 @@ RSpec.describe MB::Sound::FFMPEGOutput do
       expect(output.close).to be_nil
     end
 
+    it 'runs ffmpeg with few threads, whatever the number of cores' do
+      skip 'reads /proc' unless File.directory?('/proc/self/task')
+      output = MB::Sound::FFMPEGOutput.new(tmp_path('test_out.flac'), sample_rate: 48000, channels: 2)
+      # (it starts them once it has read some seconds)
+      20.times { output.write([Numo::SFloat.zeros(48000)] * 2) }
+      dir = "/proc/#{output.instance_variable_get(:@child).pid}/task"
+      deadline = MB::U.clock_now + 10
+      sleep 0.01 until Dir.children(dir).length > 2 || MB::U.clock_now > deadline
+      most = 0
+      20.times { most = MB::M.max(most, Dir.children(dir).length); sleep 0.01 }
+      expect(most).to be_between(3, 8)
+    ensure
+      output&.close
+    end
+
     it 'can write a bare Numo::NArray if channel count is 1' do
       output = MB::Sound::FFMPEGOutput.new(tmp_path('test_out.flac'), sample_rate: 48000, channels: 1)
       expect { output.write(Numo::SFloat.zeros(100)) }.not_to raise_error

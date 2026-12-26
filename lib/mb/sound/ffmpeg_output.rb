@@ -84,18 +84,26 @@ module MB
         # a loglevel lets it through to the terminal
         log = FFMPEGLog.new unless loglevel || format
 
+        # One thread for the encoder and the filters: ffmpeg starts one a
+        # core for them otherwise (21 threads in all on 16 cores, 6 with
+        # this), which writes the same bytes no sooner than the song renders,
+        # and a render with a stem for each of 60 tracks ran the machine out
+        # of threads (carols-fixes-1)
+
         # no shellescape because no shell
         super(
           [
             'ffmpeg',
             '-nostdin',
             '-y',
+            '-filter_threads', '1',
             '-loglevel', loglevel || (log ? 'error' : '8'),
             '-ar', @sample_rate.to_s,
             '-ac', channels.to_s,
             '-f', 'f32le',
             *(realtime ? REALTIME_INPUT_ARGS : []),
             '-i', 'pipe:',
+            '-threads', '1',
             *(format ? ['-f', format.to_s] : []),
             *(codec ? ['-acodec', codec.to_s] : []),
             *(bitrate ? ['-b:a', bitrate.to_s] : []),
