@@ -213,6 +213,7 @@ module MB
           @graph_node_name = nil
           # Set by #spy
           @take_over = @handed = nil # (see #take_over)
+          @standing = @standing_epoch = nil # (see #standing_from)
           @spies = nil
           @spy_frame = nil
           @spy_base = nil
@@ -434,8 +435,13 @@ module MB
         # been there, at least the notes in progress then and what came in the
         # last +seconds+ (Transform#past).
         def past(time, seconds)
+          return standing(time).select(&:note_on?) if @played_on
           @source.respond_to?(:past) ? @source.past(time, seconds) : []
         end
+
+        # Says that this stream was there before the graph that asks for its past
+        # (Session::Carry): what it sent is what was heard.
+        def played_on = @played_on = true
 
         # How long after a note the transforms of this stream may still send
         # something of it (seconds).
@@ -577,6 +583,16 @@ module MB
           events
         end
 
+        # What stands on this stream at +time+ (see Standing), for a node that
+        # begins to read there.
+        def standing(time) = standing_from(@read_to).before(time)
+
+        # The controllers that stand on this stream as far as it was read.
+        def standing_controls = standing_from(@read_to).controls
+
+        # (see Source#standing_epoch)
+        def standing_epoch = @source.standing_epoch
+
         # Used by Reader#ended?.
         def ended_for?(reader)
           @source.ended? && (@log.empty? || @log.last.time < reader.cursor)
@@ -621,6 +637,7 @@ module MB
           if @take_over
             @handed = notes_taken_over(from)
             @log.concat(@handed)
+            standing_from(from).note(@handed)
             call_spies(@handed, from) if @spies
           end
           events = @source.read(from, to)
@@ -633,6 +650,7 @@ module MB
             events = @params.decode(events, to)
             return if events.empty?
             @log.concat(events)
+            standing_from(from).note(events)
             call_spies(events, from) if @spies
             return
           end
@@ -644,8 +662,24 @@ module MB
           events = @params.decode(events, to) if @params
 
           @log.concat(events)
+          standing_from(from).note(events)
           call_spies(events, from) if @spies
         end
+
+        # The Standing of this stream, which begins at +time+ with what stands
+        # on its source then (a transform's parent; the Session's input), and
+        # anew when its source forgot that (a take's start:
+        # Session::MidiInput#reset_pairs!).
+        def standing_from(time)
+          epoch = @source.standing_epoch
+          return @standing if @standing && @standing_epoch == epoch
+
+          @standing_epoch = epoch
+          @standing = Standing.new.note(@source.standing_controls.map { |e| e.at(time - BEFORE) })
+        end
+
+        BEFORE = 1/1_000_000r
+        private_constant :BEFORE
 
         # Sets the parameter decoder's window to the stream's window plus
         # the live source's stamp quantum when that changed.

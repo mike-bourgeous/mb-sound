@@ -82,6 +82,7 @@ module MB
             # (every unison's copy frequencies since gen-midi-2: its detune param is the unison row's)
             'Unison::Detune' => 'unison detune', 'Unison::Detune::Output' => 'unison detune',
             'MIDI::Stream' => 'MIDI', 'MIDI::ClipSource' => 'MIDI', 'MIDI::Allocator' => 'MIDI', 'MIDI::Allocator::Lane' => 'MIDI',
+            'MIDI::Transform::Place' => 'MIDI', # (a synth's own place in what others may read)
             'Synth' => 'synth wiring', 'Synth::Output' => 'synth wiring', 'GraphNode::ChannelMixer::Output' => 'multi-output wiring',
             'GraphNode::Reverb::ReverbOutput' => 'multi-output wiring', 'GraphNode::Dynamics::Output' => 'multi-output wiring',
             'GraphNode::FilterBank::Output' => 'multi-output wiring',

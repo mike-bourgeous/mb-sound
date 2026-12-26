@@ -126,15 +126,12 @@ RSpec.describe('live cables on sleeping voices', :aggregate_failures) do
     end
   end
 
-  # GC2 (undecided): today a new cable reads its source's starting value
-  # until the source's next event.
-  held = 'GC2: whether a new cable starts from the value held now is not decided'
+  # (GC2: a new cable starts from what stands on its source: Stream#standing)
 
   # (the smoothing of a press moved just before has settled by the wiring)
   { 'channel' => [0xd0, 100], 'poly' => [0xa0, 45, 100] }.each do |kind, press|
     [1, 8].each do |voices|
       it "takes a #{kind} press held as the cable lands from there on, on #{voices == 1 ? 'one voice' : "#{voices} voices"}", **(voices > 1 ? { slow: true } : {}) do
-        pending held
         events = [ev([0x90, 45, 90], 0.1r), ev(press, 0.2r), ev([0x80, 45, 0], 3r)]
         w, = render(events, voices: voices, count: 120) { |v| v.aftertouch }
         l, = render(events, voices: voices, count: 120, at: wire_at(40, :aftertouch))
@@ -158,7 +155,6 @@ RSpec.describe('live cables on sleeping voices', :aggregate_failures) do
   end
 
   it 'takes the velocity and key of the note held as the cable lands' do
-    pending held
     events = [ev([0x90, 40, 20], 0.1r), ev([0x80, 40, 0], 0.2r), ev([0x90, 57, 110], 0.3r), ev([0x80, 57, 0], 3r)]
     { velocity: ->(v) { v.velocity }, keytrack: ->(v) { v.keytrack } }.each do |word, written|
       w, = render(events, voices: 1, count: 120, &written)

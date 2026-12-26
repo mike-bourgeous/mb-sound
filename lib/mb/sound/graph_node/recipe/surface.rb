@@ -54,8 +54,8 @@ module MB
               ],
             },
             'MB::Sound::Notes::NoteEnvelope' => {
-              reason: 'readers',
-              names: %i[base_times notes],
+              reason: 'readers, and where a Session moves it on as its graph starts',
+              names: %i[arrive base_times notes],
             },
             'MB::Sound::GraphNode::Channels' => {
               reason: 'readers (channel access is recorded as element access, see ELEMENT_ACCESS)',

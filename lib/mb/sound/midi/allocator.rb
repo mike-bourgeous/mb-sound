@@ -330,6 +330,14 @@ module MB
             { allocator: @allocator }
           end
 
+          # (a lane's time is its allocator's own, and what stands is sent to
+          # it: Transform::Place)
+          def midi_roots = [self]
+          def present(session, frame, rate) = Source.instance_method(:present).bind_call(self, session, frame, rate)
+          def time_at(session, frame, rate) = Source.instance_method(:time_at).bind_call(self, session, frame, rate)
+          def standing_epoch = 0
+          def standing_controls = []
+
           # True if an event queued for the lane is before stream time +to+
           # (see Lane#pending_before?).
           def pending_before?(to)

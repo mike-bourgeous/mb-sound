@@ -88,6 +88,15 @@ module MB
             @queue.length
           end
 
+          # (these transforms move notes; controllers pass as they are)
+          def standing_controls
+            events = @parent.standing_controls
+            return events if Stream::Standing.held_keys.empty?
+            notes, rest = events.partition { |e| e.type == :note_on }
+            process(notes.map { |e| e.at(@position) }, @position, @position) if realtime_input? && Stream::Standing.held_keys.include?(:arps)
+            rest
+          end
+
           # See Transform#past_seconds.
           def past_seconds
             tail_seconds
