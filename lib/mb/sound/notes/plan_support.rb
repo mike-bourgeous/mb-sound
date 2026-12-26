@@ -20,7 +20,7 @@ module MB
           :@delay, :@delay_buf, :@time_node, :@time_buf, :@time_held, :@spec, :@first_fill, :@uniform, :@render_offset, :@segment_start, :@adding, :@from,
           :@glide_bufs, # (scratch, see Glide#fill)
           :@curves, # (Glide's list of curves, fixed)
-          :@declared_cells, :@container_path, # (live knobs: cells a container attached, knobs and paths, not state)
+          :@declared_cells, :@setting_lock, :@container_path, # (live knobs: cells a container attached, knobs and paths, not state)
         ].freeze
 
         # Whether an instance variable name is left out of a snapshot

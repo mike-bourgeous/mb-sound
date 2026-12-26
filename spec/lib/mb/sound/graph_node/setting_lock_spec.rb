@@ -55,6 +55,21 @@ RSpec.describe('a node set by a build and the render thread', :aggregate_failure
     end
   end
 
+  # (a track run again copies its note nodes' state: the lock is none of it, and
+  # `track :x, L.inst.init` twice raised "no _dump_data is defined for class
+  # Thread::Mutex")
+  it "isn't part of a note node's state" do
+    MB::Sound::Session.with_context(session: session) do
+      MB::Sound.track(:x, MB::Sound.seq(MB::Sound::C3).n8.loop, MB::Sound::L.inst.init)
+      MB::Sound.bg(:x)
+      3.times { session.process_buffer }
+      expect { MB::Sound.track(:x, MB::Sound::L.inst.init) }.not_to raise_error
+      nodes = MB::Sound::GraphNode.graphs(MB::Sound::UI::Inspect.roots(session.ui_graphs[:x])).grep(MB::Sound::Notes::Node).select { |n| n.instance_variable_get(:@setting_lock) }
+      expect(nodes).not_to be_empty
+      nodes.each { |n| n.plan_restore(n.plan_snapshot) }
+    end
+  end
+
   # A node whose two settings are one value, read and written whole.
   let(:pair_class) do
     Class.new do
