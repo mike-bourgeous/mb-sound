@@ -398,7 +398,8 @@ module MB
                              "track #{name}, sampler(sound) (or sound.instrument), then arm #{name} or bg #{name}, clip"
       end
 
-      # A lane of audio regions on the timeline (regions-1;
+      # A lane of audio regions on the timeline: sounds at a bar or at a
+      # second (`regions([vox, 12.5.seconds])`) (regions-1;
       # GraphNode::RegionPlayer, one per channel in a Channels bundle for
       # stereo samples or +channels+): each row is [sample, at, length,
       # { offset:, gain:, transpose:, fade_in:, fade_out:, curve_in:,

@@ -324,7 +324,8 @@ module MB
       # `100.hz.log_fm(env(0.001, 0.25, 0, 0.1), 24)` drops two octaves.
       def log_fm(tone, index = nil) = self.tone.log_fm(tone, index)
       # A sine at this pitch, phase-modulated by +tone+ with +index+ in
-      # cycles, a number or a node (see Tone#pm): `110.hz.pm(330.hz, 0.4)`.
+      # cycles, a number or a node (see Tone#pm): `110.hz.pm(330.hz, 0.4)`,
+      # or in radians: `110.hz.pm(330.hz, 2.5.rad)`.
       def pm(tone, index = nil) = self.tone.pm(tone, index)
       def fm_feedback(amount, gain: nil, dc: false) = tone.fm_feedback(amount, gain: gain, dc: dc)
       alias fm_fb fm_feedback

@@ -324,6 +324,15 @@ RSpec.describe(MB::Sound::ErrorFormat) do
       expect(described_class.summary(e)).to include('L.kit.tr909.tune(-6)')
     end
 
+    # (carols-fixes-1)
+    it 'says how a note gets its velocity' do
+      e = (MB::Sound::C4.vel(0.3) rescue $!)
+      expect(described_class.summary(e)).to include('did you mean C4.n8.vel(0.3) (')
+      expect(MB::Sound.seq(MB::Sound::C4.n8.vel(0.3)).events[0].velocity).to be_within(1e-6).of(0.3)
+      e = (MB::Sound::Eb4.velocity rescue $!)
+      expect(described_class.summary(e)).to match(/did you mean \w+4\.n8\.vel\(0\.3\) \(/)
+    end
+
     # (fixes-21: a persona's `[C5, Eb5].n2`, a chord given its own length)
     it 'points a length method on an Array of notes at a one-step seq' do
       e = ([MB::Sound::C5, MB::Sound::Eb5].n2 rescue $!)

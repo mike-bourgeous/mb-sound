@@ -20,7 +20,8 @@ module MB
     module FFTMethods
       module PocketfftMethods
         # Returns the normalized complex FFT of the given data (e.g.
-        # Numo::NArray, Tone, or Array thereof).
+        # Numo::NArray, Tone, or Array thereof): the spectrum of an array,
+        # negative frequencies included (#real_fft leaves them out).
         #
         # See the MB::Sound::FFTMethods module documentation for more
         # information.
@@ -83,7 +84,9 @@ module MB
 
         # Returns only the positive frequencies of the normalized complex FFT
         # of the given real data (e.g. Numo::SFloat/DFloat, Tone, or Array
-        # thereof).
+        # thereof): the spectrum of an array of samples.  Bin i is at i times
+        # the sample rate over the array's length, in Hz, and its `.abs` the
+        # level there.
         #
         # See the MB::Sound::FFTMethods module documentation for more
         # information.
