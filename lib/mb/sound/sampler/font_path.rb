@@ -40,6 +40,51 @@ module MB
         # The most fonts a missing name's error lists (see #missing).
         MISSING_LIST = 10
 
+        # A font on the search path: its +name+ and +path+, and what to give
+        # `sf2` for it, +load+: the name, or the path of one that another font
+        # of that name comes before.
+        Installed = Data.define(:name, :path, :load)
+
+        # What `soundfonts` returns: what to give `sf2` for each font there
+        # (Strings), printed one per line with where it is and how to play it.
+        class Listing < Array
+          # +fonts+ are Installed, +dirs+ the folders searched.
+          def initialize(fonts, dirs)
+            super(fonts.map(&:load))
+            @fonts = fonts
+            @dirs = dirs
+          end
+
+          def to_s
+            if @fonts.empty?
+              where = @dirs.empty? ? "none of their folders exists: #{DIRS.first} is the first" : "searched #{@dirs.join(', ')}"
+              return "(no SoundFonts: #{where}; MB_SOUND_SOUNDFONTS adds folders, and sf2('/path/to/font.sf2') opens any file)"
+            end
+
+            wide = @fonts.map { |f| f.name.length }.max
+            first = @fonts.first.load.inspect
+            [
+              *@fonts.map { |f| "#{f.name.ljust(wide)}  #{size(f.path)}  #{f.load == f.name ? File.dirname(f.path) : "sf2(#{f.path.inspect})"}" },
+              "sf2(#{first}).presets lists the sounds in one; track :keys, sf2(#{first}, 0) plays its preset 0",
+            ].join("\n")
+          end
+
+          def inspect = to_s
+
+          def pretty_print(pp)
+            pp.text(to_s)
+          end
+
+          private
+
+          def size(path)
+            mb = File.size(path) / 1e6
+            format(mb < 10 ? '%6.1f MB' : '%6.0f MB', mb)
+          rescue SystemCallError
+            '     ? MB'
+          end
+        end
+
         # Raised for a name that matches several fonts.
         class Ambiguous < ArgumentError; end
 
@@ -91,6 +136,21 @@ module MB
         # path, the first of each name, sorted.
         def names
           dirs.flat_map { |d| fonts(MediaIndex.for(d, extensions: EXTENSIONS)).map { |f| File.basename(f, '.*') } }.uniq { |n| stem(n) }.sort_by(&:downcase)
+        end
+
+        # Every font on the search path (see Installed), in the order the
+        # folders are searched, each folder's by name.
+        def installed
+          found = dirs.flat_map { |dir| fonts(MediaIndex.for(dir, extensions: EXTENSIONS)).sort_by { |f| File.basename(f).downcase } }.uniq
+          found.map { |path|
+            name = File.basename(path, '.*')
+            by_name = begin
+              find(name)
+            rescue Ambiguous
+              nil
+            end
+            Installed.new(name: name, path: path, load: by_name == path ? name : path)
+          }
         end
 
         # A message for +name+ when no font has it: the fonts whose names

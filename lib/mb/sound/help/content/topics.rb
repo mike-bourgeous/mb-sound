@@ -1183,13 +1183,15 @@ module MB
         samples, 30 / 34 / 42 on 48 kHz ones:
         `sf2('Black_Pearl', mips: :raw, taps: 54)`.
 
+        `soundfonts` lists the fonts installed here, with where each one
+        is; `sf2` takes the name it gives.
         A name without a slash finds an installed font: `sf2('Black_Pearl')`
         (on $MB_SOUND_SOUNDFONTS, /usr/share/sounds/sf2 and the other
         SoundFont folders, ~/Library/Audio/Sounds/Banks on a Mac; Tab
         offers the names), saved as the name.  Drum kit presets map drum
         roles to their keys (`roles: false` plays the font's own keys).
       TEXT
-      commands :sf2, :soundfont
+      commands :soundfonts, :sf2, :soundfont
       see :sampler, :sequences
     end
 

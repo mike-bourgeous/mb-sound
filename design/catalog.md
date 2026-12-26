@@ -209,7 +209,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `:sq80` SQ-80 voice and patches: sq80 sq80_patches sq80_env
 - `:sampler` Sampler: bounce, slice, chop: bounce capture_audio chop sampler sfz breakbeat regions
 - `:trackers` Tracker modules: MOD, 669, S3M, XM, IT: mod_import tracker_import mod_samples
-- `:soundfonts` SoundFonts (.sf2): sf2 soundfont
+- `:soundfonts` SoundFonts (.sf2): soundfonts sf2 soundfont
 - `:loops` Loop files and tempo-following loops: loops .follow
 - `:granular` Grains and spectral stretch: .grains .stretch
 - `:signal_events` Signal events: moments of a waveform
