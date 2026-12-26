@@ -92,6 +92,7 @@ module UndoFuzz
       v = ['0.7', '900.hz', '0.2', '1.bars.lfo.at(0.2..0.9)', '0.5, over: 0.5'].sample(random: r)
       "turn :\"#{n}/#{KNOBS.sample(random: r)}\", #{v}"
     },
+    voices: ->(r, n) { "turn :\"#{n}/voices\", #{['1', '2', '6', '12', '1.bars.lfo.at(2..5)'].sample(random: r)}" },
     level: ->(r, n) { ["level :#{n}, -9.db", "pan :#{n}, 0.4", "level :#{n}, 1.bars.lfo.at(0.2..0.9)"].sample(random: r) },
     link: ->(r, _) { ['link :"x/level", :"y/level"', 'link :"x/cutoff", :"y/cutoff"', 'turn :"y/level", 0.6'].sample(random: r) },
     scene: ->(r, _) { ["scene :a, x: :on, y: :off", "scene :a, x: #{RIFFS[:x].sample(random: r)}, y: :on", 'scene :b, x: :off, y: :on', "scene :b, y: #{RIFFS[:y].sample(random: r)}, others: :keep", 'scene :b, x: :on, "x/level": 0.4'].sample(random: r) },
