@@ -59,7 +59,9 @@ module MB
           when Numeric
             raise ArgumentError, "A tween's times are 0 or more bars (got #{t.inspect})" unless t.real? && t >= 0 && t.to_f.finite?
             Duration.rational(t) * transport.bar_length
-          when Length then Duration.whole_notes(t)
+          when Length
+            # (0.seconds starts a list of seconds; as a step's length it is refused)
+            t.respond_to?(:value) && t.value == 0 ? 0r : Duration.whole_notes(t)
           else raise ArgumentError, "A tween's times are bars (0, 8), lengths (2.bars, 10.seconds), or bar numbers (bar(9)); got #{t.inspect}"
           end
         end
@@ -69,8 +71,9 @@ module MB
         def step(over, count, transport:, loop: false)
           gaps = loop ? count : count - 1
           raise ArgumentError, "tween over: goes from one value to another; give it two or more (got #{count})" if gaps < 1
-          raise ArgumentError, "tween over: is a number of bars or a length over 0 (over: 8, over: 8.bars, over: 10.seconds; got #{over.inspect})" unless over.is_a?(Length) || (over.is_a?(Numeric) && over.real? && over > 0)
-          time(over, transport) / gaps
+          whole = time(over, transport) if over.is_a?(Length) || (over.is_a?(Numeric) && over.real? && over > 0)
+          raise ArgumentError, "tween over: is a number of bars or a length over 0 (over: 8, over: 8.bars, over: 10.seconds; got #{over.inspect})" unless whole && whole > 0
+          whole / gaps
         end
       end
     end

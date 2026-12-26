@@ -68,6 +68,13 @@ RSpec.describe('Tweens (MB::Sound.tween, Clip#tween, smooth(curve:))') do
         end
       end
 
+      # (the review of carols-answers-1: a list of seconds starts at 0.seconds)
+      it 'takes 0 in any unit' do
+        want = take(tween.('tween(0 => 300.0, 1.bar => 900.0)'), 3)
+        %w[0.0 0.seconds 0.ms 0.samples 0.bars 0.beats].each { |zero| expect(take(tween.("tween(#{zero} => 300.0, 2.seconds => 900.0)"), 3)).to eq(want), zero }
+        expect { tween.('tween([1, 2], over: 0.seconds)') }.to raise_error(ArgumentError, /over 0/)
+      end
+
       it 'follows seeks and meters, and a line typed again' do
         s = MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 1, sleep: false), transport: MB::Sound::Sequence::Transport.new(bpm: 120), channels: 1, buffer_size: 800, realtime: false, raise_errors: true)
         run = ->(line) { MB::Sound::Session.with_context(session: s) { MB::Sound.module_eval(line) } }

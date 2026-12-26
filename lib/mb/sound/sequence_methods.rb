@@ -383,15 +383,21 @@ module MB
       #
       # - `time => value`: 0, bars (a number), or lengths (`8.bars`,
       #   `10.seconds`) from where the tween starts, in any order;
-      # - `bar(n) => value`: the song's own bar numbers.  The value is where
-      #   the timeline has it wherever the sound is launched or the song is
-      #   sought to, so one tween moves over a whole song;
+      # - `bar(n) => value`: the song's own bar numbers.  A launch, a seek,
+      #   or the line typed again finds the value of the bar it lands in, so
+      #   one tween moves over a whole song (on a track with a clock of its
+      #   own, the clock's bars);
       # - +over:+: how long the values given take together (a number of bars
       #   or a length), in even steps.
       #
       # Before its first time a tween has its first value, after its last the
       # last.  A looping one ends, and starts again, at its last time, on the
       # value it began with.
+      #
+      # A step under way when the tempo changes or the song pauses isn't
+      # moved with it yet: it takes the seconds it began with, and the next
+      # step starts on time.  A seek, or the line typed again, puts it right;
+      # after a `meter` change, bar numbers need the line typed again.
       #
       #     tween(0 => 300.hz, 8 => 3000.hz, 12 => 800.hz)       # bars from the start
       #     tween(bar(1) => 300.hz, bar(33) => 3000.hz, bar(65) => 500.hz)   # over the song
