@@ -750,7 +750,11 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     nodes = Array.new(3) { |i|
       Object.new.tap { |n|
         n.define_singleton_method(:got) { @got }
-        n.define_singleton_method(:deliver_setting) { |_, v| i == 1 && @got == false ? raise('no') : @got = v }
+        n.define_singleton_method(:deliver_setting) { |_, v, wait: true|
+          raise 'no' if i == 1 && @got == false
+          @got = v
+          self # (nil: another thread is setting it)
+        }
       }
     }
     nodes.each { |n| k.deliver_to(n, :mode) }
