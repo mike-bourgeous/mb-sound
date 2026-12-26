@@ -261,7 +261,7 @@ module MB
           here
         end
 
-        def only_voices?(page) = page.slots.compact.all? { |x| x.name.to_s.end_with?('/voices') }
+        def only_voices?(page) = page.bindings.compact.all? { |b| b.label.to_s == 'voices' && (b.knob || b.bind_knob).to_s.end_with?('/voices') }
 
         # The page last shown: where it is now, or while it's gone the one
         # that stands in for it (Slots.near), which stays once a hand moved
