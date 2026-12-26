@@ -178,14 +178,14 @@ module MB
           !a.empty? && p.ring.sources.any? { |s| a.any? { |n| n.midi_roots.any? { |r| r.equal?(s) } } && source_shared?([s]) }
         end
 
-        # Before player +p+ starts: a clip of its that is silent since another
-        # player that read it alone rings out plays again, and that one's places
-        # are silent in its stead.
+        # Before the block in which player +p+ starts is read: a clip of its that is silent since another
+        # player that read it alone rings out plays again from that start on, and
+        # that one's places are silent in its stead.
         def wake_ringing_clips(p)
           p.timeline_nodes.each { |s|
             next unless s.is_a?(MIDI::ClipSource) && s.ring_clip
             q = @mutex.synchronize { @players.each_value.find { |x| !x.equal?(p) && x.ring&.sources&.include?(s) } } or next
-            s.end_ring_out
+            s.end_ring_out(time: p.start)
             next fade_for_ring(q) if reads_shared_clip?(q)
             places = places_in(q, s)
             q.ring.sources = (q.ring.sources - [s] + places).uniq

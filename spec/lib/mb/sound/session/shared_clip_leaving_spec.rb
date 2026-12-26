@@ -99,6 +99,38 @@ RSpec.describe('a track that leaves a clip others play', :aggregate_failures) do
     expect(y[(6.5 * 48_000).to_i..].abs.max).to be < y[(2 * 48_000)...(3 * 48_000)].abs.max / 3
   end
 
+  it 'has the first note of a track that starts on the bar while the only one that played the clip rings' do
+    line = shapes['graphs']
+    [['a clip', 367], ['a clip', 800], ['a pad', 800]].each do |kind, size|
+      acts = [[0, "#{line.(:y, echo)}; bg :y, at: :now"], [2.6, "#{line.(:x)}; bg :x, on: :bar"]]
+      want, = heard(sources[kind], acts, size)
+      x, = heard(sources[kind], [acts[0], [2.2, 'stop :y, ring: true, at: :now'], acts[1]], size)
+      from = (3.5 * 48_000).to_i
+      expect(want[from..].abs.max).to be > 0.1
+      # (the clip jumps there, so a voice that has ended may rest at another moment)
+      expect((x[from..] - want[from..]).abs.max).to be < 0.01, "#{kind}, #{size} frames"
+    end
+  end
+
+  it 'has a held note sound again at once where an undo takes the ringing stop back' do
+    line = shapes['graphs']
+    both = "#{line.(:x)}; bg :x, at: :now; #{line.(:y)}; bg :y, at: :now"
+    [2.5, 3.6].each do |back| # (in the tail, and once it sleeps)
+      x, y = heard(sources['a pad'], [[0, both], [2.2, 'stop :y, ring: true, at: :now'], [back, 'undo at: :now']], 800, seconds: 6)
+      expect(y[((back - 0.02) * 48_000).to_i].abs).to be < 0.05
+      later = ((back + 0.15) * 48_000).to_i...x.length
+      expect(y[later].abs.max).to be > 0.1
+      expect((x[later] - y[later]).abs.max).to be < 1e-4, "undo at #{back}"
+    end
+  end
+
+  it 'stops a track of notes nodes that is told to ring in a pause' do
+    line = ->(n) { "track(:#{n}, ($notes.number * $notes.env(0.001, 0.05, 0.6, 0.15) * 0.005).pan(#{n == :x ? -1 : 1})); bg :#{n}, at: :now" }
+    _, y = heard(sources['a clip'], [[0, line.(:x)], [0, line.(:y)], [2.1, 'pause'], [2.6, 'stop :y, ring: true, at: :now'], [3, 'unpause']], 800)
+    expect(y[(1.5 * 48_000).to_i...(2 * 48_000)].abs.max).to be > 0.1
+    expect(y[(5 * 48_000)..].abs.max).to be < 1e-4
+  end
+
   # (nothing between the clip and them tells them to stop)
   it 'fades out a track of notes nodes that is to ring' do
     line = ->(n) { "track(:#{n}, ($notes.number * $notes.env(0.001, 0.05, 0.6, 0.15) * 0.005).pan(#{n == :x ? -1 : 1})); bg :#{n}, at: :now" }

@@ -200,6 +200,8 @@ module MB
               held = @parent.standing(at + input_late).select { |e| e.type == :note_on && !@missed.key?([e.channel, e.note]) }
               ends = held.map { |e| Event.note_off(e.note, channel: e.channel, time: at) }
               ends.concat((held + after).map(&:channel).compact.push(0).uniq.map { |c| Event.cc(ClipSource::ALL_SOUND_OFF, 0, channel: c, time: at) }) if choke
+              # (left out from here: what sounds again if an undo brings it back)
+              held.each { |e| @missed[[e.channel, e.note]] = 1 }
               i = events.index { |e| e.time > at } || events.length
               events.insert(i, *ends)
             elsif back
