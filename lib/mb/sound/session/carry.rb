@@ -481,7 +481,7 @@ module MB
         def hand_streams_over(plan, shifts, failed)
           pairs = plan.synths.map { |o, n| [o, n, o.allocator.stream, n.allocator.stream] } +
             plan.pairs.filter_map { |o, n| [o, n, o.stream, n.stream] if o.is_a?(Notes::Node) && n.is_a?(Notes::Node) && !o.equal?(n) }
-          pairs.reject! { |_, _, a, b| a.equal?(b) || lane?(a) || lane?(b) }
+          pairs.reject! { |_, _, a, b| a.equal?(b) || lane?(a) || lane?(b) || goes_on?(a, b) }
           roots = pairs.group_by { |_, _, _, b| stream_root(b) }.compare_by_identity
           roots.each do |root, list|
             next unless root.respond_to?(:past) && list.any? { |_, _, a, b| MIDI::Transform::Place.changed?(a) || MIDI::Transform::Place.changed?(b) }
@@ -497,6 +497,31 @@ module MB
               attempt(readers[0][1], failed) { stream.take_over(held, seconds) } if held
             end
           end
+        end
+
+        # True if +b+, a synth's stream in the new graph, only goes on with what
+        # +a+ read, notes that aren't the track's own (`$n = clip.notes` in two
+        # tracks): the graphs have one source there, which plays on and knows the
+        # notes in progress, and nothing of theirs is between.  Where something
+        # is, that source says what stands (Stream#played_on): asked for its past,
+        # it told of notes that another track had read it ahead to, and a note on
+        # the bar was struck twice there and stayed on.
+        def goes_on?(a, b)
+          return false if b.realtime_input? || (shared = shared_stream(a, b)).nil?
+          shared.played_on
+          [a, b].all? { |s| s.equal?(shared) || (s.source.is_a?(MIDI::Transform::Place) && s.source.parent.equal?(shared)) }
+        end
+
+        # The nearest stream that streams +a+ and +b+ both come from, or nil.
+        def shared_stream(a, b)
+          up = ->(s) { p = s.source.is_a?(MIDI::Transform) && s.source.instance_variable_get(:@parent); p.respond_to?(:source) ? p : nil }
+          from = {}.compare_by_identity
+          while a
+            from[a] = true
+            a = up.(a)
+          end
+          b = up.(b) until b.nil? || from.key?(b)
+          b
         end
 
         # The transform of +stream+ that reads its source, or nil.
@@ -636,7 +661,9 @@ module MB
           # go into the new allocator at the same moments, unless the new
           # source took over the old one's notes in progress
           # (MIDI::ClipSource#carry_adopt), whose note-offs it plays itself
-          unless adopted[stream_root(a.stream)&.__id__]
+          # (nor where both read one source, which plays on: #goes_on?)
+          root = stream_root(a.stream)
+          unless adopted[root&.__id__] || (root.equal?(stream_root(b.stream)) && !b.stream.realtime_input?)
             b.inject(note_offs_ahead(a).map { |e| e.with(time: e.time - shift) })
           end
 

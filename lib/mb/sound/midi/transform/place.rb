@@ -111,6 +111,8 @@ module MB
           # ahead by itself, and played that much early.
           def read_with(old)
             super
+            # (what a synth played through a transform of its own had that one there)
+            return unless old.is_a?(Place)
             return if (session = Session.span&.session).nil? || !session.source_shared?(midi_roots)
             late = input_late - old.lead_in(session)
             @late = late if late > 0

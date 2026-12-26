@@ -435,8 +435,13 @@ module MB
         # been there, at least the notes in progress then and what came in the
         # last +seconds+ (Transform#past).
         def past(time, seconds)
+          return standing(time).select(&:note_on?) if @played_on
           @source.respond_to?(:past) ? @source.past(time, seconds) : []
         end
+
+        # Says that this stream was there before the graph that asks for its past
+        # (Session::Carry): what it sent is what was heard.
+        def played_on = @played_on = true
 
         # How long after a note the transforms of this stream may still send
         # something of it (seconds).
