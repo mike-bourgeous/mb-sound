@@ -131,6 +131,7 @@ module MB
           @repeated_loop = nil
           @source = nil
           @derivation = nil
+          @alternating = nil # (see #alternate_when_looped)
           @graph_recipe = nil
           @graph_io_document = nil
           # (stable: notes starting together keep their order, the same on
@@ -344,8 +345,12 @@ module MB
         # #repeat (take-friction-2; the maintainer, 2026-12-14: "Mean
         # repeat(n)"), with no note about the loop ending, since the count
         # says so.
+        #
+        # A clip strummed `:alternate` before it loops goes on alternating
+        # from cycle to cycle, as one strummed after does.
         def loop(count = nil, seed: @seed, align: @align)
           return repeated(count) unless count.nil?
+          return alternating_loop(seed, align) if @alternating
           Clip.new(@events, length: @length, loop: true, seed: seed, align: align, variations: @variations, performed: @performed, values: @values, controls: @controls)
         end
 
@@ -1826,6 +1831,7 @@ module MB
         # row, unmarked (see #repeat).
         def repeated(count)
           raise ArgumentError, "Repeat count must be a positive Integer (got #{count.inspect})" unless count.is_a?(Integer) && count > 0
+          return alternating_loop(@seed, @align).send(:repeated, count) if @alternating
           # Variations and cycle conditions unroll: copy c plays cycle c's
           # version (probabilities stay, decided per copy as before)
           Clip.new(

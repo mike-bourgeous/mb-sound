@@ -700,6 +700,10 @@ module MB
                 # :alternate or :random strum, carried from cycle to cycle,
                 # clip-baked-2)
                 bake_varying(spec, spec.to_s)
+              elsif name == :strum && !looping? && args.include?(:alternate)
+                # (looped later, `chord.strum(1.n32, :alternate).loop`, it
+                # goes on alternating; his-notes-2)
+                bake(spec).alternate_when_looped(self, spec)
               else
                 bake(spec)
               end

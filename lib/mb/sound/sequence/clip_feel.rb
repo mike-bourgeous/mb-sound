@@ -329,6 +329,31 @@ module MB
         end
         private :bake_varying
 
+        # Remembers that this clip is +source+ (which doesn't loop) played
+        # through +spec+, an `:alternate` strum, so #loop and #repeat strum
+        # each time round where the last left off instead of repeating the
+        # first (the maintainer, 2026-12-26, of a loop of one chord:
+        # "alternate strum is only going :down").  Everything else stays as
+        # baked: the notes +source+ plays by chance, and the length, which
+        # includes the strum's tail.  Returns self.
+        def alternate_when_looped(source, spec)
+          @alternating = [source, spec].freeze
+          self
+        end
+        protected :alternate_when_looped
+
+        # This clip's #loop when it was strummed `:alternate` (see
+        # #alternate_when_looped).
+        def alternating_loop(seed, align)
+          source, spec = @alternating
+          played = source.events.each_with_index.select { |e, i| source.plays?(e, 0, i) }.map { |e, _| e.with(probability: nil, condition: nil) }
+          base = Clip.new(played, length: @length, loop: true, seed: seed, align: align, performed: @performed)
+          # (an alternating strum draws nothing from the seed it takes, so
+          # the session's own seeds stay where they were)
+          MB::Sound.with_seed(0) { base.send(:bake_varying, spec, spec.to_s) }
+        end
+        private :alternating_loop
+
         # How a cycle cut from +src+ (#bake_cycles, #bake_varying) moves
         # its transforms' counters on (for CycleCounters): a Proc taking a
         # cycle's events (before +src+'s probabilities and conditions are
