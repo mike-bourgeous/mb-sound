@@ -75,6 +75,7 @@ module MB
         option :antialias, [true, false], role: :tone, place: { nil => :antialias, aease: nil, ashape_curve: nil }, description: 'Antialiased (half a sample late), or plain', write: ->(on) { @antialias = on; refresh }
         exempt :range, :input, :output, 'their ends: in_low, in_high, out_low, out_high'
         exempt :written, 'how the call said its curve'
+        exempt :branch, 'its source, as the cable that makes it reads it (MapNode)'
 
         # Curve sources of the C kernel (:db is GraphNode::DbShaper's
         # dB-domain curve, piecewise power laws on the signed input).
