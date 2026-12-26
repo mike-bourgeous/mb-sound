@@ -265,7 +265,7 @@ swells it.  And one bus can feed another, here the echoes into a hall:
 <!-- check: bars=1 -->
 ```ruby
 bus(:hall) { |s| s.reverb(:hall, mix: 1) }
-feed :echo, :hall, -6.db
+feed :echo, :hall, -12.db
 wire :"pad>echo", 0.5.hz.lfo, 0.3
 ```
 
