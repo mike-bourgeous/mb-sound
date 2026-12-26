@@ -2625,6 +2625,7 @@ module MB
         # replaced graph stops before that sample
         offset = 0
         unless p.started
+          wake_ringing_clips(p)
           offset = MB::M.max(Sequence::Transport.frame_at(p.start, from, per_sample), 0)
           start = Sequence::Transport.position_at(from, offset, per_sample)
           if p.carried
@@ -2675,6 +2676,7 @@ module MB
           p.timeline_nodes.each { |n| n.clock_resync(again) if n.respond_to?(:clock_resync) }
         end
 
+        fade_for_ring(p) if p.ring&.active && p.ring.stop_frame.nil? && p.stop_at && p.stop_at < to
         ringing = p.ring&.active && !p.fade_out
         # (on a paused transport, from == to: a stop landing there is due;
         # TransportPause)

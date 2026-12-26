@@ -214,6 +214,7 @@ module MB
           # Set by #spy
           @take_over = @handed = nil # (see #take_over)
           @standing = @standing_epoch = nil # (see #standing_from)
+          @played_on = false # (see #played_on)
           @spies = nil
           @spy_frame = nil
           @spy_base = nil
