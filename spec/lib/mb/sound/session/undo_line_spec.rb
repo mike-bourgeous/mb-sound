@@ -51,7 +51,8 @@ RSpec.describe("undo of a track's line typed again", :aggregate_failures) do
     tr = s.arrangement.tracks[:x]
     text = nil
     expect { MB::Sound::Session.with_context(session: s) { MB::Sound.ruby(:x) } }.to output(satisfy { |t| text = t }).to_stdout
-    tr.to_h.except(:build_rev, :clocked).merge(level: s.level(:x), pan: s.pan(:x), routes: s.routes[:x], ruby: text)
+    # (each Session has clips of its own: the one laid by as it prints)
+    tr.to_h.except(:build_rev, :clocked).merge(laid_by: tr.laid_by&.inspect, level: s.level(:x), pan: s.pan(:x), routes: s.routes[:x], ruby: text)
   end
 
   riff = 'seq(A2, R, C3, E3).n8.loop'
