@@ -726,7 +726,11 @@ module MB
               @old_reverb = !GraphIO.since?(version, :even_reverbs)
               @comment_notes = GraphIO.since?(version, :metadata)
               @document.read_graph_line(kwargs, offsets: @header_offsets || {})
-              old = @document.header[:reverbs]
+              old = begin
+                GraphNode::Reverb::OldLevels.check(@document.header[:reverbs])
+              rescue ArgumentError => e
+                raise error(node, e.message)
+              end
               @old_reverb ||= old.is_a?(Integer) && !GraphIO.since?(old, :even_reverbs)
             when :inputs
               bad = args.reject { |a| a.is_a?(Symbol) }

@@ -44,6 +44,9 @@ module MB
           def current(text)
             format = text[/^\s*graph[\s(]\s*(\d+)/, 1]&.to_i or return text
             _, first = CHANGES.find { |change, _| !GraphIO.since?(format, change) }
+            # (a newer one whose `graph` line says its reverbs are older ones)
+            old = text[/^(?:\s*graph\b.*,|) *reverbs: (\d+)$/, 1]&.to_i
+            first ||= CHANGES[:even_reverbs] if old && !GraphIO.since?(old, :even_reverbs)
             first ? FileLoader.upgrade(text, first - 1) : text
           end
 

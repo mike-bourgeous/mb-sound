@@ -44,12 +44,23 @@ module MB
             level = settings[:level] || (shipped && old[:lines] ? Reverb.classic_level(*old[:lines]) : 1)
             level = 1 unless level.is_a?(Numeric)
             wet = settings[:wet].nil? && shipped ? old[:wet] : 1
+            return 0 if level == 0
             MB::Sound::Decibels.new((20 * Math.log10([level.to_f * wet.to_f / gain(preset, settings), 1e-9].max)).round(digits))
           end
 
-          # The make-up gain a new reverb with +settings+ has.
+          # What to give a reverb of the library's own (`reverb(:room, wet: 0.5,
+          # **OldLevels.tuned(:room, wet: 0.5))`) whose sound was tuned before
+          # format 50: that level, inside an old take too.
+          def tuned(preset, settings = {}) = { level: level(preset, settings, digits: 4), makeup: EVEN }
+
+          # The make-up gain a new reverb with +settings+ has; one that moves
+          # counts by where it is now.
           def gain(preset, settings)
-            fixed = settings.select { |_, v| !v.respond_to?(:sample) }.except(:makeup, MARK, :wet, :dry, :mix, :level, :extra_time, :duck, :gate, :predelay)
+            fixed = settings.except(:makeup, MARK, :wet, :dry, :mix, :level, :extra_time, :duck, :gate, :predelay).filter_map { |k, v|
+              v = GraphNode.build_setting(v) if v.respond_to?(:sample)
+              [k, v] unless v.respond_to?(:sample)
+            }.to_h
+            fixed = { room_size: Reverb::ROOM_DEFAULTS[:room_size], **fixed } if preset.nil? # (the room form, whatever couldn't be read)
             Recipe.quietly {
               MB::Sound::Internal.with_local(:mb_sound_container, nil) {
                 out = Reverb.reverb(preset, input: Constant.new(0, sample_rate: 48_000), output_channels: 2, makeup: EVEN, extra_time: 0, **fixed)
@@ -78,6 +89,12 @@ module MB
           def leveled(settings, n)
             v = settings[:level]
             settings.merge(level: v.respond_to?(:sample) ? v * n : n)
+          end
+
+          # +said+ (a `graph` line's `reverbs:`), or an ArgumentError.
+          def check(said)
+            return said if said.nil? || said.is_a?(Integer) || (said.is_a?(Hash) && said.all? { |k, v| k.is_a?(Symbol) && v.is_a?(Integer) })
+            raise ArgumentError, "reverbs: says which sounds have the reverbs of an older format ({ pad: 49 }, or 49 for all), not #{said.inspect}"
           end
 
           # Whether a level in numbers fits only where +settings+ start.

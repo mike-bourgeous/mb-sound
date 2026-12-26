@@ -185,7 +185,7 @@ module MB::Sound
     dry *= gain unless gain == 1
     return dry unless space
 
-    hall = (dry * variant_fade(-18.db.to_f, -5.db.to_f, variant)).filter(:highpass, cutoff: 400).reverb(:hall, mix: 1, level: -18.61.db)
+    hall = (dry * variant_fade(-18.db.to_f, -5.db.to_f, variant)).filter(:highpass, cutoff: 400).reverb(:hall, mix: 1, **GraphNode::Reverb::OldLevels.tuned(:hall))
     wet = dry + hall
     if variant_builds?(variant, :in)
       echo = dry * mul(-12.db.to_f, variant_layer(variant, :in))

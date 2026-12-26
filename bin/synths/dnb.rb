@@ -219,7 +219,7 @@ module MB::Sound
       saws = v.hz.unison(3, detune: 0.12) { |p, _i| p.saw }
       (saws.lp4(cutoff, resonance: 0.1) * v.env(attack, 0.5, 0.8, release, gm: false) * 0.25)
     }.filter(:highpass, cutoff: 200, quality: 0.7)
-    hall ? pad.reverb(:hall, mix: hall, level: -18.61.db, output_channels: 2) : pad # (hall: nil: dry, for a reverb bus)
+    hall ? pad.reverb(:hall, mix: hall, **GraphNode::Reverb::OldLevels.tuned(:hall), output_channels: 2) : pad # (hall: nil: dry, for a reverb bus)
   end
 
   # The liquid pluck: a soft square through a closing lowpass, a
@@ -233,7 +233,7 @@ module MB::Sound
       tone * v.env(0.002, decay, 0.0, 0.15, gm: false) * 0.5
     }
     pluck = pluck.delay(1.n8.dotted, feedback: feedback, wet: send, dry: 1) if send
-    plate ? pluck.reverb(:plate, mix: plate, level: 5.09.db, output_channels: 2) : pluck
+    plate ? pluck.reverb(:plate, mix: plate, **GraphNode::Reverb::OldLevels.tuned(:plate), output_channels: 2) : pluck
   end
 
   # The impact: a sine falling +drop+ octaves onto the note in 0.25 s,
@@ -243,7 +243,7 @@ module MB::Sound
     boom = synth(midi, voices: 1) { |n|
       dive = n.env(0, 0.25, 0, 0.1, curve: :linear, gm: false)
       ((n.freq * (2 ** (dive * drop))).tone * n.env(0.001, decay, 0, 0.3, gm: false) * 1.4).softclip(0.5, 0.95)
-    }.reverb(:hall, mix: 0.2, level: -20.67.db, highpass: 200, output_channels: 2)
+    }.reverb(:hall, mix: 0.2, highpass: 200, **GraphNode::Reverb::OldLevels.tuned(:hall, { highpass: 200 }), output_channels: 2)
     level ? boom * level : boom
   end
 
@@ -316,7 +316,7 @@ module MB::Sound
                wet = room == true ? DNB_DRUMS_ROOM : room
                splash = GraphNode::Mixer.new(sent, stop_early: false)
                  .reverb(:gated, room_size: room_size, gate: room_gate, threshold: room_threshold, decay: room_decay, dry: 0, wet: 1, output_channels: 2,
-                         level: GraphNode::Reverb::OldLevels.level(:gated, { room_size: room_size, decay: room_decay, wet: 1 }, digits: 4)) # (the level the rooms were tuned at)
+                         **GraphNode::Reverb::OldLevels.tuned(:gated, { room_size: room_size, decay: room_decay, wet: 1 })) # (the level the rooms were tuned at)
                  .filter(:highpass, cutoff: 250, quality: 0.7)
                # (a sum ends when any of its inputs ends: each waits for the other, as when a MIDI file ends)
                mixed.and_then(silence(2)) + (splash * wet).and_then(silence(2))

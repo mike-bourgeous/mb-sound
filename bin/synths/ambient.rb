@@ -116,7 +116,7 @@ module MB::Sound
     return sig.and_then(silence(decay * 2)) if space.is_a?(Numeric) && space == 0
 
     room = { room_size: room_size, decay: decay, damping: 0.55, predelay: 0.03, dry: 0, wet: 1 }
-    wet = sig.reverb(**room, level: GraphNode::Reverb::OldLevels.level(nil, room, digits: 4)) # (the level every +space+ was tuned at)
+    wet = sig.reverb(**room, **GraphNode::Reverb::OldLevels.tuned(nil, room)) # (the level every +space+ was tuned at)
     sig.and_then(silence(decay * 2)) + wet * space
   end
 

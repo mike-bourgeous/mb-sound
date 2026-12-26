@@ -707,7 +707,7 @@ module MB
             shipped = true
           end
           # (a library file's own preset says it in its file: Library::FORMAT 10)
-          own ||= params[:makeup]
+          own = params[:makeup] if own.nil? || !shipped
           makeup = own ? !own.equal?(OldLevels::OWN) : !shipped || default_makeup
           if !makeup
             params = old_levels(preset, params) if shipped && !params.key?(:makeup)

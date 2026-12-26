@@ -112,8 +112,6 @@ module MB
         # +room_decay+ (1 s).
         ROOM_SIZES = [0.05, 0.5].freeze
 
-        # Their levels, which +room+ was tuned at.
-        ROOM_LEVELS = [9.86.db, 7.51.db].freeze
         ROOM_NETWORK_DECAY = 1.05
 
         # Seconds the last hit's body takes to fade when a hit lands on it
@@ -413,7 +411,10 @@ module MB
           d = k[:room_decay]
           tail = h.env(d * ROOM_NETWORK_DECAY / (d * -1 + ROOM_NETWORK_DECAY), attack: ROOM_ATTACK, velocity: false) * k[:room]
           wets = [tail * (k[:room_size] * -1 + 1), tail * k[:room_size]]
-          rooms = ROOM_SIZES.zip(wets, ROOM_LEVELS).map { |size, wet, level| x.reverb(room_size: size, decay: ROOM_NETWORK_DECAY, damping: 0.6, wet: wet, dry: 0, level: level) }
+          rooms = ROOM_SIZES.zip(wets).map { |size, wet|
+            room = { room_size: size, decay: ROOM_NETWORK_DECAY, damping: 0.6, wet: wet, dry: 0 }
+            x.reverb(**room, **GraphNode::Reverb::OldLevels.tuned(nil, room))
+          }
           x + (rooms[0] + rooms[1]).filter(:highpass, cutoff: k[:room_tone], quality: 0.7)
         end
 

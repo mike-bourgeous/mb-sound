@@ -247,6 +247,70 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
       end
     end
 
+    # (a copied line against the one it came from: the reverb of a new session
+    # beside one in an old one)
+    it 'copies library lines whose settings are written another way at the levels they had' do
+      up = ->(text) { MB::Sound::Library::FileLoader.upgrade("library 9\nx = 0.5\nd = 2.0\nr = #{text}\n", 9).lines[3..].join.sub('r = ', '') }
+      play = ->(code, on) {
+        s = input([phrases[:pluck][0][0...48_000]] * 2)
+        s = MB::Sound::GraphNode::Channels.new(s)
+        x = 0.5
+        d = 2.0
+        described_class.with_makeup(on) { rendered(binding.tap { |b| [s, x, d] && b }.eval(code), 2) }
+      }
+      ['s.reverb(:hall, wet: x, dry: 0)', 's.reverb(:hall, wet: 0.5 * 1.0)', 's.reverb(:hall, level: x, mix: 1)', 's.reverb(:room, level: 0.5, mix: 1)',
+       's.reverb(damping: x)', 's.reverb(:hall, decay: d, mix: x)', 's.reverb(:plate, mix: 0.4, seed: 3)',
+       'MB::Sound::L.fx.hall.with(level: 0.5, mix: 1).(s)', 'MB::Sound::L.fx.hall.with(wet: 1, dry: 0).(s)', 'MB::Sound::L.fx.hall.with(decay: 8, mix: 1).(s)'].each do |code|
+        was = play.(code.sub('L.fx.hall.with(', 'L.fx.hall.with(makeup: MB::Sound::GraphNode::Reverb::OldLevels::OWN, '), false)
+        new = up.(code.sub('MB::Sound::', '')).sub('L.fx', 'MB::Sound::L.fx')
+        expect(lufs(play.(new, true))).to be_within(code.match?(/decay: d|damping: x/) ? 1 : 0.05).of(lufs(was)), new
+        expect(new.include?('# this level fits')).to eq(code.match?(/decay: d|mix: x|damping: x/)), new
+      end
+    end
+
+    it "keeps the library's own rooms as they are inside an old take" do
+      b = MB::Sound
+      sounds = {
+        boom: -> { b.boom(b::C2, :cinematic) },
+        smash: -> { MB::Sound::GraphNode::Channels.new(input([phrases[:pluck][0]] * 2)).room_smash },
+        kick: -> { b::L.kit.dnb_kick.(b.grid(16, kick: 'x...x...')) },
+      }
+      sounds.each do |name, make|
+        now, old = [true, false].map { |on| b.rewind; b.seed(1); described_class.with_makeup(on) { n = make.(); rendered(n.respond_to?(:outputs) ? n : MB::Sound::GraphNode::Channels.new([n]), 1) } }
+        expect(old).to eq(now), name.to_s
+      end
+    end
+
+    it 'gives a moving decay the level of where it is' do
+      [0.5, 9].each do |t|
+        want = described_class::OldLevels.level(:room, { decay: t })
+        expect(described_class::OldLevels.level(:room, { decay: t.constant })).to eq(want)
+        expect(described_class::OldLevels.level(nil, { room_size: 0.4, decay: t.constant })).to eq(described_class::OldLevels.level(nil, { room_size: 0.4, decay: t }))
+      end
+    end
+
+    it "reads a new library file's own reverb as it says, in an old set too" do
+      l = MB::Sound::Library
+      Dir.mktmpdir do |d|
+        File.write(File.join(d, 'mine.rb'), "library 10\nreverb :lvl_mine, room_size: 0.6, wet: 0.5\n")
+        e = l::FileLoader.load(File.join(d, 'mine.rb'), shelf: l::Shelf.new(name: :user))[0]
+        allow(described_class).to receive(:preset_entry).and_call_original
+        allow(described_class).to receive(:preset_entry).with(:lvl_mine).and_return(e)
+        x = [phrases[:pluck][0][0...24_000]] * 2
+        a, b = [{}, { makeup: own }].map { |o| rendered(described_class.reverb(:lvl_mine, input: input(x), output_channels: 2, **o)) }
+        expect(a).to eq(b)
+      end
+    end
+
+    it 'prints a saved document with the levels it says, and refuses a line it cannot read' do
+      text = "graph #{first}, name: \"s\", reverbs: #{first - 1}\ninputs :input\ninput.reverb(:hall, mix: 1)\n"
+      expect(MB::Sound::Library::Source::DocumentText.current(text)).to include('reverb(:hall, mix: 1, level: -18.61.db)')
+      expect(MB::Sound::Library::Source::DocumentText.current(text.sub(/, reverbs: \d+/, ''))).not_to include('level:')
+      [':hall', '"x"', '{ a: nil }', '{ pad: "x" }'].each do |v|
+        expect { io.load(text.sub(/reverbs: \d+/, "reverbs: #{v}"), inputs: { input: 1.constant }) }.to raise_error(MB::Sound::GraphIO::LoadError, /reverbs: says which/), v
+      end
+    end
+
     it 'plays on, saved again, with a decay and a mix that move' do
       old = <<~TEXT
         graph #{first - 1}, name: "s", kind: :set
@@ -271,7 +335,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
       expect(text).not_to match(/own_level|level: -/)
       expect(play.(load.(text))).to eq(play.(load.(old)))
       # (loose code can't: it says so)
-      expect(MB::Sound::Session.with_context(session: s) { MB::Sound::GraphIO::SetWriter.new(s.arrangement).piece(:verb) }).to match(/level: -18\.61\.db # this level fits/)
+      expect(MB::Sound::Session.with_context(session: s) { MB::Sound::GraphIO::SetWriter.new(s.arrangement).piece(:verb) }).to match(/level: -22\.59\.db # this level fits/)
     end
 
     it 'loads a set\'s buses and master with the levels they had' do

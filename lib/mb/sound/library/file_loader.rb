@@ -72,6 +72,7 @@ module MB
         def self.upgrade(text, version)
           return text if version >= Library::FORMAT
           inserts = []
+          with_done = []
           stack = [Prism.parse(text).value]
           until stack.empty?
             n = stack.pop
@@ -103,7 +104,7 @@ module MB
                 end
               end
               inserts.concat(old_legato_calls(n, args, kw)) if version < 9
-              inserts.concat(old_reverb_calls(n, args, kw)) if version < 10
+              inserts.concat(old_reverb_calls(n, args, kw, with_done, text)) if version < 10
             end
             stack.concat(n.compact_child_nodes)
           end
@@ -180,37 +181,58 @@ module MB
 
         # What keeps Prism call +n+ at the level reverbs had before format 10,
         # as .old_legato_calls gives it: the `level:` in numbers for a reverb or
-        # a library file's own reverb preset, `.with(level: ...)` for a shipped
-        # one (`L.fx.hall`).  Settings that aren't written as numbers count as
-        # the preset's.
-        def self.old_reverb_calls(n, args, kw)
+        # a library file's own reverb preset, in the `with` of a shipped one
+        # (`L.fx.hall`).  A comment on its line says so where the decay, the mix,
+        # or the room isn't a plain number.  +done+ holds the calls a `with` spoke for.
+        def self.old_reverb_calls(n, args, kw, done, text)
           levels = GraphNode::Reverb::OldLevels
-          if n.name == :reverb
-            return [] if n.receiver && fx_head?(n)
-            own = n.receiver.nil? # (`reverb :mine, room_size: 0.6`, a preset's line)
-            given = plain_settings(kw)
-            preset = args[0].is_a?(Prism::SymbolNode) && !own ? args[0].unescaped.to_sym : nil
-            preset = GraphNode::Reverb.preset_of(preset, given)
+          shipped = ->(c) {
+            c.is_a?(Prism::CallNode) && c.arguments.nil? && c.receiver && fx_head?(c.receiver) && GraphNode::Reverb::OLD_LEVELS_OF.include?(c.name)
+          }
+          given, unread = plain_settings(kw)
+          if n.name == :with && shipped.(n.receiver) && kw
+            done << n.receiver
+            preset = n.receiver.name
+          elsif shipped.(n)
+            return [] if done.any? { |c| c.equal?(n) }
+            return [[n.message_loc.end_offset, ".with(level: #{MB::Sound::RubyValue.text(levels.level(n.name, {}))})", 0, true]]
+          elsif n.name == :reverb && !(n.receiver && fx_head?(n))
+            line = n.receiver.nil? # (`reverb :mine, room_size: 0.6`, a preset's line)
+            preset = args[0].is_a?(Prism::SymbolNode) && !line ? args[0].unescaped.to_sym : nil
+            preset = GraphNode::Reverb.preset_of(preset, line ? { room_size: 0.5 } : given.merge(unread.to_h { |k| [k, 0] }))
             return [] unless levels.shipped?(preset)
-            given = { wet: GraphNode::Reverb::OLD_LEVELS[nil][:wet], **given } if own && !keyword?(kw, 'wet')
-            level = MB::Sound::RubyValue.text(levels.level(preset, given))
-            if (e = kw&.elements&.find { |x| x.respond_to?(:key) && x.key.is_a?(Prism::SymbolNode) && x.key.unescaped == 'level' })
-              l = e.value.location
-              return [[l.start_offset, given.key?(:level) ? level : "(#{e.value.slice}) * #{level}", l.length]]
-            end
-            return [[n.message_loc.end_offset, "(level: #{level})", 0, true]] if args.empty? && !n.closing_loc
-            at = args.empty? ? n.closing_loc.start_offset : args.last.is_a?(Prism::BlockArgumentNode) ? nil : n.arguments.location.end_offset
-            return at ? [[at, "#{', ' unless args.empty?}level: #{level}"]] : []
+            # (what a preset's line leaves out was the default's)
+            given = { wet: GraphNode::Reverb::OLD_LEVELS[nil][:wet], **given } if line && !unread.include?(:wet)
+          else
+            return []
           end
-          return [] unless args.empty? && n.receiver && fx_head?(n.receiver) && GraphNode::Reverb::OLD_LEVELS_OF.include?(n.name)
-          [[n.message_loc.end_offset, ".with(level: #{MB::Sound::RubyValue.text(levels.level(n.name, {}))})", 0, true]]
+          # (one that can't be read is there: the preset's isn't)
+          given = { **unread.intersection(%i[wet level]).to_h { |k| [k, 1] }, **given }
+          level = MB::Sound::RubyValue.text(levels.level(preset, given))
+          edits = []
+          if unread.intersect?(%i[decay mix room_size damping])
+            at = text.byteindex("\n", n.location.end_offset) || text.bytesize
+            edits << [at, "#{' #' unless text.byteslice(n.location.end_offset...at).include?('#')} #{levels::MOVES}"]
+          end
+          if (e = kw&.elements&.find { |x| x.respond_to?(:key) && x.key.is_a?(Prism::SymbolNode) && x.key.unescaped == 'level' })
+            l = e.value.location
+            return edits << [l.start_offset, unread.include?(:level) ? "(#{e.value.slice}) * #{level}" : level, l.length]
+          end
+          return edits << [n.message_loc.end_offset, "(level: #{level})", 0, true] if args.empty? && !n.closing_loc
+          at = args.empty? ? n.closing_loc.start_offset : args.last.is_a?(Prism::BlockArgumentNode) ? nil : n.arguments.location.end_offset
+          at ? edits << [at, "#{', ' unless args.empty?}level: #{level}"] : edits
         end
 
-        # The keywords +kw+ gives as plain numbers, Symbols, and true or false.
+        # The keywords +kw+ gives as plain numbers, Symbols, and true or false
+        # (a Hash), and the names of its others.
         def self.plain_settings(kw)
-          (kw&.elements || []).each_with_object({}) { |e, h|
+          unread = []
+          given = (kw&.elements || []).each_with_object({}) { |e, h|
             next unless e.respond_to?(:key) && e.key.is_a?(Prism::SymbolNode)
+            name = e.key.unescaped.to_sym
+            next unless GraphNode::Reverb::OPTIONS.include?(name)
             v = case (t = e.value.slice)
+                when /\A-?\d[\d_]*\z/ then t.delete('_').to_i
                 when /\A-?\d[\d_]*(\.\d+)?(e-?\d+)?\z/i then Float(t)
                 when /\A(-?\d+(\.\d+)?)\.db\z/ then $1.to_f.db
                 when /\A(\d+(\.\d+)?)\.(hz|seconds|ms)\z/ then $3 == 'ms' ? $1.to_f / 1000 : $1.to_f
@@ -218,9 +240,9 @@ module MB
                 when 'true' then true
                 when 'false' then false
                 end
-            v = v.to_i if v.is_a?(Float) && %w[channels stages seed].include?(e.key.unescaped)
-            h[e.key.unescaped.to_sym] = v if !v.nil? && GraphNode::Reverb::OPTIONS.include?(e.key.unescaped.to_sym)
+            v.nil? ? unread << name : h[name] = v
           }
+          [given, unread]
         end
 
         # True for `L.fx` and `L.fx.reverb`.
