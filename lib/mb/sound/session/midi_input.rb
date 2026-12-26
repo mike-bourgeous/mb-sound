@@ -117,6 +117,9 @@ module MB
           # What stands off its rest now (#standing_at): pedals, wheels, and
           # aftertouch, by Hands.item, and the same before the last span
           @standing = @stood = {}.freeze
+          # Every controller that stands, for graphs that start (#standing_controls)
+          @stands = nil
+          @standing_epoch = 0 # (see MIDI::Source#standing_epoch)
         end
 
         # The MIDI::ParamDecoder adding :param Events (RPN, NRPN, 14-bit
@@ -133,7 +136,9 @@ module MB
         # thread, before the span is read).  A take's start calls it: the
         # take's replay decodes from an empty decoder, so a knob following
         # a pair detected before the take would otherwise replay its first
-        # values as 7 bits where it played 14 (midi-params-1).
+        # values as 7 bits where it played 14 (midi-params-1).  Controllers
+        # that moved before it don't stand for the graphs it starts, for the
+        # same reason.
         def reset_pairs!
           @reset_pairs = true
         end
@@ -352,6 +357,18 @@ module MB
           MIDI::Stream.new(Tap.new(self), params: false)
         end
 
+        # Counts the times it forgot what stands: a take's start.
+        attr_reader :standing_epoch
+
+        # The controllers that stand on this input at session frame +frame+ in
+        # the span being rendered (MIDI::Stream::Standing#controls), whether or
+        # not a graph read them.
+        def standing_controls(frame)
+          now = @span ? @span.events.select { |s| s.frame < frame }.map(&:event) : []
+          return @stands&.controls || [] if now.empty?
+          (@stands ? @stands.dup : MIDI::Stream::Standing.new).note(now).controls
+        end
+
         # The span counter (see Span).
         def span_id
           @span_id
@@ -386,6 +403,7 @@ module MB
             if @reset_pairs
               @reset_pairs = false
               @param_decoder.reset_pairs
+              forget = true
             end
             rewire_after_seek(from) if @wired && @wire_epoch != epoch
             @span_sources = nil
@@ -399,6 +417,12 @@ module MB
             @span = Span.new(id: @span_id += 1, frame: frame, count: count, events: events.freeze)
             @stood = @standing
             @standing = stand(@standing, events) unless events.empty?
+            if forget # (a take doesn't know what moved before it)
+              @stands = nil
+              @standing_epoch += 1
+            elsif !events.empty?
+              (@stands ||= MIDI::Stream::Standing.new).note(events.map(&:event))
+            end
 
             unless events.empty?
               @history.concat(events)
@@ -896,6 +920,14 @@ module MB
           def past(time, _seconds)
             late = position - time # (a stream that starts behind the input)
             history.each_value.to_a.flatten.sort_by.with_index { |e, i| [e.time, i] }.map { |e| e.at(e.time - late) }
+          end
+
+          def standing_epoch = @hub.standing_epoch
+
+          # What stands on the input as a graph starts to read it.
+          def standing_controls
+            frame = @hub.player_frame
+            frame ? @hub.standing_controls(frame) : []
           end
 
           # The source of the input being read (e.g. a MIDI::LiveSource),

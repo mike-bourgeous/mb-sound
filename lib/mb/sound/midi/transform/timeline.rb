@@ -56,10 +56,27 @@ module MB
           end
 
           def timeline_start(time, _origin)
-            old = @timeline_time && timeline_at(position)
-            @timeline_time = position
+            at = timeline_present(time)
+            old = @timeline_time && timeline_at(at)
+            # (another graph plays this one too, and it goes on: a start there
+            # moved its grid by what had been read of the block)
+            return if old && !at.equal?(position) && (old - time).abs <= transport.whole_notes_of(1/1000r)
+            @timeline_time = at
             @timeline_wn = time
             timeline_jumped(time, old)
+          end
+
+          # The stream time that timeline position +time+, where a graph starts,
+          # stands for: where the next read starts (#position itself), unless
+          # others read the same source (Session#source_shared?): they may have
+          # read this block already, or gone on while this graph rested.
+          def timeline_present(time)
+            span = Session.span
+            return position unless span&.moving
+
+            now = present(span.session, span.frame_of(time), span.sample_rate)
+            return position unless now - position > Source::AHEAD || span.session.source_shared?(midi_roots)
+            now
           end
 
           # Called after the timeline jumped (or a Session started the

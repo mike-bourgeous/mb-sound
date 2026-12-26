@@ -152,6 +152,16 @@ module MB
           self
         end
 
+        # See Node#arrive: it rests while its graph does.
+        def arrive(now, shared)
+          if @frames == 0 then @time = now if @time < now
+          else
+            behind = now - @time
+            advance((behind * @sample_rate.to_r).floor) if behind > (shared ? 0 : MIDI::Source::AHEAD)
+          end
+          self
+        end
+
         # #advance by +count+ samples, but not past stream time +now+ (see
         # Node#pass_over).
         def pass_over(count, now)

@@ -2595,7 +2595,7 @@ module MB
         end
         ahead = lead - whole_notes(tr.nudge)
         @mutex.synchronize { tr.ahead = ahead; tr.capped = capped }
-        (timeline || @session.timeline_nodes_in(graph)).grep(MIDI::ClipSource).each { |s| s.ahead = ahead } if graph
+        (timeline || @session.timeline_nodes_in(graph)).each { |s| s.ahead = ahead if s.is_a?(MIDI::ClipSource) || s.is_a?(MIDI::Transform::Place) } if graph
         ahead
       end
 

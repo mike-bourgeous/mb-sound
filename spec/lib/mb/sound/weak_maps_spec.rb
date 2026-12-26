@@ -19,6 +19,7 @@ RSpec.describe('weak maps in lib/') do
   # "path NAME" => why its values never reach its keys
   WEAK_KEY_MAPS = {
     'plan.rb @watch' => 'values are ObjectSpace::WeakMaps (weak both ways)',
+    'midi/source.rb @presents' => 'per Session, where the source was found at rest: a frame and a time',
     'library.rb RACKS' => "a library entry's Rack: built from the entry's file, it holds no entry",
     'graph_io/comments.rb NOTES' => 'comment strings',
     'graph_io/comments.rb ARGS' => 'Hashes of argument names to comment strings',

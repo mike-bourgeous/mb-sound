@@ -124,6 +124,8 @@ RSpec.describe('render path code guards') do
     ['lib/mb/sound/notes/node.rb', '((last - from) * step_rate).floor', 'step_rate is Rational (@rate_r)'],
     ['lib/mb/sound/notes/node.rb', 'ahead = ((now - @reader.cursor) * @sample_rate.to_r).floor', 'Rational stream times and rate (a voice that rested)'],
     ['lib/mb/sound/notes/note_envelope.rb', 'ahead = ((now - @time) * @sample_rate.to_r).floor', 'Rational stream times and rate (a voice that rested)'],
+    ['lib/mb/sound/notes/node.rb', '@frames_read += (behind * @sample_rate.to_r).floor', 'Rational stream times and rate (a graph that rested)'],
+    ['lib/mb/sound/notes/note_envelope.rb', 'advance((behind * @sample_rate.to_r).floor)', 'Rational stream times and rate (a graph that rested)'],
     ['lib/mb/sound/midi/live_source.rb', '((to - from) * rate).ceil', 'rate is Integer(frame_rate)'],
     ['lib/mb/sound/midi/stream.rb', '((e.time - @spy_from) * rate).floor', 'rate is span.sample_rate.to_r (omnibus13)'],
     ['lib/mb/sound/graph_node/chorus_nodes.rb', '(@tail * @sample_rate).ceil', 'a Float tail in seconds'],
