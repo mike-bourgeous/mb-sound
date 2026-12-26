@@ -320,7 +320,7 @@ module MB
         # (One that varies by the cycle is another clip each time it is made.)
         def reads_same?(a, b)
           return true if a.equal?(b)
-          a.variations.empty? && b.variations.empty? && a.looping? == b.looping? && a.align == b.align && a.clocking == b.clocking &&
+          a.variations.empty? && b.variations.empty? && a.looping? == b.looping? && a.placed? == b.placed? && a.align == b.align && a.clocking == b.clocking &&
             !a.controls? && !b.controls? && Arrangement::PatchCheck.same_notes?(a, b)
         end
 

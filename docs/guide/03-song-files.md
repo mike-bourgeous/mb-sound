@@ -72,6 +72,23 @@ Some new words here:
   the drums come in at bar 5, the bass at 9, and everything fades out from
   bar 15.
 
+A value can move over the whole song too.  `tween` takes the bar numbers
+where it should be somewhere, and is on its way in between:
+
+<!-- check: script -->
+```ruby
+require 'mb/sound/dsl'
+
+song_script(bars: 8) do
+  cutoff = tween(bar(1) => 300.hz, bar(5) => 3000.hz, bar(8) => 500.hz)
+  bg :pad, seq(A2, A2, G2, F2).n1.loop.tone.saw.lp4(cutoff).at(-14.db)
+  at_bar(8) { outro fade: 1 }
+end
+```
+
+Without `bar`, the times count from where the sound starts: `tween(0 =>
+300.hz, 4 => 3000.hz)` opens over its first four bars.
+
 Now from the command line:
 
 ```sh

@@ -320,6 +320,10 @@ module MB
           @loop && @align == :launch
         end
 
+        # True for a clip that plays once with its times on the timeline, not
+        # from where its graph launched (TweenKeys::PlacedClip).
+        def placed? = false
+
         # Returns a copy of this clip that repeats forever.  Pass a +:seed+ to
         # change which probabilistic events play in each cycle.
         #
@@ -1337,7 +1341,7 @@ module MB
             gap = gaps[i] || [@length - starts[i], 1/64r].max
             Event.new(start: starts[i], length: gap, value: target, velocity: DEFAULT_VELOCITY)
           }
-          glide_clip = Clip.new(events, length: @length, loop: @loop, seed: @seed, align: @align)
+          glide_clip = (placed? ? self.class : Clip).new(events, length: @length, loop: @loop, seed: @seed, align: @align)
 
           notes = glide_clip.notes(transport: transport)
           if Curve.list?(curve)
