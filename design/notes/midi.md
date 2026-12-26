@@ -97,6 +97,14 @@ Notes and Synths end on the same sample at any buffer size (and where 800-sample
 - **A clip or an arpeggio that another track plays goes on** when a start asks for what it plays already.  Another start (a one-shot, a loop from its launch) places it for everyone, as before; notes in what was read ahead of it come a hair late (`@catch_up`).
 - **A synth that rested** goes on from the present by its place, as far ahead as it was; its own time has no gap, so its voices know nothing.  What it missed isn't played, but it gets the ends of its notes, the pedals' moves, and each controller's last value.  Ends of notes it left out are dropped (`@missed`), and a line typed again starts none of them.  Notes nodes without a synth take what they missed in one go (`Node#arrive`); their envelopes rest.
 
+### What a new graph takes over
+
+A stream remembers what stands on it (`Stream::Standing`): held notes with their poly pressure, and the last value of each controller, bend, channel pressure, and decoded parameter (not sysex, encoder steps, or the parts of a parameter).  The Session's input keeps its own, for what moved before any graph read it, and forgets it as a take starts, since the replay can't know it (`MidiInput#reset_pairs!`).
+
+- A new cable (`Node#join`) starts at the held value, note included: aftertouch wired while a key is pressed down is there at once.
+- A new track gets the controllers (its place sends them at its first read; `Node#arrive`), but not the note: a key that was down before it starts plays nothing, as a clip doesn't play notes from before its launch, and starts no arpeggio.  (GC6 and GC7, for the maintainer: `Standing.held_keys` has it the other way.)
+- Open: a line typed again on live input whose new code reads a controller that the old didn't starts at its first value, until it moves; sending what stands would wake voices that sleep.
+
 ### Sub-lanes
 
 Sub-lanes (`GraphNode::SubLane`, `lib/mb/sound/graph_node/sub_lane.rb`) are skippable parts of a lane's graph (one or more channels) that sleep while they have nothing to play, so a lane only computes the parts that sound; `Sampler::Instrument#play` makes one per narrow layer of a layered instrument in synth voices (SoundFont zones that overlap; layers covering at most half the keyboard, `Instrument::SUB_LANE_COVERAGE`; see `sampler.md`).

@@ -3,9 +3,22 @@ module MB
     module MIDI
       class Stream
         # The last event of each thing that lasts on a stream: a held note, its
-        # poly pressure, a controller, a bend, a channel's pressure.  What a synth
-        # that rested still needs of what it missed (Transform::Place).
+        # poly pressure, a controller, a bend, a channel's pressure.  A node made
+        # while the stream plays starts from these (Stream#standing), not from
+        # its source's first value until the next event comes: a cable from the
+        # aftertouch of a key that is held down moved nothing until the finger
+        # did (GC2).
         class Standing
+        class << self
+          # Who takes a key that is down as it starts: :synths (it sounds there at
+          # once), :arps (an arpeggio, or an echo, of a graph's own plays the
+          # chord), both, or none (the default: from the next key on).  Not
+          # public: two questions for the maintainer (GC6, GC7), set by
+          # MB_SOUND_HELD_KEYS=synths,arps.
+          attr_accessor :held_keys
+        end
+        self.held_keys = ENV['MB_SOUND_HELD_KEYS'].to_s.split(',').map(&:to_sym).freeze
+
           def initialize
             @events = {}
           end
@@ -45,9 +58,10 @@ module MB
 
           # The controllers, bends, and pressures of channels that stand: what a
           # new graph takes over (a note from before its start isn't played, as
-          # in a clip).
+          # in a clip; but see .held_keys).
           def controls
-            @events.each_value.reject { |e| e.type == :note_on || e.type == :poly_pressure }
+            return @events.values unless Standing.held_keys.empty?
+          @events.each_value.reject { |e| e.type == :note_on || e.type == :poly_pressure }
           end
 
           # The poly pressures that stand.

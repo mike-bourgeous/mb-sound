@@ -198,6 +198,15 @@ module MB
         # How much later (seconds) this reads its input than its own time.
         def input_late = @late || 0
 
+        def standing_epoch = @parent.standing_epoch
+
+        # The parent's, as this transform sends them.  Asked once, before the
+        # first read (Stream#standing_controls): a pedal that is down holds.
+        def standing_controls
+          events = @parent.standing_controls
+          events.empty? ? events : process(events, @position, @position)
+        end
+
         # Reads on where +old+, which read the same stream, has got to: a graph
         # built while live keys play starts where the stream's slowest reader is,
         # and heard them that much late.

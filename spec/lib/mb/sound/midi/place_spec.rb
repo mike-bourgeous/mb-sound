@@ -289,6 +289,83 @@ RSpec.describe(MB::Sound::MIDI::Transform::Place, :aggregate_failures) do
     end
   end
 
+  describe 'what is held as a graph starts (GC2)' do
+    def e(bytes, time) = MB::Sound::MIDI::Event.parse(bytes, time: time)
+
+    # The wheel, a bend, and a pressure, moved before anything plays, and a key
+    # held from 0.2 to 1.6 s, then another at 1.8.
+    let(:held) {
+      [e([0xb0, 1, 90], 0.1r), e([0xe0, 0, 96], 0.15r), e([0x90, 60, 100], 0.2r), e([0xd0, 70], 0.3r), e([0x80, 60, 0], 1.6r),
+       e([0x90, 64, 80], 1.8r), e([0x80, 64, 0], 2.4r)]
+    }
+
+    # The value of the block's node in a graph that starts at 1 s: at 1.1 and
+    # 2 s, by the track's +kind+, with or without others on the input.
+    def late(kind, others, events = held)
+      s = session
+      s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(events, realtime: true))
+      n = MB::Sound::Notes.new(s.midi_in.stream)
+      if others
+        y, z = Array.new(2) { n.synth(voices: 1) { |v| v.gate * 0 } }
+        run(s, -> { bg :y, y, at: :now; bg :z, z, at: :now })
+      end
+      play(s, 0.2)
+      run(s, -> { stop :y, fade: 0 }) if others
+      play(s, 0.8)
+      x = kind == :synth ? n.synth(voices: 1) { |v| yield(v) * 0.5 } : yield(MB::Sound::Notes.new(n.stream)) * 0.5
+      run(s, -> { bg :a, x, at: :now })
+      play(s, 1.1).then { |d| [d[4800], d[48_000]] }.map { |v| v.round(3) }
+    end
+
+    [:synth, :nodes].product([false, true]).each do |kind, others|
+      it "gives a new track of #{kind} the controllers, not the key, #{others ? 'beside others' : 'alone'}" do
+        expect(late(kind, others) { |v| v.cc(1) }).to eq([0.354, 0.354])
+        expect(late(kind, others, &:bend)).to eq([0.25, 0.25])
+        expect(late(kind, others, &:pressure)).to eq([0.276, 0.276])
+        expect(late(kind, others, &:gate)).to eq([0, 0.5])
+      end
+    end
+
+    it 'starts no arpeggio from a key held before it, and holds with a pedal that is down' do
+      expect(late(:synth, true) { |v| v.gate }).to eq([0, 0.5])
+      s = session
+      s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new([e([0xb0, 64, 127], 0.1r), *held], realtime: true))
+      n = MB::Sound::Notes.new(s.midi_in.stream)
+      a = numbers(n.arp(:up, 16), pan: -1)
+      b = numbers(n, pan: 1)
+      play(s, 1)
+      run(s, -> { bg :a, a, at: :now; bg :b, b, at: :now })
+      l, r = 120.times.map { s.process_buffer(800).map(&:dup) }.transpose.map { |x| Numo::SFloat.concatenate(x) }
+      expect(notes_in(l)).to all(eq(64))
+      expect(notes_in(l)).not_to be_empty
+      expect(notes_in(r)).to eq([64])
+      expect(r[-1]).to be > 0 # (let go at 2.4 s, under the pedal)
+    end
+
+    # (GC6 and GC7, the other way: questions for the maintainer)
+    it 'can take a key that is down, or a chord for an arpeggio of its own' do
+      standing = MB::Sound::MIDI::Stream::Standing
+      [[%i[synths], 0.5, []], [%i[arps], 0, [60]], [[], 0, []]].each do |who, gate, arp|
+        allow(standing).to receive(:held_keys).and_return(who)
+        expect(late(:synth, true, &:gate)[0]).to eq(gate)
+        s = session
+        s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new([e([0x90, 60, 100], 0.2r)], realtime: true))
+        play(s, 1)
+        n = MB::Sound::Notes.new(s.midi_in.stream)
+        a = numbers(n.arp(:up, 16))
+        run(s, -> { bg :a, a, at: :now })
+        expect(notes_in(play(s, 1)).uniq).to eq(arp)
+      end
+    end
+
+    it 'leaves out an encoder step, and lets "reset controllers" act in its place' do
+      stream = MB::Sound::MIDI::Stream::Standing.new
+      stream.note([e([0xb0, 1, 90], 0.1r), e([0xb0, 96, 1], 0.2r), e([0xb0, 6, 3], 0.2r), e([0xb0, 121, 0], 0.3r), e([0xb0, 1, 20], 0.4r), e([0xb0, 7, 80], 0.5r)])
+      expect(stream.controls.map { |x| [x.note, x.raw] }).to eq([[121, 0], [1, 20], [7, 80]])
+      expect(late(:synth, true, [e([0xb0, 1, 90], 0.1r), e([0xb0, 121, 0], 0.3r)]) { |v| v.cc(1) }).to eq([0, 0])
+    end
+  end
+
   # (the new graph's place took no note over, so it dropped the note-off)
   it 'ends a key held over a rebuild of its track when it is let go' do
     ev = MB::Sound::MIDI::Event

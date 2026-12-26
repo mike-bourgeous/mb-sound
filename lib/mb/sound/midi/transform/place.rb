@@ -72,7 +72,7 @@ module MB
           def initialize(parent)
             super
             @starting = false
-            @fresh = true # (nothing of it was heard)
+            @fresh = true # (nothing of it was heard: it takes the controllers that stand)
             @missed = {}
             @lead = 0r
             @ahead = nil
@@ -85,6 +85,9 @@ module MB
           # `lead:` and `nudge:`, Arrangement#set_ahead).  A clip's source has
           # one, too, for all tracks that play it: the last one built.
           attr_writer :ahead
+
+          # (what stands is sent as the synth starts to read: #arrive)
+          def standing_controls = []
 
           def go_on_for(old)
             @fresh = false
@@ -146,13 +149,13 @@ module MB
             target = now + @lead + own_ahead(session, shared)
             # (a new one may be made where others have read ahead to; one that plays
             # never goes back)
-            return nil if place == target || (place > target && !fresh)
+            return fresh ? standing_now(from) : nil if place == target || (place > target && !fresh)
 
             gap = place < target ? @input.events(place, target) : []
             @input.cursor = target
             @late = target - from
             out = kept(gap, from)
-            fresh ? nil : out
+            fresh ? standing_now(from) : out
           end
 
           # How far (seconds) this graph plays ahead of a clip it shares: its
@@ -166,6 +169,20 @@ module MB
                     else shared ? MB::M.min(@ahead, 0) : 0
                     end
             ahead == 0 ? 0 : session.transport.seconds_of(ahead)
+          end
+
+          # The controllers that stand as this graph starts to read, at +from+,
+          # or nil.  A key that is down isn't played, as a clip doesn't play
+          # notes from before its launch (GC6).
+          def standing_now(from)
+            events = @parent.standing_controls
+            if Stream::Standing.held_keys.include?(:synths) && realtime_input?
+              @missed.clear
+            else
+              events = events.reject { |e| e.type == :note_on || e.type == :poly_pressure } unless Stream::Standing.held_keys.empty?
+              @parent.standing(from + input_late).each { |e| @missed[[e.channel, e.note]] = 1 if e.type == :note_on }
+            end
+            events.empty? ? nil : events.map { |e| e.at(from) }
           end
 
           # The events of +gap+ to pass on at +time+, in their order: the last

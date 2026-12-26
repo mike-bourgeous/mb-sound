@@ -98,6 +98,16 @@ module MB
           a && frame >= a[0] ? a[1] + (frame - a[0]) / rate.to_r : nil
         end
 
+        # The controllers, bends, and channel pressures that stand before this
+        # source is first read (Stream::Standing#controls): none, unless it is
+        # fed by something that went on before.
+        def standing_controls
+          []
+        end
+
+        # Changes when what stands is forgotten (Session::MidiInput).
+        def standing_epoch = 0
+
         # Counts #seek and #restart calls, so readers can tell when the
         # content jumped.
         def generation

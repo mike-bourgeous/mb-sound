@@ -250,13 +250,16 @@ module MB
           @generation = @reader.generation
           @pending_chase = nil
           first_value
+          take_standing(time)
           state_moved!
         end
 
         # Goes on from its stream's present, +now+, where its graph starts to
         # play, if it isn't there (Notes::Arrivals): a node is made at the
         # stream's slowest reader, which may have rested, and a graph that
-        # rested stopped reading.  One that rested takes what it missed at once: a key let go is let go.
+        # rested stopped reading.  A graph that starts takes the controllers
+        # that stand, but plays no key that was down before it.  One that
+        # rested takes what it missed at once: a key let go is let go.
         # +shared+: another graph reads the stream, so any distance counts.
         def arrive(now, shared)
           behind = now - @reader.cursor
@@ -273,6 +276,7 @@ module MB
               @pending_chase = nil
               first_value
             end
+            take_standing(@reader.cursor, notes: MIDI::Stream::Standing.held_keys.include?(:synths) && @stream.realtime_input?) unless @carried
           end
           state_moved!
         end
@@ -333,6 +337,16 @@ module MB
         # first note's number or velocity), for nodes that have one (when
         # made, and see #join).
         def first_value
+        end
+
+        # Starts from what stands on the stream at +time+ (Stream#standing):
+        # the node handles those events as if it had read them, long enough ago
+        # for its smoothing to have settled.  With +notes+ false, controllers
+        # only.
+        def take_standing(time, notes: true)
+          events = @stream.standing(time)
+          events = events.reject { |e| e.type == :note_on || e.type == :poly_pressure } unless notes
+          take_in(events)
         end
 
         # Handles +events+ (in order) without a sound: what they leave is where
