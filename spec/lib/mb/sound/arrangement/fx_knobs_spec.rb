@@ -124,13 +124,17 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
       MB::Sound::Library.index.entries(kind: :effect, family: :reverb).each do |e|
         sp = tk.insert_specs(e).find { _1.name == :mix }
         dry, wet = MB::Sound::GraphNode::Reverb.preset_levels(e.settings)
-        m0, scale = MB::Sound::GraphNode::BlendMethods.mix_of(dry, wet, :linear)
+        m0, = MB::Sound::GraphNode::BlendMethods.mix_of(dry, wet, :linear)
         expect(sp.mode).to eq(:moved)
         expect(sp.start).to be_within(1e-12).of(m0), e.name.inspect
         v = sp.convert.call(m0)
         expect(v.values[:dry]).to be_within(1e-12).of(dry)
         expect(v.values[:wet]).to be_within(1e-12).of(wet)
-        expect(sp.convert.call(1.0).values).to eq(dry: 0.0, wet: scale)
+        # (at the ends one sound alone, as loud as the other: reverb-level-1)
+        expect(sp.convert.call(1.0).values).to eq(dry: 0.0, wet: 1.0)
+        expect(sp.convert.call(0.0).values).to eq(dry: 1.0, wet: 0.0)
+        old = tk.insert_specs(e.with(makeup: false)).find { _1.name == :mix }
+        expect(old.convert.call(1.0).values).to eq(dry: 0.0, wet: 1.0 + MB::Sound::GraphNode::Reverb.old_levels(e.name, {})[:wet].to_f)
       end
     end
 
