@@ -48,6 +48,10 @@ module MB
             @inputs.map(&:first_note).compact.min_by(&:time)
           end
 
+          def midi_roots = @inputs.flat_map { |s| s.source.midi_roots }.uniq(&:__id__)
+          def present(session, frame, rate) = @inputs.map { |s| s.source.present(session, frame, rate) }.max
+          def time_at(session, frame, rate) = @inputs.filter_map { |s| s.source.time_at(session, frame, rate) }.max
+
           def music_end
             ends = @inputs.map(&:music_end)
             ends.include?(nil) ? nil : ends.max

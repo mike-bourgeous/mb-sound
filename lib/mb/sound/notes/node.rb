@@ -253,6 +253,30 @@ module MB
           state_moved!
         end
 
+        # Goes on from its stream's present, +now+, where its graph starts to
+        # play, if it isn't there (Notes::Arrivals): a node is made at the
+        # stream's slowest reader, which may have rested, and a graph that
+        # rested stopped reading.  One that rested takes what it missed at once: a key let go is let go.
+        # +shared+: another graph reads the stream, so any distance counts.
+        def arrive(now, shared)
+          behind = now - @reader.cursor
+          if read?
+            return unless behind > (shared ? 0 : MIDI::Source::AHEAD)
+            missed = @reader.events(@reader.cursor, now)
+            @frames_read += (behind * @sample_rate.to_r).floor
+            take_in(missed)
+          else
+            if behind > 0
+              @reader.cursor = @start_cursor = now
+              return if @carried # (it has another's notes and values: Session::Carry)
+              @generation = @reader.generation
+              @pending_chase = nil
+              first_value
+            end
+          end
+          state_moved!
+        end
+
         # True once the stream's source has ended and this node has read
         # every event (see the class description).
         def ended?
@@ -309,6 +333,17 @@ module MB
         # first note's number or velocity), for nodes that have one (when
         # made, and see #join).
         def first_value
+        end
+
+        # Handles +events+ (in order) without a sound: what they leave is where
+        # the node goes on from.
+        def take_in(events)
+          return if events.empty?
+
+          buf = Numo::SFloat.zeros(1)
+          out = render(buf, events.map { |e| [0, e] })
+          @jumps&.clear
+          @smoother&.plan_start(out.is_a?(Float) ? out : buf[0])
         end
 
         # Smooths the output as the +:smooth+ option +smooth+ says (see

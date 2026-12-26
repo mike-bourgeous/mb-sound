@@ -73,6 +73,8 @@ module MB
             {}
           end
 
+          def input_late = @shift
+
           private
 
           def read_events(from, to)

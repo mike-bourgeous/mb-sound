@@ -29,6 +29,7 @@ module MB
           # Set when asked for (here so every transform has one instance variable
           # layout; see GraphNode::IvarPreset)
           @chased = @mapped_chase = @feedback_sources = @graph_node_name = @past = @late = nil
+          @read_step = @presents = nil
         end
 
         # The parent's generation (content jumps happen at the root source).
@@ -187,6 +188,16 @@ module MB
           end
         end
 
+        # (transforms keep their parent's times, less what they were late: a
+        # graph's own transform stands still while the graph rests, and its
+        # present is that of the stream others read, further up)
+        def midi_roots = @parent.source.midi_roots
+        def present(session, frame, rate) = @parent.source.present(session, frame, rate) - input_late
+        def time_at(session, frame, rate) = (t = @parent.source.time_at(session, frame, rate)) && t - input_late
+
+        # How much later (seconds) this reads its input than its own time.
+        def input_late = @late || 0
+
         # Reads on where +old+, which read the same stream, has got to: a graph
         # built while live keys play starts where the stream's slowest reader is,
         # and heard them that much late.
@@ -219,9 +230,21 @@ module MB
         # The input's events in [from, to), but for those that take over notes
         # for others who read it (#past had them).
         def input_events(from, to)
-          events = @late ? @input.events(from + @late, to + @late).map { |e| e.at(e.time - @late) } : @input.events(from, to)
+          events = @late ? late_events(from, to) : @input.events(from, to)
           handed = @parent.handed or return events
           events.reject { |e| handed.any? { |h| h.equal?(e) } }
+        end
+
+        # The input's events in [from, to), #input_late.
+        def late_events(from, to)
+          # (a read as long as the last one makes no numbers where another
+          # reader of the input is at the same place: Stream.shared_advance)
+          step = @read_step
+          step = @read_step = to - from unless step && Stream.shared_advance(from, step) == to
+          start = @input.cursor
+          start = from + @late if start == @position # (the first since it was set)
+          events = @input.events(start, Stream.shared_advance(start, step))
+          events.empty? ? events : events.map { |e| e.at(e.time - @late) }
         end
 
         def balance_notes?

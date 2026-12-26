@@ -484,7 +484,7 @@ module MB
           pairs.reject! { |_, _, a, b| a.equal?(b) || lane?(a) || lane?(b) }
           roots = pairs.group_by { |_, _, _, b| stream_root(b) }.compare_by_identity
           roots.each do |root, list|
-            next unless root.respond_to?(:past) && list.any? { |_, _, a, b| a.source.is_a?(MIDI::Transform) || b.source.is_a?(MIDI::Transform) }
+            next unless root.respond_to?(:past) && list.any? { |_, _, a, b| MIDI::Transform::Place.changed?(a) || MIDI::Transform::Place.changed?(b) }
 
             root.go_on_for(stream_root(list[0][2])) if root.respond_to?(:go_on_for) && stream_root(list[0][2]).instance_of?(root.class)
             list.each { |_, _, a, b|
@@ -628,6 +628,7 @@ module MB
             t.last_time = time.(s.last_time)
           end
           carry_held(a, b, lanes)
+          MIDI::Transform::Place.hand_over(a.stream, b.stream)
           b.instance_variable_set(:@seq, a.instance_variable_get(:@seq))
 
           # The carried notes' note-offs: the new graph's source never

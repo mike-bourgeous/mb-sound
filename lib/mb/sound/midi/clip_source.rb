@@ -141,6 +141,9 @@ module MB
           @carried_sounding = nil
           @content_from = nil # (see #chase_at_position)
           @hold_state = nil # (nil, :pending, :held; see #timeline_hold)
+          @catch_up = nil # (see #timeline_start)
+          @seeks = nil # (the transport's seek generation at the last start)
+          @presents = nil # (Source#present)
           @preparers = nil # (see #prepare_with)
           @port = Session::Hands.building&.port_for(clip) # (see #port)
           @ring_stay = false
@@ -248,7 +251,11 @@ module MB
         # Resyncs a clocked clip to its clock at timeline time +time+ (the
         # stream's next read starts there; see Session#render_player).
         def clock_resync(time)
-          clock_start(time + @ahead, position, fresh: false) if @clock
+          return self unless @clock
+
+          time += @ahead
+          at = reading_at(time)
+          clock_start(time, at ? position - transport.seconds_of(at - time) : position, fresh: false)
           self
         end
 
@@ -630,6 +637,7 @@ module MB
         # the rebuild (SessionFuzz's :carry relation).  The old source keeps
         # its state (its graph stops).
         def carry_adopt(old)
+          return if old.equal?(self) # (a line typed again on a clip that others play: it goes on)
           @port.adopt(old.port) if @port && old.port
           @swap_anchor = old.instance_variable_get(:@swap_anchor)
           @graph_origin = old.instance_variable_get(:@graph_origin)
@@ -841,6 +849,8 @@ module MB
         # in phase with the timeline (clip position = +time+), non-looping
         # clips from their start at +origin+.
         def timeline_start(time, origin)
+          at = reading_at(time)
+
           # The first start of a source carrying on from a replaced one
           # (#carry_adopt): its clip where the old one had it, a swap's
           # timing included (later starts and seeks time the clip as the old
@@ -848,6 +858,7 @@ module MB
           # progress, which end with their own note-offs (#balance)
           if (c = @carried_origin)
             @carried_origin = nil
+            @seeks = transport.generation
             # (one that starts here: #carry_place; so does a clip of other notes
             # that would be over, for it would never be heard)
             here = c.is_a?(Array) || (@keeps_clip == :other && !@clip.looping? && @clip.clocking.nil? && time - c >= @clip.length)
@@ -866,15 +877,23 @@ module MB
 
           # A new launch (rather than a seek of the same graph) forgets the
           # anchor of an earlier swap
-          @played_from = time
           fresh = @graph_origin != origin
+          if at # (another graph plays this source)
+            # (a start with nothing read past it may be its only graph's, run again)
+            return @graph_origin = origin if (at != time || time != origin) && plays?(at) && goes_on?((fresh ? nil : @swap_anchor) || timeline_launch || origin, origin)
+
+            @catch_up = transport.seconds_of(at - time) if at > time
+            time = at if at < time
+          end
+          @seeks = transport.generation
+          @played_from = time
           @swap_anchor = nil if fresh
           @port&.restart if fresh && c.nil? # (a stopped synth comes back without the keys it had)
           @graph_origin = origin
 
           if @clip.clocking
             @content_from = nil
-            clock_start(time, position, launch: @swap_anchor || timeline_launch || origin, origin: origin, fresh: fresh || @clock_graph.nil?)
+            clock_start(time, position - (@catch_up || 0), launch: @swap_anchor || timeline_launch || origin, origin: origin, fresh: fresh || @clock_graph.nil?)
             return jumped
           end
           @clock = nil
@@ -894,6 +913,39 @@ module MB
           # start resumes only notes from the launch on; Chase#resume)
           @content_from = anchor - @origin
           jumped
+        end
+
+        # The timeline position of what is read next from this source, if
+        # another graph plays it too (Session#source_shared?): it may have been
+        # read for this span already, or further, for a resampler.  +time+ is
+        # where a graph starts, which stands for the source's #present.  Nil for
+        # a source that one graph has.
+        def reading_at(time)
+          span = Session.span
+          return nil if !span&.moving || @hold_state || @ring_clip
+
+          now = present(span.session, span.frame_of(time - @ahead), span.sample_rate)
+          return nil unless span.session.source_shared?(midi_roots)
+          time + Sequence::TempoMap.whole_notes_for(position - now, transport.whole_notes_per_second)
+        end
+
+        # True if what is read next is what the timeline has at +at+ (not after
+        # a new #ahead=), to a millisecond.
+        def plays?(at)
+          return true if @clip.clocking || @clip_position.nil?
+
+          (at - (@origin + clip_position)).abs <= transport.whole_notes_of(1/1000r)
+        end
+
+        # True if this source, played in another graph, plays the same part of
+        # its clip for a graph launched at +launch+ (#clip_origin), so it goes on
+        # as it is: no seek has landed since it started.
+        def goes_on?(launch, origin)
+          return false if @seeks != transport.generation || @clip_position.nil?
+          return !@clock.nil? && @clip.looping? && !@clip.launch_aligned? if @clip.clocking
+
+          shift = clip_origin(@clip, launch, origin) - @origin
+          shift == 0 || (@clip.looping? && shift % @clip.length == 0)
         end
 
         # Where +clip+'s position 0 falls on the timeline for a clip
@@ -1063,6 +1115,12 @@ module MB
         # The edges for stream times [from, to): on the clip's clock, or at
         # the transport's tempo.
         def read_span(from, to)
+          if (c = @catch_up)
+            # (notes in what was read ahead of a start: a hair late)
+            @catch_up = nil
+            return read_span(from - c, to).map { |e| e.time < from ? e.at(from) : e }
+          end
+
           @clock ? clock_edges(from, to) : edges(from, to, transport.whole_notes_per_second)
         end
 

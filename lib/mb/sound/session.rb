@@ -836,6 +836,14 @@ module MB
         GraphNode.graphs(to_nodes(sound)).grep(Sequence::TimelineNode).uniq
       end
 
+      # True if two players or more read any of the MIDI sources +roots+
+      # (MIDI::Source#midi_roots), asleep or not.  Asked where a graph starts
+      # or wakes, never while it plays.
+      def source_shared?(roots)
+        players = @mutex.owned? ? @players.values : @mutex.synchronize { @players.values }
+        players.count { |p| p.timeline_nodes.any? { |n| n.respond_to?(:midi_roots) && n.midi_roots.any? { |a| roots.any? { |b| a.equal?(b) } } } } > 1
+      end
+
       # The timeline nodes of the player named +name+ (playing, stopped, or
       # waiting in the change queue), or an empty Array.
       def timeline_nodes_of(name)
@@ -948,7 +956,7 @@ module MB
         input = MB::Sound::GraphNodeInput.new(nodes)
         Plan.install(nodes) # fused plans (see MB::Sound::Plan), after the input's branches
         say_idle_oversampling(found, name) if Container::Run.enabled
-        timeline_nodes = found.grep(Sequence::TimelineNode).uniq
+        timeline_nodes = Notes::Arrivals.with(found.grep(Sequence::TimelineNode).uniq, found)
         # The graph's Synths (see #align_grids), first-buffer setups (e.g.
         # drum voices' skipping), and node set (see Strip#graph_node_set),
         # from one walk here, on the thread that builds it, rather than by
@@ -2044,6 +2052,12 @@ module MB
         # A Stamp for the sample +offset+ frames into the span.
         def stamp(offset = 0)
           Stamp.at(moving ? Sequence::Transport.position_at(pos, offset, per_sample) : pos, session.transport, frame: frame + offset)
+        end
+
+        # The session frame that holds timeline position +time+ (the span's
+        # first on a timeline that stands).
+        def frame_of(time)
+          moving ? frame + ((time - pos) / per_sample).round : frame
         end
       end
 
