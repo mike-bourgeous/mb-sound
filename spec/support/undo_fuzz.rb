@@ -132,6 +132,11 @@ module UndoFuzz
     Known.new('a lead: given while a start waits', nil, ->(f) {
       f.lines.each_cons(2).any? { |a, b| a.end_with?(QUICK) && a.match?(/\A(bg|go) /) && b.match?(/\Atrack.*, lead: 1/) }
     }),
+    # (known-bugs.md, "A linked number ends at another line's"; a follower's
+    # cutoff is heard before it is seen)
+    Known.new('a linked cutoff after several steps', nil, ->(f) {
+      f.lines.any?(%r{\Alink :"x/cutoff"}) && f.lines.count { |l| l.match?(/\A(undo|redo)/) } > 1 && f.detail.match?(%r{cutoff|\Achannel \d: level})
+    }),
   ].freeze
 
   module_function
