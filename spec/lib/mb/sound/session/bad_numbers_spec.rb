@@ -28,7 +28,7 @@ RSpec.describe(MB::Sound::Session::BadNumbers) do
 
   it 'names the track once, keeps the others and a shared bus playing, and plays the track again when it is fixed' do
     in_session do
-      MB::Sound.bus(:verb) { |i| i.reverb(:hall) }
+      MB::Sound.bus(:verb) { |i| i.reverb(:hall, mix: 1) }
       MB::Sound.track(:good, MB::Sound.seq(MB::Sound::A2).n8.loop) { |c| c.hz.saw.at(0.2) }
       MB::Sound.track(:org, MB::Sound.seq(MB::Sound::A1).n8.loop, send: { verb: 0.3 }) { |c| c.hz.sine.at(0.2) }
       MB::Sound.bg(:good)
