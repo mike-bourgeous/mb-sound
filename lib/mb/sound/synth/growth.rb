@@ -231,7 +231,12 @@ module MB
 
         # Runs the block as the track builds its sound (its knobs' names, its
         # Session).
-        def building(&block) = GraphNode::Recipe.unlisted { @home ? @home.building_voices(&block) : yield }
+        #
+        # From the top, as its build ran, whoever asks: a turn on a playing synth
+        # comes from there, but a set that loads, or a turn before the first
+        # block, writes the setting inside a call (Declared#write_setting), where
+        # adopting the voices noted nothing, and a folded sum got another name.
+        def building(&block) = GraphNode::Recipe.from_top { GraphNode::Recipe.unlisted { @home ? @home.building_voices(&block) : yield } }
 
         # The live cables that a voice built now has: a Batch that has others is
         # built again (as one is that another has joined since: +serial+; or
