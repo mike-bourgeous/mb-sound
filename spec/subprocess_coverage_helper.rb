@@ -9,7 +9,40 @@ require 'coverage'
 
 Coverage.start(lines: true, branches: true)
 
-at_exit do
+# The error (or exit) that ended the script, once it has ended.
+module SubprocessCoverageEnd
+  class << self
+    attr_accessor :error
+  end
+
+  # Prepended to Kernel.  A script loaded from a -r file ends before Ruby's
+  # main program starts, and Ruby then runs its at_exit blocks with $! nil,
+  # after printing the error itself: they can't tell a script that raised
+  # from one that ended (MB::Sound::DSL::ExitWait waited for a forever tone
+  # after an error, 2026-12-26).  This gives every block the $! it has
+  # without coverage.
+  module AtExit
+    private
+
+    def at_exit(&block)
+      return super unless block
+
+      super() do
+        if SubprocessCoverageEnd.error
+          begin
+            raise SubprocessCoverageEnd.error
+          rescue Exception # (exits and signals too; $! is set in here)
+            block.call
+          end
+        else
+          block.call
+        end
+      end
+    end
+  end
+end
+
+save_coverage = lambda do
   dir = ENV['MB_SOUND_SUBPROCESS_COVERAGE']
   next unless dir && File.directory?(dir)
 
@@ -26,10 +59,26 @@ rescue => e
   warn "Could not save subprocess coverage: #{e}"
 end
 
+# (registered first, so it runs after every at_exit block of the script)
+at_exit do
+  save_coverage.call
+  # Raised again last, for Ruby to print it (or end by its signal) where it
+  # does after a main program
+  raise SubprocessCoverageEnd.error if SubprocessCoverageEnd.error
+end
+
+Kernel.prepend(SubprocessCoverageEnd::AtExit)
+
 # Coverage only records files loaded after it starts, so the script ($0)
 # is loaded from here instead of by Ruby itself (with load, not require, so
 # extensionless scripts like binstubs work too).
 if File.file?($0)
-  load File.expand_path($0)
+  begin
+    load File.expand_path($0)
+  rescue Exception => e # (exits and signals too)
+    SubprocessCoverageEnd.error = e
+    # (the status is this exit's: Ruby ignores an at_exit block's here)
+    exit(e.is_a?(SystemExit) ? e.status : 1)
+  end
   exit 0
 end

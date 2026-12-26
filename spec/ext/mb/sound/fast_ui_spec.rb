@@ -495,12 +495,14 @@ RSpec.describe('MB::Sound::FastUI', :aggregate_failures) do
           rescue ArgumentError => e
             puts e.message
           end
+          # (counted from here: coverage starting drops all code too, before this)
+          dropped = RubyVM::YJIT.runtime_stats[:invalidate_everything]
           MB::Sound::FastUI::GVLProbe.log_start(0.001, 0.0)
           GC.start
           300.times { hot(100) }
           MB::Sound::FastUI::GVLProbe.log_stop
           gc = MB::Sound::FastUI::GVLProbe.log_drain.count { |r| r[0] == :gc }
-          p [gc > 0, RubyVM::YJIT.runtime_stats[:invalidate_everything]]
+          p [gc > 0, RubyVM::YJIT.runtime_stats[:invalidate_everything] - dropped]
         RUBY
         out = IO.popen(['ruby', '--yjit', '--yjit-stats=quiet', '-e', code], err: [:child, :out], &:read)
         expect($?).to be_success, out
