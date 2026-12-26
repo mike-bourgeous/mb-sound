@@ -154,15 +154,17 @@ module MB
         def rest_clip(name, time)
           tr = tracks[name]
           return nil unless one_synth? && tr&.patch? && @session.playing_after_queue?(name) && !keys_of(name).empty? && @session.hands?(name)&.ports?
-          # (nor was there anything to stop where a take's line changed nothing: a
-          # track that wrongly counted as resting, before 2026-12-26)
-          forced = Session.context&.forced
-          return :rested if resting?(name) || (forced && forced.first.nil?)
+          return :rested if resting?(name) || changed_nothing?
           @session.swap(name, { tr.clip => Session::Hands.rest_for(tr.clip) }, start_time: early(tr, time || @session.now))
           :rested
         rescue ArgumentError
           nil # (nothing there plays the clip in a way swap finds)
         end
+
+        # True where a take's line replays that landed nothing more as it was
+        # played: a clip that a track wrongly counted as resting or playing,
+        # before 2026-12-26, was neither stopped nor started.
+        def changed_nothing? = (forced = Session.context&.forced) ? forced.first.nil? : false
 
         # The clip of track +name+, or nil.
         def clip_of(name) = @mutex.synchronize { @tracks[name]&.clip }
@@ -176,7 +178,7 @@ module MB
           return yield unless one_synth? && tr && !@session.playing_after_queue?(name) && @session.rest_kept?(name)
           return nil if tr.clip.nil?
           swap = { Session::Hands.rest_for(tr.clip) => tr.clip }
-          ringing = @session.ringing?(name)
+          ringing = @session.ringing?(name) || @session.fading_out?(name)
           @session.swap(name, swap) unless ringing
           r = yield
           if ringing && r
@@ -266,9 +268,10 @@ module MB
         # does: it rings out, keys still down on it included, and is kept (see the module's comment).
         def leave_rest(name, time)
           return unless keys_of(name).empty? && resting?(name)
-          # (not before a stop of its clip still waiting for its launch point)
+          # (not before what still waits for its launch point: a stop of its
+          # clip, an undo, its start)
           c = @session.last_queued(name)
-          time = MB::M.max(time, c.time) if c&.kind == :swap && c.time
+          time = MB::M.max(time, c.time) if c&.time
           @session.remove(name, ring: true, keys: true, time: time)
           @session.forget_rests(READY)
         end
@@ -411,6 +414,7 @@ module MB
         # clip swapped in where its synth can play it, else its patch built
         # for it.
         def wake(tr, value, musical, fade)
+          return nil if changed_nothing?
           rest = @session.rest_after_queue(tr.name)
           rest ||= tr.clip if @session.keys_on?(tr.name) # (a one-shot that is over: the keys down play on)
           new_rows = value.is_a?(Sequence::Kit) ? !rest.is_a?(Sequence::Kit) || new_rows?(rest, value) : rest.is_a?(Sequence::Kit)

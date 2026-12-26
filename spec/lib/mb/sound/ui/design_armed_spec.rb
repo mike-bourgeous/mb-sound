@@ -182,7 +182,9 @@ RSpec.describe('a track whose clip was stopped', :aggregate_failures) do
     now = replayed(code)
     n = [now.length, live.length].min
     expect((now[0...n] - live[0...n]).abs.max).to be < 1e-6
-    before = replayed(code.sub(/(, )?\[:clip, :lead, :silent\](, )?/, ''))
+    # (it landed the clip's start, on the next bar)
+    design = code[/^  r\.line .*:silent.*$/]
+    before = replayed(code.sub(design, design.sub(/(, )?\[:clip, :lead, :silent\](, )?/, '').sub('], <<', ', 2r], <<')))
     expect(before[(4.5 * 48_000).to_i..].abs.max).to be > 40
   end
 
@@ -251,7 +253,7 @@ RSpec.describe('a track whose clip was stopped', :aggregate_failures) do
     Array.new((seconds * 60).ceil) { @session.process_buffer[0].dup.tap { |x| @heard << x }.abs.max }.max > 0.01 # (an 808 rings a while)
   end
 
-  it 'replays a stop in a scheduled block, and does nothing for a stop that changed nothing in a take' do
+  it 'replays a stop in a scheduled block, and does nothing for a stop or a bg that changed nothing in a take' do
     start(ARMED_LEAD, 'bg :lead, on: :now', ARM_LEAD, 'at_bar(2) { stop :lead }')
     expect { expect(notes(3)).to contain_exactly(48, 52) }.to output(/its clip stops/).to_stderr
     expect(notes(1)).to eq([])
@@ -267,6 +269,17 @@ RSpec.describe('a track whose clip was stopped', :aggregate_failures) do
     stop = code[/^  r\.line .*\n    stop :lead\n/]
     out = replayed(code.sub(stop, stop.sub(/, \[.*?\], <</, ', [], <<')))
     expect(split(out[-48_000..].to_a.each_slice(800).select { |x| x.length == 800 }, :lead)).to contain_exactly(48, 52)
+
+    start(ARMED_LEAD, 'bg :lead, on: :now', ARM_LEAD)
+    notes(1)
+    line('stop :lead')
+    notes(1)
+    line('bg :lead, on: :now')
+    notes(2)
+    code = @take.to_ruby
+    bg = code.scan(/^  r\.line .*\n    bg :lead, on: :now\n/).last
+    out = replayed(code.sub(bg, bg.sub(/, \[.*?\], <</, ', [], <<')))
+    expect(split(out[-48_000..].to_a.each_slice(800).select { |x| x.length == 800 }, :lead)).to eq([])
   end
 
   # The lines a walk draws from, for a track whose line is +lead+, with what

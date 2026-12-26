@@ -251,6 +251,15 @@ module MB
           @mutex.synchronize { @keyboards.clear; @follows = nil }
         end
 
+        # After an undo or redo, which never moves lent keys: a track they play
+        # has a synth for them, and one that only waited for keys which have left
+        # it goes.
+        def keys_after_undo
+          restart_lent
+          return if !one_synth? || changed_nothing? # (an older take: it played on, silent)
+          tracks.each_key { |n| Session.with_context_fields(command: nil) { leave_rest(n, @session.now) } if keys_of(n).empty? }
+        end
+
         # Gets each track with lent keys a synth for them if an undo or a stop
         # took it, from where that lands.
         def restart_lent

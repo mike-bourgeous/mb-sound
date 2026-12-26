@@ -79,9 +79,9 @@ module MB
           @render_lock.synchronize { rest_before(name, nil) if playing_after_queue?(name) }
         end
 
-        # True if the player kept for +name+, stopped or ringing out, is a
-        # synth that waits for keys.
-        def rest_kept?(name) = @mutex.synchronize { !(p = @stopped[name] || ringing_player(name)).nil? && waits_for_keys?(p) }
+        # True if the player that #resume would bring back for +name+, stopped,
+        # ringing out, or fading, is a synth that waits for keys.
+        def rest_kept?(name) = @mutex.synchronize { !(p = @stopped[name] || ringing_player(name) || fading_player(name)).nil? && waits_for_keys?(p) }
 
         # Lets go of kept synths that wait for keys and whose tracks have no
         # clip, but for the last +count+.
