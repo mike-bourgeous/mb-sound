@@ -182,4 +182,47 @@ RSpec.describe('a clip that several tracks play', :aggregate_failures) do
     expect(late.max).to be < seek + 6000 # (the first note)
     expect(got[(seek + 400)...(seek + 2400)].abs.max).to be > 0.2 # (which plays)
   end
+
+  # A track whose patch block plays them beside notes of its own (`$n.synth` in
+  # `{ |c| ... }`): its line typed again is a carrying rebuild (Session::Carry),
+  # and both graphs read one source.
+  describe 'in a patch block' do
+    voices = 'synth(voices: 6, spares: 0) { |v| v.number * v.gate }'
+    line = ->(name, notes) { "track(:#{name}, seq(R).n1.loop) { |c| (#{notes}.#{voices}).pan(#{name == :x ? -1 : 1}) }" }
+    sources = {
+      'a clip' => 'seq(C4, E4, G4, B4).n8.loop.notes', 'an arpeggio' => 'seq([C4, E4, G4]).n1.stretch(4).loop.stream.arp(:up, 16)', 'chords' => 'seq(C3, F3).n2.loop.stream.chord(:maj)',
+    }
+
+    # What tracks x and y play, block by block (the sum of their note numbers).
+    def heard(source, steps, size)
+      MB::Sound.rewind
+      MB::Sound.bpm(120)
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), channels: 2, realtime: false, buffer_size: size, raise_errors: true, master_gain: 1, fade_in: 0, fade_out: 0)
+      @sessions << s
+      steps.each_with_index.flat_map { |(code, bars), i|
+        expect { MB::Sound::Session.with_context(session: s) { MB::Sound.module_eval("#{"$shared_notes = #{source}; " if i == 0}#{code}") } }.to output(/.*/).to_stdout
+        # (up to where the bars so far end)
+        upto = (steps.first(i + 1).sum(&:last) * 96_000 / size).round
+        Array.new(upto - s.frame / size) { s.process_buffer.map { |c| c[size / 2].abs.round } }
+      }.transpose
+    end
+
+    sources.each do |what, source|
+      [800, 367].each do |size|
+        it "ends and starts every note of #{what} once where one track's line is typed again (#{size} frames)" do
+          both = "#{line.(:x, '$shared_notes')}; #{line.(:y, '$shared_notes')}; bg :x; bg :y"
+          want = heard(source, [[both, 6]], size)
+          again = line.(:y, '$shared_notes')
+          [[[again, 4.7]], [[again, 0.3], [again, 4.4]], [[again, 1.2], [again, 3.5]]].each do |steps|
+            got = heard(source, [[both, 1.3], *steps], size)
+            2.times { |c| expect(got[c].last(300)).to eq(want[c].last(300)), "#{%w[x y][c]}, #{steps.length} times: #{got[c].last(300).chunk_while { |a, b| a == b }.map(&:first)}" }
+          end
+          # (with a transform of its own from then on, and without again)
+          up = line.(:y, '$shared_notes.transpose(12)')
+          got = heard(source, [[both, 1.3], [up, 1.4], [again, 3.3]], size)
+          2.times { |c| expect(got[c].last(300)).to eq(want[c].last(300)), "#{%w[x y][c]}, transposed and back: #{got[c].last(300).chunk_while { |a, b| a == b }.map(&:first)}" }
+        end
+      end
+    end
+  end
 end
