@@ -329,30 +329,39 @@ module MB
         end
         private :bake_varying
 
-        # Remembers that this clip is +source+ (which doesn't loop) played
-        # through +spec+, an `:alternate` strum, so #loop and #repeat strum
-        # each time round where the last left off instead of repeating the
-        # first (the maintainer, 2026-12-26, of a loop of one chord:
-        # "alternate strum is only going :down").  Everything else stays as
-        # baked: the notes +source+ plays by chance, and the length, which
-        # includes the strum's tail.  Returns self.
-        def alternate_when_looped(source, spec)
-          @alternating = [source, spec].freeze
-          self
-        end
-        protected :alternate_when_looped
+        # This clip (which doesn't loop) baked through +spec+, an `:alternate`
+        # strum, as #bake does.  With an odd number of chords the result
+        # keeps the other stroke too, the same chords starting up, so that
+        # #loop and #repeat go down, up, down instead of repeating the first
+        # (the maintainer, 2026-12-26, of a loop of one chord: "alternate
+        # strum is only going :down").
+        def bake_alternating(spec)
+          current = Sequence.current_transport
+          transport = Transport.new(bpm: current.bpm, bar_length: current.bar_length)
+          # (the other stroke takes no seed from the session: it draws nothing)
+          notes, _, after = MB::Sound.with_seed(0) {
+            first = Clip.counters_of(Clip.bake_probe(spec.method(:apply), @length, transport))
+            Clip.bake_notes(self, spec.method(:apply), transport, counters: first.map { |c| c && [*c[0..1], 1] })
+          }
+          bake(spec).tap { |c|
+            next unless after.compact.first.last.even? # (from 1: an odd number of strokes)
 
-        # This clip's #loop when it was strummed `:alternate` (see
-        # #alternate_when_looped).
-        def alternating_loop(seed, align)
-          source, spec = @alternating
-          played = source.events.each_with_index.select { |e, i| source.plays?(e, 0, i) }.map { |e, _| e.with(probability: nil, condition: nil) }
-          base = Clip.new(played, length: @length, loop: true, seed: seed, align: align, performed: @performed)
-          # (an alternating strum draws nothing from the seed it takes, so
-          # the session's own seeds stay where they were)
-          MB::Sound.with_seed(0) { base.send(:bake_varying, spec, spec.to_s) }
+            events = notes.map { |start, length, value, velocity| Event.new(start: start, length: length, value: value, velocity: velocity) }
+            c.other_stroke = Clip.new(events, length: [@length, *events.map(&:end_time)].max, seed: @seed, performed: @performed)
+          }
         end
-        private :alternating_loop
+        private :bake_alternating
+
+        # The clip #repeat and #loop play every second time (see
+        # #bake_alternating), or nil.
+        attr_accessor :other_stroke
+        protected :other_stroke, :other_stroke=
+
+        # This clip and its #other_stroke in turn, +count+ in all.
+        def strokes_in_turn(count)
+          (1...count).reduce(self) { |clip, i| clip | (i.odd? ? @other_stroke : self) }
+        end
+        private :strokes_in_turn
 
         # How a cycle cut from +src+ (#bake_cycles, #bake_varying) moves
         # its transforms' counters on (for CycleCounters): a Proc taking a

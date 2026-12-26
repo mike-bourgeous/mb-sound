@@ -504,18 +504,31 @@ RSpec.describe(MB::Sound::Sequence::Clip, :midi_transforms) do
       describe 'an :alternate strum looped after it' do
         let(:chord) { MB::Sound.seq([MB::Sound::C3, MB::Sound::E3, MB::Sound::G3, MB::Sound::B3]).n4 }
         let(:down) { [48, 52, 55, 59] }
-        let(:values) { ->(clip, k) { clip.events_for(k).sort_by(&:start).map(&:value) } }
+        let(:values) { ->(clip) { clip.events.map(&:value) } }
 
-        it 'goes down, up, down, from any cycle, in the time of the one-way strums' do
+        it 'goes down, up, down, each stroke as the one-way strum plays it, from any cycle' do
           c = chord.strum(1.n32, :alternate).loop
-          expect((0..5).map { |k| values.(c, k) }).to eq([down, down.reverse] * 3)
-          expect(values.(chord.strum(1.n32, :alternate).loop, 401)).to eq(down.reverse) # (a seek)
-          up = chord.strum(1.n32, :up).loop
-          expect([c.length, c.events_for(1)]).to eq([up.length, up.events_for(1)])
-          # (three chords: the second time round starts up)
+          both = chord.strum(1.n32, :down) | chord.strum(1.n32, :up)
+          expect([c.length, c.events, c.looping?]).to eq([both.length, both.events, true])
+          expect(played(c, 3).map(&:first)).to eq((down + down.reverse) * 3)
+          expect(c.edges(c.length * 200, c.length * 201).select { |_, type, _, _| type == :on }.map { |_, _, e, _| e.value }).to eq(down + down.reverse) # (a seek)
           three = odd.repeat(1).strum(20.ms, :alternate).loop
-          expect(strokes(played(three, 4)).map { |n| n == n.sort }).to eq([true, false] * 6)
-          expect(values.(chord.strum(1.n32, :alternate).loop.transpose(12), 1)).to eq(down.reverse.map { |n| n + 12 })
+          expect(strokes(played(three, 2)).map { |n| n == n.sort }).to eq([true, false] * 6)
+          two = odd.repeat(2).strum(20.ms, :alternate) # (an even number: already right)
+          expect([two.loop.length, two.loop.events]).to eq([two.length, two.events])
+        end
+
+        it 'keeps the strum through what comes after, a moving spread, and an uneven chord' do
+          c = chord.strum(1.n32, :alternate).loop
+          both = (chord.strum(1.n32, :down) | chord.strum(1.n32, :up)).loop
+          { stretch: [2], retrograde: [], truncate: [1.n8], swing: [0.6], transpose: [12] }.each do |op, args|
+            expect(c.public_send(op, *args).events).to eq(both.public_send(op, *args).events), op.to_s
+          end
+          spread = 4.bars.lfo.at(0.0..0.2)
+          expect(chord.strum(spread, :alternate).loop.events).to eq((chord.strum(spread, :down) | chord.strum(spread, :up)).events)
+          uneven = MB::Sound.seq(MB::Sound::C2).n2 & MB::Sound.seq([MB::Sound::E3, MB::Sound::G3]).n4
+          u = uneven.strum(1.n16, :alternate).loop
+          expect(u.events.map(&:end_time).max).to be <= u.length
         end
 
         it 'does with a count, keeps its notes and the session\'s seeds, and leaves the other directions alone' do
@@ -523,7 +536,7 @@ RSpec.describe(MB::Sound::Sequence::Clip, :midi_transforms) do
           expect(c).not_to be_looping
           expect(c.events.sort_by(&:start).map(&:value).each_slice(4).to_a).to eq([down, down.reverse, down])
           chancy = chord.chance(0.5).strum(1.n32, :alternate)
-          expect((0..3).map { |k| values.(chancy.loop, k).sort }.uniq).to eq([chancy.events.map(&:value).sort])
+          expect(values.(chancy.loop)).to eq(values.(chancy) + values.(chancy).reverse)
           MB::Sound.seed(3)
           chord.strum(1.n32, :alternate)
           after = MB::Sound.next_seed
@@ -537,7 +550,7 @@ RSpec.describe(MB::Sound::Sequence::Clip, :midi_transforms) do
         it 'reads back from its Ruby and plays the same at any buffer size' do
           c = chord.strum(1.n32, :alternate).loop
           expect(c.to_ruby).to end_with('.n4.strum(1.n32, :alternate).loop')
-          expect(MB::Sound.module_eval(c.to_ruby).events_for(1)).to eq(c.events_for(1))
+          expect(MB::Sound.module_eval(c.to_ruby).events).to eq(c.events)
           make = -> { chord.strum(1.n16, :alternate).loop.synth(voices: 4) { |v| v.tone.sine * v.amp_env(0.001, 0.02, 0.5, 0.01) } }
           expect_invariant(make, seconds: 2.1, sizes: [[128], [1]], one_sample_seconds: 0.65)
         end

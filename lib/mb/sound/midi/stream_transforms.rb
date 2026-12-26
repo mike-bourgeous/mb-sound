@@ -703,7 +703,7 @@ module MB
               elsif name == :strum && !looping? && args.include?(:alternate)
                 # (looped later, `chord.strum(1.n32, :alternate).loop`, it
                 # goes on alternating; his-notes-2)
-                bake(spec).alternate_when_looped(self, spec)
+                bake_alternating(spec)
               else
                 bake(spec)
               end
