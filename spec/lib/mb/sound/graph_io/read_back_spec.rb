@@ -188,10 +188,12 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
     MB::Sound.live = true
     broken = ->(text) { text.sub('.softclip *', '.softclipp *') }
     lost = /\Atrack :bass is lost: its sound can't be made again from what was saved \(.*softclipp isn't a graph method/
-    expect(read_back(set, &broken)).to match(["it doesn't load at all, for want of track :bass", lost])
-    found = read_back(set) { |text| broken.(text).sub(/^playing.*\n/, '') }
-    expect(found[0]).to match(lost)
-    expect(found.join).not_to match(%r{:"bass/|PatchError|fix the track})
+    # (playing or not: the rest of the set loads, and plays)
+    [broken, ->(text) { broken.(text).sub(/^playing.*\n/, '') }].each do |change|
+      found = read_back(set, &change)
+      expect(found[0]).to match(lost)
+      expect(found.join).not_to match(%r{:"bass/|PatchError|fix the track|doesn't load})
+    end
   ensure
     MB::Sound.live = false
   end
@@ -219,8 +221,8 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
     quietly { run_in(s) { MB::Sound::GraphIO.save(path, s.arrangement) } }
     held = MB::Sound::Session::Holdings.of(s)
     expect(described_class.findings(path, held).map(&:text)).to match([
-      "it doesn't load at all, for want of track :b",
       'track :b plays through :warm, a rack only this console has: `save :warm, rack(:warm)` saves that rack beside it, and it loads',
+      "track :b doesn't come back",
     ])
     quietly { run(s, 'save :warm, rack(:warm)') }
     expect(described_class.findings(path, held)).to eq([])
@@ -427,17 +429,26 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
       end
     end
 
-    it 'says that the file won\'t load, and how to save the rest' do
+    it 'says what a file loads without, and how to save the rest' do
       s = session(realtime: true)
       run(s, "track(:a, seq(C4).loop) { |c| c.tone.saw.softclip }\ntrack :b, 0.1.constant\nbg :a")
       path = saved(s)
       File.write(path, File.read(path).sub('.softclip', '.softclipp').sub(/^playing.*$/, 'playing :a'))
       expect { described_class.check(:gig, path, s).wait }.to output(
-        /\Agig is saved, but the file won't load:\n  it doesn't load at all, for want of track :a\n  track :a is lost: .*\n  `save! :gig, set, without: :a` saves the rest so that it loads\.\n/
+        /\Agig is saved, but loading it won't bring everything back:\n  track :a is lost: .*\n(.*\n)*  `save! :gig, set, without: :a` saves the rest so that it loads\.\n/
       ).to_stderr
-      expect { described_class.check(:gig, path, s).wait }.to output("gig is saved, but the file still won't load, as said at an earlier save\n").to_stderr
+      expect { described_class.check(:gig, path, s).wait }.not_to output.to_stderr # (said at the save before)
       run_in(s) { MB::Sound::GraphIO.save(path, s.arrangement, without: :a) }
       expect { described_class.check(:gig, path, s, without: [:a]).wait }.not_to output.to_stderr
+    end
+
+    it 'says that a file won\'t load, and that it still won\'t' do
+      s = session(realtime: true)
+      run(s, 'track :b, 0.1.constant')
+      path = saved(s)
+      File.write(path, "#{File.read(path)}\nmaster :nope_rack\n")
+      expect { described_class.check(:gig, path, s).wait }.to output(/\Agig is saved, but the file won't load:\n/).to_stderr
+      expect { described_class.check(:gig, path, s).wait }.to output("gig is saved, but the file still won't load, as said at an earlier save\n").to_stderr
     end
 
     it 'ends a check still running when another save comes' do
