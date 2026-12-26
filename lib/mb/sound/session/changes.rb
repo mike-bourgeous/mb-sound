@@ -92,6 +92,9 @@ module MB
         # leaves what plays or waits (a mute's): of START_KINDS, it keeps the
         # timeline moving until it lands, and starts nothing.  +aims+ are the
         # MIDI inputs that play the track once it lands (TrackKeys#aim_keys).
+        # +rest+ is, for a swap or an undo of a player, the silent clip that its
+        # clip sources play once it lands, false where they play another or none,
+        # nil where it leaves them (TrackKeys#rest_after_queue).
         # +restores+ is the change whose +before+ an undo of the session key
         # puts back (KeyChanges#planned_key_at reads the key it will bring
         # while both still wait).  +known_at+ is, for a change a replayed take
@@ -100,7 +103,7 @@ module MB
         # didn't know the change (KeyChanges#planned_key_at).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :clip, :knob, :cable, :failed, :under, :target, :through, :container, :waiting, :keeps, :aims, :restores, :known_at, :line,
+          :reissued, :sound, :clip, :knob, :cable, :failed, :under, :target, :through, :container, :waiting, :keeps, :aims, :restores, :known_at, :line, :rest,
           keyword_init: true
         )
 
@@ -174,7 +177,7 @@ module MB
         # +follows+ (a queued Change), until that has landed, no earlier than
         # it.
         def change(kind, subject, time, data: {}, undoes: nil, starts: nil, graph: nil, split: false, spill: false, hold: nil, follows: nil, knob: nil,
-          restores: nil, &action)
+          restores: nil, rest: nil, &action)
           raise IOError, 'Session is closed' if @closed
           raise ArgumentError, 'Pass a block to apply the change' unless action
 
@@ -216,7 +219,7 @@ module MB
             check_late(kind, subject, time, pos) unless queue
             seq = @journal.next_seq
             c = Change.new(seq: seq, kind: kind, subject: subject, time: time, action: action, starts: starts, graph: graph, split: split, spill: spill, hold: hold,
-                           follows: follows, knob: knob, restores: restores, known_at: queue && context.now ? [epoch, context.now].freeze : nil)
+                           follows: follows, knob: knob, restores: restores, rest: rest, known_at: queue && context.now ? [epoch, context.now].freeze : nil)
 
             c.entry = @journal.add(Journal::Entry.new(
               seq: seq, kind: kind, subject: subject,

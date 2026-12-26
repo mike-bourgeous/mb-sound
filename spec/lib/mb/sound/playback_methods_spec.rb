@@ -429,6 +429,28 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
         MB::Sound.stop(:all, fade: 0)
       end
 
+      it 'says that a launch point goes in on: where one is given as a name (the maintainer: `stop :lead, :now`)' do
+        MB::Sound.bg(:lead, 220.hz.sine)
+        r = nil
+        expect { r = MB::Sound.stop(:lead, :now, fade: 0) }
+          .to output("stop :lead, :now: :now is no player; say when with on: (stop :lead, on: :now), and fade: 0 stops without the fade\n").to_stderr
+        expect(r.name).to eq(:lead)
+        expect { MB::Sound.stop(:now) }.to output(/No background player :now is playing/).to_stderr
+        MB::Sound.track(:beat, MB::Sound.seq(MB::Sound::C3).n4.loop) { |c| c.number }
+        expect { MB::Sound.stop(:lead, :beat) }.to output(/\ANo background player :lead .*\nNo background player :beat is playing/).to_stderr
+      end
+
+      it 'returns a track whose keys play on, too, where another name is unknown' do
+        MB::Sound.track(:lead, MB::Sound.seq(MB::Sound::C3).n4.loop) { |c| c.synth(voices: 1) { |v| v.gate } }
+        MB::Sound.bg(:lead, on: :now)
+        allow(MB::Sound).to receive(:attach_session_midi)
+        MB::Sound.arm(:lead)
+        r = nil
+        expect { r = MB::Sound.stop(:lead, :now) }.to output(/its clip stops.*\nstop :lead, :now: :now is no player/).to_stderr
+        expect(r).to eq([:lead])
+        MB::Sound.disarm
+      end
+
       it 'stops named players' do
         MB::Sound.bg(:a, 220.hz.sine)
         MB::Sound.bg(:b, 330.hz.sine)

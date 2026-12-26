@@ -546,7 +546,7 @@ module MB
           follows = c.follows && current_issue(c.follows)
           c.cable.prepare!(locked: method(:with_render_lock), again: true) if c.cable&.member? && !c.cable.attached?
           c.reissued = change(c.kind, c.subject, time, data: c.entry.data, undoes: c.seq, starts: c.starts, graph: c.graph, split: c.split, spill: c.spill,
-                              follows: follows, knob: c.knob, restores: c.restores, &c.action)
+                              follows: follows, knob: c.knob, restores: c.restores, rest: c.rest, &c.action)
           c.reissued.carries = c.carries
           c.reissued.clip = c.clip
           c.reissued.container = c.container
@@ -596,7 +596,8 @@ module MB
           look_at_drones(subject.name) if spill
           # (+graph+: kept in step with shared nodes while it waits, see
           # Strip#catch_up_waiting)
-          change(:restore, subject.name, time, data: {}, undoes: (original || superseded).seq, starts: state.player.timeline_nodes, graph: superseded.graph) { |t|
+          change(:restore, subject.name, time, data: {}, undoes: (original || superseded).seq, starts: state.player.timeline_nodes, graph: superseded.graph,
+                 rest: rest_in_state(state)) { |t|
             restore_player(subject.name, state, t, spill: spill)
           }.tap { |c| c.container = superseded.container }
         end
@@ -671,7 +672,11 @@ module MB
           spill = !!first.spill
           look_at_drones(subject.name) if spill
           sound = later ? later.container : state.player&.container if known && swaps
-          c = change(:restore, subject.name, time, data: {}, undoes: first.seq, starts: (state.player.timeline_nodes if known && swaps && state.player)) { |t|
+          # (+first+ may not have landed: a replay's lines run ahead)
+          rest = if known then rest_in_state(swaps ? state : changed_state(list), all: state)
+                 else @render_lock.synchronize { rest_before(subject.name, first) } || false
+                 end
+          c = change(:restore, subject.name, time, data: {}, undoes: first.seq, starts: (state.player.timeline_nodes if known && swaps && state.player), rest: rest) { |t|
             state = changed_state(list) || first.before
             restore_player(subject.name, state, t, spill: spill, graph: changed_graph?(list) && !later&.lands)
             list = first = state = later = nil # (this change stays in the redo list: no more graphs with it than #held_inputs counts)
@@ -703,6 +708,14 @@ module MB
             st.stopped = nil if after.stopped.equal?(before.stopped)
             st.clips = before.clips.reject { |n, clip| after.clips[n].equal?(clip) }
           }
+        end
+
+        # What Change#rest is for a change that puts back PlayerState +state+: the
+        # silent clip its player's sources play, false for another or none, nil
+        # where it touches no clip.  +all+: the whole state it is a part of.
+        def rest_in_state(state, all: state)
+          return nil if state.nil? || (state.clips.empty? && !state.equal?(all))
+          rest_in(all.clips.select { |n, _| n.port }.values)
         end
 
         # The start of a graph that waited as change +original+ landed

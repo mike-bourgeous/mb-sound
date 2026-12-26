@@ -137,6 +137,8 @@ to the pad.  A chord you are holding rings on where you played it until
 you let go.  Any other keyboard stays on its track, so you can play along
 on one while you shape another sound.  `design :bass, keys: 'nanoKEY'`
 moves that keyboard instead, and `design :bass, keys: false` moves none.
+With a keyboard armed on the bass itself, `design :bass` leaves its clip
+to you: `bg :bass` starts it.
 
 Every turn is a console line: you can undo it, and it lands in your take.
 

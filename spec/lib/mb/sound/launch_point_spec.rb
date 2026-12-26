@@ -303,5 +303,13 @@ RSpec.describe(MB::Sound::LaunchPoint) do
       expect(session.queued(:a).map { |e| e.lands.pos }).to eq([4r])
       expect(session.queued(:b).map { |e| e.lands.pos }).to eq([5/4r])
     end
+
+    it 'is named by mute and launch where it is given as a name' do
+      set = session.arrangement
+      within { set.track(:a, MB::Sound.seq(MB::Sound::C3).n1.loop) { |c| c.number } }
+      expect { within { MB::Sound.launch(:a, :now) } }.to raise_error(ArgumentError, /No clip :now for track :a; say when with on: \(bg :a, on: :now\)/)
+      allow(MB::Sound).to receive(:live?).and_return(true)
+      expect { within { MB::Sound.mute(:a, :bar) } }.to output(/mute :bar: nothing is named :bar yet; .*; say when with on: \(mute :a, on: :bar\)/).to_stdout
+    end
   end
 end
