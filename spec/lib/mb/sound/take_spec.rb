@@ -212,6 +212,30 @@ RSpec.describe(MB::Sound::Take) do
     end
   end
 
+  # (the wheel stood where the replay can't know: Session::MidiInput#reset_pairs!)
+  it 'replays a track that reads a controller moved before the take as it played' do
+    ev = MB::Sound::MIDI::Event
+    session.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.parse([0xb0, 1, 100], time: 0.2r), ev.parse([0x90, 60, 90], time: 3r), ev.parse([0xb0, 1, 50], time: 3.5r)))
+    100.times { session.process_buffer }
+    b = MB::Sound::Take.console_binding
+    MB::Sound.seed(5)
+    t = MB::Sound::Take.new(session: session)
+    lines = { 0 => ['$n = MB::Sound::Notes.new(MB::Sound::Session.current.midi_in.stream)'], 50 => ['bg :a, $n.synth(voices: 2, seed: 4) { |v| (v.cc(1) + 0.1) * v.gate * 0.5 }, on: :now', 'bg :k, $n.cc(1) * 0.25, on: :now'] }
+    out = 500.times.map { |i|
+      lines.fetch(i, []).each { |code| MB::Sound::Session.with_context(session: session) { t.line(code, b) } }
+      session.process_buffer[0].dup
+    }
+    live = SpecBuffers.join(out)
+    expect(live.abs.max).to be > 0.04
+    MB::Sound.seed(5)
+    data = replay(t.replay, [800])
+    # (the replay begins where the first track does)
+    a, b = data, live[40_000..]
+    n = [a.length, b.length].min
+    expect(n).to be > 48_000
+    expect((a[0...n] - b[0...n]).abs.max).to be < 1e-6
+  end
+
   # midi-params-1: a knob learned on an NRPN follows its 14-bit values,
   # decoded again in the replay from the logged controllers on the same
   # frames (complete 99, 98, 6, 38 sequences, as a control surface sends

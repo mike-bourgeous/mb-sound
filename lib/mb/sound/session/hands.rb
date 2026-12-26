@@ -189,6 +189,10 @@ module MB
         # reading here now has to know.
         attr_reader :standing
 
+        # (its Ports give a graph that starts what stands: #standing)
+        def standing_controls(_frame) = NONE
+        def standing_epoch = 0
+
         # True while item +k+ (MidiInput::Tap.item) that began here is down.
         def holding?(k) = @owned.any? { |_, items| items.key?(k) }
 

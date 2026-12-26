@@ -367,6 +367,8 @@ module MB
         @seed = seed.nil? ? MB::Sound.next_seed : Integer(seed)
 
         stream = MIDI::Stream.for(source)
+        # (its own place in what others may read)
+        stream = MIDI::Stream.new(MIDI::Transform::Place.new(stream)) if MIDI::Transform::Place.for?(source)
         stream = stream.bend_range(bend_range) if bend_range
         stream = stream.sustain if sustain
         @sustain = !!sustain
