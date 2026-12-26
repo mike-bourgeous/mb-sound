@@ -7,8 +7,12 @@ at once.
 ## In the background
 
 `play` waits until its sound ends.  `bg` starts a sound and gives you the
-prompt back right away, so you can keep building while it plays.  Give it
-a name first:
+prompt back right away, so you can keep building while it plays.
+
+`play` is for listening to one thing: it goes straight to your speakers
+(or your headphones, if your output has a CUE; chapter 7), past the
+effects on the mix, and no recording of the mix has it.  `bg` sounds are
+the mix.  Give it a name first:
 
 <!-- check: bars=2 -->
 ```ruby

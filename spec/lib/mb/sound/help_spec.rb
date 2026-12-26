@@ -1,4 +1,5 @@
 require_relative "../../../support/sf2_writer"
+require_relative '../../../support/live_play_level'
 # Guard spec for console help (design/notes/help.md): names in topics and on
 # the sheet exist, every example plays in level bounds, every lesson runs,
 # and every console command is covered by a topic, the sheet, or an
@@ -8,6 +9,8 @@ require 'open3'
 require 'mb/sound/help'
 
 RSpec.describe MB::Sound::Help do
+  include LivePlayLevel
+
   let(:index) { MB::Sound::Help.index }
 
   # Every name help may call: console commands, DSL methods, Numeric
@@ -117,6 +120,7 @@ RSpec.describe MB::Sound::Help do
         if ex.sound
           it "#{topic.name}: example #{i + 1} (#{ex.title}) plays near the reference level" do
             session = new_session
+            play_at_live_level
             out = MB::Sound::Session.with_context(session: session) do
               MB::Sound::Help::Try.run(ex, out: StringIO.new)
               play_bars(session, ex.bars + 1)

@@ -95,14 +95,13 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
       expect(out.channel(0).length).to be >= arp.length
     end
 
-    it 'applies the master bus gain like the session does' do
-      play_quietly(1.constant.until(0.01))
-      expect(out.channel(0).max).to be_within(1e-6).of(-10.db)
+    it 'keeps a recording at full scale under the ceiling of the live output' do
+      play_quietly([1.0] * 480)
+      expect(out.channel(0).max).to be_within(1e-6).of(MB::Sound::Session::SafetyLimiter::SAFETY_CEILING.to_f)
 
       out.written.clear
-      MB::Sound.master_gain(1)
-      play_quietly(1.constant.until(0.01))
-      # (full scale meets the live output's safety limiter: no master chain)
+      MB::Sound.master(on: :now) { |mix| mix * 1 } # (a chain takes MAIN's limiter off, not this one)
+      play_quietly([1.0] * 480)
       expect(out.channel(0).max).to be_within(1e-6).of(MB::Sound::Session::SafetyLimiter::SAFETY_CEILING.to_f)
     end
 
@@ -124,11 +123,85 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
       MB::Sound.live = false
     end
 
-    it 'plays through the master chain' do
-      MB::Sound.master_gain(1)
-      MB::Sound.master(on: :now) { |mix| mix * 0.25 }
-      play_quietly(1.constant.until(0.01))
-      expect(out.channel(0).max).to be_within(1e-6).of(0.25)
+    # (the maintainer, 2026-12-26: "play with no background name should go
+    # directly to output")
+    describe 'beside the mix' do
+      let(:tone) { -> { 0.5.constant.until(0.05) } }
+
+      after(:each) { MB::Sound::Session.play_output = :level }
+
+      it 'plays past the master gain and chain at :output, by the monitor trim alone' do
+        MB::Sound::Session.play_output = :output
+        MB::Sound.master(on: :now) { |mix| mix * 0.25 }
+        play_quietly(tone.())
+        expect(out.channel(0).max).to be_within(1e-6).of(0.5)
+
+        MB::Sound.monitor_gain(0.5)
+        out.written.clear
+        play_quietly(tone.())
+        expect(out.channel(0).to_a.last).to be_within(1e-6).of(0.25)
+      ensure
+        MB::Sound::Session.monitor_gain = 1
+      end
+
+      it 'is as loud as on a track, a recording as it is, and goes back into the mix with Session.play_output = :main' do
+        level = MB::Sound.master_gain
+        MB::Sound.master(on: :now) { |mix| mix * 0.25 }
+        play_quietly(tone.())
+        expect(out.channel(0).max).to be_within(1e-6).of(0.5 * level)
+
+        out.written.clear
+        MB::Sound::Session.play_output = :main
+        play_quietly(tone.())
+        expect(out.channel(0).max).to be_within(1e-6).of(0.5 * level * 0.25)
+        MB::Sound::Session.play_output = :level
+
+        # (a recording as it is)
+        out.written.clear
+        play_quietly([0.5] * 2400)
+        expect(out.channel(0).max).to be_within(1e-3).of(0.5)
+        expect { MB::Sound::Session.play_output = :phones }.to raise_error(ArgumentError, /:level, :output, :main/)
+      end
+
+      it 'says so when a master chain or a recording makes a difference' do
+        expect { MB::Sound.play(tone.(), plot: false) }.not_to output(/bg plays it/).to_stderr
+        MB::Sound.master(on: :now) { |mix| mix * 0.25 }
+        expect { MB::Sound.play(tone.(), plot: false) }.to output(/past the master effects \(bg plays it in the mix\)/).to_stderr
+      end
+
+      it 'is in no recording, and says so; a render block\'s play is in its file' do
+        dir = Dir.mktmpdir
+        MB::Sound.bg(:set, 0.1.constant, fade: 0)
+        expect { MB::Sound.rec_audio(File.join(dir, 'rec.wav')) }.to output(/Recording/).to_stdout
+        expect { MB::Sound.play(tone.(), plot: false) }.to output(/not in the recording \(bg plays it in the mix\)/).to_stderr
+        MB::Sound.stop_rec_audio
+        wait_until! { MB::Sound::Internal.wait_audio(MB::Sound::Session.current, 0.05); MB::Sound::Session.current.recording_audio.empty? }
+        MB::Sound::Session.current.recordings.last.wait
+        rec = MB::Sound.read(File.join(dir, 'rec.wav'))[0]
+        expect(rec.length).to be > 2400
+        expect(rec.max).to be_within(1e-3).of(0.1 * MB::Sound.master_gain)
+
+        file = File.join(dir, 'render.wav')
+        MB::Sound.render(file, seconds: 0.05, gain: 0.5) { MB::Sound.play(0.5.constant) }
+        expect(MB::Sound.read(file)[0].max).to be_within(1e-3).of(0.25)
+      ensure
+        FileUtils.remove_entry(dir) if dir
+      end
+
+      it 'comes back beside the mix with resume, and bg :play puts it in the mix' do
+        thread = Thread.new { MB::Sound.play(0.5.constant, plot: false, quiet: true) }
+        wait_until! { MB::Sound.players.key?(:play) }
+        thread.raise(Interrupt)
+        thread.join(5)
+        s = MB::Sound::Session.current
+        MB::Sound::Internal.wait_audio(s, 0.1)
+        MB::Sound.resume(:play, on: :now, fade: 0)
+        MB::Sound::Internal.wait_audio(s, 0.1)
+        expect(s.aside?(:play)).to eq(true)
+        MB::Sound.bg(:play, 0.5.constant, on: :now, fade: 0)
+        MB::Sound::Internal.wait_audio(s, 0.2)
+        expect(s.aside?(:play)).to eq(false)
+      end
     end
 
     it 'tells how to stop graphs that may play forever, and how a clip was played' do

@@ -264,6 +264,21 @@ The render thread gets the Mach time-constraint policy (the maintainer's pick: "
 
 `Session.monitor_gain` (console `monitor_gain`/`monitor`, set by `help.level`) is a live-only listening gain on what monitored Sessions (realtime by default) and foreground `play` write to the output, after the master chain, limiter, and master gain; renders, stems, `rec_audio`, taps, and takes never see it.  It only attenuates (0 dB at most: a +15 dB trim clipped the live output), so live output reaches full scale only from the mix itself.  Details in `help.md` (`Session::MonitorTrim`, `lib/mb/sound/session/monitor_trim.rb`).
 
+### `play` beside the mix
+
+`play x` in the console is a listen, not part of the set (his words, 2026-12-26: "play with no background name should go directly to output (cue if it exists), with maybe just the monitor gain").  Its player (`:play`, `Player#aside`; `Session::Aside`, `lib/mb/sound/session/aside.rb`) starts on the shared timeline as before, and its strip ends in the route a cue player's does (`Cue::Levels`, MAIN 0, CUE 1), so fades, `level`, `mute`, pauses, and `stop` work on it and nothing of it reaches a bus, the master, `rec_audio`, `capture_audio`, stems, or renders.  A solo elsewhere doesn't silence it (`#aside_strip_rule`).  A sidechain that names `:play` still hears it, and `pan :play` does nothing (as for cue players).  From the route it goes:
+- to the phones mix while `Session#cue_heard?` (CUE ports, or `:split`/`:phones` chosen or engaged), at the `:phones` level whatever `:cue_mix` is.  It never engages `:auto`'s split;
+- else to the output: added on MAIN's channels after the master chain, its gain, and MAIN's safety limiter, before the monitor trim.  A limiter at -1 dBFS follows the sum (`SafetyLimiter#aside_limited`), under a master chain too, from the player's first frame; after its last it glides out over 0.5 s (`Aside::LET_GO`), and the output is bit-identical again.
+
+What draws the mix sees it (`Session#drawn_with_aside`: the UI feed's scope and meters, `add_tap(heard: true)`); one on CUE is drawn only by `play`'s own plot.  Only a foreground `play` in the console or a realtime script is beside the mix: in a `render` or scheduled block, a take's replay, and for genre templates and tracker modules (they set up tracks) `play` is in the mix as before.  `bg x` plays in the mix.
+
+`Session.play_output=` (or `PLAY_OUTPUT` in the environment) is the switch:
+- `:level` (the default): what is played from notes and graphs is turned down by the master gain (not its effects), so it is as loud as on a track, and a later "keep this as a track" doesn't jump; a recording (`PlaybackMethods.recording?`: a sound file, a Sample or its Slices, audio arrays) plays as it is, so a `rec_audio` file comes back as loud as it was;
+- `:output`: everything by the monitor trim alone, his words to the letter.  At the default master gain that is 10 dB louder than before 2026-12-26 for everything typed: a full-scale tone goes from -10 dBFS to the ceiling;
+- `:main`: in the mix, as before 2026-12-26.
+
+Help and guide examples that `play` are leveled for `:level` (`Help::Level`).  The guard specs play them in non-realtime Sessions, where `play` is in the mix, so `LivePlayLevel` (`spec/support/live_play_level.rb`) gives recordings the master gain back there.
+
 ### Closing at exit
 
 Realtime Sessions, `DeviceOutput`s, and `BackgroundOutput`s are closed at exit (threads stopped, queues drained) through `MB::Sound::ExitClose` (`lib/mb/sound/exit_close.rb`): one `at_exit` hook for the process and an `ObjectSpace::WeakMap` of what it closes, latest first (a Session before the output it opened); `#close` unregisters.  A block given to `at_exit` is a GC root, so a Session registering `at_exit { close }` kept every graph it had played alive until exit, closed or not (a full spec run once ended with 12 Synths held by about ten closed Sessions).  `spec/lib/mb/sound/exit_close_spec.rb` scans `lib/` for `at_exit` blocks: library code never captures objects in one (blocks that touch only module-level state, like `UI`'s band and tiles, are allowed with a reason).  An output that replaces a playing Session's (`latency :low`) is registered after it, so `ExitClose.close_after` puts it right behind: closed first, it stopped the render thread with an error at the maintainer's exit.
