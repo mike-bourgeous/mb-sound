@@ -349,9 +349,9 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
     shift = MB::Sound::Session::Carry.carry_synth(old, fresh)
     expect(shift).to be > 0
     expect(fresh).to be_exact_lanes
-    before = old.instance_variable_get(:@quiet_pos)
+    before = old.voice_list.map(&:quiet_pos)
     expect(before.compact).not_to be_empty
-    expect(fresh.instance_variable_get(:@quiet_pos)).to eq(before.map { |t| t && t - shift })
+    expect(fresh.voice_list.map(&:quiet_pos)).to eq(before.map { |t| t && t - shift })
 
     # (settings a Synth fixes at its first sample, ignored once
     # @grid_started is set, go over with it: SYNTH_STATE has them all)
@@ -388,7 +388,7 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
       if act
         expect(s.last_carry).to be_full
         synth = MB::Sound::Session::Carry.graph_nodes(s.ui_graphs.fetch(:lead).instance_variable_get(:@nodes)).grep(MB::Sound::Synth).first
-        expect(synth.instance_variable_get(:@skippable)).to eq([true]) # (or the lane never sleeps: not this case)
+        expect(synth.voice_list.map(&:skippable)).to eq([true]) # (or the lane never sleeps: not this case)
       end
       Numo::DFloat.cast(out.captured[0])[0...288_000]
     ensure

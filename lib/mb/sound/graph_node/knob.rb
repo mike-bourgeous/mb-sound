@@ -1315,6 +1315,17 @@ module MB
           self
         end
 
+        # True if some node takes this knob's value (#deliver_to).
+        def delivers? = !@deliveries.nil?
+
+        # Has those nodes get ready for value +v+ (Declared#prepare_setting).
+        def prepare_delivery(v)
+          list = @lock.synchronize { @deliveries.to_a } # (WeakMap: [[node, name], ...])
+          x = delivered_value(@spec.clamp(v))
+          list.each { |node, name| node.prepare_setting(name, x) if node.respond_to?(:prepare_setting) }
+          self
+        end
+
         # Gives the nodes of #deliver_to value +v+, if it isn't what they
         # have.  While the knob moves, +moving+ is the block's first frame,
         # and a setting with a pace (Declared::Declaration#pace) waits for it.

@@ -679,7 +679,8 @@ module MB
           # copies (the Synth's first lane, read without sampling it), knobs
           # at the job's values.
           def live_cutoffs(job)
-            graph = job.source.synth.instance_variable_get(:@lane_graphs)&.first
+            synth = job.source.synth
+            graph = synth.is_a?(Synth) ? synth.voice_list[0].graph : nil
             return [nil] unless graph
             values = job.knobs.to_h { |name, value, _| [name, value] }
             lowpass_cutoffs(graph, values)

@@ -383,7 +383,7 @@ module MB
         # The Notes::Frequency nodes of +synth+'s lane +lane+ (the voice's
         # note frequencies: v.hz and its transpositions), at most four.
         def self.frequencies_of(synth, lane)
-          outs = synth.instance_variable_get(:@lanes)&.[](lane) or return [].freeze
+          outs = synth.lane_output_nodes[lane] or return [].freeze
           Array(outs).flat_map { |o| o.respond_to?(:graph) ? o.graph.grep(Notes::Frequency) : [] }.uniq.first(4).freeze
         rescue StandardError
           [].freeze

@@ -186,8 +186,12 @@ module MB
           # The Allocator that feeds this lane.
           attr_reader :allocator
 
-          # The lane's index in Allocator#lanes.
+          # The lane's index in Allocator#lanes (Allocator#arrange moves it).
           attr_reader :index
+
+          def index=(i)
+            @index = source.index = i
+          end
 
           # A Proc (or anything with #call) that returns true once the
           # lane's sound has ended (all of its envelopes are idle), so a
@@ -293,7 +297,7 @@ module MB
         # to the root source), but it doesn't read the input itself: the
         # allocator reads it once for every lane.
         class LaneSource < Transform
-          attr_reader :index
+          attr_accessor :index
 
           def initialize(allocator, index)
             # Not calling super, which would open a reader of the input
@@ -366,18 +370,25 @@ module MB
           end
         end
 
-        # Allocation state of one lane (internal; see Lane#state).
+        # One lane as the allocator has it: the Lane, the LaneSource its
+        # events go to, and its allocation state (internal; see Lane#state).
         class LaneState
-          attr_accessor :index, :state, :channel, :note, :velocity, :slots,
+          attr_reader :lane, :source
+          attr_accessor :state, :channel, :note, :velocity, :slots,
             :on_seq, :off_seq, :free_seq, :choke_end, :last_time
 
-          def initialize(index)
-            @index = index
+          def initialize(lane)
+            @lane = lane
+            @source = lane.source
             @state = :free
+            @channel = @note = @velocity = nil
             @slots = []
+            @on_seq = @off_seq = @choke_end = nil
             @free_seq = -1
             @last_time = nil
           end
+
+          def index = @lane.index
 
           def key
             [@channel, @note]
@@ -554,9 +565,8 @@ module MB
           @read_to = @position
 
           lane_count = voices + spares + @reserve
-          @voice_states = Array.new(lane_count) { |idx| LaneState.new(idx) }
           @lanes = Array.new(lane_count) { |idx| Lane.new(self, idx) }
-          @lane_sources = @lanes.map(&:source)
+          @voice_states = @lanes.map { |lane| LaneState.new(lane) }
 
           @held = {}
           @seq = 0
@@ -608,6 +618,37 @@ module MB
           return if @reserve == 0
           @reserve_from = time || @read_to
           self
+        end
+
+        # Makes +lanes+ the lanes, in their order: those there are, or some of
+        # them, and +fresh+ ones, which join free and get events from #read_to
+        # on (glides from the note the free lanes glide from).  Between blocks
+        # (Synth::Growth).
+        def arrange(lanes, fresh = [])
+          states = @voice_states.to_h { |s| [s.lane, s] }.compare_by_identity
+          last = @voice_states.select(&:on_seq).max_by(&:on_seq) if fresh.any? && @glide_mode == :last
+          fresh.each do |lane|
+            s = states[lane] = LaneState.new(lane)
+            s.free_seq = next_seq
+            s.source.push(Event.glide(last.note, channel: last.channel, time: @read_to)) if last
+          end
+          @lanes = lanes
+          @voice_states = lanes.map { |lane| states.fetch(lane) }
+        end
+
+        # Has at most +count+ lanes active from here on, on the first +count+
+        # and the spares.  The block orders active ones ([LaneState, ...]), those
+        # to stop first at the front; what is over the count stops as a stolen
+        # note does.  A count set so holds for the keys too (#reserve).
+        def limit(count)
+          @voices = count
+          @reserve = 0
+          @reserve_from = nil
+          active = @voice_states.select(&:active?)
+          # (a protected note goes last, as in a steal)
+          order = yield(active)
+          order = order.partition { |v| unprotected(active).include?(v) }.flatten(1) unless @protect.empty?
+          order.first(MB::M.max(active.length - count, 0)).each { |v| choke(v, @read_to) }
         end
 
         # Adds choke groups (see the class description): +map+ answers
@@ -735,11 +776,11 @@ module MB
         # Sends +event+ to lane +voice+.
         def send_to(voice, event)
           voice.last_time = event.time if NOTE_TYPES.include?(event.type)
-          @lane_sources[voice.index].push(event)
+          voice.source.push(event)
         end
 
         def broadcast(event)
-          @lane_sources.each do |s| s.push(event) end
+          @voice_states.each do |v| v.source.push(event) end
         end
 
         def next_seq
@@ -928,8 +969,8 @@ module MB
         # True if note-on +e+ is at least as loud as lane +voice+ is now
         # (see :louder in the class description).
         def louder?(voice, e)
-          lane = @lanes[voice.index]
-          caught_up = voice.last_time.nil? || voice.last_time < @lane_sources[voice.index].position
+          lane = voice.lane
+          caught_up = voice.last_time.nil? || voice.last_time < voice.source.position
 
           if caught_up && lane.louder_check
             !!lane.louder_check.call(e.velocity)
@@ -941,7 +982,14 @@ module MB
         end
 
         # Sends note-on +e+ again to +voice+, which plays the same key.
+        # On a lane past the count (#limit) the old note stops as a stolen one
+        # does, and the new one goes to a lane that stays.
         def restrike(voice, e)
+          if voice.index >= @voices + @spares + @reserve && (target = free_lane || oldest_choking)
+            choke(voice, e.time)
+            return start(target, e)
+          end
+
           voice.state = :sounding
           voice.velocity = e.velocity
           voice.on_seq = next_seq
@@ -1042,9 +1090,9 @@ module MB
         # Asks lane +voice+'s idle check, only if the lane has read every
         # note event sent to it.
         def idle?(voice)
-          lane = @lanes[voice.index]
+          lane = voice.lane
           return false unless lane.idle_check
-          pos = lane.idle_position&.call || @lane_sources[voice.index].position
+          pos = lane.idle_position&.call || voice.source.position
           return false if voice.last_time && voice.last_time >= pos
           lane.idle? == true
         end
@@ -1113,7 +1161,7 @@ module MB
 
         # A sort key for the :quietest policy.
         def quietness(voice)
-          check = @lanes[voice.index].level_check
+          check = voice.lane.level_check
           return [0, check.call.to_f] if check
           [voice.state == :released ? 0 : 1, voice.velocity || 0]
         end

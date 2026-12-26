@@ -600,8 +600,11 @@ module MB
 
       # +number+ (a plain number in the type's base unit) as this param's
       # typed value: 2400.0 => 2400.hz for a frequency param declared with
-      # a Pitch.  Plain-number params give the number back.
+      # a Pitch.  Plain-number params give the number back (a stepped one an
+      # Integer).
       def typed(number)
+        return number.round if stepped? && number.is_a?(Float) && number == number.round
+
         Param.retype(default.nil? ? (range.is_a?(Range) ? (range.begin || range.end) : nil) : default, number)
       end
 

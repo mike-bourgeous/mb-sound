@@ -55,7 +55,7 @@ RSpec.describe(MB::Sound::UI::Inspect, :aggregate_failures) do
     nodes = roots.flat_map { |r| [r, *(r.respond_to?(:graph) ? r.graph(include_tees: true) : [])] }.uniq(&:__id__)
     synth = nodes.find { |n| n.is_a?(MB::Sound::Synth) }
     live = nodes.to_h { |n| [n.__id__, true] }
-    synth&.instance_variable_get(:@lane_graphs)&.each { |g| g.each { |n| live[n.__id__] = true } }
+    synth&.voice_list&.each { |v| v.graph.each { |n| live[n.__id__] = true } }
     src = MB::Sound::UI::PatchRender::Source.new(track: :t, synth: synth, clip: clip, bpm: 120, bar_length: 1r, key: nil, tuning: nil, channels: 2,
                                                  note: synth ? nil : 't has no synth voice to copy', words: name.to_s, live: live)
     input_note = MB::Sound::UI::PatchRender.input(src, 0.5)

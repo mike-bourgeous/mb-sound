@@ -47,7 +47,7 @@ RSpec.describe(MB::Sound::UI::ToneCycle, :aggregate_failures) do
     poll&.close
   end
 
-  def tones_of(src) = src.synth.instance_variable_get(:@lane_graphs)[0].grep(MB::Sound::Tone).uniq { |t| tc.key_of(t) }
+  def tones_of(src) = src.synth.voice_list[0].graph.grep(MB::Sound::Tone).uniq { |t| tc.key_of(t) }
 
   def knob_rows(s, **values)
     s.knobs.map { |n, k| [n, values.fetch(n, k.value), k.spec] }

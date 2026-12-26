@@ -75,7 +75,7 @@ RSpec.describe('Plan: a glide time node', :aggregate_failures) do
     ObjectSpace.each_object(MB::Sound::Notes::Glide) { |g| glides << g if g.time.is_a?(MB::Sound::GraphNode::Knob::Reader) }
     expect(glides).not_to be_empty
     glides.each { |g| expect(g.plan_unsupported_reason).to be_nil }
-    expect(synth.instance_variable_get(:@skippable)).to all(eq(false))
+    expect(synth.voice_list.map(&:skippable)).to all(eq(false))
     regions = glides.map { |g| g.instance_variable_get(:@plan_member) || g.instance_variable_get(:@plan_region) }.compact
     expect(regions).not_to be_empty
     expect(regions.map(&:planned_blocks).max).to be > 0

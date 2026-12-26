@@ -652,6 +652,7 @@ module MB
               "turn #{k.name.inspect} takes a value: it is at #{knob_info(:all)[k.name]} now (turn #{k.name.inspect}, #{GraphNode::Knob.number(k.range.end)} sets it)"
             ))
           end
+          prepare_turn(k, value) if keys.empty? && follow.nil?
           time = start_time ? start_time.to_r : launch_time(point, [], default: nil)
           # (as it is where the turn lands: a scheduled block that gives a
           # track house_bass, then turns its decay, 1.n8, means house_bass's)
@@ -945,6 +946,7 @@ module MB
           point = LaunchPoint.of(binding) or return nil
           names = filter_knob_names(snapshot_knob_names(name), only, except)
           names &= knobs.keys # (knobs of forgotten players are gone)
+          names.each { |n| prepare_turn(knob!(n), snapshot_value(name, knob!(n))) }
           time = start_time ? start_time.to_r : launch_time(point, [], default: nil)
 
           names.map { |n|
@@ -1264,6 +1266,14 @@ module MB
           change(:turn, k.name, time, data: data, follows: follows, knob: k) { |t|
             apply.call(@landing_change&.knob || k, @landing_frame || @frame, t)
           }
+        end
+
+        # Has what plays build what a turn of knob +k+ to +value+ needs, before
+        # the turn is put in line (voices: Synth::Growth), so that it lands whole.
+        # Not on the thread that renders in real time (a take that replays has its
+        # lines there, but nobody waits for it).
+        def prepare_turn(k, value)
+          k.prepare_delivery(value) if value.is_a?(Numeric) && k.delivers? && !(@realtime && landing_here?)
         end
 
         # Lands the undos of fader +k+ (a level or pan) that wait for a later
@@ -1703,6 +1713,7 @@ module MB
           waiting = waiting_turn_of(k)&.then { |c| c.time if c.kind == :restore } if k
           time = waiting if waiting && (time.nil? || time < waiting)
           spec = state&.spec if original.sound&.spec
+          prepare_turn(k, state.value) if k && state && state.mode != :follow
           c = change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq, knob: k) { |_t| restore_knob(subject.name, state, k, spec) }
           c.sound = SoundEdits::Landing.new(knob: k, value: state.mode == :follow ? nil : state.value, spec: spec) if c.is_a?(Changes::Change) && k && state
           c

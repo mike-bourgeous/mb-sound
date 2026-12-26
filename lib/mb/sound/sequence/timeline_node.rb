@@ -27,6 +27,7 @@ module MB
           @transport = transport if transport
           @timeline_paused = false
           @timeline_launch = launch.to_r
+          @timeline_origin = origin.to_r
           timeline_start(time.to_r, origin.to_r)
           self
         end
@@ -36,6 +37,9 @@ module MB
         def timeline_launch
           @timeline_launch
         end
+
+        # The origin given with it (whole notes; #start_at).
+        attr_reader :timeline_origin
 
         # Called by Session for each buffer rendered while the timeline is
         # paused (nothing is playing, but e.g. master effects keep running).

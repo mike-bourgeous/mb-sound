@@ -219,6 +219,23 @@ module MB
 
           # The map #collect_branches is filling on this thread, or nil.
           def collecting = Thread.current[:mb_sound_tee_new_branches]
+
+          # Runs the block, a build of something that joins a playing graph
+          # later (voices for a Synth: Synth::Growth), with the branches it
+          # makes on Tees that were there before set aside: such a Tee, which
+          # another thread may be reading, isn't touched until #take_in lets
+          # the branch in.  Returns the Parking, which lists them.
+          def parked
+            outer = Thread.current[:mb_sound_tee_parking]
+            Thread.current[:mb_sound_tee_parking] = parking = Parking.new
+            yield
+            parking
+          ensure
+            Thread.current[:mb_sound_tee_parking] = outer
+          end
+
+          # The Parking #parked is filling on this thread, or nil.
+          def parking = Thread.current[:mb_sound_tee_parking]
         end
 
         class << self
@@ -253,6 +270,27 @@ module MB
                             end
 
         # An individual branch of a Tee, returned by Tee#branches.
+        # The branches a build made on Tees of a playing graph (Tee.parked).
+        class Parking
+          # The branches still to be let in.
+          attr_reader :branches
+
+          def initialize
+            @branches = []
+            @made = {}.compare_by_identity
+          end
+
+          # Notes +tee+ as made by the build itself: its branches are ordinary.
+          def made(tee) = @made[tee] = true
+          def made?(tee) = @made.key?(tee)
+
+          # Lets every branch in that the build still reads.
+          def take_in
+            @branches.select(&:reader).group_by(&:owner_tee).each { |tee, list| tee.take_in(list) }
+            @branches = []
+          end
+        end
+
         class Branch
           extend Forwardable
 
@@ -344,6 +382,13 @@ module MB
             @trace
           end
 
+          # For internal use by Tee#take_in: a parked branch reads from here.
+          def join(index, reader, frame)
+            @index = index
+            @reader = reader
+            @frame = frame
+          end
+
           # Inform the tee that this branch will no longer be used.  This may
           # be useful for dynamically changing routing (see e.g. how
           # bin/fm_synth.rb interacts with Mixer).
@@ -355,6 +400,7 @@ module MB
             end
 
             return nil if @reader.nil? # (two places a cable took over read it, and each lets go of it)
+            return @reader = nil if @index.nil? # (parked: the Tee never had it)
 
             @tee.remove_branch(self)
             @reader.close
@@ -610,6 +656,7 @@ module MB
           raise "Source #{source} for a Tee must respond to #sample (and not be a Ruby Array)" unless source.respond_to?(:sample) && !source.is_a?(Array)
           raise "Source #{source} for a Tee must respond to #sample_rate" unless source.respond_to?(:sample_rate)
 
+          Tee.parking&.made(self)
           @source = source
           @sources = { input: source }.freeze
           @original_source = @source
@@ -654,6 +701,8 @@ module MB
         # This is part of the code to allow multiple references to a single
         # graph node without explicit teeing.
         def add_branch
+          return park_branch if (parking = Tee.parking) && !parking.made?(self)
+
           reader = @cbuf ? @cbuf.reader : IdleReader.new
           branch = Branch.new(self, @branch_index, reader)
           branch.frame = @frame || 0
@@ -680,10 +729,36 @@ module MB
           branch
         end
 
+        # A branch for a reader that joins later (Tee.parked).
+        private def park_branch
+          branch = Branch.new(self, nil, IdleReader.new)
+          branch.frame = 0
+          Tee.parking.branches << branch
+          Tee.collecting&.[]=(branch, true)
+          branch
+        end
+
+        # For internal use by Parking#take_in: lets the branches +list+ in,
+        # reading from where the others are.  Between blocks.
+        def take_in(list)
+          list.each do |branch|
+            branch.join(@branch_index, @cbuf ? @cbuf.reader : IdleReader.new, @frame || 0)
+            @branch_index += 1
+            @branches << branch
+            start_with_others(branch)
+          end
+          @branch_version += 1
+          Tee.branch_changes += 1
+          Plan.changed(self, structure: :branch)
+          Plan.changed(@source, structure: :branch)
+          Plan.changed(@original_source, structure: :branch) unless @original_source.equal?(@source)
+        end
+
         # For internal use: puts the new +branch+ where the furthest of the
         # others at its rate is, not where the source is: a resampled one has
         # read ahead (Branch#lag).
         def start_with_others(branch)
+          return if branch.index.nil? # (parked: #take_in comes here)
           return unless @buffered && @branches.any? { |b| !b.equal?(branch) && b.resampled? }
 
           lag = @branches.filter_map { |b| b.lag if !b.equal?(branch) && b.sample_rate == branch.sample_rate && !b.reader.overflowed? }.min

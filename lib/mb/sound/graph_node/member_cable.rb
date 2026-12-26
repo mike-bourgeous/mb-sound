@@ -150,7 +150,8 @@ module MB
           # +pressures+ two of them (#pressures).
           Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan, :kept, :followers, :pressures, :root) do
             # The number of its voice (0 after the voices: SharedPlace).
-            def index = stream.respond_to?(:index) ? stream.index : 0
+            # (a voice's lane says which one it is: others may join or leave)
+            def index = stream.respond_to?(:index) ? stream : 0
           end
 
           # Sources a member cable takes by name, each a method of a lane's
@@ -823,7 +824,7 @@ module MB
           # thread, for #start_pressure).
           def pressures(followers, stream, synth)
             own = followers.find { |n| n.is_a?(MB::Sound::Notes::Pressure) } or return nil
-            voices = synth&.lane_graphs&.[](stream.index)&.find { |n| n.is_a?(MB::Sound::Notes::Pressure) && n.stream.equal?(own.stream) && !n.equal?(own) }
+            voices = synth&.graph_of(stream)&.find { |n| n.is_a?(MB::Sound::Notes::Pressure) && n.stream.equal?(own.stream) && !n.equal?(own) }
             voices && [own, voices]
           end
 

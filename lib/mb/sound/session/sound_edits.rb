@@ -547,7 +547,7 @@ module MB
         # The voices (Container::Voice) that read knob +k+.
         # (none for a filter after the voices, which no container holds yet)
         def voices_reading(k)
-          member_lanes(k).call.filter_map { |_, _, stream, _, synth| synth.voice(stream.index) if synth.is_a?(MB::Sound::Synth) }.uniq(&:__id__).each { |v| v.session_here = self }
+          member_lanes(k).call.filter_map { |_, _, stream, _, synth| synth.voice(stream) if synth.is_a?(MB::Sound::Synth) }.uniq(&:__id__).each { |v| v.session_here = self }
         end
 
         # The name of a cable from +source+ (a Container::PerVoice).
@@ -847,7 +847,7 @@ module MB
           return if container.nil? || joined.each_key.none? { |k| (k.cables + k.waiting_cables).any?(&:member?) }
 
           found.grep(MB::Sound::Synth).uniq(&:__id__).each do |syn|
-            syn.lane_graphs&.each_with_index { |g, idx| container.wire_member_cables(syn, idx, g.to_a, only: joined) }
+            syn.lane_graphs&.each_with_index { |g, idx| container.wire_member_cables(syn, syn.lanes[idx], g.to_a, only: joined) }
           end
           container.wire_shared_cables(found, only: joined)
         end

@@ -513,6 +513,7 @@ module MB
         @questions_names = nil # (#questions_names?)
         @one_synth = @hands_win = nil # (Arrangement::OneSynth)
         @failed_players = {} # (name => the error a player of that name stopped with; see #player_failed)
+        @planning_carry = nil # (the name whose carry #add is planning: #carry_waits?)
         @last_carry = nil # (the last swap's Carry::Plan; see #last_carry)
         @spills = 0 # (see #spills)
         @taps = []
@@ -949,6 +950,7 @@ module MB
         Plan.install(nodes) # fused plans (see MB::Sound::Plan), after the input's branches
         say_idle_oversampling(found, name) if Container::Run.enabled
         timeline_nodes = found.grep(Sequence::TimelineNode).uniq
+        found.each { |n| n.timeline_list = timeline_nodes if n.is_a?(Synth) } # (voices may join: Synth::Growth)
         # The graph's Synths (see #align_grids), first-buffer setups (e.g.
         # drum voices' skipping), and node set (see Strip#graph_node_set),
         # from one walk here, on the thread that builds it, rather than by
@@ -999,6 +1001,7 @@ module MB
             pending&.kind == :bg && pending.graph ? pending : nil
           }
           old = follows ? nil : @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? } }
+          @planning_carry = name # (to the end: #carry_waits?)
           carried = Carry.plan(follows ? follows.graph : old.input, nodes, found: found, clip: clip, line: line) if follows || old
           # (+full_now+: a time for a swap that cuts, sooner than +time+;
           # Arrangement#rebuild_track in sound design)
@@ -1058,7 +1061,14 @@ module MB
           start_thread
         end
         name
+      ensure
+        @planning_carry = nil if carry
       end
+
+      # True while a rebuild of player +name+ that carries on from what plays
+      # waits to land.  What goes on as what is settled by then, voice by
+      # voice, so none joins or leaves until it has landed (Synth::Growth).
+      def carry_waits?(name) = @planning_carry == name || @changes.any? { |c| c.subject == name && c.carries }
 
       # Keeps a graph #add prepared as a stopped player named +name+, which
       # #resume starts (Arrangement::OneSynth#ready: a synth that waits for
