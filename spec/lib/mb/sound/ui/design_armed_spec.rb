@@ -248,7 +248,7 @@ RSpec.describe('a track whose clip was stopped', :aggregate_failures) do
 
   # True if anything is heard over the next +seconds+.
   def loud?(seconds = 1.5)
-    Array.new((seconds * 60).ceil) { @session.process_buffer[0].dup.tap { |x| @heard << x }.abs.max }.max > 1e-3
+    Array.new((seconds * 60).ceil) { @session.process_buffer[0].dup.tap { |x| @heard << x }.abs.max }.max > 0.01 # (an 808 rings a while)
   end
 
   it 'replays a stop in a scheduled block, and does nothing for a stop that changed nothing in a take' do
