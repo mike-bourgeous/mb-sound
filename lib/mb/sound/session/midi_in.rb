@@ -279,8 +279,9 @@ module MB
         end
 
         # Runs the block with #player_frame at +frame+: a wire input reading
-        # another input's taps in pieces (see MidiInput#pump).
-        def reading_from(frame)
+        # another input's taps in pieces (see MidiInput#pump), or a graph that
+        # starts there asking what stands on one (Notes::Arrivals).
+        public def reading_from(frame)
           old = @player_frame
           @player_frame = frame
           yield

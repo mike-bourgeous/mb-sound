@@ -62,6 +62,59 @@ module MB
           @position ||= 0r
         end
 
+        # The most (seconds) that a part of a graph reads ahead of the rest for
+        # its resampler (`.oversample`): one that is further behind than this
+        # rested.
+        AHEAD = 1/100r
+
+        # Frames by which reads through a resampler fall short of a block.
+        SLACK = 64
+
+        # The sources this one is made from by transforms, as far as they count
+        # one stream time: itself, for a source of its own.
+        def midi_roots = [self]
+
+        # The stream time of this source that session frame +frame+ stands for:
+        # its present, whoever has read it and however far (graph-start-1).
+        #
+        # It is an anchor and the +session+'s frames since, at +rate+, as long
+        # as somebody reads.  Where nobody did for a while the source stood
+        # still, and goes on where it was read to.  Asked only where a graph
+        # starts, wakes, or is moved by a seek (Sequence::TimelineNode#start_at),
+        # so nothing is counted while it plays.
+        def present(session, frame, rate)
+          now = time_at(session, frame, rate)
+          return now if now && now <= position + SLACK / rate.to_r + (@behind || 0)
+
+          # (the Session held weakly: each counts its own frames)
+          (@presents ||= ObjectSpace::WeakKeyMap.new)[session] = [frame, position].freeze
+          position
+        end
+
+        # Says that a graph reads this source +seconds+ behind its present
+        # (`nudge:` beside another track), so #present doesn't take it for one
+        # at rest while that graph alone reads it.
+        def read_behind(seconds)
+          @behind = seconds if @behind.nil? || seconds > @behind
+        end
+
+        # The stream time that session frame +frame+ stood for since the last
+        # time #present found this source at rest, or nil before that.
+        def time_at(session, frame, rate)
+          a = @presents && @presents[session]
+          a && frame >= a[0] ? a[1] + (frame - a[0]) / rate.to_r : nil
+        end
+
+        # The controllers, bends, and channel pressures that stand before this
+        # source is first read (Stream::Standing#controls): none, unless it is
+        # fed by something that went on before.
+        def standing_controls
+          []
+        end
+
+        # Changes when what stands is forgotten (Session::MidiInput).
+        def standing_epoch = 0
+
         # Counts #seek and #restart calls, so readers can tell when the
         # content jumped.
         def generation

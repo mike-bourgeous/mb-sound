@@ -79,6 +79,38 @@ RSpec.describe('a track run again with another rate inside its voice', :aggregat
     end
   end
 
+  # (the old voice had read the note on the bar ahead, for its resampler: the
+  # new one missed it in the nodes that hadn't, so it was silent, or stayed at
+  # the last note's pitch, for the whole note, and later ones could too)
+  parts = {
+    envelope: ->(v, x) { v.hz.sine * over.(v.amp_env(0.005, 0.1, 0.5, 0.05), x) * 0.3 },
+    oscillator: ->(v, x) { over.(v.hz.sine, x) * v.amp_env(0.005, 0.1, 0.5, 0.05) * 0.3 },
+    voice: ->(v, x) { over.(v.hz.sine * v.amp_env(0.005, 0.1, 0.5, 0.05) * 0.3, x) },
+  }
+  parts.each do |name, voice|
+    [[2, 2], [2, 1], [4, 2]].each do |from, to|
+      it "plays the note on the bar where it lands, and those after (#{name}, x#{from} to x#{to})", **(from == 4 ? { slow: true } : {}) do
+        a, b = [from, to].map { |x| proc { |v| voice.(v, x) } }
+        notes = [[0r, 1/4r, 48, 0.9], [1/4r, 1/8r, 60, 0.6], [1/2r, 1/4r, 55, 0.5], [3/4r, 1/8r, 67, 0.7]]
+        [1, 2].each do |voices|
+          got, want = [play(a, { 100 => b }, voices: voices, count: 570, notes: notes), play(b, voices: voices, count: 570, notes: notes)].map { |x| Numo::SFloat.concatenate(x) }
+          # Each note's level and pitch (its upward zero crossings) in the two
+          # bars from the rebuild on, 60 to 120 ms into it (past the release of the last)
+          heard = ->(x) {
+            [1, 2].product([0, 1/4r, 1/2r, 3/4r]).map { |bar, pos|
+              s = x[(((bar + pos) * 48_000).to_i + 2880)...(((bar + pos) * 48_000).to_i + 5760)]
+              [s.abs.max, ((s[0...-1] <= 0) & (s[1..] > 0)).count]
+            }
+          }
+          heard.(got).zip(heard.(want)).each_with_index do |((level, waves), (level2, waves2)), i|
+            expect(level).to be_within(0.05 * level2 + 1e-4).of(level2), "note #{i}, #{voices} voices: level #{level}, not #{level2}"
+            expect(waves).to be_within(1).of(waves2), "note #{i}, #{voices} voices: #{waves} waves, not #{waves2}"
+          end
+        end
+      end
+    end
+  end
+
   it 'plays on in time with plans off, and on one voice' do
     plain = proc { |v| voices[:voice].(v, 1) }
     fast = proc { |v| voices[:voice].(v, 2) }

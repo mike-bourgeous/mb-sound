@@ -117,6 +117,7 @@ module MB
             @index = 0      # steps played since the pattern started
             @origin = nil   # timeline position of step 0 (start: :key)
             @next_step = nil # the next step's timeline position, or nil when idle
+            @catching_up = false # (#catch_up)
             @immediate = nil # an off-grid first step's position (start: :hybrid)
 
             parts = [mode.inspect, @rate_label]
@@ -194,6 +195,12 @@ module MB
             end
 
             [seed, draws].freeze
+          end
+
+          # Counts the steps of the next read, all but the last (Transform#catch_up).
+          def catch_up
+            @catching_up = true
+            super
           end
 
           private
@@ -311,6 +318,12 @@ module MB
           end
 
           def process(events, from, to)
+            if @catching_up && counts?
+              @catching_up = false
+              window = stream_time_at(timeline_at(to) - @rate * PAST_STEPS)
+              return process(count_steps(events, window), window, to) if window > from
+            end
+
             idx = 0
             loop do
               step = next_step(from)
@@ -496,20 +509,30 @@ module MB
           # (#past; a pad held for long has thousands of steps behind it, so all
           # but the last are counted, not played)
           def past_output(events, time)
-            return super if @rates || @rate_param || @immediate || @start == :hybrid
+            return super unless counts?
 
-            window = timeline_at(time) - @rate * PAST_STEPS
-            early, late = events.partition { |e| timeline_at(e.time) <= window }
-            early.each { |e| input(e) }
-            if @next_step && @next_step < window
-              n = ((window - @next_step) / @rate).ceil
-              @index += n
-              @next_step += n * @rate
-            end
-            process(late, stream_time_at(window), time)
+            window = stream_time_at(timeline_at(time) - @rate * PAST_STEPS)
+            process(count_steps(events, window), window, time)
             out = []
             flush(time, out)
             out
+          end
+
+          # True if the steps of a stretch can be counted without playing them.
+          def counts? = !(@rates || @rate_param || @immediate || @start == :hybrid)
+
+          # Takes the input's +events+ up to stream time +window+, counting the
+          # steps until there; returns the later events.
+          def count_steps(events, window)
+            early, late = events.partition { |e| e.time <= window }
+            early.each { |e| input(e) }
+            wn = timeline_at(window)
+            if @next_step && @next_step < wn
+              n = ((wn - @next_step) / @rate).ceil
+              @index += n
+              @next_step += n * @rate
+            end
+            late
           end
 
           def play_step(step_wn, step_time)

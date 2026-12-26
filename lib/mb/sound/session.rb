@@ -581,6 +581,7 @@ module MB
         @epoch = nil
         @replay_epoch = nil
         @span_players = nil
+        @source_readers = nil # (#source_shared?)
         @span_graphs = nil
         # The span being rendered, for taps that stamp what they see (see
         # Session.span; MIDI::Stream#spy)
@@ -837,6 +838,30 @@ module MB
         GraphNode.graphs(to_nodes(sound)).grep(Sequence::TimelineNode).uniq
       end
 
+      # True if two players or more read any of the MIDI sources +roots+
+      # (MIDI::Source#midi_roots), asleep or not.  Asked where a graph starts
+      # or wakes, never while it plays.
+      def source_shared?(roots)
+        readers = @mutex.owned? ? source_readers : @mutex.synchronize { source_readers }
+        roots.any? { |r| (readers[r] || 0) > 1 }
+      end
+
+      # How many players read each MIDI source ({ source => count }, by
+      # identity), listed once a span and set of players.  Called with @mutex
+      # held.
+      def source_readers
+        key = [@frame, @players.length, @players.each_key.max]
+        return @source_readers[1] if @source_readers && @source_readers[0] == key
+
+        counts = {}.compare_by_identity
+        @players.each_value { |p|
+          p.timeline_nodes.filter_map { |n| n.midi_roots if n.respond_to?(:midi_roots) }.flatten.uniq(&:__id__).each { |r| counts[r] = (counts[r] || 0) + 1 }
+        }
+        @source_readers = [key, counts]
+        counts
+      end
+      private :source_readers
+
       # The timeline nodes of the player named +name+ (playing, stopped, or
       # waiting in the change queue), or an empty Array.
       def timeline_nodes_of(name)
@@ -949,7 +974,7 @@ module MB
         input = MB::Sound::GraphNodeInput.new(nodes)
         Plan.install(nodes) # fused plans (see MB::Sound::Plan), after the input's branches
         say_idle_oversampling(found, name) if Container::Run.enabled
-        timeline_nodes = found.grep(Sequence::TimelineNode).uniq
+        timeline_nodes = Notes::Arrivals.with(found.grep(Sequence::TimelineNode).uniq, found)
         found.each { |n| n.timeline_list = timeline_nodes if n.is_a?(Synth) } # (voices may join: Synth::Growth)
         # The graph's Synths (see #align_grids), first-buffer setups (e.g.
         # drum voices' skipping), and node set (see Strip#graph_node_set),
@@ -2054,6 +2079,12 @@ module MB
         # A Stamp for the sample +offset+ frames into the span.
         def stamp(offset = 0)
           Stamp.at(moving ? Sequence::Transport.position_at(pos, offset, per_sample) : pos, session.transport, frame: frame + offset)
+        end
+
+        # The session frame that holds timeline position +time+ (the span's
+        # first on a timeline that stands).
+        def frame_of(time)
+          moving ? frame + ((time - pos) / per_sample).round : frame
         end
       end
 

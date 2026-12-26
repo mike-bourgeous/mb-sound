@@ -207,6 +207,7 @@ module MB
           @mutex.synchronize {
             p = @players.each_value.find { |pl| pl.name == slot.player && pl.current? }
             p.timeline_nodes = (p.timeline_nodes + chain.timeline_nodes).uniq if p
+            @source_readers = nil
           }
         end
 

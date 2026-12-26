@@ -73,6 +73,12 @@ module MB
             {}
           end
 
+          def input_late = @shift
+
+          # (its content reads each graph's own notes: a new one takes the
+          # parent's as they are)
+          def standing_controls = @parent.standing_controls
+
           private
 
           def read_events(from, to)
