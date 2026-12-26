@@ -85,6 +85,67 @@ RSpec.describe('a clip that several tracks play', :aggregate_failures) do
     end
   end
 
+  # Tracks a (left) and b (right) of synths on $n, with +acts+.
+  def synths(notes, acts, size: 800, seconds: 6, b: true, options: {})
+    MB::Sound.rewind
+    MB::Sound.bpm(120)
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: size, raise_errors: true, master_gain: 1)
+    @sessions << s
+    run = ->(code) { MB::Sound::Session.with_context(session: s) { MB::Sound.instance_exec(&code) } }
+    n = run.(notes)
+    line = ->(side) { n.synth(voices: 4, seed: 4) { |v| v.number * v.gate * 0.005 }.pan(side) }
+    run.(-> { track :a, line.(-1); bg :a, in: 1.beat })
+    run.(-> { track :b, line.(1), **options; bg :b, in: 1.beat }) if b
+    acts = acts.dup
+    out = (seconds * 48_000 / size).to_i.times.map { |i|
+      run.(acts.shift[1]) while acts[0] && acts[0][0] * 48_000 <= i * size
+      s.process_buffer(size).map(&:dup)
+    }
+    out.transpose.map { |x| Numo::SFloat.concatenate(x) }
+  end
+
+  # (undo has the notes in progress sound in the track it brings back; the clip
+  # sent them to the other one as well, and nothing ended the second)
+  loops = {
+    'a loop' => -> { bpm 123; seq(60, 64, 67, 71).n8.loop.notes },
+    'a pad' => -> { bpm 123; events([0r, 3/2r, 48, 1.0], [3/2r, 1/2r, 50, 1.0], length: 2r).loop.notes }
+  }
+  loops.each do |kind, notes|
+    it "leaves no note of #{kind} on when an undo brings a track back in the middle of a block" do
+      alone, = synths(notes, [], b: false, seconds: 7)
+      acts = [[-> { stop :b }, -> { undo }], [-> { stop :b, at: :now }, -> { undo at: :now }], [-> { mute :b }, -> { undo at: :now }]]
+      acts.each do |away, back|
+        a, b = synths(notes, [[2.6, away], [4.1, back]], seconds: 7)
+        expect((a - alone).abs.max).to be < 1e-5
+        next if kind == 'a pad' && back == acts[2][1] # (a note that began in a mute waits for the next)
+        expect(b[-24_000..].abs.max).to be > 0.1
+        expect((b[-24_000..] - a[-24_000..]).abs.max).to be < 1e-5
+      end
+    end
+  end
+
+  # (it began in the rest)
+  it 'has a note in progress sound at once in the track an undo brings back' do
+    a, b = synths(loops['a pad'], [[3.6, -> { stop :b, at: :now }], [4.5, -> { undo at: :now }]])
+    expect(a[(4.6 * 48_000).to_i]).to be > 0.1
+    expect(b[(4.6 * 48_000).to_i]).to eq(a[(4.6 * 48_000).to_i])
+  end
+
+  it 'keeps both in place through rests when one is nudged or leads' do
+    notes = -> { events([0r, 1/8r, 60, 1.0], [1/4r, 1/8r, 64, 1.0], length: 1/2r).loop.notes }
+    alone, = synths(notes, [], b: false)
+    [[{ nudge: 0.02.seconds }, 960], [{ lead: 0.03.seconds }, -1440]].each do |options, late|
+      %i[a b].each do |who|
+        a, b = synths(notes, [[1.6, -> { mute who }], [2.1, -> { unmute who }], [2.6, -> { mute who }], [3.1, -> { unmute who }]], options: options)
+        at = (4 * 48_000)...(5.5 * 48_000).to_i
+        moved = b[(at.begin + late)...(at.end + late)]
+        # (a sample's rounding at the edges of the notes)
+        expect((a[at] - alone[at]).abs.gt(1e-3).count).to be < 20, "#{options}, #{who} rests: a moved"
+        expect((moved - alone[at]).abs.gt(1e-3).count).to be < 20, "#{options}, #{who} rests: b moved"
+      end
+    end
+  end
+
   # (a clip's source has one distance from the timeline, and each synth its own:
   # it used to come from how far apart the tracks' readers happened to be)
   { 'nudge: 20.ms' => 0.02, 'nudge: -20.ms' => -0.02, 'lead: 50.ms' => -0.05 }.each do |option, late|

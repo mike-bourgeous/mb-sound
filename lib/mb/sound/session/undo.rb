@@ -749,7 +749,7 @@ module MB
                 unless revive_ringing(name, time, input: old.input) || revive_fading(name, nil, input: old.input)
                   start_player(name: name, input: old.input, description: old.description, timeline_nodes: old.timeline_nodes, start: time, fade: declick, container: old.container)
                   # (a held track's clip comes back with its next note)
-                  old.timeline_nodes.each { |n| n.join_in if n.is_a?(MIDI::ClipSource) } unless @held_tracks.include?(name) || struck?(old.input)
+                  old.timeline_nodes.each { |n| n.join_in(at_start: true) if n.is_a?(MIDI::ClipSource) || n.is_a?(MIDI::Transform::Place) } unless @held_tracks.include?(name) || struck?(old.input)
                 end
               end
             elsif current && waits_for_keys?(current) && start_ringing(current, time, keys: true)

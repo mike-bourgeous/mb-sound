@@ -143,7 +143,7 @@ module MB
           @hold_state = nil # (nil, :pending, :held; see #timeline_hold)
           @catch_up = nil # (see #timeline_start)
           @seeks = nil # (the transport's seek generation at the last start)
-          @presents = nil # (Source#present)
+          @presents = @behind = nil # (Source#present)
           @preparers = nil # (see #prepare_with)
           @port = Session::Hands.building&.port_for(clip) # (see #port)
           @ring_stay = false
@@ -362,10 +362,15 @@ module MB
         # Has the notes in progress where this source starts next (or takes its
         # clip back) sound from there, partway through: a graph an undo brings
         # back in the middle of a held note.
-        def join_in
-          @join_in = true
+        # +at_start+: only from the next #start_at on (another track may read it
+        # first in the block where the graph comes back).
+        def join_in(at_start: false)
+          @join_in = at_start ? :start : true
           self
         end
+
+        # True until the read that #join_in is for.
+        def joining? = @join_in == true
 
         # The clip silenced by #ring_out, or nil if not ringing out.
         attr_reader :ring_clip
@@ -850,6 +855,8 @@ module MB
         # clips from their start at +origin+.
         def timeline_start(time, origin)
           at = reading_at(time)
+          joining = @join_in == :start
+          @join_in = true if joining
 
           # The first start of a source carrying on from a replaced one
           # (#carry_adopt): its clip where the old one had it, a swap's
@@ -880,7 +887,12 @@ module MB
           fresh = @graph_origin != origin
           if at # (another graph plays this source)
             # (a start with nothing read past it may be its only graph's, run again)
-            return @graph_origin = origin if (at != time || time != origin) && plays?(at) && goes_on?((fresh ? nil : @swap_anchor) || timeline_launch || origin, origin)
+            if (at != time || time != origin) && plays?(at) && goes_on?((fresh ? nil : @swap_anchor) || timeline_launch || origin, origin)
+              # (the notes in progress are for the graph that comes back alone:
+              # Transform::Place#join_in)
+              @join_in = false if joining
+              return @graph_origin = origin
+            end
 
             @catch_up = transport.seconds_of(at - time) if at > time
             time = at if at < time
@@ -979,7 +991,7 @@ module MB
 
         def read_events(from, to)
           return hand_notes_over(from) + read_on(from, to) if @carried_moved
-          return read_on(from, to) unless @join_in && @pending_swap.nil?
+          return read_on(from, to) unless joining? && @pending_swap.nil?
           @join_in = false
           notes_here(from) + read_on(from, to)
         end
@@ -1084,7 +1096,7 @@ module MB
               @chase = chase_at(split)
               out << Jump.new(split)
               out << Event.cc(ALL_SOUND_OFF, 0, channel: @channel, time: split) if choke
-              if @join_in && @ring_clip.nil?
+              if joining? && @ring_clip.nil?
                 @join_in = false
                 out.concat(notes_here(split))
               end

@@ -76,6 +76,8 @@ module MB
             @missed = {}
             @lead = 0r
             @ahead = nil
+            @own_ahead = 0r # (#own_ahead, as it was applied last)
+            @join_in = false
             @seen_block = nil # (the player's frame in the last block)
             @seen_frame = nil # (a session frame, and where this read from there)
             @seen_from = nil
@@ -86,6 +88,14 @@ module MB
           # `lead:` and `nudge:`, Arrangement#set_ahead).  A clip's source has
           # one, too, for all tracks that play it: the last one built.
           attr_writer :ahead
+
+          # Has the notes that it would leave out, of a clip that other tracks
+          # play on, sound from where it starts next, partway through
+          # (MIDI::ClipSource#join_in: the graph that an undo brings back).
+          def join_in(at_start: true)
+            @join_in = true
+            self
+          end
 
           # (what stands is sent as the synth starts to read: #arrive)
           def standing_controls = []
@@ -110,7 +120,7 @@ module MB
           # +session+.
           def lead_in(session)
             now = @seen_frame && time_at(session, @seen_frame, session.sample_rate)
-            now ? @lead = MB::M.max(@seen_from - now, 0r) : @lead
+            now ? @lead = MB::M.max(@seen_from - now - @own_ahead, 0r) : @lead
           end
 
           private
@@ -143,6 +153,8 @@ module MB
           # Returns what it still needs of what it left out, at +from+, or nil.
           def arrive(from, span, frame)
             @starting = false
+            joining = @join_in
+            @join_in = false
             session = span.session
             rate = span.sample_rate
             now = present(session, frame, rate) + input_late
@@ -153,7 +165,9 @@ module MB
             lead_in(session)
             fresh = @fresh
             @fresh = false
-            target = now + @lead + own_ahead(session, shared)
+            @own_ahead = own_ahead(session, shared)
+            midi_roots.each { |r| r.read_behind(-@own_ahead) } if @own_ahead < 0
+            target = now + @lead + @own_ahead
             # (a new one may be made where others have read ahead to; one that plays
             # never goes back)
             return fresh ? standing_now(from) : nil if place == target || (place > target && !fresh)
@@ -163,7 +177,17 @@ module MB
             @input.cursor = target
             @late = target - from
             out = kept(gap, from)
-            fresh ? standing_now(from) : out
+            return standing_now(from) if fresh
+            joining ? out.concat(joined(target, from)) : out
+          end
+
+          # The notes left out that are in progress at the input's stream time
+          # +target+, to sound from +from+ (#join_in).
+          def joined(target, from)
+            source = midi_roots[0]
+            return [] if realtime_input? || (source.respond_to?(:joining?) && source.joining?)
+            notes = @parent.standing(target).select { |e| e.type == :note_on && @missed.key?([e.channel, e.note]) }
+            notes.each { |e| @missed.delete([e.channel, e.note]) }.map { |e| e.at(from) }
           end
 
           # How far (seconds) this graph plays ahead of a clip it shares: its
@@ -225,6 +249,8 @@ module MB
 
             events.reject { |e|
               forget(e)
+              # (a key that was let go unheard is pressed again: its end is this one's)
+              @missed.delete([e.channel, e.note]) if e.type == :note_on && realtime_input?
               e.type == :note_off ? left_out?(e) : e.type == :poly_pressure && @missed.key?([e.channel, e.note])
             }
           end

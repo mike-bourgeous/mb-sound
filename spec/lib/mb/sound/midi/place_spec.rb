@@ -434,6 +434,11 @@ RSpec.describe(MB::Sound::MIDI::Transform::Place, :aggregate_failures) do
       end
     end
 
+    it 'ends a key pressed in the rest and again after it, its first note-off lost' do
+      events = [e([0x90, 60, 100], 0.7r), e([0x90, 60, 100], 1.2r), e([0x80, 60, 0], 1.4r)]
+      expect(rested(events, [1.3, 1.6]) { |v| v.gate * 0.5 }).to eq([[0.5, 0.5], [0, 0]])
+    end
+
     it 'keeps an NRPN beside an RPN of the same number, and the pressure on a held key' do
       nrpn = [[99, 0], [98, 5], [6, 70], [38, 0]].map { |n, v| e([0xb0, n, v], 0.6r) }
       rpn = [[101, 0], [100, 5], [6, 10], [38, 0]].map { |n, v| e([0xb0, n, v], 0.7r) }

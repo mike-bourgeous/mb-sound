@@ -84,11 +84,18 @@ module MB
         # so nothing is counted while it plays.
         def present(session, frame, rate)
           now = time_at(session, frame, rate)
-          return now if now && now <= position + SLACK / rate.to_r
+          return now if now && now <= position + SLACK / rate.to_r + (@behind || 0)
 
           # (the Session held weakly: each counts its own frames)
           (@presents ||= ObjectSpace::WeakKeyMap.new)[session] = [frame, position].freeze
           position
+        end
+
+        # Says that a graph reads this source +seconds+ behind its present
+        # (`nudge:` beside another track), so #present doesn't take it for one
+        # at rest while that graph alone reads it.
+        def read_behind(seconds)
+          @behind = seconds if @behind.nil? || seconds > @behind
         end
 
         # The stream time that session frame +frame+ stood for since the last

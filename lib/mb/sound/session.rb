@@ -580,6 +580,7 @@ module MB
         @epoch = nil
         @replay_epoch = nil
         @span_players = nil
+        @source_readers = nil # (#source_shared?)
         @span_graphs = nil
         # The span being rendered, for taps that stamp what they see (see
         # Session.span; MIDI::Stream#spy)
@@ -840,9 +841,25 @@ module MB
       # (MIDI::Source#midi_roots), asleep or not.  Asked where a graph starts
       # or wakes, never while it plays.
       def source_shared?(roots)
-        players = @mutex.owned? ? @players.values : @mutex.synchronize { @players.values }
-        players.count { |p| p.timeline_nodes.any? { |n| n.respond_to?(:midi_roots) && n.midi_roots.any? { |a| roots.any? { |b| a.equal?(b) } } } } > 1
+        readers = @mutex.owned? ? source_readers : @mutex.synchronize { source_readers }
+        roots.any? { |r| (readers[r] || 0) > 1 }
       end
+
+      # How many players read each MIDI source ({ source => count }, by
+      # identity), listed once a span and set of players.  Called with @mutex
+      # held.
+      def source_readers
+        key = [@frame, @players.length, @players.each_key.max]
+        return @source_readers[1] if @source_readers && @source_readers[0] == key
+
+        counts = {}.compare_by_identity
+        @players.each_value { |p|
+          p.timeline_nodes.filter_map { |n| n.midi_roots if n.respond_to?(:midi_roots) }.flatten.uniq(&:__id__).each { |r| counts[r] = (counts[r] || 0) + 1 }
+        }
+        @source_readers = [key, counts]
+        counts
+      end
+      private :source_readers
 
       # The timeline nodes of the player named +name+ (playing, stopped, or
       # waiting in the change queue), or an empty Array.

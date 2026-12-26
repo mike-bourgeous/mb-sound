@@ -29,7 +29,7 @@ module MB
           # Set when asked for (here so every transform has one instance variable
           # layout; see GraphNode::IvarPreset)
           @chased = @mapped_chase = @feedback_sources = @graph_node_name = @past = @late = nil
-          @read_step = @presents = nil
+          @read_step = @presents = @behind = nil
         end
 
         # The parent's generation (content jumps happen at the root source).

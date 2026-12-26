@@ -89,7 +89,7 @@ RSpec.describe('two tracks that share their notes', :aggregate_failures) do
         next unless vi == (si + ai) % voices.length
         i += 1
         it "plays #{what} in #{kind} in time after #{act}", **(i % 15 == 0 || act == 'mute' ? {} : { slow: true }) do
-          [256, 800].each do |size|
+          [367, 800].each do |size| # (at 367 the bars fall inside a block)
             a, b = tracks(share, voice, code, size, code.empty? ? 1.3 : 0)
             alone, = tracks(share, voice, code.reject { |_, _, only| only == :b }, size, nil)
             # (an edge inside .oversample rings for a few samples)

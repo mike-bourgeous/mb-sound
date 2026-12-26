@@ -9,15 +9,15 @@ module MB
         # aftertouch of a key that is held down moved nothing until the finger
         # did (GC2).
         class Standing
-        class << self
-          # Who takes a key that is down as it starts: :synths (it sounds there at
-          # once), :arps (an arpeggio, or an echo, of a graph's own plays the
-          # chord), both, or none (the default: from the next key on).  Not
-          # public: two questions for the maintainer (GC6, GC7), set by
-          # MB_SOUND_HELD_KEYS=synths,arps.
-          attr_accessor :held_keys
-        end
-        self.held_keys = ENV['MB_SOUND_HELD_KEYS'].to_s.split(',').map(&:to_sym).freeze
+          class << self
+            # Who takes a key that is down as it starts: :synths (it sounds there at
+            # once), :arps (an arpeggio, or an echo, of a graph's own plays the
+            # chord), both, or none (the default: from the next key on).  Not
+            # public: two questions for the maintainer (GC6, GC7), set by
+            # MB_SOUND_HELD_KEYS=synths,arps.
+            attr_accessor :held_keys
+          end
+          self.held_keys = ENV['MB_SOUND_HELD_KEYS'].to_s.split(',').map(&:to_sym).freeze
 
           def initialize
             @events = {}
