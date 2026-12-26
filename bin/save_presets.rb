@@ -319,17 +319,17 @@ module MB::Sound
   # ReverbMatch.graph, as ReverbMatch#save writes them.
   LIBRARY_PRESET_FITS = {
     fit_room: {
-      settings: { room_size: 0.9, decay: 0.8317, damping: 0.7656, predelay: 0.0, wet: 1, dry: 0, makeup: false, seed: 1, level: 0.9996, extra_time: 1.4 },
+      settings: { room_size: 0.9, decay: 0.8317, damping: 0.7656, predelay: 0.0, wet: 1, dry: 0, seed: 1, level: 1.8945, extra_time: 1.4 },
       eq: { 125 => 7.52, 250 => 4.1, 500 => 1.63, 1000 => 1.13, 4000 => -2.69, 8000 => -11.87 }, width: 0.773,
       tags: %i[fitted small dark], about: 'A small dark room (T60 0.92 s at 125 Hz to 0.30 s at 8 kHz), the FDN fitted by reverb_match to a synthesized impulse',
     },
     fit_hall: {
-      settings: { room_size: 0.9, decay: 2.583, lowpass: 8786.6, predelay: 0.00225, wet: 1, dry: 0, makeup: false, seed: 1, level: 0.6581, extra_time: 4.5 },
+      settings: { room_size: 0.9, decay: 2.583, lowpass: 8786.6, predelay: 0.00225, wet: 1, dry: 0, seed: 1, level: 1.8429, extra_time: 4.5 },
       eq: { 125 => 3.58, 250 => 1.9, 500 => 0.9, 1000 => -1.25, 2000 => -1.34, 4000 => -1.71, 8000 => -2.07 }, width: 0.882,
       tags: %i[fitted big warm], about: 'A warm hall (T60 3.0 s at 125 Hz to 1.0 s at 8 kHz), the FDN fitted by reverb_match to a synthesized impulse',
     },
     fit_space: {
-      settings: { room_size: 0.9, decay: 5.3665, damping: 0.8032, channels: 16, predelay: 0.02104, wet: 1, dry: 0, makeup: false, seed: 1, level: 0.3821, extra_time: 8.4 },
+      settings: { room_size: 0.9, decay: 5.3665, damping: 0.8032, channels: 16, predelay: 0.02104, wet: 1, dry: 0, seed: 1, level: 1.4454, extra_time: 8.4 },
       eq: { 125 => -0.78, 1000 => -0.8, 2000 => -0.26, 4000 => -0.83, 8000 => 2.56 }, width: 0.959,
       tags: %i[fitted huge long], about: 'A big space (T60 5.6 s at 125 Hz to 2.6 s at 8 kHz), the FDN fitted by reverb_match to a synthesized impulse',
     },

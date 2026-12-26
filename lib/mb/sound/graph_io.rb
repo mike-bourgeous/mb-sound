@@ -287,9 +287,9 @@ module MB
       # normalizing the wet level across reverb presets"): a reverb's
       # `mix:` and `wet:` count from the dry sound's own loudness
       # (GraphNode::Reverb::Makeup), and a `mix:` takes the place of the
-      # preset's own balance.  Older documents' reverbs load with `makeup:
-      # false`, the levels they had, and save again with it
-      # (Loader#old_reverb_arguments).
+      # preset's own balance.  Older documents' reverbs keep the levels they
+      # had, and when saved again the `graph` line says which sounds do:
+      # `reverbs: { pad: 49 }` (GraphNode::Reverb::OldLevels).
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -487,7 +487,7 @@ module MB
         # Knobs that COMPARE has at their definition are written as the
         # edits it put aside (GraphNode::Knob.as_edited): a save keeps what
         # was made, not what is listened to just then.
-        def dump(graph, **options) = GraphNode::Knob.as_edited { dump_text(graph, **options) }
+        def dump(graph, **options) = GraphNode::Knob.as_edited { GraphNode::Reverb::OldLevels.in_document { dump_text(graph, **options) } }
 
         private def dump_text(graph, name: nil, kind: nil, inputs: {}, params: {}, options: {}, from: nil, meta: {}, assets: nil, stand_ins: nil, without: nil, leave_out: false, left_out: nil)
           # (values that set a set up save as that set: Tracker::Set)

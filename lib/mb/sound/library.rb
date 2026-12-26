@@ -70,8 +70,8 @@ module MB
       #
       # Format 10 (GraphIO::FORMATS :even_reverbs): a reverb's `mix:` and
       # `wet:` count from the dry sound's loudness; older files' reverbs and
-      # reverb presets load with `makeup: false`, and statements copied out
-      # of them gain it (FileLoader.upgrade).
+      # reverb presets keep the levels they had, and statements copied out
+      # of them gain a `level:` that says so (FileLoader.upgrade).
       FORMAT = 10
 
       # Words of graph document names that become tags (the genre prefix of

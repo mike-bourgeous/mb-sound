@@ -62,17 +62,18 @@ module MB
         # top of the preset's: `fx :pad, L.fx.hall.with(decay: 3)`.  Its knobs
         # on a track start where they say.
         def effect_with(entry, settings)
-          bad = settings.keys - GraphNode::Reverb::OPTIONS
+          own = GraphNode::Reverb::OldLevels::OWN
+          bad = settings.keys - GraphNode::Reverb::OPTIONS - (settings[:makeup].equal?(own) ? [:makeup] : [])
           raise ArgumentError, "#{entry.head_path} has no setting #{bad[0].inspect}#{Library.suggest(bad[0], GraphNode::Reverb::OPTIONS)}" unless bad.empty?
           settings.each { |k, v|
-            next if MB::Sound::RubyValue.text(v)
+            next if v.equal?(own) || MB::Sound::RubyValue.text(v)
             raise ArgumentError, "#{entry.head_path}.with(#{k}: ...) takes a plain value (3, -6.db, 250.ms; got #{v.inspect}); a signal goes in a block: fx :track, ->(s) { s.reverb(#{entry.name.inspect}, #{k}: ...) }"
           }
           given = entry.given.merge(settings)
           base = entry.given.empty? ? entry.settings : Library.index.lookup(:reverb, entry.name, note: false)&.settings || entry.settings
-          if given[:makeup] == false && !base.key?(:makeup) && entry.shelf&.shipped?
+          if given[:makeup].equal?(own) && !base.key?(:makeup) && entry.shelf&.shipped?
             base = GraphNode::Reverb.old_levels(entry.name, base)
-          elsif given.key?(:mix) && base[:makeup] != false && given[:makeup] != false
+          elsif given.key?(:mix) && ![base, given].any? { |s| s[:makeup].equal?(own) }
             base = base.except(:wet, :dry) # (a mix takes the place of the preset's balance)
           end
           entry.copy(given: Library.deep_freeze(given), settings: base.merge(given))

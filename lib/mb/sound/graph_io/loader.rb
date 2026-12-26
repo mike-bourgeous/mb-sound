@@ -208,9 +208,11 @@ module MB
           # before the filter (documents before format 46, when :input was
           # the default; see #old_drive_arguments)
           @old_drive = false
-          # Whether reverbs without makeup: play at their networks' own level
-          # (documents before format 50; see #old_reverb_arguments)
+          # Whether reverbs play at their networks' own level (documents
+          # before format 50, or whose `graph` line says so; see
+          # #old_reverb?), and where in the text
           @old_reverb = false
+          @old_reverb_spans = []
           @path = path
           @label = path || '(graph document)'
           @given_inputs = inputs.transform_keys(&:to_sym)
@@ -450,6 +452,7 @@ module MB
             reopen_designed(body)
             # The header's clocks (after its knobs, which speeds may name)
             @document.clocks.each { |n, spec| @session.define_clock(n, spec[:base], speed: spec[:speed] || 1) }
+            @old_reverb_spans = GraphNode::Reverb::OldLevels.spans(body, @document.header[:reverbs])
             fresh_limits!
             scope = Scope.new
             # Graphs built here (graph tracks, clips' sums) keep the
@@ -460,7 +463,9 @@ module MB
                 if s.is_a?(Prism::LocalVariableWriteNode)
                   eval_node(s, scope)
                 elsif s.is_a?(Prism::CallNode) && s.receiver.nil? && SET_COMMANDS.include?(s.name)
-                  set_command(s, scope)
+                  # (before format 50 an effect it names, `fx: :hall`, is the
+                  # reverb of then; a newer one in an old take is its own)
+                  GraphNode::Reverb.with_makeup(!old_reverb?(s)) { set_command(s, scope) }
                 else
                   raise error(s, "a set document holds set commands (#{SET_COMMANDS.join(', ')}) and assignments")
                 end
@@ -476,10 +481,8 @@ module MB
             run = @old_drive ? -> { Filter::FourPole.with_drive_mode(:input, &load) } : load
             # (and before 49 acid's touching notes are one: said on its track)
             held = @old_legato ? -> { Library::Former.holding(&run) } : run
-            # (and before 50 an effect it names, `fx: :hall`, is the reverb of then)
-            # (a newer one, loaded by an old take's line, is its own)
-            even = -> { GraphNode::Reverb.with_makeup(!@old_reverb, &held) }
-            Arrangement::TrackKnobs.owning(owned) { @old_ring ? GraphNode::Mixer.with_ring(:first, &even) : even.call }
+            # (#as_old_reverb)
+            Arrangement::TrackKnobs.owning(owned) { @old_ring ? GraphNode::Mixer.with_ring(:first, &held) : held.call }
             legacy_osc_levels if @legacy_paths
             # (the track line may have given the lines to a sound of its own)
             @reopened&.each { |c| (@session.container?(c.name) || c).list_unplaced! }
@@ -723,6 +726,8 @@ module MB
               @old_reverb = !GraphIO.since?(version, :even_reverbs)
               @comment_notes = GraphIO.since?(version, :metadata)
               @document.read_graph_line(kwargs, offsets: @header_offsets || {})
+              old = @document.header[:reverbs]
+              @old_reverb ||= old.is_a?(Integer) && !GraphIO.since?(old, :even_reverbs)
             when :inputs
               bad = args.reject { |a| a.is_a?(Symbol) }
               raise error(node, "inputs takes Symbols (inputs :midi), not #{bad.map(&:inspect).join(', ')}") unless bad.empty?
@@ -1531,7 +1536,7 @@ module MB
           when Prism::CallNode
             v = eval_call(node, scope)
             say_new_shimmer(v) if @old_shimmer && v.is_a?(Library::Entry)
-            v = GraphNode::Reverb.with_makeup(false) { GraphNode::Reverb.entry_as_of(v) } if @old_reverb && v.is_a?(Library::Entry)
+            v = GraphNode::Reverb.with_makeup(false) { GraphNode::Reverb.entry_as_of(v) } if v.is_a?(Library::Entry) && old_reverb?(node)
             if @note_comments
               Comments.note(v, @note_comments[node]) if @note_comments.key?(node)
               Comments.args(v, @arg_comments[node]) if @arg_comments.key?(node)
@@ -1684,7 +1689,7 @@ module MB
           kwargs = old_shimmer_arguments(name, args, kwargs) if @old_shimmer
           kwargs = old_release_arguments(receiver, name, kwargs) if @old_release
           kwargs = old_drive_arguments(name, kwargs) if @old_drive
-          kwargs = old_reverb_arguments(receiver, name, kwargs) if name == :reverb
+          kwargs = old_reverb_arguments(receiver, name, kwargs, node) if name == :reverb
           args, kwargs = old_legato_arguments(receiver, name, args, kwargs) if @old_legato
           kwargs = old_mix_arguments(receiver, name, kwargs) if @legacy_paths
           # (before format 38 `lp4(800, quality: 4)` was saved with its cell's
@@ -1813,14 +1818,20 @@ module MB
 
         # Keywords for a reverb in a document older than format 50, when each
         # network played at its own level and `mix:` was a share of the
-        # preset's own balance: `makeup: false` where it gave none (so it
-        # plays as it did, and saves again with it).  A library reverb it
-        # names (`L.fx.hall`) is given it the same way (Reverb.entry_as_of).
-        def old_reverb_arguments(receiver, name, kwargs)
+        # preset's own balance: it plays so, and saves again as one that does
+        # (GraphNode::Reverb::OldLevels).  A library reverb it names
+        # (`L.fx.hall`) is given it the same way (Reverb.entry_as_of).
+        def old_reverb_arguments(receiver, name, kwargs, node = nil)
           return kwargs unless name == :reverb && !kwargs.key?(:makeup) && !receiver.is_a?(Library::Heads::Query)
-          return kwargs.merge(makeup: false) if @old_reverb
+          return kwargs.merge(makeup: GraphNode::Reverb::OldLevels::OWN) if old_reverb?(node)
           # (a newer document that an old take's line loads says it is newer)
-          GraphNode::Reverb.old_session? ? kwargs.merge(makeup: true) : kwargs
+          GraphNode::Reverb.old_session? ? kwargs.merge(makeup: GraphNode::Reverb::OldLevels::EVEN) : kwargs
+        end
+
+        # Whether +node+ of this document's text is in a sound whose reverbs
+        # play at their networks' own level.
+        def old_reverb?(node)
+          @old_reverb || (node && @old_reverb_spans.any? { |r| r.cover?(node.location.start_offset) })
         end
 
         # Arguments for a call making an envelope legato in a document older

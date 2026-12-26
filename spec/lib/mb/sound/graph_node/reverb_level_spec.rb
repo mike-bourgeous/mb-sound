@@ -77,9 +77,11 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
     end
   end
 
+  let(:own) { described_class::OldLevels::OWN }
+
   it 'gives the presets one level where they were 20 dB and more apart' do
     names = %i[hall room plate drone]
-    now, before = [true, false].map { |m| names.map { |n| mean(gains(n, %i[pluck noise], mix: 1, makeup: m)) } }
+    now, before = [described_class::OldLevels::EVEN, own].map { |m| names.map { |n| mean(gains(n, %i[pluck noise], mix: 1, makeup: m)) } }
     expect(before.max - before.min).to be > 20
     expect(now.max - now.min).to be < 3
   end
@@ -97,13 +99,13 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
 
   # (his pick on :hall, :plate, and :shimmer, 2026-12-26: a plain reverb is as
   # loud as the dry sound; until then each preset had a balance of its own)
-  it 'plays the dry sound and a reverb as loud when a preset is used plainly, and its old balance with makeup: false' do
+  it 'plays the dry sound and a reverb as loud when a preset is used plainly, and its old balance in an old set' do
     x = [phrases[:pluck][0][0...24_000]] * 2
     [*described_class.presets.keys, nil].each do |name|
       opts = { output_channels: 2, extra_time: 0, **(name ? {} : { decay: 3 }) }
       plain, given = [{}, { dry: 1, wet: 1 }].map { |o| rendered(described_class.reverb(name, input: input(x), **opts, **o)) }
       expect(plain).to eq(given), name.inspect
-      old = described_class.reverb(name, input: input(x), makeup: false, **opts).outputs[0].sources[:reverb]
+      old = described_class.reverb(name, input: input(x), makeup: own, **opts).outputs[0].sources[:reverb]
       want = described_class::OLD_LEVELS[name]
       expect([old.wet, old.level]).to eq([want[:wet].to_f, want[:lines] ? described_class.classic_level(*want[:lines]) : 1.0]), name.inspect
     end
@@ -150,7 +152,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
       # (at every buffer size the same)
       whole, parts = [[960], [100, 460, 400]].map { |ns| l = follow.(); l.gain(2.0, 10); ns.map { |n| l.gain(5.0, n) }.reduce { |x, y| x.concatenate(y) } }
       expect((whole - parts).abs.max).to be < 1e-12
-      off = make.(makeup: false)
+      off = make.(makeup: own)
       off.follow_decay(2.0.constant, 2.0)
       expect(off.makeup_law).to be_nil
     end
@@ -171,8 +173,8 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
 
     it 'has a level where nothing decays' do
       [{ feedback_gain: 1 }, { feedback_gain: -1.0 }, { feedback_gain: 0.99999999 }, { decay: 1e6 }, { decay: Float::INFINITY }].each do |o|
-        now, own = [true, false].map { |m| rendered(described_class.reverb(:hall, input: input([phrases[:pluck][0]]), output_channels: 2, mix: 1, extra_time: 0, makeup: m, **o), 2)[0].abs.max }
-        expect(now).to be_between(own, own * 30), o.inspect # (the old hall is 29 dB down)
+        now, before = [described_class::OldLevels::EVEN, own].map { |m| rendered(described_class.reverb(:hall, input: input([phrases[:pluck][0]]), output_channels: 2, mix: 1, extra_time: 0, makeup: m, **o), 2)[0].abs.max }
+        expect(now).to be_between(before, before * 30), o.inspect # (the old hall is 29 dB down)
       end
     end
 
@@ -194,26 +196,31 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
       load = ->(version, call) { io.load("graph #{version}, name: \"s\"\ninputs :input\ninput.#{call}\n", inputs: { input: src.() }) }
       ['reverb(:hall, mix: 0.4)', 'reverb', 'reverb(room_size: 0.4, wet: 0.5)', 'reverb(:plate, level: 2)'].each do |call|
         old = load.(first - 1, call)
-        same = -> { src.().instance_eval(call.include?('(') ? call.sub(/\)\z/, ', makeup: false)') : 'reverb(makeup: false)') }
+        same = -> { described_class.with_makeup(false) { src.().instance_eval(call) } }
         expect(rendered(old, 1)).to eq(rendered(same.(), 1)), call
         text = io.dump(old)
-        expect(text).to include('makeup: false')
+        expect(text).to match(/^  reverbs: 49$|, reverbs: 49$/).and include(call == 'reverb' ? '.reverb' : call)
         expect(rendered(io.load(text, inputs: { input: src.() }), 1)).to eq(rendered(same.(), 1)), text
-        expect(io.dump(load.(first, call))).not_to include('makeup')
+        # (code by itself says it in numbers, to the 0.005 dB they are written with)
+        code = old.to_ruby
+        expect(code).to match(/level: -?[\d.]+\.db/)
+        a, b = [rendered(same.(), 1), rendered(io.load("graph #{first}, name: \"s\"\ninputs :input\n#{code.sub(/\A# .*\n/, '')}\n", inputs: { input: src.() }), 1)]
+        expect((a[0] - b[0]).abs.max).to be < a[0].abs.max * 0.001
+        expect(io.dump(load.(first, call))).not_to match(/reverbs:|level: -/)
       end
     end
 
     it 'loads library files with the levels they had, and copies them so' do
       lib = MB::Sound::Library
       up = ->(text) { lib::FileLoader.upgrade("library 9\n#{text}\n", 9).lines.drop(1).join.chomp }
-      expect(up.('reverb :mine, room_size: 0.6, wet: -8.db, tags: %i[big]')).to eq('reverb :mine, room_size: 0.6, wet: -8.db, tags: %i[big], makeup: false')
-      expect(up.('chain(:x) { |s| s.reverb(:hall, mix: 0.2).at(-3.db) }')).to eq('chain(:x) { |s| s.reverb(:hall, mix: 0.2, makeup: false).at(-3.db) }')
-      expect(up.('chain(:x) { |s| s.reverb.at(1) }')).to eq('chain(:x) { |s| s.reverb(makeup: false).at(1) }')
-      expect(up.('chain(:x) { |s| s.reverb() }')).to eq('chain(:x) { |s| s.reverb(makeup: false) }')
-      expect(up.('chain(:x) { |s| L.fx.hall.(s, mix: 1) + L.fx.reverb.plate.(s) + L.fx.dub.(s) }')).to eq('chain(:x) { |s| L.fx.hall.with(makeup: false).(s, mix: 1) + L.fx.reverb.plate.with(makeup: false).(s) + L.fx.dub.(s) }')
+      expect(up.('reverb :mine, room_size: 0.6, wet: -8.db, tags: %i[big]')).to eq('reverb :mine, room_size: 0.6, wet: -8.db, tags: %i[big], level: 9.3.db')
+      expect(up.('chain(:x) { |s| s.reverb(:hall, mix: 0.2).at(-3.db) }')).to eq('chain(:x) { |s| s.reverb(:hall, mix: 0.2, level: -18.61.db).at(-3.db) }')
+      expect(up.('chain(:x) { |s| s.reverb.at(1) }')).to eq('chain(:x) { |s| s.reverb(level: -4.91.db).at(1) }')
+      expect(up.('chain(:x) { |s| s.reverb() }')).to eq('chain(:x) { |s| s.reverb(level: -4.91.db) }')
+      expect(up.('chain(:x) { |s| L.fx.hall.(s, mix: 1) + L.fx.reverb.plate.(s) + L.fx.dub.(s) }')).to eq('chain(:x) { |s| L.fx.hall.with(level: -18.61.db).(s, mix: 1) + L.fx.reverb.plate.with(level: 5.09.db).(s) + L.fx.dub.(s) }')
       Dir.mktmpdir do |d|
         old, new = [9, 10].map { |v| File.join(d, "v#{v}.rb").tap { |f| File.write(f, "library #{v}\nreverb :mine, room_size: 0.6, wet: -8.db\n") } }
-        expect(lib::FileLoader.load(old, shelf: lib::Shelf.new(name: :user))[0].settings[:makeup]).to eq(false)
+        expect(lib::FileLoader.load(old, shelf: lib::Shelf.new(name: :user))[0].settings[:makeup]).to equal(own)
         expect(lib::FileLoader.load(new, shelf: lib::Shelf.new(name: :user))[0].settings).not_to have_key(:makeup)
       end
     end
@@ -231,13 +238,40 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
       now = play.(set.(first, ':hall'))[1]
       [':hall', 'L.fx.hall', '{ reverb: :hall }'].each do |fx|
         s, was = play.(set.(first - 1, fx))
-        want = play.(set.(first, 'L.fx.hall.with(makeup: false)'))[1]
+        want = play.(set.(first, fx).sub(', kind:', ', reverbs: { a: 49 }, kind:'))[1]
         expect(was).to eq(want), fx
         expect(was).not_to eq(now)
         text = MB::Sound::Session.with_context(session: s) { io.dump(s.arrangement) }
-        expect(text).to include('fx: L.fx.hall.with(makeup: false)')
+        expect(text).to match(/reverbs: { a: 49 }$/).and match(/fx: L\.fx\.hall\) { /)
         expect(play.(text)[1]).to eq(want), text
       end
+    end
+
+    it 'plays on, saved again, with a decay and a mix that move' do
+      old = <<~TEXT
+        graph #{first - 1}, name: "s", kind: :set
+        knob :size, (0.5..20.0).at(2.0)
+        bus :verb do |sig|
+          sig.reverb(:hall, mix: 1, decay: knob(:size))
+        end
+        track :a, seq(A3).n4.loop, fx: :hall, send: { verb: 0.5 } do |c|
+          c.hz.sine.at(0.2).reverb(:room, mix: 0.3)
+        end
+        master L.fx.room.limit
+      TEXT
+      load = ->(text) { session.tap { |s| MB::Sound::Session.with_context(session: s) { io.load(text) } } }
+      play = ->(s) {
+        run(s, 'bg :a')
+        a = heard(s, 0.7)
+        run(s, 'turn :size, 9; turn :"a/fx/mix", 0.9; turn :"a/reverb/decay", 6')
+        [a, heard(s, 1.5)]
+      }
+      s = load.(old)
+      text = MB::Sound::Session.with_context(session: s) { io.dump(s.arrangement) }
+      expect(text).not_to match(/own_level|level: -/)
+      expect(play.(load.(text))).to eq(play.(load.(old)))
+      # (loose code can't: it says so)
+      expect(MB::Sound::Session.with_context(session: s) { MB::Sound::GraphIO::SetWriter.new(s.arrangement).piece(:verb) }).to match(/level: -18\.61\.db # this level fits/)
     end
 
     it 'loads a set\'s buses and master with the levels they had' do
@@ -245,7 +279,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
       s = session
       MB::Sound::Session.with_context(session: s) { io.load(text) }
       again = MB::Sound::Session.with_context(session: s) { io.dump(s.arrangement) }
-      expect(again).to include('reverb(:hall, mix: 1, makeup: false)', 'master L.fx.room.with(makeup: false).limit')
+      expect(again).to include('reverb(:hall, mix: 1)', 'master L.fx.room.limit').and match(/reverbs: { (verb: 49, master: 49|master: 49, verb: 49) }$/)
     end
 
     it 'replays takes with the levels they had' do
@@ -257,10 +291,10 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
       }
       line = ->(o) { "bg :a, seq(C4, E4).n8.loop.tone.saw.at(0.1).reverb(:hall, mix: 1#{o})" }
       was = heard.(line.(''))
-      expect(was).to eq(heard.(line.(', makeup: false'), reverb_makeup: true))
+      expect((was[0] - heard.(line.(', level: -18.61.db'), reverb_makeup: true)[0]).abs.max).to be < was[0].abs.max * 0.002
       expect((was[0]**2).mean).to be < (heard.(line.(''), reverb_makeup: true)[0]**2).mean / 10
       fx = 'track(:a, seq(C4, E4).n8.loop, fx: L.fx.hall) { |c| c.tone.saw.at(0.1) }; turn :"a/fx/mix", 0.9; bg :a'
-      expect(heard.(fx)).to eq(heard.(fx.sub('L.fx.hall', 'L.fx.hall.with(makeup: false)'), reverb_makeup: true))
+      expect(heard.(fx)).not_to eq(heard.(fx, reverb_makeup: true))
       expect(MB::Sound::Take.new.send(:start_state)).to include(reverb_makeup: true)
     end
   end
@@ -272,11 +306,17 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
            'bus(:verb) { |x| x.reverb(:hall, mix: 1) }; master { |x| x.reverb(:hall, mix: 0.2) }')
     s.reverb_makeup = true
     text = MB::Sound::Session.with_context(session: s) { io.dump(s.arrangement) }
-    expect(text.scan(/reverb\([^)]*\)/)).to all(include('makeup: false'))
-    expect(text.scan('makeup: false').length).to eq(4)
+    expect(text.scan(/reverb\([^)]*\)/).length).to eq(4)
+    expect(text).not_to match(/makeup|level/)
+    expect(text[/reverbs: { (.*) }$/, 1].split(', ')).to contain_exactly('a: 49', 'verb: 49', 'master: 49')
+    # (one sound with both kinds has the old one's level in numbers)
+    run(s, 'fx :a, L.fx.reverb.plate')
+    mixed = MB::Sound::Session.with_context(session: s) { io.dump(s.arrangement) }
+    expect(mixed[/reverbs: { (.*) }$/, 1].split(', ')).to contain_exactly('verb: 49', 'master: 49')
+    expect(mixed).to match(/fx: { reverb: :plate }/).and match(/reverb\(:hall, mix: 1, level: -18\.61\.db\)/)
     # (and what is typed from here is new)
     run(s, 'track(:a, seq(C4, E4).n8.loop, fx: :off) { |c| c.tone.saw.at(0.1).reverb(:hall, mix: 1) }; bus(:verb) { |x| x.reverb(:hall, mix: 1) }; master { |x| x.reverb(:hall, mix: 0.2) }')
-    expect(MB::Sound::Session.with_context(session: s) { io.dump(s.arrangement) }).not_to include('makeup')
+    expect(MB::Sound::Session.with_context(session: s) { io.dump(s.arrangement) }).not_to match(/reverbs:|makeup/)
   end
 
   it 'plays a new document and a genre as themselves inside an old take' do
@@ -285,8 +325,13 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
     text = "graph #{first}, name: \"s\", kind: :set\n\ntrack :a, seq(A3).n4.loop, fx: :hall do |c|\n  c.hz.sine.reverb(:room, mix: 1)\nend\n"
     MB::Sound::Session.with_context(session: s) { io.load(text) }
     expect(s.arrangement.tracks[:a].fx).to eq([MB::Sound::L.fx.hall])
-    expect(MB::Sound::Session.with_context(session: s) { io.dump(s.arrangement) }).to include('reverb(:room, mix: 1, makeup: true)')
-    [:dnb, :techno].each { |g| expect(MB::Sound.genre(g).to_ruby).to match(/reverb.*makeup: true/) }
+    expect(MB::Sound::Session.with_context(session: s) { io.dump(s.arrangement) }).to match(/reverb\(:room, mix: 1\)$/)
+    levels = [false, true].map { |on|
+      s.reverb_makeup = on
+      x = MB::Sound::Session.with_context(session: s) { MB::Sound.genre(:dnb).bus_chain(:hall, MB::Sound::GraphNode::Channels.new(input([phrases[:pluck][0]] * 2))) }
+      lufs(rendered(x, 2))
+    }
+    expect(levels[0]).to eq(levels[1])
   end
 
   # (the maintainer, 2026-12-26: "it should be clear from docs or usage that dry is included")
@@ -361,10 +406,10 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
     x = [phrases[:pluck][0]]
     expect(rendered(e.(input(x)))).to eq(rendered(input(x).reverb(:hall, decay: 3, mix: 0.4)))
     expect(e.settings).not_to include(:wet) # (`ruby` prints them all)
-    expect(MB::Sound::L.fx.hall.with(makeup: false).with(makeup: true).settings).not_to include(:wet)
     expect(e.limit.to_ruby).to eq('L.fx.hall.with(decay: 3, mix: 0.4).limit')
     expect { MB::Sound::L.fx.hall.with(decya: 3) }.to raise_error(ArgumentError, /no setting :decya.*decay/m)
     expect { MB::Sound::L.fx.hall.with(mix: 1.hz.lfo) }.to raise_error(ArgumentError, /plain value/)
-    expect { 1.constant.reverb(:hall, makeup: 3) }.to raise_error(ArgumentError, /true or false/)
+    expect { 1.constant.reverb(:hall, makeup: false) }.to raise_error(ArgumentError, /Unknown reverb options: makeup/)
+    expect { MB::Sound::L.fx.hall.with(makeup: false) }.to raise_error(ArgumentError, /no setting :makeup/)
   end
 end

@@ -245,7 +245,7 @@ module MB
             dry, wet = levels.call(set)
             m0, scale = GraphNode::BlendMethods.mix_of(dry, wet, law)
             kp = MB::Sound::Param.declare(n, m0, range: q.bounded? ? q.range : nil, unit: q.unit, description: q.description)
-            even = family == :reverb && set[:makeup] != false
+            even = family == :reverb && !set[:makeup].equal?(GraphNode::Reverb::OldLevels::OWN)
             return InsertParam.new(name: n, param: kp, mode: :moved, start: m0, convert: ->(x) {
               d, w = even ? GraphNode::Reverb.balance(x, m0, dry, wet) : GraphNode::BlendMethods.levels(x, scale, law)
               Settings.new(values: { dry: d, wet: w })

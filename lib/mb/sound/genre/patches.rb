@@ -205,7 +205,7 @@ module MB
             sub + tick * noise
           } * level
           # only what is above 250 Hz goes to the room: the sub stays dry
-          wet = dry.filter(:highpass, cutoff: 250, quality: 0.7).reverb(:room, dry: 0, wet: room, makeup: false, output_channels: 2)
+          wet = dry.filter(:highpass, cutoff: 250, quality: 0.7).reverb(:room, dry: 0, wet: room, level: -5.1.db, output_channels: 2)
           leveled(:roller, MB::Sound.stereo(dry, dry) + wet)
         end
 

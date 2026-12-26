@@ -82,7 +82,7 @@ RSpec.describe('bin/synths/jungle.rb') do
     notes = -> { patch_notes(*[MB::Sound::F3, MB::Sound::A3, MB::Sound::C4, MB::Sound::E4].map { |n| [n.number, 0, 0.5, 0.8] }) }
     tine = render_patch(MB::Sound.jungle_keys_voice(notes.()), 1.5)
     fm = render_patch(MB::Sound.jungle_keys_voice(notes.(), piano: :fm), 1.5)
-    hall = render_patch(MB::Sound.tine_piano_voice(notes.(), bark: 1, tremolo: 0.22, rate: 4.6).reverb(:hall, mix: 0.22, makeup: false) * (0.15 * MB::Sound::JUNGLE_KEYS_TINE_TRIM), 1.5)
+    hall = render_patch(MB::Sound.tine_piano_voice(notes.(), bark: 1, tremolo: 0.22, rate: 4.6).reverb(:hall, mix: 0.22, level: -18.61.db) * (0.15 * MB::Sound::JUNGLE_KEYS_TINE_TRIM), 1.5)
     expect((tine[0] - hall[0]).abs.max).to be < 1e-6
     # (patches-4 matched the FM keys' loudness; patches-5 bumped the tine 5 dB: "Both keys mix levels are too low now")
     expect(rms_db(tine[0])).to be_within(4).of(rms_db(fm[0]) + 5)

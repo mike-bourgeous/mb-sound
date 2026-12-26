@@ -369,13 +369,13 @@ module MB
           end
 
           # A reverb made without the make-up gain because an older take or
-          # document is playing (Reverb.default_makeup) prints with that, so
-          # what is saved from there keeps its level.
+          # document is playing (Reverb.default_makeup) is marked so, and
+          # what is saved from there keeps its level (Reverb::OldLevels).
           def note_implied_makeup(result, call)
             return if call.kwargs.key?(:makeup)
             node = result.is_a?(Channels) ? result.instance_variable_get(:@outputs).first&.instance_variable_get(:@owner) : result
             return unless node.is_a?(Reverb) && !node.makeup?
-            call.kwargs = call.kwargs.merge(makeup: false)
+            call.kwargs = call.kwargs.merge(makeup: Reverb::OldLevels::OWN)
           end
 
           # A sum made where sums end with their first input (see

@@ -99,7 +99,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
         [[8, 2], [8, 4], [16, 3], [2, 4]].each do |channels, stages|
           it "keeps each output near the input energy (channel trim included) with #{channels} lines, #{stages} stages, #{inputs} in, #{outputs} out" do
             irs = impulse(nil, inputs: inputs, outputs: outputs, total: 9600, channels: channels, stages: stages, diffusion_range: 0.01,
-              feedback_range: 0.05, feedback_gain: 0.5, feedback_enabled: false, wet: 1, level: 1, seed: 1, makeup: false)
+              feedback_range: 0.05, feedback_gain: 0.5, feedback_enabled: false, wet: 1, level: 1, seed: 1, makeup: described_class::OldLevels::OWN)
             irs.each do |c|
               expect(energy_db(c)).to be_within(1.5).of(10 * Math.log10(4.0 / (inputs * outputs)))
             end
@@ -113,7 +113,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       expect(described_class.channel_trim(1, 2).to_db).to be_within(1e-4).of(3.0103)
       expect(described_class.channel_trim(1, 1).to_db).to be_within(1e-4).of(6.0206)
       # (a plain reverb too, with the make-up gain or without)
-      [true, false].each do |makeup|
+      [described_class::OldLevels::EVEN, described_class::OldLevels::OWN].each do |makeup|
         mono = impulse(:hall, total: 4800, outputs: 1, makeup: makeup)
         stereo = impulse(:hall, total: 4800, outputs: 2, makeup: makeup)
         expect(energy_db(mono[0]) - stereo.map { |c| energy_db(c) }.sum / 2).to be_within(1).of(3)
@@ -140,7 +140,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       # number or a node) times as fast as built (nil: as built).
       def tail(power, block: 512, total: 24000, **params)
         input = MB::Sound::ArrayInput.new(data: [Numo::SFloat.zeros(total).tap { |x| x[0] = 1 }])
-        outs = MB::Sound::GraphNode::Reverb.reverb(nil, input: input, output_channels: 2, dry: 0, extra_time: 0, makeup: false, **params).to_a
+        outs = MB::Sound::GraphNode::Reverb.reverb(nil, input: input, output_channels: 2, dry: 0, extra_time: 0, makeup: described_class::OldLevels::OWN, **params).to_a
         outs[0].graph.grep(described_class)[0].network.decay_power = power.call if power
         done = 0
         bufs = []
@@ -214,7 +214,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       rev = 1.constant.reverb(:room, mix: 0.25)
       expect(rev.dry).to eq(0.75)
       expect(rev.wet).to eq(0.25) # (in place of the preset's own balance)
-      old = 1.constant.reverb(:room, mix: 0.25, makeup: false)
+      old = 1.constant.reverb(:room, mix: 0.25, makeup: described_class::OldLevels::OWN)
       expect(old.wet).to be_within(1e-9).of(0.25 * -10.db) # (as before 2026-12-25: a share of the preset's wet)
     end
 
@@ -768,12 +768,12 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       load = ->(version, call) { io.load("graph #{version}, name: \"s\"\ninputs :input\ninput.#{call}\n", inputs: { input: 220.hz.saw.at(0.1) }) }
       play = ->(node) { rendered(node, 1) }
       before = load.(first - 1, 'reverb(:shimmer, mix: 0.4)')
-      expect(play.(before)).to eq(play.(220.hz.saw.at(0.1).reverb(:shimmer, mix: 0.4, makeup: false, **old)))
-      expect(io.dump(before)).to include('reverb(:shimmer, mix: 0.4, shimmer: 0.5, shimmer_mode: :grains, makeup: false)')
-      expect(io.dump(load.(first - 1, 'reverb(:shimmer, shimmer: 0.2)'))).to include('reverb(:shimmer, shimmer: 0.2, shimmer_mode: :grains, makeup: false)')
+      expect(play.(before)).to eq(play.(220.hz.saw.at(0.1).reverb(:shimmer, mix: 0.4, makeup: described_class::OldLevels::OWN, **old)))
+      expect(io.dump(before)).to include('reverb(:shimmer, mix: 0.4, shimmer: 0.5, shimmer_mode: :grains)').and match(/reverbs: 49$/)
+      expect(io.dump(load.(first - 1, 'reverb(:shimmer, shimmer: 0.2)'))).to include('reverb(:shimmer, shimmer: 0.2, shimmer_mode: :grains)').and match(/reverbs: 49$/)
       expect(io.dump(load.(first, 'reverb(:shimmer, mix: 0.4)'))).to include('reverb(:shimmer, mix: 0.4')
       up = MB::Sound::Library::FileLoader.upgrade("library 7\neffect(:x) { |s| s.reverb(:shimmer, mix: 0.2) }\n", 7)
-      expect(up).to include('s.reverb(:shimmer, mix: 0.2, shimmer: 0.5, shimmer_mode: :grains, makeup: false)').and start_with("library #{MB::Sound::Library::FORMAT}")
+      expect(up).to include('s.reverb(:shimmer, mix: 0.2, shimmer: 0.5, shimmer_mode: :grains, level: ').and start_with("library #{MB::Sound::Library::FORMAT}")
       # (an entry has no place for settings: the load says how to have the old)
       set = ->(version) {
         text = "graph #{version}, name: \"s\", kind: :set\n\ntrack :a, seq(A3).n1.loop, fx: L.fx.shimmer do |c|\n  c.hz.sine\nend\n"

@@ -170,7 +170,7 @@ RSpec.describe MB::Sound::Library do
       RUBY
       { climber: { shift: 15..25 }, twoway: { shift: [2, -2], diffusion_shift: -3..3 } }.each do |name, o|
         expect(MB::Sound::GraphNode::Reverb.preset_settings(name)).to include(o)
-        expect(render(220.hz.saw.reverb(name))).to eq(render(220.hz.saw.reverb(room_size: 0.6, decay: 2, seed: 2, makeup: false, **o)))
+        expect(render(220.hz.saw.reverb(name))).to eq(render(220.hz.saw.reverb(room_size: 0.6, decay: 2, seed: 2, makeup: MB::Sound::GraphNode::Reverb::OldLevels::OWN, **o)))
       end
     end
 
@@ -178,7 +178,7 @@ RSpec.describe MB::Sound::Library do
       write('fx/mine.rb', file)
       expect(MB::Sound::GraphNode::Reverb.preset_names).to include(:big_plate)
       a = render(220.hz.saw.reverb(:big_plate))
-      b = render(220.hz.saw.reverb(room_size: 0.6, decay: 3.5, damping: 0.4, seed: 2, makeup: false))
+      b = render(220.hz.saw.reverb(room_size: 0.6, decay: 3.5, damping: 0.4, seed: 2, makeup: MB::Sound::GraphNode::Reverb::OldLevels::OWN))
       expect(a).to eq(b)
 
       e = index.lookup(:preset, :glass_keys)

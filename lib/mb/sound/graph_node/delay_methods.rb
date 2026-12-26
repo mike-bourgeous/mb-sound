@@ -489,8 +489,8 @@ module MB
         #   A wet level of 1 is as loud as the dry sound, from every preset
         #   and at every decay time (Reverb::Makeup), so on a bus (mix: 1) a
         #   send says how loud the reverb is.  Without them both are 1.
-        #   <tt>makeup: false</tt> is the level each network has by itself, with +:mix:+ a share of the balance it had then
-        #   (sets and takes from before 2026-12-25).  +:extra_time:+ is
+        #   (Sets and takes from before 2026-12-25 keep the levels they
+        #   had.)  +:extra_time:+ is
         #   silence added to inputs so the tail rings out
         # - modulation: +:modulation:+ (alias +:mod:+; feedback lines) and
         #   +:diffusion_modulation:+ (alias +:diffusion_mod:+): true, a

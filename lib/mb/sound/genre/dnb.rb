@@ -105,7 +105,7 @@ module MB
       # The hall: highpassed so the kick's body stays out, wet only, ducked
       # by the sidechain (the kick; the pump with `sidechain :pump, :pump`)
       # (Tunnel Vision's :hall bus without its tail lift)
-      bus :hall, [:filter, :highpass, { cutoff: 250, quality: 0.7 }], [:reverb, :hall, { mix: 1, makeup: true }], [:at, -6.6.db],
+      bus :hall, [:filter, :highpass, { cutoff: 250, quality: 0.7 }], [:reverb, :hall, { mix: 1 }], [:at, -6.6.db],
           [:duck, :sidechain, { amount: -6.db, release: 1.n8 }]
 
       scene :intro, drums: :intro, pad: :chords, cut: 250, air: 20

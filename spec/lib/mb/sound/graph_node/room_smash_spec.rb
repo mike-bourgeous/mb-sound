@@ -23,7 +23,7 @@ RSpec.describe(MB::Sound::GraphNode::RoomSmash, :aggregate_failures) do
   end
 
   it 'is the maintainer\'s 2026-11-21 chain as :slow_smash (mono: no mono lows to add)' do
-    his = arr(hits).reverb(:room, wet: 0.db, makeup: false).compress(threshold: -50.db, attack: 250.ms).*(30.db).softclip(0.7, 1)
+    his = arr(hits).reverb(:room, wet: 0.db, level: -5.1.db).compress(threshold: -50.db, attack: 250.ms).*(30.db).softclip(0.7, 1)
     smash = arr(hits).room_smash(:slow_smash)
     expect(smash).not_to be_a(MB::Sound::GraphNode::Channels)
     expect(max_diff(render(arr(hits).room_smash(punch: 250.ms, drive: 6.db, clip: :soft)), render(arr(hits).room_smash(:slow_smash)))).to eq(0)
@@ -36,7 +36,7 @@ RSpec.describe(MB::Sound::GraphNode::RoomSmash, :aggregate_failures) do
 
   it 'is the same chain built from library pieces, the room\'s lows mono, on stereo input' do
     built = ->(s) {
-      ((s + s.reverb(:room, dry: 0, wet: 1.0, makeup: false).mono_below(120)).compress(threshold: -50.db, attack: 0.005, auto_makeup: true) * 6.db).softclip(0.5, 0.75)
+      ((s + s.reverb(:room, dry: 0, wet: 1.0, level: -5.1.db).mono_below(120)).compress(threshold: -50.db, attack: 0.005, auto_makeup: true) * 6.db).softclip(0.5, 0.75)
     }
     smash = stereo_hits.room_smash
     expect(smash.channel_count).to eq(2)
@@ -76,7 +76,7 @@ RSpec.describe(MB::Sound::GraphNode::RoomSmash, :aggregate_failures) do
     expect(peaks[:firm]).to be_between(0.6, 0.76)
     expect(peaks[:hard]).to be < 0.62
     expect(peaks[:crush]).to be < 0.61
-    built = ->(s) { ((s + s.reverb(:room, dry: 0, wet: 1.0, makeup: false).mono_below(120)).compress(threshold: -50.db, attack: 0.005, auto_makeup: true) * 6.db).clip(-0.6, 0.6) }
+    built = ->(s) { ((s + s.reverb(:room, dry: 0, wet: 1.0, level: -5.1.db).mono_below(120)).compress(threshold: -50.db, attack: 0.005, auto_makeup: true) * 6.db).clip(-0.6, 0.6) }
     expect(max_diff(render(built.(stereo_hits)), render(stereo_hits.room_smash(clip: :hard)))).to eq(0)
     expect { arr(hits).room_smash(clip: :hrad) }.to raise_error(ArgumentError, /clip: is .*did you mean :hard/)
   end

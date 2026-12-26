@@ -65,8 +65,8 @@ module MB
         # settings before format 8 (GraphIO::Loader#old_shimmer_arguments), legato
         # envelopes hold through touching notes before format 9
         # (GraphIO::Loader#old_legato_arguments), reverbs and reverb presets
-        # without `makeup:` gain `makeup: false` before format 10
-        # (GraphIO::Loader#old_reverb_arguments), and a
+        # the `level:` they had before format 10
+        # (GraphNode::Reverb::OldLevels), and a
         # `library N` line names the current format.  Text without changes to make
         # comes back as it was.
         def self.upgrade(text, version)
@@ -178,19 +178,49 @@ module MB
           }
         end
 
-        # What keeps Prism call +n+ at the level reverbs had before format 10
-        # (GraphIO::Loader#old_reverb_arguments), as .old_legato_calls gives
-        # it: `makeup: false` for a reverb or a library file's own reverb
-        # preset, `.with(makeup: false)` for a shipped one (`L.fx.hall`).
+        # What keeps Prism call +n+ at the level reverbs had before format 10,
+        # as .old_legato_calls gives it: the `level:` in numbers for a reverb or
+        # a library file's own reverb preset, `.with(level: ...)` for a shipped
+        # one (`L.fx.hall`).  Settings that aren't written as numbers count as
+        # the preset's.
         def self.old_reverb_calls(n, args, kw)
+          levels = GraphNode::Reverb::OldLevels
           if n.name == :reverb
-            return [] if keyword?(kw, 'makeup') || (n.receiver && fx_head?(n))
-            return [[n.message_loc.end_offset, '(makeup: false)', 0, true]] if args.empty? && !n.closing_loc
+            return [] if n.receiver && fx_head?(n)
+            own = n.receiver.nil? # (`reverb :mine, room_size: 0.6`, a preset's line)
+            given = plain_settings(kw)
+            preset = args[0].is_a?(Prism::SymbolNode) && !own ? args[0].unescaped.to_sym : nil
+            preset = GraphNode::Reverb.preset_of(preset, given)
+            return [] unless levels.shipped?(preset)
+            given = { wet: GraphNode::Reverb::OLD_LEVELS[nil][:wet], **given } if own && !keyword?(kw, 'wet')
+            level = MB::Sound::RubyValue.text(levels.level(preset, given))
+            if (e = kw&.elements&.find { |x| x.respond_to?(:key) && x.key.is_a?(Prism::SymbolNode) && x.key.unescaped == 'level' })
+              l = e.value.location
+              return [[l.start_offset, given.key?(:level) ? level : "(#{e.value.slice}) * #{level}", l.length]]
+            end
+            return [[n.message_loc.end_offset, "(level: #{level})", 0, true]] if args.empty? && !n.closing_loc
             at = args.empty? ? n.closing_loc.start_offset : args.last.is_a?(Prism::BlockArgumentNode) ? nil : n.arguments.location.end_offset
-            return at ? [[at, "#{', ' unless args.empty?}makeup: false"]] : []
+            return at ? [[at, "#{', ' unless args.empty?}level: #{level}"]] : []
           end
           return [] unless args.empty? && n.receiver && fx_head?(n.receiver) && GraphNode::Reverb::OLD_LEVELS_OF.include?(n.name)
-          [[n.message_loc.end_offset, '.with(makeup: false)', 0, true]]
+          [[n.message_loc.end_offset, ".with(level: #{MB::Sound::RubyValue.text(levels.level(n.name, {}))})", 0, true]]
+        end
+
+        # The keywords +kw+ gives as plain numbers, Symbols, and true or false.
+        def self.plain_settings(kw)
+          (kw&.elements || []).each_with_object({}) { |e, h|
+            next unless e.respond_to?(:key) && e.key.is_a?(Prism::SymbolNode)
+            v = case (t = e.value.slice)
+                when /\A-?\d[\d_]*(\.\d+)?(e-?\d+)?\z/i then Float(t)
+                when /\A(-?\d+(\.\d+)?)\.db\z/ then $1.to_f.db
+                when /\A(\d+(\.\d+)?)\.(hz|seconds|ms)\z/ then $3 == 'ms' ? $1.to_f / 1000 : $1.to_f
+                when /\A:(\w+)\z/ then $1.to_sym
+                when 'true' then true
+                when 'false' then false
+                end
+            v = v.to_i if v.is_a?(Float) && %w[channels stages seed].include?(e.key.unescaped)
+            h[e.key.unescaped.to_sym] = v if !v.nil? && GraphNode::Reverb::OPTIONS.include?(e.key.unescaped.to_sym)
+          }
         end
 
         # True for `L.fx` and `L.fx.reverb`.
@@ -200,7 +230,7 @@ module MB
         end
 
         def self.in_place(node) = [node.location.start_offset, ':touching', node.location.length]
-        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_calls, :old_legato_settings, :old_reverb_calls, :fx_head?, :in_place
+        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_calls, :old_legato_settings, :old_reverb_calls, :plain_settings, :in_place
 
         # Library entry +entry+'s statement with its meaning in the current
         # format: what anything but this loader reads of it (printing, copying),
@@ -307,7 +337,6 @@ module MB
           index = kwargs.slice(*ENTRY_KEYS)
           given = kwargs[:meta] # (read as plain values: Loader#call_args)
           kwargs = kwargs.except(*ENTRY_KEYS, :meta)
-          kwargs = old_reverb_arguments(nil, node.name, kwargs) if @old_reverb
           tags = Array(index[:tags])
           raise error(node, "#{name}: tags: are words (%i[dark wide])") unless tags.all? { |t| t.is_a?(Symbol) || t.is_a?(String) }
           about = index[:about]
@@ -335,7 +364,9 @@ module MB
             raise error(node, "#{node.name} #{name} takes no block") if node.block
             owner = Library.families[node.name].owner
             keys = owner.preset_keys
-            if keys && !(bad = kwargs.keys - keys).empty?
+            asked = kwargs.keys
+            kwargs = old_reverb_arguments(nil, node.name, kwargs) if @old_reverb
+            if keys && !(bad = asked - keys).empty?
               raise error(node, "#{node.name} #{name.inspect}: unknown setting#{'s' if bad.length > 1} #{bad.map(&:inspect).join(', ')}#{GraphIO.suggest(bad[0], keys)}")
             end
             family = node.name
