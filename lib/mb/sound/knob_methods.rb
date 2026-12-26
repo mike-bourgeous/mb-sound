@@ -222,7 +222,8 @@ module MB
         return unless MB::Sound.live? && result.is_a?(Session::Journal::Entry) && moves
 
         session = Session.current
-        return if Session::Knobs::FOLLOW_NOTED[session] || Session.context&.replaying?
+        # (nor a set as it loads, whose lines he didn't just type)
+        return if Session::Knobs::FOLLOW_NOTED[session] || Session.context&.replaying? || Arrangement::TrackKnobs.loading?
 
         Session::Knobs::FOLLOW_NOTED[session] = true
         $stdout.puts "\e[2mturn #{name.inspect}, #{still} takes #{source.is_a?(Symbol) ? source.inspect : 'this'} off again (so does undo)\e[0m"

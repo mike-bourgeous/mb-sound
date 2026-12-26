@@ -84,6 +84,20 @@ RSpec.describe('finding knobs, and taking a source off one', :aggregate_failures
       expect { run('unwire :"lead/voices"') }.to raise_error(ArgumentError, /not a cable; it follows what `turn` gave it until you turn it to a number \(turn :"lead\/synth\/voices", \d+\) or undo\z/)
     end
 
+    it 'says it for a knob of the set\'s too' do
+      run('turn :cut, 0.2.hz.lfo.at(200..1200)')
+      @session.process_buffer
+      expect { run('unwire :cut') }.to raise_error(ArgumentError, /No stream is wired into :cut .*it follows what `turn` gave it until .*\(turn :cut, [\d.]+(\.hz)?\) or undo\z/)
+    end
+
+    it 'says nothing as a set loads' do
+      MB::Sound.live = true
+      allow(MB::Sound::Arrangement::TrackKnobs).to receive(:loading?).and_return(true)
+      expect(printed('turn :"lead/voices", 1.hz.lfo.at(1..12)')).to eq('')
+      allow(MB::Sound::Arrangement::TrackKnobs).to receive(:loading?).and_call_original
+      expect(printed('turn :"lead/voices", 1.hz.lfo.at(1..12)')).to include('takes this off again')
+    end
+
     it 'says nothing in a script or where the turn is refused' do
       expect(printed('turn :"lead/voices", 1.hz.lfo.at(1..12)')).to eq('')
       MB::Sound.live = true
