@@ -1270,6 +1270,11 @@ module MB
         end
         nil
       end
+
+      # The commit of the code this process runs (40 hex digits), or nil for
+      # an installed gem.  Read once, here, as mb-sound loads: HEAD later is
+      # whatever was checked out since.
+      LOADED_COMMIT = (git_head(GEM_ROOT, length: 40) if File.exist?(File.join(GEM_ROOT, '.git'))).freeze
     end
   end
 end

@@ -157,7 +157,8 @@ module MB
 
         # The note's record: plain data an agent reads later to connect what
         # he heard with what he saw (format RECORD_VERSION): +text+,
-        # +time+, +screen+ (layout, size, focus, mode, the screen as text),
+        # +time+, +code+ (the commit mb-sound runs and whether it had
+        # uncommitted changes; nil where unknown), +screen+ (layout, size, focus, mode, the screen as text),
         # +playing+ (the Markdown's lines), +commands+ (the last console
         # lines), +take+ (its lines so far, the timeline position and frame:
         # where in the take the note was written), +sound+ (the inspected
@@ -175,6 +176,7 @@ module MB
           }.compact
           {
             version: RECORD_VERSION, text: text, time: time.strftime('%Y-%m-%dT%H:%M:%S%z'),
+            code: Take::Versions.current.slice(:commit, :dirty),
             screen: { where: where(c), layout: c[:layout], size: c[:size], focus: c[:focus], mode: c[:mode], text: c[:text] },
             playing: playing_lines(session),
             commands: (Take.active&.recent_lines(COMMANDS) || []).map { |stamp, code| { at: stamp.to_s, code: code } },
@@ -314,6 +316,9 @@ module MB
             out << "- **last commands**:" << '' << '```ruby'
             lines.each { |stamp, code| out << "#{code.rstrip}  # #{stamp}" }
             out << '```'
+          end
+          if (commit = rec&.dig(:code, :commit))
+            out << "- **code**: #{commit}#{' with uncommitted changes' if rec[:code][:dirty]}"
           end
           out << "- **data**: #{data}" if data
           if c[:text]
