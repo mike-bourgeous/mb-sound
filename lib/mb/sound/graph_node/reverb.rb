@@ -754,7 +754,8 @@ module MB
             **params
           )
             .tap { |n| n.named((preset || :reverb).to_s) }
-          node.dry_unsaid = (options.keys & %i[mix wet dry]).empty? && !params.key?(:mix) && !(shipped == false && params.key?(:dry))
+          node.dry_unsaid = (options.keys & %i[mix wet dry]).empty? && !params.key?(:mix) && !(!shipped && params.key?(:dry)) &&
+                            !old_session? && !(defined?(MB::Sound::Arrangement::TrackKnobs) && MB::Sound::Arrangement::TrackKnobs.loading?)
           live_decay(cells, node, params[:decay]) if cells.live?
           cells.hand(:duck, cells.signed(:duck, params[:duck])) { |v| node.network.duck = node.duck_db(v) } unless params[:duck].nil?
           cells.built(output_channels > 1 ? Channels.new(node.outputs) : node)
@@ -1379,7 +1380,8 @@ module MB
 
         # True where neither the call nor its preset said how much of the dry
         # sound goes on (`reverb(:hall)`: all of it), so a send may not have
-        # meant it (#dry_on?).
+        # meant it (#dry_on?); false once that was said (Session::Buses
+        # #say_dry_send), and in a loading document or an old take.
         attr_accessor :dry_unsaid
 
         # The nodes between a bus's input and its reverb that leave the sound

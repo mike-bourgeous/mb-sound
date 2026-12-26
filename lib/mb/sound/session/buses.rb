@@ -139,40 +139,33 @@ module MB
             take_chain_sound(c, chain, [block, to || :master, description].freeze)
           }
 
-          @mutex.synchronize { @dry_buses.delete(name) }
-          note_dry_bus(name, chain)
+          say_dry_send(name, chain: chain)
           start_thread if @realtime
           c
         end
 
-        # Notes that bus +name+'s +chain+ ends with a reverb that plays the dry
-        # sound too, unasked, and says so if something sends to it already
-        # (#say_dry_send).
-        def note_dry_bus(name, chain)
-          return if Arrangement::TrackKnobs.loading? || GraphNode::Reverb.old_session?
-          outs = chain.nodes or return
-          rev = outs.map { |n| n.instance_variable_get(:@owner) || n }.uniq(&:__id__)
-          return unless rev.length == 1 && rev[0].is_a?(GraphNode::Reverb) && rev[0].dry_on?
-          @mutex.synchronize { @dry_buses << name }
-          from = @mutex.synchronize { @routes.find { |_, r| r.kept_sends.any? { |row| row.to == name } }&.first }
-          say_dry_send(from, name) if from
-        end
-        private :note_dry_bus
+        # Says that what is sent to +bus+ is heard twice, dry from its track and
+        # dry from the bus, where the bus's newest chain ends with a reverb that
+        # plays the dry sound too, unasked: a plain `reverb(:hall)` (the
+        # maintainer, 2026-12-26: "it should be clear from docs or usage that dry
+        # is included").  +from+ is the name whose send is being made, else one
+        # that sends already.  Once for each time the bus is defined
+        # (Reverb#dry_unsaid).  Not for a bus that a track plays into (to:, or
+        # will at its bar), which is right to keep its dry sound, nor for what a
+        # document or an old take makes.
+        def say_dry_send(bus, from = nil, chain: nil)
+          # (what the bus is defined as: an undo puts the chain back at its bar)
+          code = bus_definitions[bus]&.first
+          chain ||= @mutex.synchronize { @buses[bus]&.chains&.reverse&.find { |c| c.block.equal?(code) } }
+          outs = chain&.nodes or return
+          reverbs = outs.map { |n| n.instance_variable_get(:@owner) || n }.uniq(&:__id__)
+          return unless !reverbs.empty? && reverbs.all? { |r| r.is_a?(GraphNode::Reverb) && r.dry_on? }
 
-        # Says once for each time a bus is defined that what +name+ sends to
-        # +bus+ is heard twice, dry from the track and dry from the bus: a plain
-        # `reverb(:hall)` plays both (the maintainer, 2026-12-26: "it should be
-        # clear from docs or usage that dry is included").  Not for a bus that a
-        # track plays into (to:), which is right to keep its dry sound, nor for
-        # what a document or an old take makes.
-        def say_dry_send(name, bus)
-          return if Arrangement::TrackKnobs.loading?
-          said = @mutex.synchronize {
-            next false if @routes.any? { |_, r| r.to == bus }
-            !@dry_buses.delete?(bus).nil?
-          }
-          return unless said
-          warn "bus #{bus.inspect}: its reverb plays the dry sound too, so #{name.inspect} is heard twice; for only the reverb: " \
+          coming = routed_names.to_h { |n| [n, coming_route(n)] }
+          return if coming.any? { |_, (to, _)| to == bus }
+          from ||= coming.find { |_, (_, sends)| (level, _, muted = sends[bus]) && level != 0 && !muted }&.first or return
+          reverbs.each { |r| r.dry_unsaid = false }
+          warn "bus #{bus.inspect}: its reverb plays the dry sound too, so #{from.inspect} is heard twice; for only the reverb: " \
                "bus(#{bus.inspect}) { |s| s.reverb(:hall, mix: 1) } (with your preset)"
         end
         private :say_dry_send
@@ -452,7 +445,7 @@ module MB
           data.merge!(turn_data(value, over, curve)) unless value.nil?
           data[:from] = from if from
           data[:pre] = pre unless pre.nil?
-          say_dry_send(name, bus) unless value == 0
+          say_dry_send(bus, name) unless value.nil? || value == 0
           keep_send(name, bus, time)
           change(:send, name, time, data: data) { |t|
             frame = @landing_frame || @frame
@@ -537,7 +530,6 @@ module MB
         def init_buses
           @buses = {}
           @bus_defs = {}
-          @dry_buses = ::Set.new # (#note_dry_bus)
           @definition_steps = {} # (one a name: #note_undo_extra finds it by identity; ChainSounds)
           init_rows
           init_bus_removal

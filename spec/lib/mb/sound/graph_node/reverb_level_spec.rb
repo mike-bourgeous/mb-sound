@@ -303,6 +303,29 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
       s = session
       run(s, 'bus(:verb) { |s| s.reverb }')
       expect { run(s, track.sub('n4.loop', 'n4.loop, send: { verb: -6.db }')) }.to output(said).to_stderr
+      s = session
+      run(s, "bus(:verb) { |l, r| [l.reverb(:hall), r.reverb(:hall)] }; #{track}")
+      expect { run(s, 'feed :p, :verb, -6.db') }.to output(said).to_stderr
+    end
+
+    it 'follows undo, a to: that waits for its bar, and a send at 0' do
+      s = session
+      run(s, "bus(:verb) { |s| s.reverb(:hall, mix: 1) }; #{track}; bg :p")
+      heard(s, 0.5)
+      run(s, 'bus(:verb, on: :now) { |s| s.reverb(:hall) }')
+      heard(s, 0.5)
+      run(s, 'undo')
+      heard(s, 0.5)
+      expect { run(s, 'feed :p, :verb, -6.db') }.not_to output.to_stderr
+      s = session
+      run(s, "bus(:verb) { |s| s.reverb(:hall) }; #{track}; track(:q, seq(C3).n1.loop) { |c| c.tone }; bg :p; bg :q")
+      heard(s, 0.5)
+      run(s, 'bg :r, seq(C2).n1.loop.tone.at(0.1), to: :verb, on: :bar')
+      expect { run(s, 'feed :p, :verb, -6.db') }.not_to output.to_stderr
+      s = session
+      run(s, "bus(:verb) { |s| s.reverb(:hall, mix: 1) }; #{track}; feed :p, :verb, 0")
+      expect { run(s, 'bus(:verb) { |s| s.reverb(:hall) }') }.not_to output.to_stderr
+      expect { run(s, 'feed :p, :verb, -6.db') }.to output(said).to_stderr
     end
 
     it "isn't said of a bus that means it, one that tracks play into, or a set or an old take" do
