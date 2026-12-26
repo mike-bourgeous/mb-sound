@@ -239,6 +239,10 @@ module MB
             end
           end
 
+          # Runs the block as at the top level, whatever call runs here: what it
+          # makes is noted, and named, the same wherever it is asked for.
+          def from_top(&) = Internal.with_local(:mb_sound_recipe, State.new(0, nil, [], 0), &)
+
           # True while calls are recorded (MB_SOUND_RECIPES isn't 0).
           def enabled?
             @enabled
