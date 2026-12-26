@@ -37,21 +37,21 @@ module MB
           module_function
 
           # The +level:+ at which a new reverb plays as preset +preset+ (nil:
-          # the room form) with +settings+ (#reverb's) did, as Decibels with +digits+.
-          def level(preset, settings, digits: 2)
+          # the room form) with +settings+ (#reverb's) did, as Decibels.
+          def level(preset, settings)
             shipped = shipped?(preset)
             old = Reverb::OLD_LEVELS[preset]
             level = settings[:level] || (shipped && old[:lines] ? Reverb.classic_level(*old[:lines]) : 1)
             level = 1 unless level.is_a?(Numeric)
             wet = settings[:wet].nil? && shipped ? old[:wet] : 1
             return 0 if level == 0
-            MB::Sound::Decibels.new((20 * Math.log10([level.to_f * wet.to_f / gain(preset, settings), 1e-9].max)).round(digits))
+            MB::Sound::Decibels.new((20 * Math.log10([level.to_f * wet.to_f / gain(preset, settings), 1e-9].max)).round(4))
           end
 
           # What to give a reverb of the library's own (`reverb(:room, wet: 0.5,
           # **OldLevels.tuned(:room, wet: 0.5))`) whose sound was tuned before
           # format 50: that level, inside an old take too.
-          def tuned(preset, settings = {}) = { level: level(preset, settings, digits: 4), makeup: EVEN }
+          def tuned(preset, settings = {}) = { level: level(preset, settings), makeup: EVEN }
 
           # The make-up gain a new reverb with +settings+ has; one that moves
           # counts by where it is now.
