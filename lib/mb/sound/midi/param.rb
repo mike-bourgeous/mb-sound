@@ -536,7 +536,7 @@ module MB
               node.offset.nil? ? t : t + num.(node.offset)
             when GraphNode::MapNode
               num = ->(x) { x.respond_to?(:sample) ? eval(x, pos, frame) : x.to_f }
-              s = eval(node.source_node, pos, frame).to_f * num.(node.amount)
+              s = node.bend(eval(node.source_node, pos, frame).to_f) * num.(node.amount)
               case node.curve
               when :pitch then num.(node.base) * 2**s
               when :db then num.(node.base) * 10**(s / 20.0)

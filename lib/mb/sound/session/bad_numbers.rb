@@ -142,7 +142,7 @@ module MB
               n.multiplicand_counts.map { |x, c| c.even? ? [0.0, Float::INFINITY] : bounds(x, seen) }.reduce(bounds(n.constant)) { |a, b| times(a, b) }
             when GraphNode::MapNode
               if n.curve == :linear
-                plus(bounds(n.base, seen), times(bounds(n.sources[:source], seen), bounds(n.amount, seen)))
+                plus(bounds(n.base, seen), times(n.shape ? n.shape.extent : bounds(n.sources[:source], seen), bounds(n.amount, seen)))
               else # (a pitch or dB curve multiplies its base by a number above 0)
                 bounds(n.base, seen)[0] > 0 ? [Float::MIN, Float::INFINITY] : ANY
               end

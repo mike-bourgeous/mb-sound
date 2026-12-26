@@ -19,6 +19,12 @@ module MB
       # 20)`; a plain or Hz amount moves linearly, `base + source * amount`.
       # +curve:+ overrides (:linear, :pitch, :db).
       #
+      # A Curve as +curve:+ bends the source before the amount (the units still
+      # pick how it moves): `v.keytrack.around(800.hz, 1.oct, curve:
+      # Curve[-2 => -1, 0 => 0, 2 => 0.5])` is key scaling with a bend at C4.
+      # It is read exactly, as #aease does, with a drawn curve's x as typed
+      # and a named one over 0..1.
+      #
       # The base and the amount are declared parameters (GraphNode::Declared),
       # so in a container each is a cell: the base is the parameter's knob
       # (a knob reader passed in is that knob), the amount is the cable's
@@ -47,6 +53,9 @@ module MB
         # :linear, :pitch, or :db.
         attr_reader :curve
 
+        # The Curve that bends the source, or nil.
+        attr_reader :shape
+
         # How the code wrote it: :around, :at (by its ends; printed back
         # as `at(lo..hi)`), or :ops (an operator with a number, `env * 1500
         # + 250`, inside a designed sound: live knobs M3).
@@ -58,6 +67,20 @@ module MB
         def source
           @source ||= @source_node.get_sampler
         end
+
+        # What the amount multiplies: the source, or the source through #shape
+        # (an exact CurveShaper of this node's own, which #sources leaves out:
+        # it is part of the cable).
+        def moving
+          return source if @shape.nil?
+          return @bent if @bend.equal?(source)
+          @bend = source
+          @bent = CurveShaper.new(source, curve: @shape, antialias: false, branch: source).get_sampler
+        end
+        private :moving
+
+        # What #shape makes of source value +x+.
+        def bend(x) = @shape ? @shape.map_edges(Numo::DFloat[x.to_f])[0] : x
 
         # True for a map node a container built as a slot between a cell and
         # the number it stands for (Container#slot_node): never adopted.
@@ -76,6 +99,17 @@ module MB
         def initialize(source, base:, amount:, curve: nil, spelling: :around, arithmetic: false, branch: nil)
           raise ArgumentError, 'around needs a graph node to move the value (an LFO, an envelope, a key source)' unless source.respond_to?(:sample)
 
+          if curve.is_a?(MB::Sound::Curve)
+            if curve.unit
+              raise ArgumentError, "around's curve says how much of the amount, in plain numbers; this one has its own #{MB::Sound::Curve::Points::UNITS[curve.unit]}: " \
+                                   "source.ease(#{curve.inspect}) goes there by itself"
+            end
+            @shape = curve
+            curve = nil
+          else
+            @shape = nil
+          end
+          @bend = @bent = nil # (the source branch that is bent, and what comes of it)
           @curve = MapNode.curve_of(amount, curve)
           @spelling = spelling
           @arithmetic = arithmetic
@@ -110,7 +144,10 @@ module MB
         def self.curve_of(amount, curve = nil)
           if curve
             c = CURVE_ALIASES.fetch(curve, curve)
-            raise ArgumentError, "Unknown curve #{curve.inspect} for around (#{CURVES.map(&:inspect).join(', ')})" unless CURVES.include?(c)
+            unless CURVES.include?(c)
+              bend = curve.is_a?(MB::Sound::Curve) ? curve : (curve.is_a?(Symbol) && (MB::Sound::Curve[curve] rescue nil))
+              raise ArgumentError, "Unknown curve #{curve.inspect} (#{CURVES.map(&:inspect).join(', ')})#{"; to bend the source itself: source.aease(#{bend.to_ruby || 'curve'})" if bend}"
+            end
             return c
           end
           case amount
@@ -493,7 +530,7 @@ module MB
         # amount along the curve, or nil once the source (or a node base or
         # amount) ends.
         def sample(count)
-          s = source.sample(count)
+          s = moving.sample(count)
           return nil if s.nil? || s.empty?
 
           n = s.length
@@ -536,7 +573,7 @@ module MB
         def fast_power_base = true
 
         def to_s
-          "#{super} -- #{@spelling} (#{@curve})"
+          "#{super} -- #{@spelling} (#{@curve}#{", #{@shape}" if @shape})"
         end
 
 
@@ -546,7 +583,7 @@ module MB
         include Plan::Describable
 
         def plan_describe(p)
-          s = p[source]
+          s = p[moving]
           s = s.real if s.complex? && !(@spelling == :ops && @curve == :linear)
           t = @amount.is_a?(Numeric) && @amount == 1 ? s : s * plan_operand(p, @amount)
           return t if @curve == :linear && @base.is_a?(Numeric) && @base == 0
@@ -558,7 +595,7 @@ module MB
         end
 
         def plan_inputs
-          [source, @base, @amount].select { |v| v.respond_to?(:sample) }
+          [moving, @base, @amount].select { |v| v.respond_to?(:sample) }
         end
 
         # :complex once written arithmetic has passed a complex signal
