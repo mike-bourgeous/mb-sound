@@ -93,7 +93,9 @@ RSpec.describe('UI inspector: every turn is heard or says why not', :aggregate_f
       g = ui::Inspect::Gatherer.new
       info = g.call(s, { track: :bass })
       rows = info.shown.map { |i| g.call(s, { track: :bass, node: i }).nodes[i] }
-      cases = rows.flat_map { |n| n.params.values.filter_map { |name, v| (line = turn_line(s, n, name, v)) && [n, name, line] } }
+      # (the number of voices is heard where more notes ring than it has: his
+      # line holds one at a time; synth/growth_spec.rb hears it)
+      cases = rows.flat_map { |n| n.params.values.filter_map { |name, v| name != :voices && (line = turn_line(s, n, name, v)) && [n, name, line] } }
       s.close
       expect(cases.length).to be >= 8
       results = cases.map do |n, name, line|
