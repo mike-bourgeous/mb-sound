@@ -283,6 +283,13 @@ module MB
       # (Loader#old_legato_arguments), so they play as saved and save again in the new
       # form.
       #
+      # Format 52 (his pick, 2026-12-19: point curves as a Hash of x to
+      # value): curves drawn by their points, `Curve[0 => 0, 0.2 => 1, 1 =>
+      # 0]`, wherever a curve goes, and tremolo's drawn shapes as the same
+      # (`shape: Curve[0 => 1, 0.25 => [1, -1], 1 => -1]`), which were rows
+      # of [x, y].  Older documents' rows load as the curve
+      # (Loader#old_shape_arguments); older mb-sound refuses these.
+      #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
       # table.
@@ -333,6 +340,7 @@ module MB
         47 => :pictures,
         48 => :spectral_shimmer,
         49 => :touching_strikes,
+        52 => :point_curves, # (50 is reverb-level-1's, 51 carols-answers-1's)
       }.freeze
       FORMAT = FORMATS.keys.max
 

@@ -1677,6 +1677,7 @@ module MB
           kwargs = old_release_arguments(receiver, name, kwargs) if @old_release
           kwargs = old_drive_arguments(name, kwargs) if @old_drive
           args, kwargs = old_legato_arguments(receiver, name, args, kwargs) if @old_legato
+          kwargs = old_shape_arguments(node, name, kwargs) if kwargs[:shape].is_a?(Array)
           kwargs = old_mix_arguments(receiver, name, kwargs) if @legacy_paths
           # (before format 38 `lp4(800, quality: 4)` was saved with its cell's
           # resonance: beside it, the same setting twice, which lp4 refuses)
@@ -1801,6 +1802,16 @@ module MB
           kwargs.merge(drive_mode: :input)
         end
         OLD_DRIVE_CALLS = %i[lp4 four_pole lowpass4 diode diode_ladder].freeze
+
+        # Keywords for a tremolo whose drawn shape is rows of points, as
+        # documents before format 52 wrote it: the curve it is (so it saves
+        # again as that).  In a document of any age: rows mean nothing else.
+        def old_shape_arguments(node, name, kwargs)
+          return kwargs unless %i[tremolo trem amplitude_modulation].include?(name)
+          kwargs.merge(shape: GraphNode::TremoloMethods.curve_of_rows(kwargs[:shape]))
+        rescue ArgumentError => e
+          raise error(node, e.message)
+        end
 
         # Arguments for a call making an envelope legato in a document older
         # than format 49, when that held through touching notes as through
