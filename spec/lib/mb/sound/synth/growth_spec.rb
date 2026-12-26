@@ -222,6 +222,25 @@ RSpec.describe(MB::Sound::Synth::Growth) do
     end
   end
 
+  it 'builds for a hand on a thread of its own while a Session renders in real time, and joins on its frame' do
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, buffer_size: 800, sleep: true), realtime: true, channels: 2)
+    @sessions << s
+    @binding = MB::Sound::Take.console_binding
+    type(s, 'track(:x, seq([C3, E3]).n1.loop) { |c| c.synth(voices: 4) { |v, i| v.hz.saw * v.amp_env } }; bg :x, on: :now')
+    wait = ->(what, &ok) { (end_at = MB::U.clock_now + 20; sleep 0.02 until ok.() || MB::U.clock_now > end_at); expect(ok.()).to be(true), what }
+    wait.('plays') { s.ui_graphs.key?(:x) && synth(s).rendered? }
+    y = synth(s)
+    builders = []
+    allow(y).to receive(:build_voices).and_wrap_original { |m, n| (builders << Thread.current.name; m.call(n)) }
+    [9, 6, 12].each do |n|
+      s.knob_named(:'x/synth/voices').set(n.to_f, frame: s.frame)
+      wait.("#{n} voices") { y.voices == n }
+    end
+    expect(builders.uniq).to eq(['MB::Sound::Synth voices'])
+    wait.('no builder left') { Thread.list.none? { |t| t.name == 'MB::Sound::Synth voices' } }
+    expect(synth(s)).to equal(y)
+  end
+
   it 'lets go of voices built for a turn that never came' do
     s = playing('v.hz.saw.lp4(600) * v.amp_env', voices: 4)
     play(s, 40, { 10 => 'wire :"x/lp4/cutoff", :velocity, 1.oct' })
