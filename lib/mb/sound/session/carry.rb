@@ -124,7 +124,12 @@ module MB
         # +clip+ is the clip the new graph was built for (nil: not a track's), and
         # +line+ what the line typed again says (.keep_clips); nil for a rebuild
         # of the line there is (a bind, a build knob).
-        def plan(old_input, new_nodes, found: nil, clip: nil, line: nil)
+        #
+        # +playing+ are the clip sources that other players play ({ source =>
+        # true }): one that the new graph joins (`$n.synth` where the track had
+        # its own clip) takes nothing of the old one's.  It took its clip, place,
+        # and notes, and the other tracks played those from then on.
+        def plan(old_input, new_nodes, found: nil, clip: nil, line: nil, playing: nil)
           old_nodes = old_input.instance_variable_get(:@nodes) || []
           all = graph_nodes(new_nodes, found)
           old_all = nil
@@ -157,6 +162,8 @@ module MB
               end
             end
           end
+
+          pairs = pairs.reject { |o, n| !o.equal?(n) && playing.key?(n) } if playing && !playing.empty?
 
           anew = m.voices.map(&:new)
           m.synths.each do |o, n|
@@ -484,7 +491,7 @@ module MB
           pairs.reject! { |_, _, a, b| a.equal?(b) || lane?(a) || lane?(b) || goes_on?(a, b) }
           roots = pairs.group_by { |_, _, _, b| stream_root(b) }.compare_by_identity
           roots.each do |root, list|
-            next unless root.respond_to?(:past) && list.any? { |_, _, a, b| MIDI::Transform::Place.changed?(a) || MIDI::Transform::Place.changed?(b) }
+            next unless root.respond_to?(:past) && list.any? { |_, _, a, b| MIDI::Transform::Place.changed?(a) || MIDI::Transform::Place.changed?(b) || joins?(b) }
 
             root.go_on_for(stream_root(list[0][2])) if root.respond_to?(:go_on_for) && stream_root(list[0][2]).instance_of?(root.class)
             list.each { |_, _, a, b|
@@ -503,25 +510,28 @@ module MB
         # +a+ read, notes that aren't the track's own (`$n = clip.notes` in two
         # tracks): the graphs have one source there, which plays on and knows the
         # notes in progress, and nothing of theirs is between.  Where something
-        # is, that source says what stands (Stream#played_on): asked for its past,
-        # it told of notes that another track had read it ahead to, and a note on
-        # the bar was struck twice there and stayed on.
+        # is, or +a+ read other notes, the stream that was there says what stands
+        # on it (Stream#played_on): asked for its past, the source told of notes
+        # that another track had read it ahead to, and a note on the bar was
+        # struck twice there and stayed on.
         def goes_on?(a, b)
-          return false if b.realtime_input? || (shared = shared_stream(a, b)).nil?
-          shared.played_on
-          [a, b].all? { |s| s.equal?(shared) || (s.source.is_a?(MIDI::Transform::Place) && s.source.parent.equal?(shared)) }
+          return false if b.realtime_input? || (there = stream_there(b)).nil?
+          there.played_on
+          [a, b].all? { |s| s.equal?(there) || (s.source.is_a?(MIDI::Transform::Place) && s.source.parent.equal?(there)) }
         end
 
-        # The nearest stream that streams +a+ and +b+ both come from, or nil.
-        def shared_stream(a, b)
-          up = ->(s) { p = s.source.is_a?(MIDI::Transform) && s.source.instance_variable_get(:@parent); p.respond_to?(:source) ? p : nil }
-          from = {}.compare_by_identity
-          while a
-            from[a] = true
-            a = up.(a)
+        # True if +stream+, of a new graph, is made from notes that played before
+        # it was there (a clip's, not live ones).
+        def joins?(stream) = !stream.realtime_input? && !stream_there(stream).nil?
+
+        # The nearest stream that +stream+ comes from which was read before its
+        # graph was there, or nil.
+        def stream_there(stream)
+          until stream.nil? || stream.read?
+            up = stream.source.is_a?(MIDI::Transform) && stream.source.instance_variable_get(:@parent)
+            stream = up.respond_to?(:source) ? up : nil
           end
-          b = up.(b) until b.nil? || from.key?(b)
-          b
+          stream
         end
 
         # The transform of +stream+ that reads its source, or nil.
@@ -661,9 +671,10 @@ module MB
           # go into the new allocator at the same moments, unless the new
           # source took over the old one's notes in progress
           # (MIDI::ClipSource#carry_adopt), whose note-offs it plays itself
-          # (nor where both read one source, which plays on: #goes_on?)
-          root = stream_root(a.stream)
-          unless adopted[root&.__id__] || (root.equal?(stream_root(b.stream)) && !b.stream.realtime_input?)
+          # (nor where the new one reads notes that were there: #goes_on?, or
+          # #hand_streams_over ends those it held.  Reading the old source ahead
+          # for its note-offs left it there, and it came late with an undo)
+          unless adopted[stream_root(a.stream)&.__id__] || joins?(b.stream)
             b.inject(note_offs_ahead(a).map { |e| e.with(time: e.time - shift) })
           end
 

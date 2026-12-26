@@ -440,6 +440,9 @@ module MB
           @source.respond_to?(:past) ? @source.past(time, seconds) : []
         end
 
+        # True once anything has read this stream.
+        def read? = !@last_to.nil?
+
         # Says that this stream was there before the graph that asks for its past
         # (Session::Carry): what it sent is what was heard.
         def played_on = @played_on = true

@@ -862,6 +862,14 @@ module MB
       end
       private :source_readers
 
+      # The clip sources that players other than +name+ play ({ source => true },
+      # by identity).
+      def clips_of_others(name)
+        list = @mutex.synchronize { @players.each_value.reject { |p| p.name == name }.flat_map(&:timeline_nodes) }
+        list.grep(MIDI::ClipSource).to_h { |s| [s, true] }.compare_by_identity
+      end
+      private :clips_of_others
+
       # The timeline nodes of the player named +name+ (playing, stopped, or
       # waiting in the change queue), or an empty Array.
       def timeline_nodes_of(name)
@@ -1027,7 +1035,7 @@ module MB
           }
           old = follows ? nil : @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? } }
           @planning_carry = name # (to the end: #carry_waits?)
-          carried = Carry.plan(follows ? follows.graph : old.input, nodes, found: found, clip: clip, line: line) if follows || old
+          carried = Carry.plan(follows ? follows.graph : old.input, nodes, found: found, clip: clip, line: line, playing: clips_of_others(name)) if follows || old
           # (+full_now+: a time for a swap that cuts, sooner than +time+;
           # Arrangement#rebuild_track in sound design)
           time = full_now if full_now && carried&.full?
