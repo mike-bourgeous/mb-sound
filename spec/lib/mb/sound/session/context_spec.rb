@@ -86,6 +86,7 @@ RSpec.describe(MB::Sound::Session::Context, :aggregate_failures) do
     mb_sound_hands_build: "Session::Hands.building: the build of a track's graph, whose clip sources get its keys",
     mb_sound_old_strikes: 'Library::Former.holding: an older set or file loading, whose touching notes don\'t strike (Former.holds?)',
     mb_sound_reverb_makeup: 'GraphNode::Reverb.with_makeup: an older set loading, whose reverbs play at their networks\' own level (or a newer one inside an old take)',
+    mb_sound_reverb_marks: 'GraphNode::Reverb::OldLevels.in_document: a document being written, whose old reverbs are marked until its `graph` line says them',
     mb_sound_held_build: 'Library::Former.building: a sound whose `with` holds its envelopes through touching notes, for its level then (Former.held?)',
     mb_param_peek: 'MIDI::Param.peek: reads that decide nothing',
     mb_sound_color_text: 'ColorPolicy.with_color: text made for the tiled screen\'s page pane keeps its colors whatever the output',
