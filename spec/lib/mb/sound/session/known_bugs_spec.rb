@@ -205,8 +205,9 @@ RSpec.describe('ordinary lines that went wrong', :aggregate_failures) do
     s.advance_idle = true
     quiet = ->(&blk) { expect { expect(&blk).to output(/.*/).to_stdout }.to output(satisfy { |t| (@said ||= +'') << t }).to_stderr }
     lines.each do |line, bars|
-      quiet.() { MB::Sound::Session.with_context(session: s) { take.line(line, b) } }
-      (bars * 120).round.times { s.process_buffer }
+      # (a refused one is in the take)
+      quiet.() { MB::Sound::Session.with_context(session: s) { take.line(line, b) } rescue ArgumentError }
+      quiet.() { (bars * 120).round.times { s.process_buffer } }
     end
     live = x.dup
     @said = +''
@@ -381,6 +382,36 @@ RSpec.describe('ordinary lines that went wrong', :aggregate_failures) do
       routes = s.routes[:x]
       expect { type(s, format(plain, line), 0) }.to raise_error(ArgumentError)
       expect(s.routes[:x]).to eq(routes)
+    end
+  end
+
+  it "gives the next instrument the clip a track had before a plain sound, played or not" do
+    riff = 'seq(A2, C3).n2.loop'
+    [[], ['bg :x'], ['bg :x', 'stop :x, fade: 0']].each do |played|
+      s = session
+      type(s, "track :x, #{riff}, L.inst.house_bass", 0)
+      played.each { |l| type(s, l, 0.7) }
+      type(s, 'track :x, 220.hz.saw.at(0.1)', 0.1)
+      type(s, 'track :x, 330.hz.saw.at(0.1)', 0.1)
+      expect(s.arrangement.tracks[:x].clip).to be_nil
+      type(s, 'track :x, L.inst.house_bass', 0.1)
+      expect(s.arrangement.tracks[:x].clip&.to_ruby).to include('A2, C3')
+      expect(MB::Sound::GraphIO.dump(s.arrangement, name: 'z')).to include('A2, C3').and match(/^track :x, \w+, :house_bass/)
+      type(s, 'bg :x', 1.2) unless played == ['bg :x']
+      expect(s.arrangement.clip_playing?(:x)).to be(true)
+      type(s, 'undo', 0.1) unless played == ['bg :x']
+      type(s, 'undo 3', 0.1)
+      expect(s.arrangement.tracks[:x].clip&.to_ruby).to include('A2, C3')
+    end
+  end
+
+  it 'replays a refused scene as refused, and one at its bar without the track that cannot' do
+    MB::Sound.live = true
+    set = ['track :a, seq(A2).n1.loop, L.inst.house_bass', 'track :x, L.inst.acid', 'scene :s, a: :on, x: :on']
+    [['go :s', 0], ['at_bar(1) { go :s }', 0.05]].each do |line, least|
+      live, again = replayed(*set.map { |l| [l, 0] }, ["bg :k, 110.hz.sine.at(0.01), on: :now", 0], [line, 2])
+      expect(live[120_000..].abs.max).to(least == 0 ? be < 0.02 : be > least)
+      expect((live - again).abs.max).to eq(0), line
     end
   end
 end

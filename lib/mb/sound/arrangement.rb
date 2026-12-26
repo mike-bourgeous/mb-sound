@@ -49,7 +49,7 @@ module MB
       # (an armed track's monitor, a cued track's copy) remembers it, so a
       # copy built from an older patch or effect is found and built again
       # (BuildCopies#sync_copies; arm-monitor-fx-1).
-      Track = Struct.new(:name, :patch, :graph, :q, :fade, :clip, :lead, :nudge, :ahead, :lead_max, :capped, :clock, :clocked, :trigger, :fx, :build_rev, keyword_init: true) do
+      Track = Struct.new(:name, :patch, :graph, :q, :fade, :clip, :lead, :nudge, :ahead, :lead_max, :capped, :clock, :clocked, :trigger, :fx, :build_rev, :laid_by, keyword_init: true) do
         include OneLinePrint
 
         # The Arrangement it is a track of (set by #track; for #inspect).
@@ -771,7 +771,10 @@ module MB
         before = had && undo_state
         @mutex.synchronize {
           old = @tracks[name]
-          tr = @tracks[name] = Track.new(name: name, patch: patch, graph: graph, q: q, fade: fade, clip: clip || (old&.clip unless graph && old&.patch), lead: lead, nudge: nudge, ahead: 0r, lead_max: lead_max, capped: false, clock: clock, clocked: nil, trigger: !!trigger,
+          # (a graph has no use for an instrument's clip, which is laid by for
+          # the next instrument)
+          had_clip = old&.clip || old&.laid_by
+          tr = @tracks[name] = Track.new(name: name, patch: patch, graph: graph, q: q, fade: fade, clip: clip || (graph ? (old&.clip unless old&.patch) : had_clip), laid_by: (had_clip if graph), lead: lead, nudge: nudge, ahead: 0r, lead_max: lead_max, capped: false, clock: clock, clocked: nil, trigger: !!trigger,
                                          fx: kept)
           tr.arrangement = self
         }
@@ -788,7 +791,7 @@ module MB
           settled = true
           settle_cells(name, time: time, after: after)
         }
-        change = SoundChange.new(sound: sound, was: was_sound, state: state, landings: landings, unread: unread, fresh: fresh, routing: routing, line: clip ? :clip : :code, to_come: clip && old&.clip)
+        change = SoundChange.new(sound: sound, was: was_sound, state: state, landings: landings, unread: unread, fresh: fresh, routing: routing, line: clip ? :clip : :code, to_come: clip && (old&.clip || old&.laid_by))
         heard = @session.playing_after_queue?(name)
         rebuilt = patch && old&.patch? && (tr.clip || resting?(name)) && heard
         line = lambda {
@@ -1527,12 +1530,16 @@ module MB
 
         # (typed, all of it or nothing: one track that can't play its clip stopped
         # the scene halfway, with no step to undo.  In a form or a block at its
-        # bar the rest plays)
+        # bar the rest plays.  A take's line is as it was typed: one that has
+        # landings launched, whatever it did then)
+        c = Session.context
+        typed = c&.time.nil? || c.source == :replay
         unplayable = []
         sc.values.except(*knob_values.keys).each do |k, v|
+          break if typed && c&.forced&.first
           check_scene_value(tracks[k], v)
         rescue ArgumentError => e
-          raise unless Session.context&.time
+          raise if typed
           MB::Sound.live? ? MB::Sound.live_error(e) : warn(e.message)
           unplayable << k
         end

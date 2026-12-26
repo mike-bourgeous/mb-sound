@@ -19,6 +19,8 @@ require 'stringio'
 # and beside those:
 #
 # - :raised   undo, or redo!, raises or warns
+# - :clip     an instrument typed without a clip plays the one the track had,
+#             through a plain sound typed between too
 # - :step     a line that changes what is noted makes a step (but one that
 #             defines something new: DEFINES), and one that is refused
 #             changes nothing
@@ -72,6 +74,8 @@ module UndoFuzz
 
   # { kind of line => ->(rng, name) a line } (+name+ :x or :y)
   LINES = {
+    # (tried in an instrument's place: the next `sound` has its clip again)
+    plain: ->(_r, n) { SOUNDS.last.call(n, nil, '') },
     track: ->(r, n) { SOUNDS.sample(random: r).call(n, RIFFS[n.to_sym].sample(random: r), UndoFuzz.options(r)) },
     sound: ->(r, n) { "track :#{n}, #{['L.inst.acid', 'L.inst.house_bass', 'L.inst.sine_sub'].sample(random: r)}" },
     bg: ->(r, n) { ["bg :#{n}", "bg :#{n}, #{RIFFS[n.to_sym].sample(random: r)}", "bg :#{n}, #{RIFFS[n.to_sym].sample(random: r)}, on: :now"].sample(random: r) },
@@ -99,11 +103,11 @@ module UndoFuzz
     master: ->(r, _) { ['master { |m| m.lp4(6000) }', 'master { |m| m * 0.7 }', 'master :quiet'].sample(random: r) },
     knob: ->(r, _) { ['knob :own, 0.5', 'turn :own, 0.8'].sample(random: r) },
   }.freeze
-  WEIGHTS = { track: 5, bg: 3, fx: 2, turn: 2, wire: 2, feed: 2, go: 2, scene: 2 }.freeze
+  WEIGHTS = { track: 5, sound: 3, plain: 2, bg: 3, fx: 2, turn: 2, wire: 2, feed: 2, go: 2, scene: 2 }.freeze
 
   # Kinds of line whose first word of a thing (a new track, scene, bus, knob, or
   # snapshot) is no step: `untrack` and its like take that back.
-  DEFINES = %i[track sound bus scene knob snap master].freeze
+  DEFINES = %i[track sound plain bus scene knob snap master].freeze
 
   # (the lines whose name says that only the rest of the session is odd after)
   Known = Data.define(:why, :relation, :applies) do
@@ -117,6 +121,8 @@ module UndoFuzz
     }),
     # (known-bugs.md, "mute on a send while a line that drops it waits")
     Known.new('a send muted while its line waits', :code, ->(f) { f.detail.match?(/mute :"[xy]>/) && f.lines.any? { |l| l.end_with?(QUICK) } }),
+    # (known-bugs.md, "`redo!` of a line that makes a trigger track plain")
+    Known.new("redo! without a trigger track's sends", nil, ->(f) { f.word == 'redo!' && f.detail.match?(/send|routes/) && f.lines.any?(/trigger: true/) }),
     # (known-bugs.md, "a line that gives a track lead: while its `bg` waits")
     Known.new('a lead: given while a start waits', nil, ->(f) {
       f.lines.each_cons(2).any? { |a, b| a.end_with?(QUICK) && a.match?(/\A(bg|go) /) && b.match?(/\Atrack.*, lead: 1/) }
@@ -194,6 +200,7 @@ module UndoFuzz
       MB::Sound::Session.instance_variable_set(:@default, @session)
       @looks = [] # ([undo depth => look], by the number of steps there are)
       @lines = {} # (the line that made step n)
+      @clips = {} # ({ track => the clip its instrument had last, as Ruby })
       catch(:failed) { walk(words) }
     ensure
       @session&.close
@@ -238,6 +245,7 @@ module UndoFuzz
       settle unless quick
       depth = @session.undo_steps.length
       now = look unless quick
+      keeps_clip!(line) unless error
       if depth <= before
         # (a line that is refused, or says that there is nothing to do)
         seen = was && now
@@ -268,6 +276,7 @@ module UndoFuzz
       depth = @session.undo_steps.length
       fail!(:step, word, line, "#{from} steps, then #{depth}") unless depth == from + (word == 'undo' ? -1 : 1)
       @counts[word.to_sym] += 1
+      note_clips(anew: true)
       # (what was defined since goes with an undo to before it, and no step has it)
       if @defined && depth < @defined
         @looks.fill(nil, @defined..)
@@ -285,6 +294,23 @@ module UndoFuzz
       relation, detail = detail if detail.is_a?(Array)
       @failure = Failure.new(seed: @seed, relation: relation, word: word, step: @typed.length, line: line, detail: detail, lines: @typed.dup)
       throw :failed
+    end
+
+    # An instrument typed without a clip (`track :x, L.inst.acid`): the track
+    # has the clip it had.
+    def keeps_clip!(line)
+      name = line[/\Atrack :(\w), L\.inst\.\w+\z/, 1]&.to_sym
+      has = name && @session.arrangement.tracks[name].clip&.to_ruby
+      fail!(:clip, 'a line', line, "had #{@clips[name]}, now #{has.inspect}") if name && @clips[name] && has != @clips[name]
+      note_clips
+    end
+
+    # (a plain sound has none, and says nothing of the one before, but where
+    # undo brought it back: +anew+)
+    def note_clips(anew: false)
+      list = @session.arrangement.tracks
+      @clips.keep_if { |n, _| list.key?(n) && !(anew && list[n].patch.nil?) }
+      list.each { |n, t| @clips[n] = t.clip.to_ruby if t.clip }
     end
 
     def note_look = @looks[@session.undo_steps.length] = look
