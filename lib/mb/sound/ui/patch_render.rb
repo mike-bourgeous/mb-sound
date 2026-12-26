@@ -137,9 +137,9 @@ module MB
         # after the render thread finishes a buffer, .slack), +thread+ (a
         # Proc giving the live session's render thread, or nil: Worker
         # threads give it the GVL whenever it wants it, Yielding), and
-        # +drive_mode+ the track's (Session::Container#drive_mode).
-        Source = Data.define(:track, :synth, :clip, :bpm, :bar_length, :key, :tuning, :channels, :note, :words, :live, :frames, :thread, :drive_mode) do
-          def initialize(words: nil, live: nil, synth: nil, frames: nil, thread: nil, drive_mode: nil, **rest) = super(words: words, live: live, synth: synth, frames: frames, thread: thread, drive_mode: drive_mode, **rest)
+        # +drive_mode+ and +echo_dry+ the track's (Session::Container's).
+        Source = Data.define(:track, :synth, :clip, :bpm, :bar_length, :key, :tuning, :channels, :note, :words, :live, :frames, :thread, :drive_mode, :echo_dry) do
+          def initialize(words: nil, live: nil, synth: nil, frames: nil, thread: nil, drive_mode: nil, echo_dry: nil, **rest) = super(words: words, live: live, synth: synth, frames: frames, thread: thread, drive_mode: drive_mode, echo_dry: echo_dry, **rest)
         end
 
         # A drum kit standing in for a Synth in a Source (hand-tune-1: a
@@ -187,7 +187,7 @@ module MB
           # that had them)
           def copy_key
             s = source
-            [s.synth&.voice_block.object_id, s.synth&.seed, input.note, s.bpm, s.bar_length, s.key, s.tuning.object_id, s.channels, s.drive_mode,
+            [s.synth&.voice_block.object_id, s.synth&.seed, input.note, s.bpm, s.bar_length, s.key, s.tuning.object_id, s.channels, s.drive_mode, s.echo_dry,
              knobs.map(&:first)].freeze
           end
         end
@@ -648,7 +648,7 @@ module MB
           # before every render anyway.
           def scope_kept(job, rate, scopes)
             src = job.source
-            key = [src.bpm, src.bar_length, src.key, src.tuning.object_id, src.channels, src.drive_mode, rate, job.knobs.map { |n, _, sp| [n, sp] }].freeze
+            key = [src.bpm, src.bar_length, src.key, src.tuning.object_id, src.channels, src.drive_mode, src.echo_dry, rate, job.knobs.map { |n, _, sp| [n, sp] }].freeze
             scopes.delete_if { |k, sc| k != key && (sc.close || true) } if scopes.length > 2
             scopes[key] ||= scope_for(job, rate)
           end
@@ -668,6 +668,7 @@ module MB
             opts[:tuning] = src.tuning if src.tuning
             scope = Session.new(**opts)
             scope.drive_mode = src.drive_mode
+            scope.echo_dry = src.echo_dry
             job.knobs.each do |name, value, sp|
               next scope.knob(name, sp.choice(value), range: sp.param.range, takeover: sp.takeover, smooth: sp.smooth) if sp.choices?
               scope.knob(name, value, range: sp.range, curve: sp.curve, unit: sp.unit, takeover: sp.takeover, smooth: sp.smooth)
