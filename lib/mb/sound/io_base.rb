@@ -59,7 +59,7 @@ module MB
 
       # The end of an error about the command's exit +status+: what it said
       # (see FFMPEGLog), else the status.
-      private def why(status)
+      private def failure(status)
         said = @log&.text
         said.nil? || said.empty? ? status.to_s : said
       end

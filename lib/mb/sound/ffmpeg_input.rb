@@ -191,7 +191,7 @@ module MB
           # (an unknown status: the process starter died while ffmpeg ran)
           next if result.nil? || result.unknown?
           unless result.success? || result.exitstatus == EMPIRICAL_EPIPE_STATUS
-            raise "Reading from #{@filename} failed: #{why(result)}"
+            raise "Reading from #{@filename} failed: #{failure(result)}"
           end
         }
       ensure

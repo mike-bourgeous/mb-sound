@@ -123,7 +123,7 @@ module MB
         super.tap { |result|
           # (an unknown status: the process starter died while ffmpeg ran)
           next if result.nil? || result.success? || result.unknown?
-          raise "Writing to #{@filename} failed: #{why(result)}"
+          raise "Writing to #{@filename} failed: #{failure(result)}"
         }
       ensure
         @log&.delete

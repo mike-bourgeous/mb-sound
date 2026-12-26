@@ -71,7 +71,7 @@ RSpec.describe MB::Sound::FFMPEGOutput do
     end
 
     it 'runs ffmpeg with few threads, whatever the number of cores' do
-      skip 'reads /proc' unless File.directory?('/proc/self/task')
+      skip 'counts threads in /proc' unless MB::Sound::ProcessStats.linux?
       output = MB::Sound::FFMPEGOutput.new(tmp_path('test_out.flac'), sample_rate: 48000, channels: 2)
       # (it starts them once it has read some seconds)
       20.times { output.write([Numo::SFloat.zeros(48000)] * 2) }

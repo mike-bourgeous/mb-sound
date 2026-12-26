@@ -190,7 +190,7 @@ module MB
           seconds = @transport.bpm == @drop_over && @transport.tempo_map.static?
           @drop_over = nil
           over = @mutex.synchronize { @players.values }.select { |p|
-            !p.started && !p.carried && p.start < from && p.input.respond_to?(:nodes) &&
+            !p.heard? && p.start < from && p.input.respond_to?(:nodes) &&
               RenderWindow::Ends.new(@transport, seconds: seconds).over_by?(p.input.nodes, p.start, from)
           }
           over.each { |p| retire(p) }
