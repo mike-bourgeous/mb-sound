@@ -41,7 +41,11 @@ turn :"bass/cutoff", 300, over: 2
 
 - `knobs :bass, :all` lists the rest: every number inside its filter,
   envelopes, and effects.
+- `knobs :attack` finds knobs by part of a name, in every sound;
+  `knobs /attack|release/` takes a Regexp.
 - `turn :bass, cutoff: 500, env: 3` turns two at once.
+- `turn :"bass/cutoff", 0.2.hz.lfo.at(200..2000)` lets an LFO turn it;
+  a number takes the LFO off again.
 - `undo` puts a turn back.
 
 The same goes for sounds you write yourself: a `lp4(800)` in a track's

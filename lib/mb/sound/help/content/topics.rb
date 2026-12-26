@@ -2096,7 +2096,9 @@ module MB
 
         Every track has a knob for every number its code gives a filter
         or an envelope, by path, designed or not (`knobs :wah, :all` lists
-        them; `knobs :wah` its panel, `knobs :all` everything), and
+        them; `knobs :wah` its panel, `knobs :all` everything; `knobs
+        /voices/` or `knobs :cutoff` finds them by part of a name, `knobs
+        :wah, /attack|release/` among one track's), and
         arithmetic with numbers is cables around them (its
         operands turn): with `e = v.env(0.002, 0.3, 0, 0.2)`,
         `v.hz.saw.lp4(e * 1500 + 250)` is the cutoff knob at 250, `turn
@@ -2139,6 +2141,10 @@ module MB
         (`link :"pad/filter", :"keys/filter"`).  Turning one that follows
         takes it out of the link; `undo`, or the `link` line again, puts
         it back.
+
+        `turn :cut, 0.2.hz.lfo.at(400..2000)` has an LFO (or any node, or
+        another knob by its name) move the knob itself; `turn :cut, 800`, a
+        number again, takes it off, and so does `undo`.
 
         Any knob takes a cable, one of the set's too: `wire :cut,
         0.2.hz.lfo, 1.oct` for everything that reads `:cut`, `wire :cut,
