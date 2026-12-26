@@ -252,6 +252,11 @@ How many notes a sound plays at once is a knob too, while it plays:
 turn :"pad/voices", 12
 ```
 
+<!-- check: quiet -->
+```ruby
+undo
+```
+
 - What sounds goes on; the new voices wait for the next notes.
 - With fewer voices than you hold, the oldest notes stop.
 - A bass or a lead that plays one note at a time has no such knob: type
