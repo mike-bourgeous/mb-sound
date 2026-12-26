@@ -205,8 +205,9 @@ RSpec.describe('ordinary lines that went wrong', :aggregate_failures) do
     s.advance_idle = true
     quiet = ->(&blk) { expect { expect(&blk).to output(/.*/).to_stdout }.to output(satisfy { |t| (@said ||= +'') << t }).to_stderr }
     lines.each do |line, bars|
-      quiet.() { MB::Sound::Session.with_context(session: s) { take.line(line, b) } }
-      (bars * 120).round.times { s.process_buffer }
+      # (a refused one is in the take)
+      quiet.() { MB::Sound::Session.with_context(session: s) { take.line(line, b) } rescue ArgumentError }
+      quiet.() { (bars * 120).round.times { s.process_buffer } }
     end
     live = x.dup
     @said = +''
@@ -268,5 +269,165 @@ RSpec.describe('ordinary lines that went wrong', :aggregate_failures) do
     type(s, 'track :x, L.inst.house_bass', 1)
     type(s, 'undo', 1)
     expect(rms(0.4)).to be < 0.01
+  end
+
+  # (the rest found by undo_fuzz_spec.rb)
+  it "takes back a send and a mute while nothing plays, when no bar comes" do
+    s = session
+    type(s, 'bus(:verb) { |b| b * 0.5 }; bus(:dub) { |b| b * 0.5 }', 0)
+    type(s, format(plain, ', send: { verb: -9.db }'), 0)
+    type(s, 'bg :x')
+    type(s, 'stop :x, fade: 0')
+    was = [s.routes[:x], s.bus_sends, s.muted?(:x)]
+    ['feed :x, :verb, -3.db', 'feed :dub, :verb, -10.db', 'mute :x'].each do |line|
+      type(s, line, 1)
+      expect([s.routes[:x], s.bus_sends, s.muted?(:x)]).not_to eq(was), line
+      type(s, 'undo', 1)
+      expect([s.routes[:x], s.bus_sends, s.muted?(:x)]).to eq(was), line
+    end
+    # (what starts a sound still waits for its bar)
+    type(s, 'undo')
+    expect(s.arrangement.clip_playing?(:x)).to be(true)
+  end
+
+  it "starts nothing where a track's sound can't play the clip, or a scene's can't" do
+    s = session
+    type(s, 'track :x, 220.hz.saw.at(0.1)', 0)
+    expect { type(s, 'bg :x, seq(A2).n1.loop', 0) }.to raise_error(ArgumentError, /doesn't play any clips/)
+    type(s, format(plain.sub(':x', ':y'), ''), 0)
+    type(s, 'scene :a, y: :on, x: seq(A2).n1.loop', 0)
+    expect { type(s, 'go :a', 0) }.to raise_error(ArgumentError, /doesn't play any clips/)
+    type(s, '', 1.2)
+    expect(x.abs.max).to eq(0)
+    expect(s.undo_steps).to eq([])
+  end
+
+  it 'plays a graph typed over an instrument, whose clip it has no use for' do
+    s = session
+    type(s, 'track :x, seq(A2).n1.loop, L.inst.house_bass', 0)
+    type(s, 'track :x, 220.hz.saw.at(0.1)', 0)
+    type(s, 'bg :x')
+    expect(rms).to be > 0.03
+    expect(s.undo_steps.length).to eq(2)
+  end
+
+  it 'undoes two scenes launched before one bar, one by one' do
+    s = session
+    type(s, format(plain, '') + '; scene :a, x: :on; scene :b, x: :off; bg :x', 1.4)
+    type(s, 'go :b', 0)
+    type(s, 'go :a', 2)
+    [false, true].each { |plays|
+      type(s, 'undo', 2)
+      expect(s.arrangement.clip_playing?(:x)).to be(plays)
+    }
+    expect(rms).to be > 0.03
+  end
+
+  it "keeps a link's knob on the sound that undo brings back to a track still without a clip" do
+    s = session
+    type(s, 'track :x, 220.hz.saw.at(0.1); track :y, seq(A2).n1.loop, L.inst.house_bass; bg :x', 1.2)
+    type(s, 'track :x, L.inst.acid', 1)
+    type(s, 'link :"x/cutoff", :"y/cutoff"', 0.1)
+    type(s, 'track :x, seq(A2).n1.loop, L.inst.house_bass')
+    type(s, 'undo')
+    type(s, 'turn :"x/cutoff", 700', 0.2)
+    expect(s.knobs[:"y/cutoff"].value).to eq(700)
+  end
+
+  it 'plays the graph typed last, over a stopped instrument or a melody before it' do
+    graphs = { '331.hz.sine.at(0.2)' => 331, 'seq(E4).n1.loop.tone.sine.at(0.2)' => 329.6 }
+    ['track :x, seq(A2).n1.loop, L.inst.house_bass', 'track :x, seq(A2).n1.loop.tone.sine.at(0.2)'].product(graphs.keys, [true, false]).each do |old, graph, played|
+      s = session
+      type(s, old, 0)
+      (type(s, 'bg :x', 0.5); type(s, 'stop :x, fade: 0', 0.7)) if played
+      type(s, "track :x, #{graph}", 0.1)
+      type(s, 'bg :x', 1.4)
+      y = x[-9600..]
+      expect(((y[0..-2] * y[1..]) < 0).count_true / 0.4).to be_within(6).of(graphs[graph]), "#{old}, #{graph}, #{played}"
+    end
+  end
+
+  it 'swaps a clip into the instrument that plays on under a graph typed over it' do
+    s = session
+    type(s, 'track :x, seq(A2).n1.loop, L.inst.house_bass; bg :x', 0.5)
+    type(s, 'track :x, 330.hz.saw.at(0.1)', 0.1)
+    type(s, 'bg :x, seq(E3).n1.loop', 1.4)
+    expect(s.timeline_nodes_of(:x).grep(MB::Sound::MIDI::ClipSource).map { |n| n.clip.events.first.value.to_i }).to eq([52])
+  end
+
+  it "launches a scene whole or not at all where typed, and all but the track that can't in a form" do
+    lines = "track :a, seq(A2).n1.loop, L.inst.house_bass; track :b, seq(E2).n1.loop, L.inst.house_bass; "
+    ['track :x, L.inst.acid; scene :s, a: :on, x: :on', '$known_riff = seq(A2).n1.loop; track :x, $known_riff, L.inst.acid; scene :s, a: :on, x: $known_riff; track :x, 220.hz.saw.at(0.1)'].each do |set|
+      s = session
+      type(s, lines + set, 0)
+      steps = s.undo_steps.length
+      expect { type(s, 'go :s', 0) }.to raise_error(ArgumentError, /has a patch|doesn't play any clips/)
+      expect(s.players).to be_empty
+      expect(s.undo_steps.length).to eq(steps)
+    end
+    MB::Sound.live = true
+    s = session
+    type(s, "#{lines}track :x, 220.hz.saw.at(0.1); scene :i, a: :on; scene :s, b: :on, x: seq(A2).n1.loop; scene :o, a: :on, b: :on", 0)
+    expect { type(s, 'flow { i 1; s 2; o 1 }', 1.6) }.to output(/doesn't play any clips/).to_stderr
+    expect(%i[a b x].map { |n| s.arrangement.clip_playing?(n) }).to eq([false, true, false])
+  ensure
+    $known_riff = nil
+  end
+
+  it 'leaves a trigger track, or the sends of a plain one, where a line is refused for its bus' do
+    [', trigger: true', ', send: { verb: -6.db }'].zip([', to: :nope', ', trigger: true, to: :nope']).each do |was, line|
+      s = session
+      type(s, 'bus(:verb) { |b| b * 0.5 }', 0)
+      type(s, format(plain, was), 0)
+      routes = s.routes[:x]
+      expect { type(s, format(plain, line), 0) }.to raise_error(ArgumentError)
+      expect(s.routes[:x]).to eq(routes)
+    end
+  end
+
+  it "gives the next instrument the clip a track had before a plain sound, played or not" do
+    riff = 'seq(A2, C3).n2.loop'
+    [[], ['bg :x'], ['bg :x', 'stop :x, fade: 0']].each do |played|
+      s = session
+      type(s, "track :x, #{riff}, L.inst.house_bass", 0)
+      played.each { |l| type(s, l, 0.7) }
+      type(s, 'track :x, 220.hz.saw.at(0.1)', 0.1)
+      type(s, 'track :x, 330.hz.saw.at(0.1)', 0.1)
+      expect(s.arrangement.tracks[:x].clip).to be_nil
+      type(s, 'track :x, L.inst.house_bass', 0.1)
+      expect(s.arrangement.tracks[:x].clip&.to_ruby).to include('A2, C3')
+      expect(MB::Sound::GraphIO.dump(s.arrangement, name: 'z')).to include('A2, C3').and match(/^track :x, \w+, :house_bass/)
+      type(s, 'bg :x', 1.2) unless played == ['bg :x']
+      expect(s.arrangement.clip_playing?(:x)).to be(true)
+      type(s, 'undo', 0.1) unless played == ['bg :x']
+      type(s, 'undo 3', 0.1)
+      expect(s.arrangement.tracks[:x].clip&.to_ruby).to include('A2, C3')
+    end
+  end
+
+  it 'replays a refused scene as refused, and one at its bar without the track that cannot' do
+    MB::Sound.live = true
+    set = ['track :a, seq(A2).n1.loop, L.inst.house_bass', 'track :x, L.inst.acid', 'scene :s, a: :on, x: :on']
+    [['go :s', 0], ['at_bar(1) { go :s }', 0.05]].each do |line, least|
+      live, again = replayed(*set.map { |l| [l, 0] }, ["bg :k, 110.hz.sine.at(0.01), on: :now", 0], [line, 2])
+      expect(live[120_000..].abs.max).to(least == 0 ? be < 0.02 : be > least)
+      expect((live - again).abs.max).to eq(0), line
+    end
+  end
+
+  it "saves an instrument's clip while a plain sound is in its place, and has it once loaded" do
+    ['220.hz.saw.at(0.1)', 'seq(E4).n1.loop.tone.saw.at(0.1)'].each do |graph|
+      s = session
+      type(s, 'track :x, seq(A2, C3).n2.loop, L.inst.house_bass', 0)
+      type(s, "track :x, #{graph}", 0)
+      text = MB::Sound::GraphIO.dump(s.arrangement, name: 'z')
+      expect(text).to match(/^x\w* = seq\(A2, C3/)
+      s = session
+      type(s, "MB::Sound::GraphIO.load(#{text.dump}, session: Session.current)", 0)
+      again = MB::Sound::GraphIO.dump(s.arrangement, name: 'z')
+      expect(again.sub(/saved: "[^"]*"/, '')).to eq(text.sub(/saved: "[^"]*"/, ''))
+      type(s, 'track :x, L.inst.house_bass', 0)
+      expect(s.arrangement.tracks[:x].clip&.to_ruby).to include('A2, C3'), graph
+    end
   end
 end

@@ -49,7 +49,7 @@ module MB
       # (an armed track's monitor, a cued track's copy) remembers it, so a
       # copy built from an older patch or effect is found and built again
       # (BuildCopies#sync_copies; arm-monitor-fx-1).
-      Track = Struct.new(:name, :patch, :graph, :q, :fade, :clip, :lead, :nudge, :ahead, :lead_max, :capped, :clock, :clocked, :trigger, :fx, :build_rev, keyword_init: true) do
+      Track = Struct.new(:name, :patch, :graph, :q, :fade, :clip, :lead, :nudge, :ahead, :lead_max, :capped, :clock, :clocked, :trigger, :fx, :build_rev, :laid_by, keyword_init: true) do
         include OneLinePrint
 
         # The Arrangement it is a track of (set by #track; for #inspect).
@@ -761,6 +761,7 @@ module MB
           MB::Sound.live_error(ArgumentError.new(e.message))
         rescue StandardError
           # (refused after its build, `to:` a bus that isn't there: nothing changes)
+          @session.take_back_trigger(name, routed) if routed
           forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
           raise
         end
@@ -770,7 +771,10 @@ module MB
         before = had && undo_state
         @mutex.synchronize {
           old = @tracks[name]
-          tr = @tracks[name] = Track.new(name: name, patch: patch, graph: graph, q: q, fade: fade, clip: clip || old&.clip, lead: lead, nudge: nudge, ahead: 0r, lead_max: lead_max, capped: false, clock: clock, clocked: nil, trigger: !!trigger,
+          # (a graph has no use for an instrument's clip, which is laid by for
+          # the next instrument)
+          had_clip = old&.clip || old&.laid_by
+          tr = @tracks[name] = Track.new(name: name, patch: patch, graph: graph, q: q, fade: fade, clip: clip || (graph ? (old&.clip unless old&.patch) : had_clip), laid_by: (had_clip if graph), lead: lead, nudge: nudge, ahead: 0r, lead_max: lead_max, capped: false, clock: clock, clocked: nil, trigger: !!trigger,
                                          fx: kept)
           tr.arrangement = self
         }
@@ -787,7 +791,7 @@ module MB
           settled = true
           settle_cells(name, time: time, after: after)
         }
-        change = SoundChange.new(sound: sound, was: was_sound, state: state, landings: landings, unread: unread, fresh: fresh, routing: routing, line: clip ? :clip : :code, to_come: clip && old&.clip)
+        change = SoundChange.new(sound: sound, was: was_sound, state: state, landings: landings, unread: unread, fresh: fresh, routing: routing, line: clip ? :clip : :code, to_come: clip && (old&.clip || old&.laid_by))
         heard = @session.playing_after_queue?(name)
         rebuilt = patch && old&.patch? && (tr.clip || resting?(name)) && heard
         line = lambda {
@@ -1524,6 +1528,22 @@ module MB
           ))
         end
 
+        # (typed, all of it or nothing: one track that can't play its clip stopped
+        # the scene halfway, with no step to undo.  In a form or a block at its
+        # bar the rest plays.  A take's line is as it was typed: one that has
+        # landings launched, whatever it did then)
+        c = Session.context
+        typed = c&.time.nil? || c.source == :replay
+        unplayable = []
+        sc.values.except(*knob_values.keys).each do |k, v|
+          break if typed && c&.forced&.first
+          check_scene_value(tracks[k], v)
+        rescue ArgumentError => e
+          raise if typed
+          MB::Sound.live? ? MB::Sound.live_error(e) : warn(e.message)
+          unplayable << k
+        end
+
         _, changes = @session.command("go #{name.inspect}") {
           before = undo_state
           time = resolve(sc.q || @quant, nil, point)
@@ -1538,7 +1558,7 @@ module MB
           tracks.each_value do |tr|
             # (a trigger track given a number: its level turns, the line plays on)
             value = knob_values.key?(tr.name) ? :keep : sc.values.key?(tr.name) ? sc.values[tr.name] : unnamed_value(sc, tr)
-            next if value == :keep
+            next if value == :keep || unplayable.include?(tr.name)
             stop = sc.others == :cut ? :cut : :ring
             set_track(tr, value, resolve(tr.q || sc.q || @quant, tr, point), fade: fade.nil? ? sc.fade : fade, stop: stop)
           end
@@ -1585,6 +1605,23 @@ module MB
         tr = tracks[name]
         !tr.nil? && tr.patch? && !tr.clip.nil? && clip_playing?(name) && !@session.keys_on?(name) && !@session.last_queued(name)&.starts && @session.clips_over_by?(name, @session.now)
       end
+
+      # True if track +tr+, one without a patch, plays clips: what plays as it
+      # now (an instrument plays on under a graph typed over it), else its graph.
+      def plays_clips?(tr)
+        nodes = @session.playing_after_queue?(tr.name) ? @session.timeline_nodes_of(tr.name) : @session.timeline_nodes_in(tr.graph)
+        nodes.any?(MIDI::ClipSource)
+      end
+      private :plays_clips?
+
+      # Raises for what track +tr+ can't play of a scene: +value+ as there.
+      def check_scene_value(tr, value)
+        return check_clip(tr, value) unless TRACK_STATES.include?(value)
+        return unless [:on, true].include?(value) && tr.patch? && tr.clip.nil? && !@session.playing_after_queue?(tr.name)
+
+        raise ArgumentError, "Track #{tr.name.inspect} has a patch; give it a clip to play"
+      end
+      private :check_scene_value
 
       # Records a console swap (PlaybackMethods#swap) of +clips+ into
       # track +name+'s player as the track's clip, the record `bg :name,
@@ -2677,10 +2714,12 @@ module MB
           note_copy_build(tr.name, tr.build_rev) if one_synth?
           @mutex.synchronize { tr.clip = clip } unless carry || rest
           @mutex.synchronize { rest ? @resting[tr.name] = clip : @resting.delete(tr.name) } unless carry
-        elsif @session.resumable?(tr.name)
+        elsif @session.resumable?(tr.name) && @session.keeps_graph?(tr.name, tr.graph)
+          clip = nil unless plays_clips?(tr)
           @session.resume(tr.name, start_time: time, fade: fade || 0)
           @session.swap(tr.name, clip, start_time: time) if clip && !clip.equal?(tr.clip)
         else
+          clip = nil unless plays_clips?(tr) # (the one of an instrument there before)
           @session.add(tr.graph, name: tr.name, start_time: time, fade: fade || 0, container: @session.container?(tr.name))
           @session.swap(tr.name, clip, start_time: time) if clip
         end
@@ -2857,6 +2896,9 @@ module MB
       def check_clip(tr, value)
         ok = value.is_a?(Sequence::Clip) || value.is_a?(Sequence::Kit) || value.is_a?(Hash)
         raise ArgumentError, "Track #{tr.name.inspect}: give a Clip, a Kit, :on, :off, or :keep (got #{value.class})" unless ok
+        # (a stopped one started, and then the clip was refused)
+        return if tr.patch? || plays_clips?(tr)
+        raise ArgumentError, "Track #{tr.name.inspect} doesn't play any clips: its sound is a graph (`track #{tr.name.inspect}, clip, instrument` gives it one)"
       end
     end
   end

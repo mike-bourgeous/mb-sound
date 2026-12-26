@@ -97,6 +97,9 @@ module MB
           note_undo_extra(@trigger_steps[name] ||= TriggerStep.new(self, name), before, trigger_state(name)) unless before[0] == trigger_track?(name)
         end
 
+        # Puts back what #trigger_state gave, for a line that is refused.
+        def take_back_trigger(name, state) = TriggerStep.new(self, name).restore_undo_state(state)
+
         # Puts +plan+ (a RoutePlan) in the table: with a change that lands at
         # +time+ (whole notes; now when nil) while +name+ is heard, at once
         # when it isn't.

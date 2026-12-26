@@ -188,10 +188,10 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
     MB::Sound.live = true
     broken = ->(text) { text.sub('.softclip *', '.softclipp *') }
     lost = /\Atrack :bass is lost: its sound can't be made again from what was saved \(.*softclipp isn't a graph method/
-    expect(read_back(set, &broken)).to match([lost, "scene :intro doesn't come back", "scene :drop doesn't come back"])
-    found = read_back(set) { |text| broken.(text).sub(/^playing.*\n/, '') }
-    expect(found[0]).to match(lost)
-    expect(found.join).not_to match(%r{:"bass/|PatchError|fix the track})
+    # (playing or not: the rest of the set loads, and plays)
+    [broken, ->(text) { broken.(text).sub(/^playing.*\n/, '') }].each do |change|
+      expect(read_back(set, &change)).to match([lost, "scene :intro doesn't come back", "scene :drop doesn't come back"])
+    end
   ensure
     MB::Sound.live = false
   end
