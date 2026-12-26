@@ -86,8 +86,11 @@ song_script(bars: 8) do
 end
 ```
 
-Without `bar`, the times count from where the sound starts: `tween(0 =>
-300.hz, 4 => 3000.hz)` opens over its first four bars.
+With `bar`, starting or seeking anywhere finds the value of that bar.
+(A tempo change in the middle of a step isn't followed yet: the step keeps
+the time it began with.)  Without `bar`, the times count from where the
+sound starts: `tween(0 => 300.hz, 4 => 3000.hz)` opens over its first four
+bars.
 
 Now from the command line:
 

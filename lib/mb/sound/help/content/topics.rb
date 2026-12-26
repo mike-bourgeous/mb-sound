@@ -339,8 +339,10 @@ module MB
         `tween([300.hz, 3000.hz], over: 8.bars)`.  Or give each value its
         time, as in `turn`: `tween(0 => 300.hz, 8 => 3000.hz, 12 =>
         800.hz)` in bars (or lengths) from the start, or the song's bar
-        numbers, `tween(bar(1) => 300.hz, bar(33) => 3000.hz)`, which moves
-        with the timeline wherever the sound starts.
+        numbers, `tween(bar(1) => 300.hz, bar(33) => 3000.hz)`: a launch,
+        a seek, or the line typed again finds the value of its bar.  (A
+        step under way doesn't follow a tempo change, a pause, or a `meter`
+        change yet.)
         `curve:` may be a list, one per step, cycling like the steps
         (breakpoint automation, each segment with its own shape: `:hold
         :linear :fast :slow :smooth :sharp`), and so may a glide's `shape:`, one
