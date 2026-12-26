@@ -61,10 +61,11 @@ module MB
               return "(no SoundFonts: #{where}; MB_SOUND_SOUNDFONTS adds folders, and sf2('/path/to/font.sf2') opens any file)"
             end
 
-            wide = @fonts.map { |f| f.name.length }.max
+            names = @fonts.map { |f| MediaIndex.clean(f.name) }
+            wide = names.map(&:length).max
             first = @fonts.first.load.inspect
             [
-              *@fonts.map { |f| "#{f.name.ljust(wide)}  #{size(f.path)}  #{f.load == f.name ? File.dirname(f.path) : "sf2(#{f.path.inspect})"}" },
+              *@fonts.zip(names).map { |f, name| "#{name.ljust(wide)}  #{size(f.path)}  #{f.load == f.name ? MediaIndex.clean(File.dirname(f.path)) : "sf2(#{f.path.inspect})"}" },
               "sf2(#{first}).presets lists the sounds in one; track :keys, sf2(#{first}, 0) plays its preset 0",
             ].join("\n")
           end
@@ -135,22 +136,39 @@ module MB
         # The names (file names without .sf2) of every font on the search
         # path, the first of each name, sorted.
         def names
-          dirs.flat_map { |d| fonts(MediaIndex.for(d, extensions: EXTENSIONS)).map { |f| File.basename(f, '.*') } }.uniq { |n| stem(n) }.sort_by(&:downcase)
+          dirs.flat_map { |d| fonts(MediaIndex.for(d, extensions: EXTENSIONS)).map { |f| File.basename(f, '.*') } }.uniq { |n| stem(n) }.sort_by { |n| stem(n) }
         end
 
         # Every font on the search path (see Installed), in the order the
-        # folders are searched, each folder's by name.
+        # folders are searched, each folder's by name; one that two folders
+        # reach (a link) once.
         def installed
-          found = dirs.flat_map { |dir| fonts(MediaIndex.for(dir, extensions: EXTENSIONS)).sort_by { |f| File.basename(f).downcase } }.uniq
-          found.map { |path|
-            name = File.basename(path, '.*')
-            by_name = begin
-              find(name)
-            rescue Ambiguous
-              nil
-            end
-            Installed.new(name: name, path: path, load: by_name == path ? name : path)
+          seen = {}
+          before = [] # (the lookup names of each folder searched so far, sorted)
+          dirs.flat_map { |dir|
+            taken = {}
+            list = fonts(MediaIndex.for(dir, extensions: EXTENSIONS)).filter_map { |path|
+              key = stem(path)
+              first = !taken.key?(key) # (#find's: the first of the name in path order)
+              taken[key] = true
+              next if seen.key?(id = [real(path), key])
+              seen[id] = true
+              # (#find stops in an earlier folder that has the name, or one
+              # that starts with it)
+              hidden = before.any? { |names| names.bsearch { |n| n >= key }&.start_with?(key) }
+              name = File.basename(path, '.*')
+              [key, Installed.new(name: name, path: path, load: first && !hidden ? name : path)]
+            }
+            before << taken.keys.sort
+            list.sort_by.with_index { |(key, _), i| [key, i] }.map(&:last)
           }
+        end
+
+        # Where +path+ leads through links.
+        def real(path)
+          File.realpath(path)
+        rescue SystemCallError
+          path
         end
 
         # A message for +name+ when no font has it: the fonts whose names
@@ -182,7 +200,7 @@ module MB
         # The lookup form of a font file or name: its base name without the
         # extension, as MediaIndex compares names.
         def stem(name)
-          base = File.basename(name.to_s.tr('\\', '/'))
+          base = File.basename(MediaIndex.clean(name).tr('\\', '/'))
           base = base.sub(/\.sf2\z/i, '')
           MediaIndex.key(base)
         end
