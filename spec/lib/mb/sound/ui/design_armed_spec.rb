@@ -158,6 +158,24 @@ RSpec.describe('a track whose clip was stopped', :aggregate_failures) do
     expect(@session.playing_after_queue?(:lead)).to eq(false)
   end
 
+  # (a synth that undo left without keys is what redo starts the clip on)
+  it "starts the clip again with redo! where undo took back design's start, its keys back on their own track" do
+    [['undo on: :now', 'redo! on: :now'], ['undo', 'redo!'], ['undo', 'redo!', 'undo', 'redo!']].each do |lines|
+      start(ARMED_LEAD, 'track(:pad, seq(R).n1.loop) { |c| c.synth(voices: 1) { |v| v.gate } }', "arm :pad, input: 'K'", 'design :lead')
+      notes(1)
+      line('design off')
+      expect(notes(1)).to contain_exactly(48, 52)
+      lines.each_slice(2) do |undo, redo_line|
+        line(undo)
+        notes(2.1)
+        expect(notes(0.6)).to eq([]), lines.inspect
+        line(redo_line)
+        notes(2.1)
+        expect([notes(0.6), @session.arrangement.clip_playing?(:lead)]).to contain_exactly(contain_exactly(48, 52), true), lines.inspect
+      end
+    end
+  end
+
   it 'leaves the other tracks and the scene alone when a stop with the keys on is undone in the next section' do
     start(ARMED_LEAD, ARMED_BASS, "arm :bass, input: 'K'", 'bg :bass, on: :now', 'scene :a, lead: seq(G3).n8.loop, others: :keep', 'scene :b, lead: seq(A3).n8.loop, others: :keep',
           'flow { a 2; b 8 }', 'start')
