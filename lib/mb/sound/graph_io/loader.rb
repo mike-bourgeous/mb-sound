@@ -213,6 +213,9 @@ module MB
           # #old_reverb?), and where in the text
           @old_reverb = false
           @old_reverb_spans = []
+          # Whether a delay with feedback: leaves the dry sound out
+          # (documents before format 51; see #old_delay_arguments)
+          @old_delay = false
           @path = path
           @label = path || '(graph document)'
           @given_inputs = inputs.transform_keys(&:to_sym)
@@ -724,6 +727,7 @@ module MB
               @old_drive = !GraphIO.since?(version, :drive_after_filter)
               @old_legato = !GraphIO.since?(version, :touching_strikes)
               @old_reverb = !GraphIO.since?(version, :even_reverbs)
+              @old_delay = !GraphIO.since?(version, :echoes_keep_dry)
               @comment_notes = GraphIO.since?(version, :metadata)
               @document.read_graph_line(kwargs, offsets: @header_offsets || {})
               old = begin
@@ -1694,6 +1698,7 @@ module MB
           kwargs = old_release_arguments(receiver, name, kwargs) if @old_release
           kwargs = old_drive_arguments(name, kwargs) if @old_drive
           kwargs = old_reverb_arguments(receiver, name, kwargs, node) if name == :reverb
+          kwargs = old_delay_arguments(kwargs) if GraphNode::DelayMethods.unsaid_dry?(name, kwargs)
           args, kwargs = old_legato_arguments(receiver, name, args, kwargs) if @old_legato
           kwargs = old_mix_arguments(receiver, name, kwargs) if @legacy_paths
           # (before format 38 `lp4(800, quality: 4)` was saved with its cell's
@@ -1836,6 +1841,15 @@ module MB
         # play at their networks' own level.
         def old_reverb?(node)
           @old_reverb || (node && @old_reverb_spans.any? { |r| r.cover?(node.location.start_offset) })
+        end
+
+        # Keywords for a delay with `feedback:` and neither `dry:` nor
+        # `mix:`: `dry: 0` in a document older than format 51, when that was
+        # the echoes alone (so it plays as it did, and saves again with it),
+        # and in a newer one that an old take's line loads, what it means.
+        def old_delay_arguments(kwargs)
+          return kwargs.merge(dry: 0) if @old_delay
+          GraphNode::DelayMethods.echo_dry == 1 ? kwargs : kwargs.merge(dry: 1)
         end
 
         # Arguments for a call making an envelope legato in a document older

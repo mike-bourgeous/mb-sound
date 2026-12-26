@@ -28,6 +28,7 @@ Buses are where effects are shared and parts are grouped: "bus and send should b
 
 ```ruby
 bus(:verb) { |sig| sig.reverb(:hall, mix: 1) }        # a named bus: its own effect chain, into the master (mix: 1: no dry sound, which the sender plays)
+bus(:echo) { |sig| sig.delay(3.n16, feedback: 0.4, dry: 0) }   # an echo on a send: no dry sound, which the sender plays
 bus(:slap, to: :verb) { |sig| sig.delay(1.n8) }       # into another bus (no loops)
 bus(:drums) { |sig| sig.compress(threshold: -18.db) } # the same kind of bus, used as a group
 track(:keys, send: { verb: -12.db }) { |c| ... }      # sends (post-fader), per player name

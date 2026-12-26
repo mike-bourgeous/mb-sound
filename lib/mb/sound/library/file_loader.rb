@@ -66,11 +66,14 @@ module MB
         # envelopes hold through touching notes before format 9
         # (GraphIO::Loader#old_legato_arguments), reverbs and reverb presets
         # the `level:` they had before format 10
-        # (GraphNode::Reverb::OldLevels), and a
+        # (GraphNode::Reverb::OldLevels), delays with `feedback:` and
+        # neither `dry:` nor `mix:` gain `dry: 0` before format 11
+        # (GraphIO::Loader#old_delay_arguments), and a
         # `library N` line names the current format.  Text without changes to make
-        # comes back as it was.
-        def self.upgrade(text, version)
-          return text if version >= Library::FORMAT
+        # comes back as it was.  +old_reverbs+: whether its reverbs are from
+        # before format 10, which a newer document's `graph` line can say.
+        def self.upgrade(text, version, old_reverbs: version < 10)
+          return text if version >= Library::FORMAT && !old_reverbs
           inserts = []
           with_done = []
           stack = [Prism.parse(text).value]
@@ -104,7 +107,8 @@ module MB
                 end
               end
               inserts.concat(old_legato_calls(n, args, kw)) if version < 9
-              inserts.concat(old_reverb_calls(n, args, kw, with_done, text)) if version < 10
+              inserts.concat(old_reverb_calls(n, args, kw, with_done, text)) if old_reverbs
+              inserts.concat(old_delay_calls(n, kw)) if version < 11
             end
             stack.concat(n.compact_child_nodes)
           end
@@ -251,8 +255,20 @@ module MB
           n.is_a?(Prism::CallNode) && n.name == :fx && n.receiver.is_a?(Prism::ConstantReadNode) && n.receiver.name == :L
         end
 
+        # What keeps Prism call +n+ an echo without its dry sound, as before
+        # format 11 (GraphIO::Loader#old_delay_arguments), as
+        # .old_legato_calls gives it.
+        def self.old_delay_calls(n, kw)
+          return [] unless n.receiver && GraphNode::DelayMethods::ECHO_CALLS.include?(n.name) && kw
+          said = kw.elements.select { |e| e.respond_to?(:key) && e.key.is_a?(Prism::SymbolNode) }.to_h { |e| [e.key.unescaped, e.value] }
+          given = said.reject { |_, v| v.is_a?(Prism::NilNode) }
+          return [] if !given.key?('feedback') || given['feedback'].is_a?(Prism::FalseNode) || given.key?('dry') || given.key?('mix')
+          return [[said['dry'].location.start_offset, '0', said['dry'].location.length]] if said.key?('dry') # (`dry: nil`)
+          [[kw.location.end_offset, ', dry: 0']]
+        end
+
         def self.in_place(node) = [node.location.start_offset, ':touching', node.location.length]
-        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_calls, :old_legato_settings, :old_reverb_calls, :plain_settings, :in_place
+        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_calls, :old_legato_settings, :old_reverb_calls, :plain_settings, :old_delay_calls, :in_place
 
         # Library entry +entry+'s statement with its meaning in the current
         # format: what anything but this loader reads of it (printing, copying),
@@ -306,6 +322,8 @@ module MB
               @old_legato = version < 9
               # (format 9 reverbs played at their networks' own levels)
               @old_reverb = version < 10
+              # (format 10 delays with feedback: left the dry sound out)
+              @old_delay = version < 11
               next
             end
             if st.is_a?(Prism::LocalVariableWriteNode)

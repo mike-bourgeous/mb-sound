@@ -1463,22 +1463,26 @@ module MB
         return @session.forget_container(name) if had.nil?
         c = @session.container?(name) or return
         c.abandon_build
-        c.drive_mode = drive_was
+        c.drive_mode, c.reverb_makeup, c.echo_dry = drive_was if drive_was
       end
       private :forget_failed_build
 
       # Gives track +name+'s container the drive mode its new patch's
       # filters have without a `drive_mode:` (Session::Container#drive_mode:
       # :input while a set from before format 46 loads, else nil), which its
-      # later builds keep; returns the one it had (+had+: the track before,
-      # or nil).
+      # later builds keep, and likewise its reverbs' level and the dry level
+      # of its echoes (Session::Container#reverb_makeup, #echo_dry); returns
+      # the ones it had (+had+: the track before, or nil).
       def take_drive_mode(name, had)
         mode = Filter::FourPole.given_drive_mode
         return nil if had.nil? && mode.nil?
         c = @session.container_track(name)
-        return c.drive_mode if c.same_sound? # (a save playing what it saved)
+        was = [c.drive_mode, c.reverb_makeup, c.echo_dry]
+        return was if c.same_sound? # (a save playing what it saved)
+        c.drive_mode = mode
         c.reverb_makeup = @session.reverb_makeup == false ? false : nil
-        c.drive_mode.tap { c.drive_mode = mode }
+        c.echo_dry = @session.echo_dry
+        was
       end
       private :take_drive_mode
 

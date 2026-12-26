@@ -1075,11 +1075,13 @@ module MB
         end
 
         # Runs the block, which builds code of sound +name+, with the level its
-        # reverbs had where an old take defined it (Session::Container
-        # #reverb_makeup).
+        # reverbs had and what its echoes left out where an old take defined it
+        # (Session::Container#reverb_makeup and #echo_dry).
         def as_defined(name, &)
-          old = name.is_a?(Symbol) && @session.container?(name)&.reverb_makeup == false
-          old ? GraphNode::Reverb.with_makeup(false, &) : yield
+          sound = name.is_a?(Symbol) ? @session.container?(name) : nil
+          dry = sound&.echo_dry
+          with_echoes = dry ? -> { GraphNode::DelayMethods.with_echo_dry(dry, &) } : -> { yield }
+          sound&.reverb_makeup == false ? GraphNode::Reverb.with_makeup(false, &with_echoes) : with_echoes.call
         end
 
         # #block_statement for the effects of a bus or the master (+sound+ its

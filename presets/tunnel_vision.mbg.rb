@@ -46,7 +46,7 @@ bus(:hall) { |sig|
   (wet * (lift * -1 + 1) + lifted * (lift * -6.db)).duck(:drums, only: :kick, amount: -6.db, release: 1.n8)
 }
 bus(:echo) { |sig|
-  sig.delay(1.n8.dotted, feedback: 0.4)
+  sig.delay(1.n8.dotted, feedback: 0.4, dry: 0)
 }
 track(:pad, send: { hall: 0.35 }, level: 0.39) { |clip|
   synth(clip, voices: 10, seed: drawn_seed(900450186894289455)) { |v|

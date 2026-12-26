@@ -291,6 +291,13 @@ module MB
       # had, and when saved again the `graph` line says which sounds do:
       # `reverbs: { pad: 49 }` (GraphNode::Reverb::OldLevels).
       #
+      # Format 51 (2026-12-26; the maintainer: "Delay was originally a pure
+      # primitive with no mix or feedback, but now that it's a full effect,
+      # dry on by default makes sense"): a `delay` with `feedback:` plays the
+      # note it repeats too unless given `dry:` or `mix:`.  Older documents'
+      # load with `dry: 0`, the echoes alone they had, and save again with it
+      # (Loader#old_delay_arguments).
+      #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
       # table.
@@ -342,6 +349,7 @@ module MB
         48 => :spectral_shimmer,
         49 => :touching_strikes,
         50 => :even_reverbs,
+        51 => :echoes_keep_dry,
       }.freeze
       FORMAT = FORMATS.keys.max
 

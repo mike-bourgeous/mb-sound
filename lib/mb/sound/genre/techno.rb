@@ -117,7 +117,7 @@ module MB
       # together; the return as loud as before below 100 Hz, more above)
       bus :rumble, [:filter, :lowpass, { cutoff: 250, quality: 0.5 }], [:reverb, :hall, { mix: 1 }],
           [:at, -9.6.db], [:duck, :drums, { only: :kick, amount: -18.db, release: 1.n8 }]
-      bus :echo, [:filter, :highpass, { cutoff: 300, quality: 0.7 }], [:delay, 1.n8.dotted, { feedback: 0.4 }]
+      bus :echo, [:filter, :highpass, { cutoff: 300, quality: 0.7 }], [:delay, 1.n8.dotted, { feedback: 0.4, dry: 0 }]
 
       scene :intro, drums: :intro, cut: 400
       scene :hats, drums: :hats

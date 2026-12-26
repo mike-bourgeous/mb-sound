@@ -31,6 +31,35 @@ module MB
           input.filter(f)
         end
 
+        # The calls that are echoes when they have +:feedback+ (.unsaid_dry?).
+        ECHO_CALLS = %i[delay feedback_delay].freeze
+
+        # True for the options of a #delay that is an echo (its +feedback+
+        # given, a number that may be 0 or a node) and doesn't say how much
+        # of the dry sound it plays: .echo_dry then.  (A +mix+ says.)
+        def self.echo?(feedback: nil, dry: nil, mix: nil, **)
+          dry.nil? && mix.nil? && !feedback.nil? && feedback != false
+        end
+
+        # True if call +name+ with keywords +kwargs+ takes .echo_dry.
+        def self.unsaid_dry?(name, kwargs) = ECHO_CALLS.include?(name) && echo?(**kwargs)
+
+        # The dry level of an echo that doesn't say: 1 (0 until set format
+        # 51), but 0 inside .with_echo_dry(0), while a take from before
+        # replays (Session#echo_dry), and in what that take defined
+        # (Session::Container#echo_dry).  Documents from before say it
+        # themselves once loaded (GraphIO::Loader#old_delay_arguments).
+        def self.echo_dry
+          given = Thread.current[:mb_sound_echo_dry]
+          return given if given
+          return 1 unless defined?(MB::Sound::Session)
+          MB::Sound::Session::Container.current&.echo_dry || MB::Sound::Session.context&.session.then { |s| s.echo_dry if s.respond_to?(:echo_dry) } || 1
+        end
+
+        # Gives echoes made in the block without a +:dry+ the level +dry+.
+        # Returns the block's value.
+        def self.with_echo_dry(dry, &) = MB::Sound::Internal.with_local(:mb_sound_echo_dry, dry, &)
+
         # Seconds of buffer for delays of +times+ (numbers, lengths; a node's
         # isn't known), at least +least+.
         def self.room(times, least)
@@ -134,7 +163,8 @@ module MB
         end
 
         # #delay with a feedback insert block (see #delay).
-        def feedback_delay(time = nil, seconds: nil, smooth: nil, smoothing: nil, max_delay: 1.0, feedback: false, dry: 0, wet: 1, interpolation: MB::Sound::DelayLine::DEFAULT_INTERPOLATION, &insert)
+        def feedback_delay(time = nil, seconds: nil, smooth: nil, smoothing: nil, max_delay: 1.0, feedback: false, dry: nil, wet: 1, interpolation: MB::Sound::DelayLine::DEFAULT_INTERPOLATION, &insert)
+          dry = DelayMethods.echo?(feedback: feedback) ? DelayMethods.echo_dry : 0 if dry.nil?
           DelayMethods.echo(
             self, DelayMethods.seconds_keyword(time, seconds), smooth: DelayMethods.smooth_keyword(smooth, smoothing, true),
             max_delay: max_delay, feedback: feedback, dry: dry, wet: wet, interpolation: interpolation, &insert

@@ -119,7 +119,7 @@ wide = 0.6                                                   # locals may hold s
 reverb :big_plate, room_size: wide, decay: 3.5, tags: %i[bright big], about: 'A big bright plate'
 chain :dub, side: :audio, tags: %i[echo] do |sig, side:|     # an arack (ports like arack's)
   space = knob :space, 0.3, description: 'Echo level'
-  sig.duck(side) + sig.delay(3.n16, feedback: space * 0.7, wet: space)
+  sig.duck(side) + sig.delay(3.n16, feedback: space * 0.7, dry: 0, wet: space)
 end
 instrument :glass_keys, tags: %i[keys] do |midi|             # an irack
   midi.synth { |v| v.hz.triangle * v.amp_env * 0.3 }

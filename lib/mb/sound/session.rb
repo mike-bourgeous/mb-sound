@@ -570,6 +570,7 @@ module MB
         @drive_mode = nil
         @old_strikes = false
         @reverb_makeup = true
+        @echo_dry = nil
         @stems = nil
         @master_block = nil
         @master_preset = nil
@@ -1587,6 +1588,11 @@ module MB
       # don't say play at their networks' own level
       # (GraphNode::Reverb.default_makeup).
       attr_accessor :reverb_makeup
+
+      # 0 while a take from before set format 51 replays: a delay with
+      # `feedback:` that doesn't say plays its echoes alone
+      # (GraphNode::DelayMethods.echo_dry).  Else nil.
+      attr_accessor :echo_dry
 
       # Stops calling a block given to #add_tap.
       def remove_tap(block)

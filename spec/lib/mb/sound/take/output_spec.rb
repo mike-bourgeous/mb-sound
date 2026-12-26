@@ -315,6 +315,7 @@ RSpec.describe(MB::Sound::Take::Output) do
         drive_mode: :output,
         touching_strikes: true,
         reverb_makeup: true,
+        echo_dry: 1,
         ends: 5/4r,
         seconds: 2.5,
       ) do |r|

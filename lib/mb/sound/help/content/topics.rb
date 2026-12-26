@@ -419,13 +419,20 @@ module MB
         echoes with presets (`L.fx.delay`: :reel, :slapback, :ping_pong,
         :dub), and feedback loops that run one sample at a time in C.
 
+        An echo plays the note and its repeats: `delay(1.n8.dotted,
+        feedback: 0.4)`, like `ping_pong`, `dual_delay`, and `tape_echo`.
+        `wet: 0.5` makes the repeats quieter, `mix: 0.3` crossfades, and
+        `dry: 0` leaves the note out, for an echo on a bus that parts send
+        to.  A `delay(20.ms)` without `feedback:` or `mix:` is no echo but
+        the sound itself, later: `x + x.delay(5.ms)` is a comb, and
+        `multitap` gives its taps alone.
+
         The FDN reverb with presets.  `mix:` goes from dry (0) to all
         reverb (1), which is as loud as the dry sound from every preset;
         `reverb(:hall)` alone plays the dry sound too, with a reverb as
         loud: wet.  `mix: 0.2` is a light one, and on a bus `mix: 1` (or
         `dry: 0`) leaves the dry sound out.  Frequency
-        shifters in its lines: a
-        small room that rings metallic: `shift: 2` is the cure.  `shift:
+        shifters in its lines: a small room that rings metallic: `shift: 2` is the cure.  `shift:
         2` sends the lines both ways in +/- pairs; a Range spreads them
         evenly (`15..25` climbs forever, `-25..-15` sinks; `-2..2` leaves
         lines near 0 Hz that still ring, so it isn't `2`: a small room's
@@ -488,7 +495,7 @@ module MB
         with the whole round trip.
 
         Inside a feedback loop the shifter shifts every repeat once more:
-        `delay(0.25, feedback: 0.6, dry: 1) { |d| d.freq_shift(30) }`
+        `delay(0.25, feedback: 0.6) { |d| d.freq_shift(30) }`
         spirals each echo 30 Hz higher than the one before.  A DC offset
         comes out of a shifter as a tone at hz (and around a spiral at
         hz, 2 hz, ...): `freq_shift(30, dc_block: true)` highpasses the
@@ -531,7 +538,7 @@ module MB
       see :dynamics, :mixing
       example 'a dotted-eighth echo' do
         blip = seq(E5, rest, rest, rest, B4, rest, rest, rest).n8.loop
-        bg :try, (blip.tone.triangle.at(-14.db) * blip.amp_env).delay(1.n8.dotted, feedback: 0.5, dry: 1)
+        bg :try, (blip.tone.triangle.at(-14.db) * blip.amp_env).delay(1.n8.dotted, feedback: 0.5)
       end
       example 'a dual delay: 3/16 left, 5/16 right, repeats darkening' do
         blip = seq(E5, rest, rest, rest, B4, rest, rest, rest).n8.loop
@@ -580,7 +587,7 @@ module MB
       example 'a spiral: each echo shifted 40 Hz lower than the last' do
         clip = seq(E4, rest, rest, B4, rest, rest, rest, rest).n8.loop
         notes = clip.tone.triangle.at(-14.db) * clip.amp_env
-        bg :try, notes.delay(0.3, feedback: 0.65, dry: 1) { |d| d.freq_shift(-40) }
+        bg :try, notes.delay(0.3, feedback: 0.65) { |d| d.freq_shift(-40) }
       end
       example 'a fuzz drawn in dB' do
         bass = seq(A1, A1, C2, G1).n8.loop
@@ -652,8 +659,8 @@ module MB
 
         The same by hand: `sig * 0.7 + sig.resonate(:plate) * 0.3` (using
         `sig` twice is fine: the graph branches it).  Some effects mix
-        themselves: `reverb(mix: 0.3)`, `chorus(mix:)`, `delay(dry:, wet:)`
-        or `delay(mix:)` (delays, `ping_pong`, and `tape_echo` crossfade at
+        themselves: `reverb(mix: 0.3)`, `chorus(mix:)`, `delay(0.3,
+        feedback: 0.4, mix: 0.3)` or its `dry:` and `wet:` (delays, `ping_pong`, and `tape_echo` crossfade at
         equal power), and the dynamics' `mix:` (parallel compression).  For one effect
         shared by several tracks, send them to a bus (`bus(:verb) { |s|
         s.reverb(:hall, mix: 1) }`, then `track(:keys, send: { verb: -12.db
@@ -2312,7 +2319,8 @@ module MB
         kind of bus for reverbs, groups, and returns alike.  A track that
         sends is still heard itself, so an effect on a send plays only its
         own sound: `reverb(:hall, mix: 1)` (or `dry: 0`), since a plain
-        `reverb(:hall)` passes the dry sound too.  `send:` is
+        `reverb(:hall)` passes the dry sound too, and an echo takes `dry:
+        0` (`s.delay(3.n16, feedback: 0.4, dry: 0)`).  `send:` is
         post-fader; `pre_send: { verb: -6.db }` is pre-fader (after fades,
         before the level), so `level :lead, 0` silences the dry sound while
         the reverb still gets it, though a muted track sends nothing;

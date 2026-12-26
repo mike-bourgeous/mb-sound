@@ -273,7 +273,7 @@ knob:
 
 <!-- check: quiet -->
 ```ruby
-bus(:echo) { |s| s.delay(1.n8.dotted, feedback: 0.5) }
+bus(:echo) { |s| s.delay(1.n8.dotted, feedback: 0.5, dry: 0) }
 feed :pad, :echo, -9.db
 ```
 

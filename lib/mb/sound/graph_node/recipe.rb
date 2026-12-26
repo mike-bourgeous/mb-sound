@@ -348,6 +348,7 @@ module MB
             note_implied_ring(result, call) if result.is_a?(Mixer)
             note_implied_drive_mode(result, call) if result.is_a?(FourPole) || result.is_a?(Channels)
             note_implied_makeup(result, call) if call.name == :reverb && !Reverb.default_makeup
+            note_implied_dry(call) if DelayMethods.unsaid_dry?(call.name, call.kwargs)
             result
           end
 
@@ -376,6 +377,14 @@ module MB
             node = result.is_a?(Channels) ? result.instance_variable_get(:@outputs).first&.instance_variable_get(:@owner) : result
             return unless node.is_a?(Reverb) && !node.makeup?
             call.kwargs = call.kwargs.merge(makeup: Reverb::OldLevels::OWN)
+          end
+
+          # An echo made without its dry sound because an older take is
+          # playing, or made what plays now (DelayMethods.echo_dry), prints
+          # with that, so what is saved from there keeps it.
+          def note_implied_dry(call)
+            dry = DelayMethods.echo_dry
+            call.kwargs = call.kwargs.merge(dry: dry) unless dry == 1
           end
 
           # A sum made where sums end with their first input (see

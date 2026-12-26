@@ -114,7 +114,7 @@ RSpec.describe MB::Sound::Library::Source do
         synth(midi, voices: 4) { |v| v.hz.saw.lp4(900) * v.amp_env }
       end
     RUBY
-    expect(described_class.text(MB::Sound::L.fx.dubby)).to end_with("fx :mine, ->(sig) {\n  sig.delay(3.n16, feedback: 0.4)\n}")
+    expect(described_class.text(MB::Sound::L.fx.dubby)).to end_with("fx :mine, ->(sig) {\n  sig.delay(3.n16, feedback: 0.4, dry: 0)\n}") # (as library 3 played it)
     expect(compare(MB::Sound::L.inst.keysy)).to match([be > 0.005, 0.0])
   end
 

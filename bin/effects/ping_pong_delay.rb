@@ -31,8 +31,8 @@ MB::Sound.effect_script(
   # number of channels and then setting up delays to cycle through them all
   l, r = input
 
-  l_delayed = l.delay(p.delay).delay(p.delay * 2, feedback: p.feedback) + l.delay(p.delay)
-  r_delayed = r.delay(p.delay * 2, feedback: p.feedback)
+  l_delayed = l.delay(p.delay).delay(p.delay * 2, feedback: p.feedback, dry: 0) + l.delay(p.delay)
+  r_delayed = r.delay(p.delay * 2, feedback: p.feedback, dry: 0)
 
   [p.dry * l + p.wet * l_delayed, p.dry * r + p.wet * r_delayed].channels.softclip(0.9)
 }

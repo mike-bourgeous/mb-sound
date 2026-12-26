@@ -20,11 +20,13 @@ A dotted-eighth echo, repeats fading by half:
 
 <!-- check: bars=2 -->
 ```ruby
-bg :pluck, pluck.delay(1.n8.dotted, feedback: 0.5, dry: 1)
+bg :pluck, pluck.delay(1.n8.dotted, feedback: 0.5)
 ```
 
-`delay` gives only the echoes; `dry: 1` keeps the note they repeat.  Delay
-times are note lengths, so they follow the tempo.  A tape echo with
+The note plays, then its echoes; `dry: 0` leaves only the echoes, and
+`wet: 0.4` makes them quieter.  (Without `feedback:` there is no echo:
+`delay(20.ms)` is the sound itself, 20 ms late.)  Delay times are note
+lengths, so they follow the tempo.  A tape echo with
 its wobble and darkening repeats, a plate reverb, a chorus:
 
 <!-- check: bars=2 -->
@@ -183,6 +185,10 @@ would be too.  `feed :pluck, :verb, -12.db` changes a
 send later, `unfeed :pluck, :verb` takes it out, and `buses` lists them.
 `unbus :verb` takes the bus out with everything that feeds it; `undo`
 brings it back.
+
+An echo on a bus is the same: `bus(:echo) { |s| s.delay(1.n8.dotted,
+feedback: 0.5, dry: 0) }`.  The part you send is already heard by itself, so
+without `dry: 0` it would play twice.
 
 Every number in the bus's effects is a knob, named by the bus, the effect,
 and the number.  Make the hall ring longer while it plays:

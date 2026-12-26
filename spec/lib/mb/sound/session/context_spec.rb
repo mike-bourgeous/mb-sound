@@ -47,6 +47,7 @@ RSpec.describe(MB::Sound::Session::Context, :aggregate_failures) do
     mb_sound_preview_frames: 'the sound-design preview worker frame source',
     mb_sound_render_lives: 'the RENDER pane\'s Plot::Live per drawn area on the thread that draws a render\'s pictures (its worker)',
     mb_sound_drive_mode: 'Filter::FourPole.with_drive_mode: where the drive of filters built in the block sits unless they say',
+    mb_sound_echo_dry: 'DelayMethods.with_echo_dry: the dry level of delays with feedback: built in the block unless they say',
     mb_sound_mixer_ring: 'Mixer.with_ring: how sums built in the block end',
     mb_sound_plain_operands: 'MapNode.plain_operands: operators in the block build today\'s Multiplier and Mixer even at the console',
     mb_sound_knob_operands: 'MapNode.knob_operands: operators in the block build map nodes and strips as at the console',

@@ -83,7 +83,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 
 ### Delays, reverb, chorus, tremolo, feedback
 
-- `delay(time, seconds:, smooth:, ..., &block)` This node's echoes alone, time late; `dry: 1` keeps the node too
+- `delay(time, seconds:, smooth:, ..., &block)` Echoes after this node with `feedback:`; without, it is late
 - `feedback_delay(time, seconds:, smooth:, ..., &block)` #delay with a feedback insert block (see #delay)
 - `multitap/multitap_delay(*delays, name:, initial_buffer:, ...)` A multi-tap delay: one output per delay time, as a channel bundle
 - `haas(time, side:, level:)` A Haas (precedence effect) widener: one side delayed a few milliseconds

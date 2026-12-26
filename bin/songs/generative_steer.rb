@@ -81,7 +81,7 @@ module MB::Sound
 
     track(:drums) { |clip| tr909(clip, shuffle: 0) * 0.8 }
     track(:bass) { |clip| acid_voice(clip, cutoff: 260, reso: 0.55, env_mod: 2.5) * 0.55 }
-    track(:lead) { |clip| clip.synth(voices: 3) { |v| pluck_voice(v, sustain: 1.2, brightness: 9) }.delay(3.n16, feedback: 0.3, wet: 0.25) * 3.2 }
+    track(:lead) { |clip| clip.synth(voices: 3) { |v| pluck_voice(v, sustain: 1.2, brightness: 9) }.delay(3.n16, feedback: 0.3, dry: 0, wet: 0.25) * 3.2 }
     track(:pad) { |clip| stereo(*fifth_pad(clip, voices: 2, cutoff: 700, release: 2)) * 0.4 }
 
     drums = L.gen.beat.techno(seed: seed, energy: knob(:energy))
