@@ -45,6 +45,9 @@ module MB
         # nothing ahead: an older build that `undo` keeps.
         PREPARED_WITHIN = 5
 
+        # Seconds a synth fades, at most, where a line typed again takes over.
+        FADED = 0.02
+
         # Seconds the count rests before voices past it go.
         LEAVE = 2
 
@@ -94,6 +97,14 @@ module MB
         # that hasn't played has them when this returns.
         def ask_voices(count)
           count = count.round.clamp(1, MOST)
+          return if @faded_at && @time_frames < @faded_at # (#handed_on)
+
+          # (a line typed again: until it lands its knob has the count that plays,
+          # and as it lands glides from there for a block.  One that hasn't
+          # played has the count it was typed with, or where the knob goes)
+          if !rendered? && (k = attached_cell(:voices)) && (to = k.cell&.next_written || k.latest_value).is_a?(Numeric)
+            count = to.round.clamp(1, MOST)
+          end
           # (asked, not had: a track's keys bring more voices than its knob says,
           # Allocator#open_reserve, and a turn from there glides from the knob's)
           return if count == @asked
@@ -102,13 +113,14 @@ module MB
           @wanted_moved = true
           return if rendered? || !@prepared || rendering_here? || held? # (not prepared yet: #prepare_lanes does it)
 
-          # (a line typed again with another count: the knob gets there as it lands)
-          cell = attached_cell(:voices)&.cell
-          count = cell.next_written.round if cell&.next_written && cell.defined.to_f == count
           @wanted = nil
           @wanted_moved = false
           grow_now(count)
         end
+
+        # Its voices went on in another synth, which has the count from here:
+        # this one only fades (or comes back later, by `undo`, with its own).
+        def handed_on = @faded_at = @time_frames + FADED * @sample_rate
 
         # Builds what a turn to +count+ voices will need, before the turn (see
         # Knob#prepare_delivery).  On the thread that turns it.

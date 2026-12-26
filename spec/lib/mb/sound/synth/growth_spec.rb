@@ -176,6 +176,14 @@ RSpec.describe(MB::Sound::Synth::Growth) do
       expect(synth(s).voices).to eq(to)
     end
 
+    # (two lines before the same bar: the last one's count from its first
+    # block, not the playing one's, which choked a note)
+    s = playing(patch, voices: 4)
+    play(s, 200, { 100 => line.(7), 150 => line.(9) })
+    was = synth(s)
+    counts = Array.new(400) { play(s, 1); [synth(s).equal?(was), synth(s).voices] }
+    expect(counts.uniq).to eq([[true, 4], [false, 9]])
+
     # (voices on their way out as the line is typed)
     s = playing(patch, voices: 12)
     got = notes(s, 900, { 50 => turn.(5), 300 => line.(12) })

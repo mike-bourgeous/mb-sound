@@ -651,6 +651,7 @@ module MB
           # instruments): its integrator states, so a rebuild doesn't step
           # the offset it was removing
           carry_highpass(o, n)
+          o.handed_on
           shift
         end
 

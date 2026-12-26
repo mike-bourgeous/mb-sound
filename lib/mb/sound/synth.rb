@@ -327,6 +327,7 @@ module MB
         @coming = [].freeze # (voices built that haven't joined, with their Tee branches: #comes)
         @coming_lock = Mutex.new
         @asked = nil # (the count last asked for: #ask_voices)
+        @faded_at = nil # (#handed_on)
         @retired = false # (voices others play in place of: Growth#join_batch)
         @holding = false # (true once a voice is a container: #voice)
         @skipping_ready = false # (#setup_idle_skipping has run)
