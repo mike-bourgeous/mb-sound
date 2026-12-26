@@ -198,6 +198,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `:wavetables` Wavetables and shape morphs: wavetable_of .harmonics
 - `:unison` Unison and supersaws: .unison .swarm
 - `:envelopes` Envelopes and curves: adsr env amp_env filter_env fm_env sq80_env tween bounce_hits
+- `:curves` Curves: named, and drawn by their points
 - `:filters` Filters: per_harmonic
 - `:effects` Effects
 - `:dynamics` Dynamics

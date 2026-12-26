@@ -351,6 +351,7 @@ module MB
       commands :adsr, :env, :amp_env, :filter_env, :fm_env, :sq80_env, :tween, :bounce_hits
       dsl :smooth, :ease, :derivative, :integral
       note :envelopes, :curves
+      see :curves
       example 'a plucked note' do
         bg :try, 220.hz.saw.at(-12.db).lp4(300 + env([[3000, 0.002], [0, 0.4, 40]])) * env([[1, 0.002], [0, 0.8, 60]])
       end
@@ -371,6 +372,51 @@ module MB
       end
       example 'a drifting pitch: a slow LFO summed, with a leak' do
         bg :try, (220 + 0.5.hz.lfo.integral(leak: 1) * 30).tone.triangle.at(-22.db).until(2.bars)
+      end
+    end
+
+    Help.topic :curves, 'Curves: named, and drawn by their points', group: :sound do
+      about <<~TEXT
+        A curve is a way from one place to another.  Named ones go from 0
+        to 1: `Curve[:smooth]`, `Curve[:elastic, overshoot: 0.4]`,
+        `Curve[:bounce]`, `Curve[:hold]`, and more (`Curve.names`), with
+        `_in`, `_out`, and `_in_out`.  They shape tweens, glides, fades,
+        knob moves, and signals.
+
+        Draw your own by its points, x to value: `Curve[0 => 0, 0.2 => 1,
+        0.6 => 0.3, 1 => 0]`.  It runs in straight lines from point to
+        point, both numbers read as you typed them, and holds its ends.
+        `curve: :smooth` rounds every stretch and `curve: [:fast, :hold]`
+        gives each its own in turn, as in `tween`; two values make a jump,
+        `0.5 => [1, -1]` (it arrives at 1 and leaves from -1).  Values may
+        be frequencies (even in pitch between points), levels (`-6.db`,
+        even in dB), or octaves.
+
+        A signal goes through one with `ease`, or with `aease` where it is
+        a control (an LFO, a knob): exact, not antialiased.  A phasor
+        through one is an LFO you drew.  `around(800.hz, 1.oct, curve:
+        Curve[...])` bends what moves a setting: with `v.keytrack`,
+        octaves from C4, that is key scaling with a bend in it.
+        `tremolo(1.n8, shape: Curve[...])` draws the level over a cycle, 1
+        full and -1 all the way down.  `plot Curve[...]` shows one, and
+        `overlay` several.
+      TEXT
+      dsl :ease, :aease, :around, :tremolo, :smooth
+      note :curves
+      see :envelopes, :effects, :plots
+      example 'a filter LFO drawn by its points: up fast, down in two steps' do
+        lfo = 1.bar.hz.phasor.aease(Curve[0 => 200.hz, 0.2 => 3000.hz, 0.6 => 600.hz, 1 => 200.hz])
+        bg :try, 55.hz.saw.at(-16.db).lp4(lfo, resonance: 0.4).until(2.bars)
+      end
+      example 'key scaling: bass notes dark, the top only a little brighter' do
+        keys = seq(A1, A2, A3, A4, A5, A4, A3, A2).n8.loop
+        bg :try, keys.synth(voices: 2) { |v| v.hz.saw.at(-15.db).lp4(v.keytrack.around(1200.hz, 2.oct, curve: Curve[-2 => -1, 0 => 0, 2 => 0.2])) * v.amp_env }.until(2.bars)
+      end
+      example 'a tremolo with a jump in it: a chop, then a swell' do
+        bg :try, 110.hz.saw.at(-16.db).lp4(1500).tremolo(1.n4, depth: 0, law: :linear, shape: Curve[0 => 1, 0.25 => [0.6, -1], 0.5 => -1, 1 => 1]).until(2.bars)
+      end
+      example 'a wavefolder drawn by its points' do
+        bg :try, 110.hz.sine.at(0.3.hz.lfo.at(0.2..1)).ease(Curve[-1 => 0.1, -0.5 => -0.1, 0 => 0.1, 0.5 => -0.1, 1 => 0.1]).until(2.bars)
       end
     end
 
@@ -501,7 +547,7 @@ module MB
         the vowel, so a singer sings another note instead of shrinking.
 
         `tremolo` swings the level along an LFO shape or a drawn cycle
-        (`shape: [[0, 1], [0.25, -1], [1, -1]]`), tempo-synced or in Hz,
+        (`shape: Curve[0 => 1, 0.25 => -1, 1 => -1]`, help :curves), tempo-synced or in Hz,
         with its depth in dB; `stereo_phase: 0.5` makes it an auto-pan.
         `law: 0.3` blends its linear (0) and dB (1) laws, `law: :sqrt` (any
         curve) shapes the gain, `shape: :random` steps to random levels

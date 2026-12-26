@@ -40,6 +40,37 @@ Things to put in a voice:
 - Movement: `4.hz.lfo.at(-0.1..0.1)` is a slow wave you can add to a
   pitch or a cutoff; `v.mod` is the keyboard's mod wheel.
 
+## Drawing a curve
+
+A curve is drawn by its points, each an x and the value there.  Send a
+phasor through one (it runs from 0 to 1 and starts over) and you have an
+LFO of your own shape, here in frequencies for the filter:
+
+<!-- check: bars=2 -->
+```ruby
+wob = Curve[0 => 200.hz, 0.2 => 3000.hz, 0.6 => 600.hz, 1 => 200.hz]
+bg :lead, A1.saw.at(-16.db).lp4(1.bar.hz.phasor.aease(wob), resonance: 0.4)
+```
+
+`plot wob` shows it.  Add `curve: :smooth` after the points to round it,
+or `curve: :hold` for steps.
+
+The same kind of curve says how much a setting follows the keys.
+`v.keytrack` is how many octaves the note is from C4, so this filter
+closes quickly below it and barely opens above:
+
+<!-- check: bars=2 -->
+```ruby
+track(:lead) { |c|
+  c.synth(voices: 4) { |v|
+    v.hz.saw.at(-15.db).lp4(v.keytrack.around(1200.hz, 2.oct, curve: Curve[-2 => -1, 0 => 0, 2 => 0.2])) * v.amp_env
+  }
+}
+bg :lead, seq(A1, A2, A3, A4, A5, A4, A3, A2).n8.loop
+```
+
+`help :curves` has more: jumps, tremolos, and distortion you draw.
+
 ## Seeing inside a sound
 
 `draw(waves: true)` draws a sound as its modules, each one a scope, all
