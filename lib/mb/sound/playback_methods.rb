@@ -382,6 +382,7 @@ module MB
             end_flow(session, time, 'stop :all')
             session.remove(fade: fade, time: time, ring: ring).tap { PlaybackMethods.still_recording(session) }
           else
+            asked = names
             # (a track his keys play: its clip stops, and its synth plays on)
             rested = names.select { |n| n.is_a?(Symbol) && session.arrangement.rest_clip(n, time) }
             unless rested.empty?
@@ -403,11 +404,16 @@ module MB
                 elsif !stopped.include?(name)
                   playing = session.players.keys
                   list = playing.empty? ? 'nothing is playing' : "playing: #{playing.map(&:inspect).join(', ')}"
+                  # (`stop :lead, :now`: the maintainer, 2026-12-26)
+                  if !session.arrangement.tracks.key?(name) && (w = LaunchPoint.as_name(:stop, name, asked - LaunchPoint::ALIGNMENTS))
+                    warn "stop #{asked.map(&:inspect).join(', ')}: #{name.inspect} is no player; #{w}, and fade: 0 stops without the fade"
+                    next
+                  end
                   rec = RECORDING_WORDS.include?(name) ? PlaybackMethods.recording_note(session) : nil
                   warn "No background player #{name.inspect} is playing (#{list})#{rec ? "; #{rec}" : (Form.suggest(name, playing.grep(Symbol)) if name.is_a?(Symbol))}"
                 end
               end
-            }
+            }.then { |stopped| rested + stopped }
           end
         }
       end
