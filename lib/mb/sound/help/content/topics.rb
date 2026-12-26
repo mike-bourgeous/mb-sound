@@ -419,7 +419,10 @@ module MB
         echoes with presets (`L.fx.delay`: :reel, :slapback, :ping_pong,
         :dub), and feedback loops that run one sample at a time in C.
 
-        The FDN reverb with presets; frequency shifters in its lines.  A
+        The FDN reverb with presets.  `mix:` goes from dry (0) to all
+        reverb (1), which is as loud as the dry sound from every preset;
+        `reverb(:hall)` alone has the hall's own balance.  Frequency
+        shifters in its lines: a
         small room that rings metallic: `shift: 2` is the cure.  `shift:
         2` sends the lines both ways in +/- pairs; a Range spreads them
         evenly (`15..25` climbs forever, `-25..-15` sinks; `-2..2` leaves
@@ -653,7 +656,8 @@ module MB
         shared by several tracks, send them to a bus (`bus(:verb) { |s|
         s.reverb(:hall, mix: 1) }`, then `track(:keys, send: { verb: -12.db
         })` or `feed :keys, :verb, -6.db`): the bus is all wet, and each
-        send sets how much goes in.
+        send sets how much goes in: at -12 dB the reverb is about 12 dB
+        under the part, whichever preset.
       TEXT
       commands :bus, :feed, :knob
       dsl :blend, :resonate, :reverb, :chorus, :delay

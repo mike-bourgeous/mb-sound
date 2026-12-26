@@ -49,7 +49,7 @@ before it.
 - Echoes: `delay`, `ping_pong` (bouncing left and right), `dual_delay`,
   `tape_echo(:reel)` (also `:slapback`, `:dub`), `haas` (a widener).
 - Space: `reverb(:hall)` (also `:room`, `:plate`, ...; `L.fx.reverb`
-  lists them), `convolve('space.wav')` for a recorded space.  A small
+  lists them), in the hall's own balance, or `mix:` for yours, `convolve('space.wav')` for a recorded space.  A small
   room that rings like metal: add `shift: 2` to its reverb, the cure.
 - Movement: `chorus`, `phaser(:swirl)`, `flanger(:jet)`, `rotary(:whirl)`
   (a spinning speaker), `tremolo`.
@@ -170,7 +170,9 @@ bg :pluck, pluck, send: { verb: -6.db }
 ```
 
 The bus plays only the reverb (`mix: 1`); the part plays dry and its send
-sets how much reaches the reverb.  `feed :pluck, :verb, -12.db` changes a
+sets how much reaches the reverb.  Every reverb is as loud as what goes in,
+so at -6 dB the hall is about 6 dB under the part, and `:plate` in its place
+would be too.  `feed :pluck, :verb, -12.db` changes a
 send later, `unfeed :pluck, :verb` takes it out, and `buses` lists them.
 `unbus :verb` takes the bus out with everything that feeds it; `undo`
 brings it back.
