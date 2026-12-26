@@ -110,6 +110,48 @@ RSpec.describe('mb/sound/dsl') do
     expect(out).to include("before: bar(2)\n", "own: 7 12 played 1 spectrum 2 mine\n", "later: ours mine\n").and match(/^ours: 120(\.0)? 120(\.0)? bar\(3\)$/)
   end
 
+  # (the review of carols-answers-1: a top-level def is a private method of
+  # every object, so `def grid(...)` in a song broke `genre :techno`, whose
+  # block calls grid on its builder)
+  it "keeps the library's own blocks on its own words, whatever a song defines, and gives a song's block the song's" do
+    report = <<~'RUBY'
+      require 'digest'
+      MB::Sound::Genre.names.each { |g| puts "#{g} #{Digest::SHA1.hexdigest(MB::Sound.genre(g).to_ruby)}" }
+      MB::Sound.genre(:techno).setup
+      puts "tracks #{MB::Sound::Session.current.arrangement.tracks.keys.sort.inspect}"
+      kits = MB::Sound::Library.index.entries.select { |e| e.kind == :kit } - %i[acoustic jazz hand_percussion gm].map { |k| MB::Sound::L.kit.public_send(k) } # (those need a SoundFont)
+      kits.each { |k| puts "#{k.name} #{k.call(MB::Sound.grid(16, kick: 'x...').loop).class}" }
+      MB::Sound::DSL.wait_at_exit = false
+    RUBY
+    ours, status = run_song("require 'mb/sound/dsl'\n#{report}")
+    expect(status).to be_success, ours
+    expect(ours).to include('techno ', 'dnb ', 'tr808 MB::Sound::Drums::Kit')
+
+    out, status = run_song(<<~'RUBY' + report + <<~'REST')
+      require 'mb/sound/dsl'
+      MB::Sound::DSL.commands.each { |name| eval("def #{name}(*, **) = raise('the song has its own #{name}')", binding, __FILE__, 2) }
+    RUBY
+      begin
+        MB::Sound.kit(MB::Sound.seq(MB::Sound::C2).n4) { voice(:x) { |h| h.sine }; tween([0, 1], 1) }
+      rescue RuntimeError => e
+        puts "his block: #{e.message}"
+      end
+
+      # (his def gone, the word is ours again; and another def of it works)
+      undef tween
+      puts "undef: #{tween([0, 1]).class}"
+      def tween(x) = "mine #{x}"
+      puts tween(3)
+      singleton_class.send(:remove_method, :tween)
+      def tween(x) = "mine again #{x}"
+      puts tween(4)
+    REST
+    expect_script_warnings(/is also a word of mb-sound's/)
+    said = out.lines.grep_v(/word of mb-sound's/).join
+    expect(status).to be_success, said
+    expect(said).to eq("#{ours}his block: the song has its own tween\nundef: MB::Sound::Notes::Glide\nmine 3\nmine again 4\n")
+  end
+
   it "doesn't wait again after an explicit wait, and ends right away on an exception" do
     out, status = run_song(<<~RUBY)
       require 'mb-sound/dsl'

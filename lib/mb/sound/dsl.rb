@@ -121,17 +121,29 @@ module MB
           file, line = own.source_location
           return if file.nil? || library_file?(file)
 
+          Internal::ForwardCommands.keep(name) # (the library's blocks go on calling its own)
           main = TOPLEVEL_BINDING.receiver
-          first = !@own_words.key?(name)
-          return if first && main.singleton_methods(false).include?(name) # (`def self.tune`: already theirs)
+          theirs = main.singleton_methods(false).include?(name)
+          return if theirs && !@own_words[name] # (`def self.tune`: already theirs)
 
-          main.singleton_class.send(:remove_method, name) unless first # (no "method redefined" with -w)
+          first = !@own_words.key?(name)
+          main.singleton_class.send(:remove_method, name) if theirs # (no "method redefined" with -w)
           main.define_singleton_method(name, own)
           @own_words[name] = true
           return unless first
 
           warn "#{File.basename(file)}:#{line}: `#{name}` is also a word of mb-sound's; from here on it is yours " \
             "(mb-sound's: `MB::Sound.#{name}`, or `super` inside yours)"
+        end
+
+        # The top-level def of +name+ is gone (`undef tune`): the name is the
+        # command again.
+        def give_back_word(name)
+          return unless @own_words[name]
+          @own_words[name] = false # (said once: not again for another def)
+          Internal::ForwardCommands.release(name)
+          main = TOPLEVEL_BINDING.receiver
+          main.singleton_class.send(:remove_method, name) if main.singleton_methods(false).include?(name)
         end
 
         # True if +file+ is a library's (Ruby's, a gem's, mb-sound's), not the
@@ -157,6 +169,16 @@ module MB
         def method_added(name)
           super
           MB::Sound::DSL.take_own_word(name) if equal?(Object) # (every class inherits this)
+        end
+
+        def method_removed(name)
+          super
+          MB::Sound::DSL.give_back_word(name) if equal?(Object)
+        end
+
+        def method_undefined(name)
+          super
+          MB::Sound::DSL.give_back_word(name) if equal?(Object)
         end
       end
 

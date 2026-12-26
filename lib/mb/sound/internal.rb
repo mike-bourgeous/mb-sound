@@ -102,6 +102,27 @@ module MB
           MB::Sound.respond_to?(name) || super
         end
 
+        # Keeps console command +name+ the library's in the library's own
+        # blocks once a song has a top-level def of that name: the def is a
+        # private method of every object, so Ruby finds it before
+        # #method_missing can forward (`def grid(...)` in a song broke `genre
+        # :techno`).  A block of the song's own gets the song's.  (DSL
+        # .take_own_word)
+        def self.keep(name)
+          return if private_method_defined?(name, false)
+          define_method(name) do |*args, **kwargs, &block|
+            at = caller_locations(1, 1).first
+            next super(*args, **kwargs, &block) unless MB::Sound::DSL.library_file?((at.absolute_path || at.path).to_s)
+            MB::Sound.public_send(name, *args, **kwargs, &block)
+          end
+          private name
+        end
+
+        # Undoes .keep (the song's def is gone).
+        def self.release(name)
+          send(:remove_method, name) if private_method_defined?(name, false)
+        end
+
         private
 
         # Called for a name that is neither the builder's nor a console
