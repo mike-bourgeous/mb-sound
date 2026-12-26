@@ -1755,7 +1755,7 @@ module MB
           # (a switch over a length lands at its end)
           return add_segment(Hold.new(frame + frames, @spec.clamp(value))) if @spec.choices?
 
-          curve = MB::Sound::Curve[curve] unless curve.nil? || curve.is_a?(MB::Sound::Curve)
+          curve = MB::Sound::Curve.from(curve)
           curve = nil if curve.respond_to?(:name) && curve.name == :linear
           add_segment(Ramp.new(frame, frames, @spec.clamp(value), curve, from && @spec.clamp(from)))
         end

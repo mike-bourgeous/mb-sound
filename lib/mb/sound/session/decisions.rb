@@ -91,7 +91,7 @@ module MB
           return k::Hold.new(frame, value) if frames <= 1
 
           curve = data[:curve]
-          curve = MB::Sound::Curve[curve] unless curve.nil? || curve.is_a?(MB::Sound::Curve)
+          curve = MB::Sound::Curve.from(curve)
           curve = nil if curve.respond_to?(:name) && curve.name == :linear
           from = data[:from] && knob.spec.clamp(data[:from])
           k::Ramp.new(frame, frames, value, curve, from)

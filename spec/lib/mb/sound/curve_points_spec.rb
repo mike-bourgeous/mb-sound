@@ -1,0 +1,202 @@
+# Curves drawn by their points, Curve[x => value] (his pick, 2026-12-19).
+RSpec.describe('MB::Sound::Curve[x => value]', :aggregate_failures) do
+  let(:curve) { MB::Sound::Curve }
+
+  # Every kind: straight, one shape, one per stretch, jumps, units, x of
+  # their own, one point.
+  let(:kinds) {
+    [
+      curve[0 => 0, 0.2 => 1, 0.6 => 0.3, 1 => 0],
+      curve[0 => 0, 0.2 => 1, 1 => 0, curve: :smooth],
+      curve[0 => 0, 0.2 => 1, 0.5 => -2, 1 => 0, curve: [:fast, curve[:elastic, overshoot: 0.4]]],
+      curve[0 => 1, 0.25 => [1, -1], 1 => -1],
+      curve[0 => 1, 1/3r => -1, 1 => 0.5, curve: :hold],
+      curve[0 => 1.hz, 1 => 15.hz, 2 => 300.hz, 3 => 1.hz],
+      curve[-1 => -20.db, 0 => [-3.db, -6.db], 2 => -60.db, curve: -30],
+      curve[0 => 0.oct, 1 => 2.oct, curve: [0.25, 0.1, 0.25, 1]],
+      curve[36 => 0, 60 => 1],
+      curve[3 => 4],
+    ]
+  }
+
+  it 'goes through its points in straight lines, as typed, and holds its ends' do
+    c = curve[0 => 0, 1 => 10, 3 => 4]
+    expect([-1, 0, 0.5, 1, 2, 3, 9].map { |x| c.(x) }).to eq([0, 0, 5, 10, 7, 4, 4])
+    expect([c.domain, c.unit, c.ends, c.extent]).to eq([0.0..3.0, nil, [0, 4], [0, 10]])
+    expect(curve[3 => 4, 0 => 0, 1 => 10]).to eq(c) # (in any order)
+  end
+
+  it 'gives every point its own value, and the same from #call and #map' do
+    kinds.each do |c|
+      lo = c.domain.begin
+      hi = c.domain.end
+      x = Numo::DFloat.linspace(lo - 0.5, hi + 0.5, 3001)
+      expect(c.map(x)).to eq(Numo::DFloat.cast(x.to_a.map { |v| c.call(v) })), c.to_ruby
+      c.rows.each { |at, _, value| expect(c.(at)).to eq(value), "#{c.to_ruby} at #{at}" }
+    end
+  end
+
+  it 'jumps where a point has two values: arriving at the first, leaving from the second' do
+    c = curve[0 => 0, 1 => [1, 5], 2 => 6]
+    expect(c.(1 - 1e-9)).to be_within(1e-6).of(1)
+    expect([c.(1), c.value(1.0, side: :left), c.(1.5)]).to eq([5, 1, 5.5])
+  end
+
+  it 'takes tween\'s curve:, one shape for every stretch or one for each in turn' do
+    all = curve[0 => 0, 2 => 1, 4 => 0, curve: :slow]
+    expect([all.(1), all.(3)]).to eq([0.25, 0.75])
+    turns = curve[0 => 0, 2 => 1, 4 => 0, 6 => 1, curve: %i[slow hold]]
+    expect([turns.(1), turns.(3), turns.(4), turns.(5)]).to eq([0.25, 1, 0, 0.25])
+  end
+
+  it 'moves in pitch between frequencies, in dB between levels, in octaves between octaves' do
+    expect(curve[0 => 100.hz, 1 => 1600.hz].(0.5)).to be_within(1e-9).of(400)
+    expect(MB::Sound.module_eval('Curve[0 => C4, 1 => C5].(0.5) / Fs4.frequency')).to be_within(1e-12).of(1)
+    expect(curve[0 => -20.db, 1 => 0.db].(0.5)).to be_within(1e-12).of(10**-0.5)
+    expect(curve[0 => 0.oct, 1 => 3.oct].(0.5)).to eq(1.5)
+  end
+
+  it 'is a Curve over 0 to 1 wherever one goes from one value to another' do
+    c = curve[0 => 0, 1 => 0.2, 4 => 1]
+    x = Numo::DFloat.linspace(0, 1, 1001)
+    expect(curve.from(c).map(x)).to eq(curve[0 => 0, 0.25 => 0.2, 1 => 1].map(x))
+    expect(curve.from(c)).to equal(curve.from(c))
+    expect(c.reverse.(0.75)).to be_within(1e-12).of(0.8)
+    expect((c >> :quad).(0.25)).to be_within(1e-12).of(0.04)
+    kinds.each do |k|
+      next if k.domain.begin == k.domain.end
+      u = k.progress
+      near = u.map(x)
+      jumps = u.rows.select { |_, a, b| a != b }.map(&:first)
+      off = (u.lookup(x.dup) - near).abs
+      off[(x - jumps[0]).abs.lt(1e-9)] = 0 if jumps.any? # (a table gives a jump's first value, as at any curve's)
+      expect(off.max).to be < 2e-3 * (k.extent[1] - k.extent[0]).abs, k.to_ruby
+    end
+    g = MB::Sound.tween([100.0, 200.0], 1.n64, curve: c)
+    n = (1.n64.to_seconds * 48000).round
+    y = g.sample(n + 10)
+    expect(y[n / 4]).to be_within(1.5).of(120)
+    expect(y[n + 5]).to eq(200)
+    expect { curve.from(curve[0 => 1.hz, 1 => 2.hz]) }.to raise_error(ArgumentError, /values in Hz.*node\.ease\(Curve\[0 => 1\.hz, 1 => 2\.hz\]\)/)
+  end
+
+  it 'prints as typed, which makes the same curve' do
+    kinds.each do |c|
+      expect(MB::Sound.module_eval(c.to_ruby)).to eq(c)
+      expect(c.inspect).to eq(c.to_ruby)
+      loaded = MB::Sound::GraphIO.load("graph #{MB::Sound::GraphIO::FORMAT}\n1.constant.aease(#{c.to_ruby})\n")
+      expect(loaded.curve).to eq(c)
+      expect(loaded.to_ruby).to include("aease(#{c.to_ruby})")
+    end
+    text = 'Curve[0 => 0, 1/3r => [1, 0.5], 1 => 0, curve: [:fast, -20, Curve[:elastic, overshoot: 0.4, cycles: 3.0]]]'
+    expect(MB::Sound.module_eval(text).to_ruby).to eq(text)
+    expect(curve[0 => 0, 2 => 1].reverse.to_ruby).to eq('Curve[0.0 => 0, 1.0 => 1].reverse')
+    expect(curve[0 => 0, 1 => 1, curve: ->(x) { x }].to_ruby).to be_nil
+  end
+
+  it 'keeps a graph document\'s param in a point by its name' do
+    text = "graph #{MB::Sound::GraphIO::FORMAT}\nparam :top, 0.75\n1.constant.aease(Curve[0 => 0, 1 => top])\n"
+    g = MB::Sound::GraphIO.load(text)
+    expect(g.sample(2).to_a).to eq([0.75, 0.75])
+    expect(MB::Sound::GraphIO.dump(g)).to include('param :top, 0.75', 'aease(Curve[0 => 0, 1 => top])')
+  end
+
+  it 'gives one curve, with its tables, to every voice that writes the same' do
+    a = curve[0 => 0, 0.3 => 200, 1 => 1]
+    expect(curve[0 => 0, 0.3 => 200, 1 => 1]).to equal(a)
+    expect(curve[0 => 0, 0.3 => 200, 1 => 2]).not_to eq(a)
+    expect(curve[0 => 0, 0.3 => 200, 1 => 1, curve: :smooth]).not_to eq(a)
+    expect(curve[0 => 1.hz, 1 => 2.hz]).to equal(curve[0 => 1.hz, 1 => 2.hz])
+  end
+
+  it 'says what is wrong with a curve it cannot draw' do
+    {
+      -> { curve[] } => /a name .* or points/,
+      -> { curve[0 => 0, 1 => 3.hz] } => /plain numbers and Hz/,
+      -> { curve[0 => 0, 1 => Float::NAN] } => /not NaN/,
+      -> { curve[0 => 0.hz, 1 => 3.hz] } => /frequencies above 0/,
+      -> { curve[0 => 0, 1 => 7.st] } => /octaves/,
+      -> { curve[0 => (-Float::INFINITY).db, 1 => 0.db] } => /levels/,
+      -> { curve[0 => 0, 1 => 1, 1.0 => 2] } => /x 1 twice .*\[arriving, leaving\]/,
+      -> { curve[0 => 0, 1 => [1, 2, 3]] } => /two values/,
+      -> { curve['a' => 0] } => /x is a number/,
+      -> { curve[0 => 0, 1 => 1, overshoot: 0.4] } => /takes curve:.*Curve\[:elastic, overshoot: 0\.4\]/,
+      -> { curve[:smooth, 0 => 1] } => /not both/,
+      -> { curve.from({ 0 => 0, 1 => 1 }) } => /is Curve\[0 => 0, 1 => 1\]/,
+    }.each { |make, message| expect { make.() }.to raise_error(ArgumentError, message) }
+    expect(curve[{ 0 => 0, 1 => 1 }]).to eq(curve[0 => 0, 1 => 1])
+  end
+
+  describe 'in ease and aease' do
+    def input(*values) = MB::Sound::ArrayInput.new(data: [Numo::SFloat.cast(values)])
+
+    it 'reads the signal as the curve\'s x and gives its values, exactly in aease' do
+      x = [-1, 0, 0.5, 1, 1.5, 2, 3, 4]
+      expect(input(*x).aease(curve[0 => 1.hz, 1 => 15.hz, 2 => 300.hz, 3 => 1.hz]).sample(8).to_a.values_at(0, 1, 3, 5, 6, 7)).to eq([1, 1, 15, 300, 1, 1])
+      # a jump on its number, whatever the x (12 over 49 rounds)
+      (1..60).each do |n|
+        c = curve[0 => 0, n => [0, 1], 61 => 1]
+        expect(input(n - 1, n).aease(c).sample(2).to_a).to eq([0, 1]), "at #{n}"
+      end
+      expect(input(-1, 0, 1).aease(curve[0 => 0, 0.5 => 1, 1 => 0], in: -1..1, out: 100..300).sample(3).to_a).to eq([100, 300, 100])
+      expect(input(-2, -1, 1, 2).aease(curve[0 => 0, 1 => 1, 2 => 0.5], symmetric: true).sample(4).to_a).to eq([-0.5, -1, 1, 0.5])
+    end
+
+    it 'has edges at the curve\'s own ends' do
+      c = curve[1 => 0, 3 => 1]
+      { wrap: [0.75, 0.25], mirror: [0.25, 0.75], extend: [-0.25, 1.25], clamp: [0, 1] }.each do |edges, want|
+        expect(input(0.5, 3.5).aease(c, edges: edges).sample(2).to_a).to eq(want), edges.to_s
+      end
+    end
+
+    it 'antialiases as the other curves do: half a sample late, within its values, the C kernel as its mirror' do
+      shaper = MB::Sound::GraphNode::CurveShaper
+      ramp = Numo::SFloat.linspace(-0.2, 1.2, 4800)
+      wide = Numo::SFloat.cast(Numo::NMath.sin(Numo::DFloat.new(2400).seq * 0.07) * 4)
+      kinds.each do |c|
+        lo = c.domain.begin
+        width = [c.domain.end - lo, 1].max
+        node = MB::Sound::ArrayInput.new(data: [ramp * width + lo]).ease(c)
+        y = node.sample(4800)
+        mid = (ramp[1..] + ramp[0...-1]) * 0.5 * width + lo
+        near = (y[1..] - Numo::SFloat.cast(c.map(mid))).abs.sort
+        expect(near[-200]).to be < 3e-3 * [c.extent[1] - c.extent[0], 1e-3].max, c.to_ruby # (all but the samples at jumps)
+
+        node = MB::Sound::ArrayInput.new(data: [wide]).ease(c)
+        y = node.sample(2400).dup
+        expect(y).to eq(shaper.shape_ruby(wide, node.instance_variable_get(:@params), false, [0.0, 0.0, 0.0, 0])), c.to_ruby
+        expect(y.minmax.map { |v| v.round(4) }).to all(be_between(c.extent[0].round(4) - 1e-4 * c.extent[1].abs, c.extent[1].round(4) + 1e-4 * c.extent[1].abs)), c.to_ruby
+      end
+    end
+
+    it 'aliases less than aease' do
+      n = 65_536
+      k = 1367
+      x = Numo::SFloat.cast(Numo::NMath.sin(Numo::DFloat.new(n).seq * 2 * Math::PI * k / n))
+      stray = ->(y) {
+        power = Numo::Pocketfft.rfft(Numo::DFloat.cast(y)).abs**2
+        own = Numo::Bit.zeros(power.length)
+        (k...power.length).step(k) { |i| own[i] = 1 }
+        10 * Math.log10(power[~own][1..].sum / power[own].sum)
+      }
+      c = curve[-1 => -1, -0.3 => 0.6, 0.1 => [-0.4, 0.8], 1 => -1]
+      made = ->(name) { MB::Sound::ArrayInput.new(data: [x]).public_send(name, c).sample(n) }
+      expect(stray.(made.(:ease))).to be < stray.(made.(:aease)) - 8
+    end
+
+    it 'says what is wrong' do
+      hz = curve[0 => 1.hz, 1 => 2.hz]
+      expect { 1.constant.ease(hz, out: 0..10) }.to raise_error(ArgumentError, /gives Hz already/)
+      expect { 1.constant.ease(0 => 0, 1 => 2.hz) }.to raise_error(ArgumentError, /ease\(Curve\[0 => 0, 1 => 2\.hz\]\)/)
+      expect { 1.constant.ease(curve[1 => 0, 2 => 1], symmetric: true) }.to raise_error(ArgumentError, /from 0 up/)
+      expect { 1.constant.lp4(1.constant.ease(curve[0 => 0.oct, 1 => 2.oct])) }.to raise_error(ArgumentError, /octaves/)
+    end
+  end
+
+  it 'plots over its own x' do
+    x, y = MB::Sound.send(:overlay_arrays, curve[1 => 0, 2 => [1, 4], 3 => 5], 9)
+    expect(x.to_a).to eq([1, 1.25, 1.5, 1.75, 2, 2, 2.25, 2.5, 2.75, 3])
+    expect(y.to_a).to eq([0, 0.25, 0.5, 0.75, 1, 4, 4.25, 4.5, 4.75, 5])
+    expect(MB::Sound.overlay_chart(curve[0 => 0, 3 => 5], curve[:smooth]).title).to eq('Curve[0 => 0, 3 => 5] vs Curve[:smoothstep]')
+  end
+end

@@ -240,7 +240,8 @@ module MB
       # curves, labeled from what they are (a graph's name, else "1",
       # "2", ...), and named ones, labeled by their names.  Each curve is
       # an NArray or Array of numbers (x = 0, 1, ...), [xs, ys], an Array
-      # of [x, y] pairs, or a graph or tone (+samples+ of it).  The title
+      # of [x, y] pairs, a Curve (over its own x), or a graph or tone
+      # (+samples+ of it).  The title
       # is the labels joined with "vs" unless given.  Charts (from
       # #overlay_chart) put side by side make a figure.  +styles+: one
       # style or one per curve ('lines' default, 'steps', 'points',
@@ -249,6 +250,7 @@ module MB
       #
       #     overlay a, b, c
       #     overlay saw: 220.hz.saw, square: 220.hz.square, samples: 400
+      #     overlay Curve[:elastic], Curve[0 => 0, 0.2 => 1, 1 => 0]
       #     overlay overlay_chart(est, theory: t, title: 'sine'), overlay_chart(est2, title: 'noise')
       def overlay(*curves, title: nil, styles: nil, xrange: nil, yrange: nil, samples: 960, graphical: false, columns: nil, **named)
         if !curves.empty? && curves.all? { |c| c.is_a?(Plot::Chart) }
@@ -301,6 +303,8 @@ module MB
           c.graph_node_name.to_s
         elsif c.is_a?(Tone) || c.is_a?(Pitch)
           c.to_s
+        elsif c.is_a?(Curve)
+          c.to_ruby || c.to_s
         else
           (i + 1).to_s
         end
@@ -339,6 +343,13 @@ module MB
       # [xs, ys], [x, y] pairs, or +samples+ of a graph or tone; non-finite
       # y values are drawn as 0.
       private def overlay_arrays(data, samples = 960)
+        if data.is_a?(Curve)
+          # (a drawn one over its own x, a jump as the two points it is)
+          xs = Numo::DFloat.linspace(data.domain.begin, data.domain.end, samples).to_a
+          at = data.points ? data.rows.flat_map { |x, a, b| [[x, a], [x, b]] } : []
+          at += xs.map { |x| [x, data.call(x)] }
+          return at.uniq.each_with_index.sort_by { |(x, _), i| [x, i] }.map(&:first).transpose.map { |v| Numo::DFloat.cast(v) }
+        end
         data = data.sample(samples).dup if data.is_a?(GraphNode) && !data.is_a?(Tone)
         data = data.sample(samples).dup if data.is_a?(Tone) || data.is_a?(Pitch)
         if data.is_a?(Array) && data.length == 2 && data.all? { |d| d.is_a?(Numo::NArray) || (d.is_a?(Array) && !d[0].is_a?(Array)) } && data[0].length == data[1].length && data[0].length != 2
@@ -373,10 +384,14 @@ module MB
       # then the entirety of the file, tone, or data will be plotted in slices of
       # +samples+ samples.
       #
+      # A Curve is drawn over its x.
+      #
       # With +spectrum+, plots each slice's spectrum in dB over frequency in
       # Hz (log, with note names, like Plot.spectrum; DC left out) at
       # +sample_rate+ (the tone's or node's rate, else 48 kHz).
       def plot(file_tone_data, samples: 960, offset: 0, all: false, graphical: false, spectrum: false, sample_rate: nil)
+        return overlay(file_tone_data, samples: samples, graphical: graphical) if file_tone_data.is_a?(Curve)
+
         # FIXME: This function is hard to read
         sample_rate ||= file_tone_data.respond_to?(:sample_rate) && !file_tone_data.is_a?(Filter) ? file_tone_data.sample_rate : 48000
         # (a take's replay reads what the plot read, so a graph it is heard
