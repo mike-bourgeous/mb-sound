@@ -17,7 +17,11 @@ module MB
       about <<~TEXT
         Everything plays through one background Session that mixes every
         player on a shared timeline; `play` is the foreground version
-        (waits until the sound ends; Ctrl-C to stop).  Commands return
+        (waits until the sound ends; Ctrl-C to stop).  `play` is a listen
+        beside the mix: on CUE when the output has it (`help :cue`), else
+        straight to the output, past the master gain and effects, under a
+        limiter at -1 dBFS (`monitor_gain` turns it down), and no recording
+        hears it; `bg x` plays in the mix.  Commands return
         journal entries that say where they land.  Sounds end through
         envelopes, clips, `until` (alias `for`: `.for(2.bars)`), or `stop`
         (`fadeout :pad` fades one track out over 4 bars and `fadein :pad`
@@ -2379,7 +2383,9 @@ module MB
         splits them (MAIN mono left, phones right) from the first cue, or
         `cue_output :phones` / `:off`.  The phones have a safety limiter
         of their own at -1 dBFS, under a master chain too, so a loud cue
-        never turns MAIN down.  Renders never include CUE.
+        never turns MAIN down.  Renders never include CUE.  `play x` goes
+        to the phones too once CUE has channels of its own (it never splits
+        a 2-channel output by itself).
       TEXT
       commands :cue, :launch, :uncue, :cues, :cue_output, :cue_mix
       note :cue

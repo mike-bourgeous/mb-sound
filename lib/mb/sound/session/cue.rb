@@ -314,8 +314,10 @@ module MB
         end
 
         # The starting route of a new player named +name+ (nil for MAIN
-        # only).
-        def initial_cue_levels(name)
+        # only), +aside+ for one beside the mix (see Aside; it never turns
+        # :auto to :split, as a cue does).
+        def initial_cue_levels(name, aside = nil)
+          return Levels.new(0.0, nil, 1.0, nil) if aside
           cue = Session::Name.cued(name)
           return nil unless cue || @cue_pfl.include?(name)
           engage_split
@@ -331,7 +333,7 @@ module MB
           length = fade ? fade_frames(fade, rate) : MB::M.max((Fades::DECLICK_SECONDS * rate).round, 1)
 
           @mutex.synchronize { @players.values }.each do |p|
-            cue = !Session::Name.cued(p.name).nil?
+            cue = !Session::Name.cued(p.name).nil? || !p.aside.nil?
             main_t = cue ? 0.0 : 1.0
             cue_t = cue || @cue_pfl.include?(p.name) ? 1.0 : 0.0
             l = p.cue
@@ -398,7 +400,8 @@ module MB
           @cue_main = main # (for pre-fader sends: Session#render_player)
           if l.cue_ramp || l.cue_level != 0.0
             cue = ramp_levels(l, :cue_level, :cue_ramp, frame, frames)
-            add_cue(data, cue && ramp ? cue * ramp : (cue || ramp), offset, frames)
+            gains = cue && ramp ? cue * ramp : (cue || ramp)
+            p.aside ? add_aside(data, gains, offset, frames, p.aside) : add_cue(data, gains, offset, frames)
           end
 
           return ramp if main.nil?

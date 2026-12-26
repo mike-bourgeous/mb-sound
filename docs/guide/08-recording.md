@@ -57,8 +57,9 @@ rec 4                 # records the next 4 bars as a looping clip
 
 ## Recording the mix
 
-`rec_audio` records whatever you hear (the master) to a file until
-`stop_rec_audio`:
+`rec_audio` records the mix (the master) to a file until
+`stop_rec_audio`.  What `play` plays is only for your ears, so it isn't in
+the file; `bg` puts a sound in the mix:
 
 <!-- check: quiet bars=2 -->
 ```ruby

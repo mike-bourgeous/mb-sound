@@ -62,6 +62,7 @@ require_relative 'session/reconnect'
 require_relative 'session/output_swap'
 require_relative 'session/transport_pause'
 require_relative 'session/safety_limiter'
+require_relative 'session/aside'
 require_relative 'session/rows'
 require_relative 'session/links'
 require_relative 'session/snaps'
@@ -161,6 +162,7 @@ module MB
       include WireOrder
       include Buses # (strip rules and steps, undo subjects: registered, so include order doesn't matter)
       include Cue
+      include Aside
       include SetClear
       include Slots
 
@@ -203,6 +205,7 @@ module MB
         :pause_level, :pause_ramp, # (the strip's pause level and its Fades::Ramp while the transport pauses; nil for 1; TransportPause)
         :pause_whole, # (true while it holds as a whole: not rendered once faded; TransportPause)
         :bad_warned, # (true once its bad numbers were reported; BadNumbers)
+        :aside, # (:direct or :level for a `play` beside the mix, nil for a player of the mix; Aside)
         keyword_init: true
       ) do
         # True unless this player is being replaced or stopped.
@@ -518,6 +521,7 @@ module MB
         @last_carry = nil # (the last swap's Carry::Plan; see #last_carry)
         @spills = 0 # (see #spills)
         @taps = []
+        @heard_taps = nil # (see #add_tap)
         @audio_stats = nil # (per-second levels; AudioStats)
         @master_chains = []
         @order = []
@@ -555,6 +559,7 @@ module MB
         init_safety_limiter(safety_limiter.nil? ? realtime : safety_limiter)
         init_buses
         init_cue(cue_output)
+        init_aside
         init_warming
         init_slots
         @names = Names.new(self)
@@ -993,6 +998,7 @@ module MB
         # SamplerVoice#prime_render)
         Internal.with_local(:mb_sound_prime_realtime, @realtime) { input.prime }
         description = shorten(description || playable.description)
+        aside = aside_asked # (`play`: beside the mix; see Aside)
 
         # Its code compiled here rather than where it lands, or in the
         # background, the change held until it is done (see Warming)
@@ -1074,7 +1080,7 @@ module MB
           c = change(:bg, name, time, data: { description: description, fade: fade }, starts: timeline_nodes, graph: input, split: !carried.nil?, spill: spill, hold: hold,
                      follows: follows) { |t|
             add_now(name: name, input: input, description: description, timeline_nodes: timeline_nodes, start: t, fade: fade, explicit_fade: explicit_fade,
-                    carry: carried, clip: clip, spill: spill, container: container)
+                    carry: carried, clip: clip, spill: spill, container: container, aside: aside)
           }
           c.clip = clip
           c.line = line
@@ -1527,9 +1533,14 @@ module MB
       # arrays are reused for the next buffer, so a block that keeps them
       # keeps copies (dropouts-2; #process_buffer's callers get new ones).
       # The block runs on the rendering thread, so it must return quickly.  Returns the block, for #remove_tap.
-      def add_tap(&block)
+      # With +heard: true+ it gets what plays beside the mix too (see Aside),
+      # for drawing what `play` plays.
+      def add_tap(heard: false, &block)
         raise ArgumentError, 'Pass a block to tap the mix' unless block
-        @mutex.synchronize { @taps << block }
+        @mutex.synchronize {
+          @taps << block
+          (@heard_taps ||= {}.compare_by_identity)[block] = true if heard
+        }
         block
       end
 
@@ -1584,7 +1595,10 @@ module MB
 
       # Stops calling a block given to #add_tap.
       def remove_tap(block)
-        @mutex.synchronize { @taps.delete(block) }
+        @mutex.synchronize {
+          @taps.delete(block)
+          @heard_taps&.delete(block)
+        }
       end
 
       # The background rendering thread (nil before #add starts it), for
@@ -1730,6 +1744,7 @@ module MB
         # at 256 frames); callers of #process_buffer keep what it returns
         @reuse_mix = Thread.current.equal?(@thread)
         @write_frame = @frame # (MidiOuts)
+        begin_aside(count)
         # (per-second levels: copies only; see AudioStats)
         stats = @audio_stats
         stats&.begin_buffer(@frame, count, @transport.position, epoch)
@@ -1810,11 +1825,11 @@ module MB
         # The safety limiters (MAIN's without a master chain, then the
         # phones' in #cue_frame) and the monitor trim reach only the output
         # (see SafetyLimiter, MonitorTrim)
-        write_output(pause_faded(monitored(cue_frame(safety_limited(mix), count)))) # with CUE (see Cue); pauses fade (PauseFade); a gone output: Reconnect
+        write_output(pause_faded(monitored(with_aside(cue_frame(safety_limited(mix), count))))) # with CUE (see Cue) and `play` (see Aside); pauses fade (PauseFade); a gone output: Reconnect
         record_mix(mix, @frame - count)
         call_taps(mix)
         stats&.end_buffer(mix, count)
-        @ui_feed&.publish(self, mix, count, @load)
+        @ui_feed&.publish(self, drawn_with_aside(mix), count, @load)
         mix
       end
 
@@ -2162,7 +2177,7 @@ module MB
 
       # Starts a graph built by #add at timeline position +start+, handing
       # over from the graph it replaces (applied by the change queue).
-      def add_now(name:, input:, description:, timeline_nodes:, start:, fade:, explicit_fade:, carry: nil, clip: nil, spill: false, container: nil)
+      def add_now(name:, input:, description:, timeline_nodes:, start:, fade:, explicit_fade:, carry: nil, clip: nil, spill: false, container: nil, aside: nil)
         @mutex.synchronize {
           # (a carrying rebuild's player that hasn't played yet stands in for
           # the one it replaced, which stopped on its frame: it is replaced
@@ -2253,7 +2268,7 @@ module MB
           end
 
           np = start_player(name: name, input: input, description: description, timeline_nodes: timeline_nodes, start: start, fade: fade, after: after,
-                            carried: carried_from && [carried_from.start, carried_from.launch, @transport.generation].freeze, clip: clip, container: container)
+                            carried: carried_from && [carried_from.start, carried_from.launch, @transport.generation].freeze, clip: clip, container: container, aside: aside)
           if carried_from && (q = @players[@next_serial]) && q.name == name
             # (a carried player goes on as the old one: from its start and
             # launch, so a seek back before the swap doesn't leave it
@@ -2414,7 +2429,8 @@ module MB
             timeline_nodes: p.timeline_nodes,
             start: start,
             fade: fade,
-            container: p.container
+            container: p.container,
+            aside: p.aside
           )
         }
       end
@@ -2462,7 +2478,7 @@ module MB
 
       # Creates and registers a Player.  Called with @mutex held.  Returns
       # the name.
-      def start_player(name:, input:, description:, timeline_nodes:, start:, fade:, after: nil, carried: nil, clip: nil, container: nil)
+      def start_player(name:, input:, description:, timeline_nodes:, start:, fade:, after: nil, carried: nil, clip: nil, container: nil, aside: nil)
         start_player_spies(name, input) # (readers' spies; see Buses)
         @failed_players.delete(name)
         @let_go.delete(name)
@@ -2482,11 +2498,13 @@ module MB
           fade_in: fade,
           fading_out: false,
           keep: false,
-          strip_level: initial_strip_level(name),
+          # (beside the mix a solo elsewhere doesn't count: Aside)
+          strip_level: aside && !@muted.include?(name) ? 1.0 : initial_strip_level(name),
           strip_ramp: nil,
           asleep: false,
           ring: nil,
-          cue: initial_cue_levels(name), # (see Cue)
+          cue: initial_cue_levels(name, aside), # (see Cue)
+          aside: aside,
           carried: carried,
           clip: clip,
           container: container
@@ -3094,7 +3112,7 @@ module MB
         # (a reused copy, taken under the lock: no Array a buffer)
         taps = @mutex.synchronize { @taps.empty? ? NO_TAPS : (@taps_copy ||= []).replace(@taps) }
         taps.each do |t|
-          t.call(mix)
+          t.call(@heard_taps&.key?(t) ? drawn_with_aside(mix) : mix)
         rescue => e
           remove_tap(t)
           warn "Removed a mix tap that raised #{e.class}: #{e.message}"
