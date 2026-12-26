@@ -88,6 +88,9 @@ module MB
           @zero_site = @constant == 0 ? Internal.location_outside(caller_locations(1)) : nil
         end
 
+        # True if the product ends with its first input that does.
+        def stop_early? = @stop_early
+
         # Calls the #sample methods of all multiplicands, multiplies them
         # together with the initial #constant value, and returns the result.
         #

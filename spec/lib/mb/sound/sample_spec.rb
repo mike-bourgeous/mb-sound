@@ -2,6 +2,13 @@ RSpec.describe(MB::Sound::Sample, :aggregate_failures) do
   let(:ramp) { Numo::SFloat.new(4800).seq / 4800 }
   let(:s) { MB::Sound::Sample[ramp] }
 
+
+  it 'gives its audio by channel: #channels all of them, #data one' do
+    s = MB::Sound::Sample[[Numo::SFloat[0, 0.5, 1], Numo::SFloat[0, -0.5, -1]]].reverse.gain(0.5)
+    expect(s.channels).to eq([Numo::SFloat[0.5, 0.25, 0], Numo::SFloat[-0.5, -0.25, 0]])
+    expect(s.data(1)).to eq(s.channels[1])
+  end
+
   describe 'construction' do
     it 'takes NArrays, channel Arrays, number Arrays, and Samples' do
       expect(s.length).to eq(4800)

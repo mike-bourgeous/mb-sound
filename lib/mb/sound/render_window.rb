@@ -11,8 +11,10 @@ module MB
     # random draws are what they are in the whole song.  With +preroll:
     # false+ the timeline seeks there first (Session#seek, like `seek :drop`
     # in the console), which is faster for a section late in a long song,
-    # but starts with fresh state (no tails from before; the form plays on
-    # from the section as a seek would).
+    # but starts with fresh state: no tails from before, the form plays on
+    # from the section as a seek would, parts that surely ended by then
+    # (Ends) are left out, and one still playing there starts from its
+    # beginning.
     module RenderWindow
       # A render window edge the song doesn't have (scripts print it as one
       # line; see ScriptingMethods).
@@ -109,14 +111,18 @@ module MB
       # every node sees the same buffers as there, buffer-size dependent
       # ones too) up to the buffer holding the frame where +from+ starts:
       # the frame holding its position (where launches there land; see
-      # Session).  Raises if the song ends or +limit+ frames pass first.
+      # Session).  Silent stretches count, as in the whole render: the
+      # timeline keeps moving while something scheduled is still to come
+      # (with +repeating+, an `every` too, in a render with an end).
+      # Raises if the song ends or +limit+ frames pass first.
       # Returns the frames of that buffer before +from+'s frame (the Gate
       # drops them).
-      def preroll(session, from, buffer_size:, limit:, progress: nil)
+      def preroll(session, from, buffer_size:, limit:, repeating: false, progress: nil)
         transport = session.transport
         rate = session.output.sample_rate
         start = transport.position
         frames = 0
+        session.advance_idle = true
 
         loop do
           pos = position(session, from, start)
@@ -130,7 +136,7 @@ module MB
           end
           count = buffer_size
 
-          if session.idle? && !session.schedule_due? && !session.schedule_waiting?(repeating: false)
+          if session.idle? && !session.schedule_due? && !session.schedule_waiting?(repeating: repeating)
             raise ArgumentError, "render(from: #{from.inspect}): the song ended at #{session.stamp(transport.position)} before getting there"
           end
 
@@ -150,6 +156,7 @@ module MB
       def seek(session, from)
         session.seek(from)
         session.process_buffer(0)
+        session.skip_over_parts
         session.transport.position
       end
     end

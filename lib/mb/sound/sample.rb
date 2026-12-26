@@ -689,7 +689,8 @@ module MB
       end
 
       # The region's audio for channel +c+ in play order (reversed if
-      # #reversed?), scaled by #level, as a new SFloat.
+      # #reversed?), scaled by #level, as a new SFloat: one channel at a
+      # time (`data(1)` is a stereo sample's right; #channels has them all).
       def data(c = 0)
         d = @audio.channels[c % channel_count][@start...@stop]
         d = d.reverse if @reversed
@@ -702,6 +703,7 @@ module MB
       def to_a
         Array.new(channel_count) { |c| data(c) }
       end
+      alias channels to_a
 
       # The peak level of the region (all channels, after #level).
       def peak

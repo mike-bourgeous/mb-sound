@@ -526,7 +526,7 @@ module MB
       see :dynamics, :mixing
       example 'a dotted-eighth echo' do
         blip = seq(E5, rest, rest, rest, B4, rest, rest, rest).n8.loop
-        bg :try, (blip.tone.triangle.at(-14.db) * blip.amp_env).delay(1.n8.dotted, feedback: 0.5)
+        bg :try, (blip.tone.triangle.at(-14.db) * blip.amp_env).delay(1.n8.dotted, feedback: 0.5, dry: 1)
       end
       example 'a dual delay: 3/16 left, 5/16 right, repeats darkening' do
         blip = seq(E5, rest, rest, rest, B4, rest, rest, rest).n8.loop
@@ -1002,6 +1002,8 @@ module MB
         `transpose:`, fades shaped by the curves `:linear :fast :slow :smooth
         :sharp :hold`); overlaps add (a crossfade), and a seek inside a
         region plays it from the right source sample (`bg :vox, lane`).
+        A sound at a second of the song: `regions([vox, 12.5.seconds])`
+        (`Sample[array]` for samples you computed).
 
         Converters: `.lofi(:mpc60)` is the cleanest (40 kHz, filtered: grit
         that sits in a mix), `:s950` darker (31.25 kHz, the jungle
@@ -1501,6 +1503,8 @@ module MB
         `clip.show` prints a clip as text: `:grid` (grid characters, so a
         kit's `show.rows` parse back), `:roll` (a piano roll), or
         `:degrees` (scale degrees in the session key).
+        `clip.legato(0.85)` is the notes' gate time (staccato 0.5, touching
+        1): how much of its step each one sounds.
         `lead.within(E1..E2)` moves every note into a register by octaves
         (same degrees; generators keep generating, streams too).
         `clip.edit(move: 1/16r, notes: 3)` changes single notes (picked
@@ -3291,7 +3295,9 @@ module MB
         labels (`s = analyze_form('song.flac')`, `s.sections`, `puts
         s.flow_ruby`, `s.markers!` for `seek :"analysis/b_1"`, and
         `s.compare(take.form)` to check a render against the flow that
-        played).  Keys: `Sample['pad.wav'].key_analysis`.
+        played).  Keys: `Sample['pad.wav'].key_analysis`.  The spectrum of
+        an array of samples: `real_fft(array).abs` (bin i of n at `i *
+        48000.0 / array.length` Hz).
 
         Matching a sound by ear and by eye: `analyze 'orig.wav'` reports
         pitch and vibrato, the attack (onset, rise, clicks, flat tops,

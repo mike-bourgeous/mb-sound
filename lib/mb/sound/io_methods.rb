@@ -23,9 +23,22 @@ module MB
       def read(filename, max_frames: nil, sample_rate: 48000, metadata_out: nil, channels: nil)
         input = file_input(filename, resample: sample_rate, channels: channels)
         metadata_out.merge!(input.metadata) if metadata_out.is_a?(Hash)
-        input.read(max_frames || input.frames)
+        frames = max_frames || input.frames
+        frames > 0 || max_frames ? input.read(frames) : IOMethods.read_unknown(input)
       ensure
         input&.close
+      end
+
+      # What an FFMPEGInput whose file doesn't say its length has (a FLAC whose
+      # writer was stopped before it could: everything written until then).
+      # Raises if that is nothing.
+      def self.read_unknown(input)
+        parts = []
+        while !(data = input.read(input.sample_rate.to_i)).first.empty?
+          parts << data
+        end
+        input.no_audio! if parts.empty?
+        parts.transpose.map { |c| c[0].concatenate(*c.drop(1)) }
       end
 
       # Writes an Array of Numo::NArrays (one per channel) into the given
@@ -117,14 +130,28 @@ module MB
       # replace it: says how (ux-fix-1 item 20: renders in a loop failed
       # with only "File x.flac already exists").  A FileExistsError.
       class FileExists < MB::Util::FileMethods::FileExistsError
-        def initialize(filename)
-          super(filename)
-          @filename = filename
-        end
-
+        # +how+ says how to replace it.
+        #
         # (fixes-21: -f is song_script's option; a plain song file renders
         # with overwrite: true)
-        def to_s = "#{@filename} exists; overwrite: true replaces it (a song_script's -f)"
+        def initialize(filename, how: "overwrite: true replaces it (a song_script's -f)")
+          super(filename)
+          @filename = filename
+          @how = how
+        end
+
+        def to_s = "#{@filename} exists; #{@how}"
+
+        # Asks on the terminal whether to replace +filename+, if it exists
+        # (MB::Util::FileMethods#prevent_overwrite).  Where nobody can answer
+        # (a job, an agent: no terminal, the input at its end), raises saying
+        # +how+.
+        def self.ask(filename, how: 'add -f to replace it')
+          MB::U.prevent_overwrite(filename, prompt: true)
+        rescue EOFError
+          $stdout.puts # (after the question)
+          raise new(filename, how: how)
+        end
       end
 
       # Opens the given file as an output stream with a :write method.  The
@@ -139,7 +166,7 @@ module MB
         if overwrite == false && File.exist?(filename)
           raise FileExists.new(filename)
         end
-        MB::U.prevent_overwrite(filename, prompt: overwrite == :prompt) unless overwrite == true
+        FileExists.ask(filename) unless overwrite == true
 
         MB::Sound::FFMPEGOutput.new(filename, channels: channels, sample_rate: sample_rate, **kwargs)
       end

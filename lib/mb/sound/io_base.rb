@@ -10,7 +10,8 @@ module MB
       # Called from IOInput and IOOutput.  The first parameter is either an IO
       # object, or an array with the arguments to #run.  Buffer size is in
       # samples per channel per buffer.
-      def initialize(io_or_popen_args, channels, buffer_size, sample_rate:)
+      # +log+ (an FFMPEGLog) takes what the command writes to its stderr.
+      def initialize(io_or_popen_args, channels, buffer_size, sample_rate:, log: nil)
         raise 'Channels must be an int >= 1' unless channels.is_a?(Integer) && channels >= 1
         raise 'Buffer size must be an int >= 1' if buffer_size && (!buffer_size.is_a?(Integer) || buffer_size < 1)
 
@@ -20,6 +21,7 @@ module MB
         @sample_rate = sample_rate.to_f
 
         @child = nil
+        @log = log
         if io_or_popen_args.is_a?(Array)
           @popen = true
           @io = run(*io_or_popen_args)
@@ -55,6 +57,13 @@ module MB
         end
       end
 
+      # The end of an error about the command's exit +status+: what it said
+      # (see FFMPEGLog), else the status.
+      private def failure(status)
+        said = @log&.text
+        said.nil? || said.empty? ? status.to_s : said
+      end
+
       private
 
       # Starts +command+ with a pipe (through MB::Sound::Starter, so the
@@ -77,7 +86,7 @@ module MB
         direction = "#{direction}b" unless direction.end_with?('b')
 
         # (the size set before the command starts: a full pipe can't shrink)
-        pipe, @child = Starter.popen(command, direction, pgroup: 0, pipe_size: @buffer_size * @channels * 4)
+        pipe, @child = Starter.popen(command, direction, pgroup: 0, err: @log&.path, pipe_size: @buffer_size * @channels * 4)
         pipe
       end
     end

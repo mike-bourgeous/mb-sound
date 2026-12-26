@@ -113,4 +113,113 @@ RSpec.describe(MB::Sound::RenderWindow) do
     expect { render(tmp_path('x.flac'), from: :drop, to: :drop, bars: 1) }.to raise_error(ArgumentError, /to: or bars:/)
     expect { render(tmp_path('x.flac'), from: 40, bars: 1) }.to raise_error(ArgumentError, /from: 40.*ended/)
   end
+
+  # A song written with bg and at_bar, no form: +part+ (a block making a
+  # sound at 0.1) from bar +at+, then a quiet one from bar +late+; +also+ runs
+  # with them.
+  def scheduled(name, at:, late: 8, also: nil, **opts, &part)
+    path = tmp_path("#{name}.wav")
+    MB::Sound.render(path, overwrite: true, gain: 1, bpm: 240, **opts) do
+      start = -> { MB::Sound.bg(:part, part.call) }
+      at == 1 ? start.call : MB::Sound.at_bar(at, &start)
+      also&.call
+      MB::Sound.at_bar(late) { MB::Sound.bg(:late, 300.hz.sine.at(0.01).for(2.bars)) }
+    end
+    MB::Sound.read(path)[0]
+  ensure
+    MB::Sound.rewind
+  end
+
+  # The level of each bar of +data+ (48000 frames at 240 BPM).
+  def bar_levels(data)
+    (0...(data.length / 48000)).map { |i| Math.sqrt((data[(i * 48000)...((i + 1) * 48000)]**2).mean) }
+  end
+
+  describe 'a silent gap before from:' do
+    let(:tone) { -> { 200.hz.sine.at(0.1).for(1.bars) } }
+
+    it 'is played through like the rest of the song' do
+      whole = scheduled('whole', at: 1, bars: 9, &tone)
+      win = scheduled('win', at: 1, from: 8, bars: 2, &tone)
+      expect(win).to eq(whole[(7 * 48000)..])
+      expect(win.abs.max).to be > 0.005
+    end
+
+    it 'counts what an every still has to start, in a render with an end' do
+      path = tmp_path('every.wav')
+      MB::Sound.render(path, overwrite: true, gain: 1, bpm: 240, from: 5, bars: 1) do
+        MB::Sound.every(4) { MB::Sound.bg(:hit, 200.hz.sine.at(0.1).for(1.bars)) }
+      end
+      expect(MB::Sound.read(path)[0].abs.max).to be > 0.05
+    end
+
+    it 'still says when the song ended before from:' do
+      expect { scheduled('ended', at: 1, from: 30, bars: 1, &tone) }.to raise_error(ArgumentError, /from: 30.*the song ended/)
+    end
+  end
+
+  describe 'preroll: false (--seek) and parts from before' do
+    voice = ->(v, release = 0.01) { v.hz.sine * v.env(0.01, 0.1, 1, release) * 0.1 }
+    long = ->(s) { MB::Sound::Sample[Numo::SFloat.new((s * 48000).to_i).fill(0.1)] }
+
+    # Over long before bar 20 (19 s in), but not at 1.25 bars
+    {
+      'cut at a length' => -> { 200.hz.sine.at(0.1).for(2.bars) },
+      'cut at a length in seconds' => -> { 200.hz.sine.at(0.1).for(2) },
+      'cut before an effect with an LFO' => -> { 200.hz.sine.at(0.1).for(2.bars).lp4(3.hz.lfo.sine.at(300..900)) },
+      'cut, then panned' => -> { 200.hz.sine.at(0.1).for(2.bars).pan(0.3) },
+      'cut, then into a chorus and an echo' => -> { 200.hz.sine.at(0.1).for(2.bars).chorus.ping_pong(0.1) },
+      'a sum' => -> { 200.hz.sine.at(0.1).for(1.bars) + 300.hz.sine.at(0.1).for(2.bars) },
+      'a sequence' => -> { MB::Sound.silence(1).and_then(200.hz.sine.at(0.1).for(1)) },
+      'a one-shot envelope' => -> { 200.hz.sine.adsr(0.01, 0.1, 0.5, 0.1) * 0.2 },
+      'a synth on a clip that ends' => -> { MB::Sound.seq(60, 64).n1.synth(&voice) },
+      'a panned synth' => -> { MB::Sound.seq(60, 64).n1.synth(&voice).pan(-0.2) },
+      'a sample' => -> { long.(2) },
+    }.each do |what, part|
+      it "leaves out #{what}, over by then, and keeps it where it would still play" do
+        [1, 2].each do |at|
+          levels = bar_levels(scheduled('over', at: at, from: 20, bars: 2, late: 20, preroll: false, &part))
+          expect(levels).to all(be_between(0.004, 0.008)), "from bar #{at}: #{levels}"
+        end
+        expect(scheduled('on', at: 1, from: 1.25r, bars: 2, preroll: false, &part).abs.max).to be > 0.05
+      end
+    end
+
+    # What a whole render still plays there (carols-fixes-1's review: each
+    # was left out by the first version, or raised)
+    {
+      'an oscillator' => -> { 200.hz.sine.at(0.1) },
+      'a loop' => -> { MB::Sound.seq(60, 64).n1.loop.synth(&voice) },
+      'a loop, panned' => -> { MB::Sound.seq(60, 64).n1.loop.synth(&voice).pan(0.3) },
+      'a widened oscillator' => -> { 200.hz.sine.at(0.1).stereo.width(0.5) },
+      'an ended part under one that goes on' => -> { 200.hz.sine.at(0.1).for(1.bars) + 300.hz.sine.at(0.1) },
+      "an oscillator holding a clip's last pitch" => -> { MB::Sound.seq(60, 64).n1.tone.saw.at(0.1).lp4(800) },
+      "a sound at a clip's last velocity" => -> { 200.hz.saw.at(0.1) * MB::Sound.seq(60, 64).n1.notes.velocity },
+      'a long sample on a short clip' => -> { MB::Sound.seq(60).n1.sampler(long.(12)) },
+      'a sample played slower' => -> { long.(5).to_instrument.node(transpose: -12) },
+      'a note longer than its clip' => -> { MB::Sound.seq(60).n1.legato(12).synth(&voice) },
+      'a long release' => -> { MB::Sound.seq(60).n1.synth { |v| voice.(v, 20) } },
+      "a stream's echoes" => -> { MB::Sound.seq(60).n1.stream.echo(3.bars, 3).synth(&voice) },
+      'an echo of a cut sound' => -> { 200.hz.sine.at(0.1).for(1.bars).ringdown.delay(7.bars, dry: 1) },
+    }.each do |what, part|
+      it "plays #{what} from bar 1" do
+        whole = scheduled('whole', at: 1, from: 8, bars: 1, late: 8, &part)
+        expect(whole.abs.max).to be > 0.011 # (more than the late part)
+        expect(scheduled('on', at: 1, from: 8, bars: 1, preroll: false, &part).abs.max).to be > 0.02
+      end
+    end
+
+    it 'keeps a part whose clip was swapped' do
+      part = -> { MB::Sound.seq(60, 60, 60, 60).n1.synth(&voice) }
+      swap = -> { MB::Sound.at_bar(4) { MB::Sound.swap(:part, MB::Sound.seq(62, 62, 62, 62).n1) } }
+      expect(scheduled('swap', at: 1, from: 6, bars: 1, preroll: false, also: swap, &part).abs.max).to be > 0.05
+    end
+
+    it 'keeps a length in seconds after a tempo change' do
+      part = -> { 200.hz.sine.at(0.1).for(8) }
+      [-> { MB::Sound.at_bar(4) { MB::Sound.tempo 60 } }, -> { MB::Sound.at_bar(4) { MB::Sound.bpm 60 } }].each do |slower|
+        expect(scheduled('slower', at: 1, from: 11, bars: 1, preroll: false, also: slower, &part).abs.max).to be > 0.05
+      end
+    end
+  end
 end

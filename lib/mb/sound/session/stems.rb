@@ -61,6 +61,7 @@ module MB
             @pending = {} # name => [data, frame]: the last part, held back (see #close)
             @paths = {}
             @origin = 0
+            @abandoned = false
             FileUtils.mkdir_p(dir)
           end
 
@@ -86,13 +87,19 @@ module MB
             peak = data.map { |d| d.abs.max }.max.to_f
             @peaks[name] = peak if peak > @peaks.fetch(name, 0.0)
             @pending[name] = [data, frame]
+          rescue StandardError
+            abandon
+            raise
           end
 
           # Writes every stem up to +frames+ (the last parts cut there,
           # silence padded up to it) and closes the files.  Warns about
           # stems that went over full scale (clipped in integer formats such
-          # as FLAC and WAV).
+          # as FLAC and WAV).  Does nothing once a stem couldn't be written
+          # (#abandon).
           def close(frames)
+            return if @abandoned
+
             @outputs.each_key { |name| flush_pending(name, frames); pad(name, frames) }
             @outputs.each_value(&:close)
             @outputs.clear
@@ -104,9 +111,21 @@ module MB
               warn "Stems over full scale (clipped in integer formats): #{list}; " \
                 "render with stem_gain: #{-(20 * Math.log10(worst)).ceil}.db (--stem-gain #{-(20 * Math.log10(worst)).ceil}) for headroom"
             end
+          rescue StandardError
+            abandon
+            raise
           end
 
           private
+
+          # Closes every file as it is, after an error writing one (raised by
+          # the caller): each has an ffmpeg, which would wait for more.
+          def abandon
+            @abandoned = true
+            @pending.clear
+            @outputs.each_value { |o| o.close rescue nil }
+            @outputs.clear
+          end
 
           def output_for(name)
             @outputs[name] ||= begin

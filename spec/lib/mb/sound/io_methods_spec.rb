@@ -285,6 +285,17 @@ RSpec.describe(MB::Sound::IOMethods) do
         expect(File.size(name)).to be > 0
       end
 
+      it 'says the file exists and how to replace it where nobody can answer' do
+        name = tmp_path('sound_write_exists.flac')
+        FileUtils.touch(name)
+        expect(STDIN).to receive(:readline).and_raise(EOFError, 'end of file reached')
+        allow(STDOUT).to receive(:write)
+        expect {
+          MB::Sound.write(name, [Numo::SFloat.zeros(4)], overwrite: :prompt)
+        }.to raise_error(MB::Sound::IOMethods::FileExists, "#{name} exists; add -f to replace it")
+        expect(File.size(name)).to eq(0)
+      end
+
       it 'raises an error if told not to overwrite' do
         name = tmp_path('sound_write_exists.flac')
         FileUtils.touch(name)
@@ -294,6 +305,62 @@ RSpec.describe(MB::Sound::IOMethods) do
           MB::Sound.write(name, [Numo::SFloat.zeros(4)], overwrite: :prompt)
         }.to raise_error(MB::Util::FileMethods::FileExistsError)
       end
+    end
+  end
+
+  describe '#read of a file with nothing in it' do
+    let(:whole) {
+      name = tmp_path('whole.flac')
+      MB::Sound.write(name, [Numo::SFloat.new(48000 * 3).rand * 0.5], overwrite: true)
+      name
+    }
+
+    it 'says there is no audio in an empty file' do
+      %w[flac wav].each do |ext|
+        name = tmp_path("empty.#{ext}")
+        FileUtils.touch(name)
+        [-> { MB::Sound.read(name) }, -> { MB::Sound::Sample[name] }, -> { MB::Sound.file_input(name) }].each do |read|
+          expect(&read).to raise_error(RuntimeError, /\A(No audio in|ffprobe can't read) .*empty\.#{ext}/)
+        end
+      end
+    end
+
+    it 'says there is no audio in a file of 0 samples' do
+      name = tmp_path('none.flac')
+      expect(system('ffmpeg', '-loglevel', '8', '-y', '-f', 'lavfi', '-i', 'anullsrc', '-t', '0', name)).to eq(true)
+      expect { MB::Sound.read(name) }.to raise_error(RuntimeError, "No audio in #{name}")
+    end
+
+    it 'reads what an unfinished file has, which says no length' do
+      bytes = File.binread(whole)
+      # STREAMINFO's 36-bit count of samples, in bits 108-143 of the 34
+      # bytes after the first block's header: 0, as ffmpeg leaves it until
+      # it finishes
+      (8 + 13..8 + 17).each { |i| bytes.setbyte(i, i == 8 + 13 ? bytes.getbyte(i) & 0xf0 : 0) }
+      name = tmp_path('unfinished.flac')
+      File.binwrite(name, bytes)
+      expect(MB::Sound.file_input(name).tap(&:close).frames).to eq(0)
+      expect(MB::Sound.read(name)).to eq(MB::Sound.read(whole))
+    end
+
+    it 'says what ffprobe says about a file that is no audio' do
+      name = tmp_path('junk.wav')
+      File.write(name, 'not a sound ' * 50)
+      expect { MB::Sound.read(name) }.to raise_error(/can't read .*junk\.wav": Invalid data found/)
+    end
+
+    it 'says what ffmpeg says when a read fails' do
+      input = MB::Sound.file_input(whole)
+      log = input.instance_variable_get(:@log)
+      input.read(1000)
+      # (ffmpeg's own failure, which a limit on threads gives)
+      allow(input.instance_variable_get(:@child)).to receive(:wait).and_wrap_original { |wait|
+        wait.call
+        File.write(log.path, "[af#0:0 @ 0x55d0] Error while opening: Resource temporarily unavailable\n")
+        MB::Sound::Starter::Status.new(1, 245, nil)
+      }
+      expect { input.close }.to raise_error(/whole\.flac failed: Error while opening: Resource temporarily unavailable \(too many threads or processes/)
+      expect(log.path).to be_nil
     end
   end
 

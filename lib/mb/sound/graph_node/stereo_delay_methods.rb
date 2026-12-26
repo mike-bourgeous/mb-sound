@@ -16,8 +16,9 @@ module MB
         # Butterworth highpass and lowpass.
         CUT_QUALITY = Math.sqrt(0.5)
 
-        # A delay line (Filter::Delay) of +time+ with feedback, smoothing, and
-        # inserts.  +time+ is a number of seconds, any length (`5.samples`,
+        # This node's echoes alone, +time+ late; `dry: 1` keeps the node too.
+        # A delay line (Filter::Delay) with feedback, smoothing, and inserts.
+        # +time+ is a number of seconds, any length (`5.samples`,
         # `250.ms`, `0.01.seconds`), a musical length that follows the tempo
         # (`3.n16`, `1.n8.dotted`), or a graph node giving the time every sample
         # (seconds, or samples with `node.samples`; musical-time nodes like

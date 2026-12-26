@@ -586,8 +586,9 @@ module MB
 
         # Returns a clip where every note sounds for +fraction+ of its length,
         # leaving the rest of each step silent (or overlapping the next note
-        # if +fraction+ is more than 1).  Note start times don't change.
-        # Slid notes (Seq::Step#slide, `~C4`) keep their overlap.
+        # if +fraction+ is more than 1): the gate time of a sequencer, from
+        # staccato (0.5, #staccato) to notes that touch (1).  Note start times
+        # don't change.  Slid notes (Seq::Step#slide, `~C4`) keep their overlap.
         #
         # Example:
         # Given a length (a Duration like 1.n16, or a Length) instead of a
