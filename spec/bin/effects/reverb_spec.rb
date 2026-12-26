@@ -38,7 +38,7 @@ RSpec.describe('bin/effects/reverb.rb') do
   end
 
   it 'takes the Jot damping design' do
-    reverb(*%w[--quiet -f --room-size 0.5 --decay 0.5 --damping 0.5 --damping-design jot spec/test_data/arp_a7.flac], outfile)
+    reverb(*%w[--quiet -f --room-size 0.5 --decay 0.5 --damping 0.5 --damping-design jot --mix 0.3 spec/test_data/arp_a7.flac], outfile)
     expect(File.size(outfile)).to be > 1000
   end
 

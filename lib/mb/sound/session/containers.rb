@@ -162,6 +162,7 @@ module MB
           @cables = []
           @same_sound = false
           @drive_mode = nil # (see #drive_mode)
+          @reverb_makeup = session.respond_to?(:reverb_makeup) && session.reverb_makeup == false ? false : nil # (see #reverb_makeup)
           @saved = Set.new
           @read_names = Set.new # (knobs of the track's that its code reads itself: #list_unplaced!)
           # (all of them set here, nil until used, so every container has one
@@ -317,6 +318,16 @@ module MB
           @lock.synchronize { @drive_mode = mode }
         end
 
+        # False on what a take from before set format 50 defined
+        # (Session#reverb_makeup), nil otherwise: its reverbs that don't say
+        # keep their networks' own level in every later build, and print so
+        # (GraphNode::Reverb.default_makeup).  A track defined again sets it
+        # (Arrangement#track).
+        def reverb_makeup = @lock.synchronize { @reverb_makeup }
+        def reverb_makeup=(on)
+          @lock.synchronize { @reverb_makeup = on }
+        end
+
         # True inside #same_sound.
         def same_sound? = @same_sound
 
@@ -435,7 +446,7 @@ module MB
               c = k&.cell or next
               cells[k] ||= [c, c.written, c.defined, c.next_written, c.base, k.spec, k.spec.choices? ? k.latest_value : nil, c.kind] if c.container.equal?(self)
             end
-            { copies: @copies, seen: @last_seen, voiced: @last_voiced, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells, noted: noted, drive_mode: @drive_mode, owned: noted.keys.map { |k| [k, k.cell] } }
+            { copies: @copies, seen: @last_seen, voiced: @last_voiced, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells, noted: noted, drive_mode: @drive_mode, reverb_makeup: @reverb_makeup, owned: noted.keys.map { |k| [k, k.cell] } }
           }
         end
 
@@ -446,6 +457,7 @@ module MB
           @lock.synchronize {
             @last_seen = state[:seen]
             @drive_mode = state[:drive_mode]
+            @reverb_makeup = state[:reverb_makeup]
             @copies = state[:copies]
             @new_copies = nil
             @last_voiced = state[:voiced]

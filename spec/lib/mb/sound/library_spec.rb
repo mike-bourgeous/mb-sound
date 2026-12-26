@@ -129,7 +129,7 @@ RSpec.describe MB::Sound::Library do
 
     it 'keep the class presets as they were (bit for bit)' do
       g = MB::Sound::GraphNode
-      expect(g::Reverb.preset_settings(:hall)[:wet]).to eq(-20.db)
+      expect(g::Reverb.preset_settings(:hall)[:wet]).to eq(-18.6.db)
       expect(g::Reverb.presets[:plate].about).to eq('Dense and bright, a short plate (room-size layout)')
       expect(g::Chorus.mode(:juno)).to eq(rates: [0.513], min: 0.00166, max: 0.00535)
       expect(g::ModalResonator.from_preset(:tam_tam).glide).to eq(0.8)
@@ -170,7 +170,7 @@ RSpec.describe MB::Sound::Library do
       RUBY
       { climber: { shift: 15..25 }, twoway: { shift: [2, -2], diffusion_shift: -3..3 } }.each do |name, o|
         expect(MB::Sound::GraphNode::Reverb.preset_settings(name)).to include(o)
-        expect(render(220.hz.saw.reverb(name))).to eq(render(220.hz.saw.reverb(room_size: 0.6, decay: 2, seed: 2, **o)))
+        expect(render(220.hz.saw.reverb(name))).to eq(render(220.hz.saw.reverb(room_size: 0.6, decay: 2, seed: 2, makeup: false, **o)))
       end
     end
 
@@ -178,7 +178,7 @@ RSpec.describe MB::Sound::Library do
       write('fx/mine.rb', file)
       expect(MB::Sound::GraphNode::Reverb.preset_names).to include(:big_plate)
       a = render(220.hz.saw.reverb(:big_plate))
-      b = render(220.hz.saw.reverb(room_size: 0.6, decay: 3.5, damping: 0.4, seed: 2))
+      b = render(220.hz.saw.reverb(room_size: 0.6, decay: 3.5, damping: 0.4, seed: 2, makeup: false))
       expect(a).to eq(b)
 
       e = index.lookup(:preset, :glass_keys)

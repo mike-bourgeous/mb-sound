@@ -1477,6 +1477,7 @@ module MB
         return nil if had.nil? && mode.nil?
         c = @session.container_track(name)
         return c.drive_mode if c.same_sound? # (a save playing what it saved)
+        c.reverb_makeup = @session.reverb_makeup == false ? false : nil
         c.drive_mode.tap { c.drive_mode = mode }
       end
       private :take_drive_mode

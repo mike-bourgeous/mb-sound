@@ -202,7 +202,8 @@ RSpec.describe(MB::Sound::Arrangement::Fx, :aggregate_failures) do
     s3 = MB::Sound::Session.new(realtime: false)
     @sessions << s3
     MB::Sound::Session.with_context(session: s3) { MB::Sound::GraphIO.load(text.sub(/^graph \d+,/, 'graph 26,'), session: s3) }
-    expect(s3.arrangement.tracks[:keys].fx).to eq([MB::Sound::L.fx.chorus.juno1, MB::Sound::L.fx.reverb.plate])
+    # (its reverb at the level it had: reverb-level-1)
+    expect(s3.arrangement.tracks[:keys].fx).to eq([MB::Sound::L.fx.chorus.juno1, MB::Sound::L.fx.reverb.plate.with(makeup: false)])
   end
 
   # fx-recipes-1, the maintainer's "Print as Ruby" and "Labels in tracks":

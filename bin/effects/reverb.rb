@@ -68,7 +68,7 @@ MB::Sound.effect_script(
   feedback_gain: [nil, Float, 'The feedback gain in decibels (default -6dB, range -120..0)'],
   disable_feedback: [false, '-x', 'Bypass the feedback stage of the reverb'],
   predelay: [nil, Float, 'Pre-delay for the reverb in seconds'],
-  wet: [nil, Float, '-w', 'The wet gain in decibels (default 0dB, range -120..)'],
+  wet: [nil, Float, '-w', 'The wet gain in decibels, 0 as loud as the dry sound (default by preset, range -120..)'],
   dry: [nil, Float, '-d', 'The dry gain in decibels (default 0dB, range -120..)'],
   mix: [nil, Float, 'Dry/wet mix (0 dry .. 1 wet), instead of --wet/--dry'],
   mod: [nil, modulation, 'Feedback line modulation: subtle, lush, chorus, seasick, off, or a depth in ms'],

@@ -217,14 +217,22 @@ module MB
 
         # Whether a reverb whose call and preset don't say (+makeup:+) gets
         # the make-up gain: true, but false inside .with_makeup(false) (an
-        # older document loading) and while a take from before it replays
-        # (Session#reverb_makeup).
+        # older document loading), while a take from before it replays
+        # (Session#reverb_makeup), and in what that take defined
+        # (Session::Container#reverb_makeup).
         def self.default_makeup
           given = Thread.current[:mb_sound_reverb_makeup]
           return given unless given.nil?
           return true unless defined?(MB::Sound::Session)
+          return false if MB::Sound::Session::Container.current&.reverb_makeup == false
+          !old_session?
+        end
+
+        # True while a take from before the make-up gain replays in the
+        # running Session.
+        def self.old_session?
           session = MB::Sound::Session.context&.session
-          !session.respond_to?(:reverb_makeup) || session.reverb_makeup != false
+          session.respond_to?(:reverb_makeup) && session.reverb_makeup == false
         end
 
         # Gives reverbs made in the block without a +makeup:+ +on+ (true or
@@ -248,6 +256,16 @@ module MB
         def self.preset_levels(settings)
           s = settings.key?(:room_size) ? ROOM_DEFAULTS.merge(settings) : settings
           [(s[:dry] || 1).to_f, (s[:wet] || 1).to_f]
+        end
+
+        # [dry, wet] for a knob at +mix+ on a preset whose own balance +dry+
+        # and +wet+ sits at +start+: only the dry sound at 0, that balance at
+        # +start+, only the reverb, as loud, at 1, and straight lines between.
+        def self.balance(mix, start, dry, wet)
+          m = mix.to_f.clamp(0.0, 1.0)
+          return [1.0 + (dry - 1.0) * m / start, wet * m / start] if m < start
+          u = start < 1 ? (m - start) / (1.0 - start) : 0.0
+          [dry * (1.0 - u), wet + (1.0 - wet) * u]
         end
 
         # True if a reverb with feedback +modulation+ (the +:modulation:+
@@ -482,7 +500,7 @@ module MB
           room_size: 0.8,
           decay: 8,
           damping: 0.6,
-          wet: 6.2.db,
+          wet: 6.1.db,
           highpass: 60,
           shift: 14..26,
           modulation: :subtle,
@@ -703,9 +721,9 @@ module MB
           # (a library file's own preset says it in its file: Library::FORMAT 10)
           makeup = options.fetch(:makeup) { params.fetch(:makeup) { !shipped || default_makeup } }
           raise ArgumentError, "Reverb makeup: is true or false (got #{makeup.inspect})" unless makeup == true || makeup == false
-          plain = (options.keys & %i[mix wet]).empty? && !params.key?(:mix)
           if !makeup
             params = old_levels(preset, params) if shipped && !params.key?(:makeup)
+            params = { wet: OLD_LEVELS[nil][:wet] }.merge(params) if params.key?(:room_size) # (an older library preset that gives none)
           elsif options.key?(:mix)
             # (the preset's own balance is for plain use)
             params = params.merge(wet: 1, dry: 1)
@@ -741,13 +759,7 @@ module MB
 
           cells = EffectSection.new(ReverbSettings, :reverb, input.is_a?(Array) ? input[0] : input)
           inputs.each { |i| cells.beside(i) } if input.is_a?(Array)
-          if makeup
-            params[:makeup] = makeup_settings(params)
-            # (a plain reverb with one output keeps the 3 dB that carries a
-            # stereo pair's energy: .channel_trim)
-            trim = Math.sqrt(2.0 / [inputs.length, output_channels].max)
-            params[:wet] = params.fetch(:wet, 1) * trim if plain && trim != 1
-          end
+          params[:makeup] = makeup_settings(params) if makeup
           params = live_settings(cells, params) if cells.live?
 
           node = MB::Sound::GraphNode::Reverb.new(
@@ -812,8 +824,7 @@ module MB
           t = cells.live_time(:decay, written.nil? ? t0 : written)
           return unless t.is_a?(GraphNode)
           node.network.decay_power = cells.derive(t) { |s| t0 / s }
-          law = node.decay_law(t0) or return
-          node.makeup_follow = cells.derive(t) { |s| law.call(s) }
+          node.follow_decay(cells.derive(t) { |s| s }, t0)
         end
 
         # For internal use.  What of +params+ (#reverb's, before they turn) the
@@ -1176,7 +1187,9 @@ module MB
           @live_range = [0.0, 0.0] # (reused by #gain_values)
           @live_wet = nil
           @live_dry = nil
-          @makeup_follow = nil # (see #makeup_follow=)
+          @makeup_follow = nil # (see #follow_decay)
+          @makeup_law = nil
+          @makeup_now = nil
           @makeup_held = nil
           unless mix.nil?
             mix = gain_input(mix, 'mix')
@@ -1279,7 +1292,7 @@ module MB
           # and the make-up gain (Makeup)
           @channel_trim = self.class.channel_trim(@upstreams.length, @output_channels)
           @makeup_settings = makeup || nil
-          @makeup = @makeup_settings ? makeup_gain : 1.0
+          @makeup = @makeup_settings ? Makeup.gain(@layout, rate: @sample_rate, **@makeup_settings) : 1.0
           @output_scales = partition_outputs(Array.new(@channels) { |i| i }, @output_channels).map { |g|
             Math.sqrt(@channels.to_f / g.length) * @channel_trim * @makeup
           }
@@ -1376,44 +1389,20 @@ module MB
         end
 
         # The make-up gain on the wet sound (Makeup; 1 without one).
-        attr_reader :makeup
+        attr_reader :makeup, :makeup_law
 
         # Whether it has one.
         def makeup? = !@makeup_settings.nil?
 
-        # Has the make-up gain go with a decay time that turns: +node+ gives
-        # how many times the built one it is (#decay_law).
-        def makeup_follow=(node)
-          @makeup_follow = node.is_a?(GraphNode) ? node.get_sampler : node
+        # Has the make-up gain go with the decay time +node+ gives (seconds;
+        # +built+ is the one built with): Makeup::Follow.
+        def follow_decay(node, built)
+          return unless @makeup_settings
+          @makeup_follow = node.get_sampler
+          @makeup_law = Makeup::Follow.new(built, feedback_delays.sum / feedback_delays.length / @sample_rate, @sample_rate) { |t|
+            Makeup.energy(@layout, rate: @sample_rate, power: t > 0 ? built / t : Float::INFINITY, **@makeup_settings)
+          }
           update_live
-        end
-
-        # The decay times (seconds) #decay_law works the gain out at; it
-        # reads a line between them.
-        LAW_TIMES = [0.1, 0.2, 0.4, 0.8, 1.6, 3.2, 6.4, 12.8, 25.6, 60.0].freeze
-
-        # The make-up gain by decay time in seconds, over the gain at +t0+,
-        # the time built with: a Proc of a number, a buffer, or a node.  Nil
-        # without a make-up gain.
-        def decay_law(t0)
-          return nil unless @makeup_settings
-
-          at = ->(t) { makeup_gain(power: t0 / t) / @makeup }
-          knots = nil
-          read = ->(buf) {
-            knots ||= (LAW_TIMES.reject { |t| (t / t0 - 1).abs < 0.05 } + [t0]).sort.map { |t| [Math.log(t), t == t0 ? 1.0 : at.(t)] }
-            x = Numo::NMath.log(Numo::DFloat.cast(buf).clip(LAW_TIMES.first, LAW_TIMES.last))
-            y = Numo::DFloat.new(x.length).fill(knots[0][1])
-            knots.each_cons(2) { |(a, u), (b, v)| y += (x.clip(a, b) - a) * ((v - u) / (b - a)) }
-            Numo::SFloat.cast(y)
-          }
-          ->(s) {
-            case s
-            when Numeric then s == t0 ? 1.0 : at.(s.to_f.clamp(LAW_TIMES.first, LAW_TIMES.last))
-            when Numo::NArray then read.(s)
-            else s.proc(type_name: 'Reverb makeup') { |b| read.(b) }
-            end
-          }
         end
 
         # Session::Carry's adoption (NodeTraits' +carry+ :adopt): true if
@@ -1441,6 +1430,7 @@ module MB
         def carry_adopt(old)
           @network.swap_kernel(old.network)
           NodeTraits.swap_ivars(self, old, ADOPT_IVARS)
+          @makeup_law.go_on_from(old.makeup_law) if @makeup_law && old.makeup_law
           op = old.instance_variable_get(:@padded_inputs)
           if @padded_inputs
             @padded_inputs.zip(op).each { |a, b| a.carry_adopt(b) }
@@ -1601,9 +1591,10 @@ module MB
           m = m.is_a?(Numeric) ? m.clamp(0.0, 1.0) : m.clip(0.0, 1.0) unless m.nil?
           @live_wet = m.nil? ? w * l : w * m * l
           if @makeup_follow
-            g = gain_values(@makeup_follow, n)
+            t = gain_values(@makeup_follow, n)
+            g = @makeup_held || @makeup_law.gain(t.is_a?(Numeric) ? t : t[-1], n)
             @makeup_now = g.is_a?(Numeric) ? g : g[-1]
-            @live_wet *= @makeup_held || g
+            @live_wet *= g
           end
           @live_dry = m.nil? ? d : d * (1 - m)
         end
@@ -1855,12 +1846,6 @@ module MB
           # (ending with the input: the shifters ring on past it, and the
           # reverb ends where its dry sound does)
           sums.map { |s| s.length > 1 ? s.sum.ring(:first) : s[0] }
-        end
-
-        # The make-up gain with the loops decaying +power+ times as fast as
-        # built (Makeup.gain).
-        def makeup_gain(power: 1)
-          Makeup.gain(@layout, inputs: @upstreams.length, outputs: @output_channels, rate: @sample_rate, power: power, **@makeup_settings)
         end
 
         # A cutoff (Hz number, Pitch, or node) for the kernel, 0 if nil.

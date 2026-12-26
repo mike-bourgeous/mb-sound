@@ -7,7 +7,7 @@ module MB
       # The maintainer's live chain on an acoustic SoundFont kit
       # (2026-11-21) as one library effect:
       #
-      #     master { it.reverb(:room, wet: 0.db).compress(threshold: -50.db, attack: 250.ms).*(30.db).softclip(0.7, 1) }
+      #     master { it.reverb(:room, wet: -5.1.db).compress(threshold: -50.db, attack: 250.ms).*(30.db).softclip(0.7, 1) }
       #
       # is `master { it.room_smash(:slow_smash) }` (the same gains: the
       # compressor's reference-level auto makeup gives +24 dB at -50 dB, and

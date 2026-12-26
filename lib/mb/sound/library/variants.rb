@@ -69,9 +69,13 @@ module MB
             raise ArgumentError, "#{entry.head_path}.with(#{k}: ...) takes a plain value (3, -6.db, 250.ms; got #{v.inspect}); a signal goes in a block: fx :track, ->(s) { s.reverb(#{entry.name.inspect}, #{k}: ...) }"
           }
           given = entry.given.merge(settings)
-          base = entry.settings
-          base = GraphNode::Reverb.old_levels(entry.name, base) if given[:makeup] == false && !base.key?(:makeup) && entry.shelf&.shipped?
-          entry.copy(given: Library.deep_freeze(given), settings: base.merge(settings))
+          base = entry.given.empty? ? entry.settings : Library.index.lookup(:reverb, entry.name, note: false)&.settings || entry.settings
+          if given[:makeup] == false && !base.key?(:makeup) && entry.shelf&.shipped?
+            base = GraphNode::Reverb.old_levels(entry.name, base)
+          elsif given.key?(:mix) && base[:makeup] != false && given[:makeup] != false
+            base = base.except(:wet, :dry) # (a mix takes the place of the preset's balance)
+          end
+          entry.copy(given: Library.deep_freeze(given), settings: base.merge(given))
         end
 
         # +settings+ with each path in it (`'filter/drive': 2`, as the

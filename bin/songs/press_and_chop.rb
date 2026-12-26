@@ -64,7 +64,7 @@ module MB::Sound
         closed_hat: { decay: 0.045, tone: 0.75, level: 0.3 },
         open_hat: { decay: 0.25, tone: 0.7, level: 0.3 },
         accent: 8.db, velocity_curve: :grid, seed: 165
-      ).reverb(:room, dry: 0.82, wet: -27.0.db).softclip(0.5, 0.95)
+      ).reverb(:room, dry: 0.82, wet: -30.0.db).softclip(0.5, 0.95)
     }
   end
 

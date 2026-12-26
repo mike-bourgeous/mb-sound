@@ -477,7 +477,8 @@ module MB
             # (and before 49 acid's touching notes are one: said on its track)
             held = @old_legato ? -> { Library::Former.holding(&run) } : run
             # (and before 50 an effect it names, `fx: :hall`, is the reverb of then)
-            even = @old_reverb ? -> { GraphNode::Reverb.with_makeup(false, &held) } : held
+            # (a newer one, loaded by an old take's line, is its own)
+            even = -> { GraphNode::Reverb.with_makeup(!@old_reverb, &held) }
             Arrangement::TrackKnobs.owning(owned) { @old_ring ? GraphNode::Mixer.with_ring(:first, &even) : even.call }
             legacy_osc_levels if @legacy_paths
             # (the track line may have given the lines to a sound of its own)
@@ -1683,7 +1684,7 @@ module MB
           kwargs = old_shimmer_arguments(name, args, kwargs) if @old_shimmer
           kwargs = old_release_arguments(receiver, name, kwargs) if @old_release
           kwargs = old_drive_arguments(name, kwargs) if @old_drive
-          kwargs = old_reverb_arguments(receiver, name, kwargs) if @old_reverb
+          kwargs = old_reverb_arguments(receiver, name, kwargs) if name == :reverb
           args, kwargs = old_legato_arguments(receiver, name, args, kwargs) if @old_legato
           kwargs = old_mix_arguments(receiver, name, kwargs) if @legacy_paths
           # (before format 38 `lp4(800, quality: 4)` was saved with its cell's
@@ -1817,7 +1818,9 @@ module MB
         # names (`L.fx.hall`) is given it the same way (Reverb.entry_as_of).
         def old_reverb_arguments(receiver, name, kwargs)
           return kwargs unless name == :reverb && !kwargs.key?(:makeup) && !receiver.is_a?(Library::Heads::Query)
-          kwargs.merge(makeup: false)
+          return kwargs.merge(makeup: false) if @old_reverb
+          # (a newer document that an old take's line loads says it is newer)
+          GraphNode::Reverb.old_session? ? kwargs.merge(makeup: true) : kwargs
         end
 
         # Arguments for a call making an envelope legato in a document older

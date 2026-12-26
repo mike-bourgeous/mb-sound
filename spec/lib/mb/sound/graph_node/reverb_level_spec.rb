@@ -84,12 +84,13 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
     expect(now.max - now.min).to be < 3
   end
 
-  it 'keeps the level whatever the decay and the room, mono or stereo, plainly or by wet:' do
+  it 'keeps the level whatever the decay and the room, from mono or stereo, by mix: or wet:' do
     [{ decay: 0.5 }, { decay: 6 }, { room_size: 0.1, decay: 1 }, { room_size: 1.0 }, { damping: 0.9 }].each do |o|
       expect(mean(gains(nil, %i[pluck keys noise], mix: 1, **o))).to be_within(1.5).of(0), o.inspect
     end
-    [[1, 1], [1, 2], [2, 2]].each do |i, o|
-      expect(mean(gains(:hall, %i[pluck keys noise], mix: 1, channels: i, outputs: o))).to be_within(1.3).of(0), "#{i} in, #{o} out"
+    # (one output carries both sides' energy: his rule, .channel_trim)
+    [[1, 1, 3], [1, 2, 0], [2, 2, 0]].each do |i, o, more|
+      expect(mean(gains(:hall, %i[pluck keys noise], mix: 1, channels: i, outputs: o))).to be_within(1.3).of(more), "#{i} in, #{o} out"
     end
     expect(gains(:hall, [:pluck], wet: 1, dry: 0)).to eq(gains(:hall, [:pluck], mix: 1))
   end
@@ -121,15 +122,45 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
     it 'takes its level along, at rest exactly the built one, and as one written with that time' do
       make = ->(**o) { described_class.reverb(:hall, input: input([phrases[:pluck][0]] * 2), output_channels: 2, mix: 1, **o).outputs[0].sources[:reverb] }
       r = make.(decay: 2)
-      law = r.decay_law(2.0)
-      expect(law.(2.0)).to eq(1.0)
+      follow = -> { r.follow_decay(2.0.constant, 2.0) && r.makeup_law }
+      expect(follow.().gain(2.0, 100)).to eq(1.0)
       [0.5, 6.0, 20.0].each do |t|
         want = make.(decay: t).makeup / r.makeup
-        expect(law.(t)).to be_within(want * 0.02).of(want)
-        expect(law.(Numo::SFloat[t])[0]).to be_within(want * 0.03).of(want)
+        expect(follow.().gain(t, 100)).to be_within(want * 0.02).of(want) # (from the start: a knob turned before)
+        law = follow.()
+        law.gain(2.0, 100)
+        g = law.gain(t, 480)
+        expect(g[0]).to be_within(0.01).of(1) # (from where it was, as fast as the new time decays)
+        20.times { g = law.gain(t, 48_000) }
+        expect(g).to be_within(want * 0.02).of(want)
       end
-      expect(law.(6.0)).to be < 0.7
-      expect(make.(makeup: false).decay_law(2.0)).to be_nil
+      # (at every buffer size the same)
+      whole, parts = [[960], [100, 460, 400]].map { |ns| l = follow.(); l.gain(2.0, 10); ns.map { |n| l.gain(5.0, n) }.reduce { |x, y| x.concatenate(y) } }
+      expect((whole - parts).abs.max).to be < 1e-12
+      off = make.(makeup: false)
+      off.follow_decay(2.0.constant, 2.0)
+      expect(off.makeup_law).to be_nil
+    end
+
+    it 'keeps the tail that rings when it turns in one move' do
+      [[20, 0.3], [0.5, 20]].each do |from, to|
+        s = session
+        run(s, "track(:p, seq(C4, E4, G4, B4).n8.loop) { |c| c.tone.saw.at(0.1).reverb(room_size: 0.8, decay: #{from}, mix: 1) }; bg :p")
+        heard(s, 4)
+        was = heard(s, 0.5)
+        run(s, "turn :\"p/reverb/decay\", #{to}")
+        10.times do
+          x = heard(s, 0.1)
+          expect(10 * Math.log10((x[0]**2).mean / (was[0]**2).mean)).to be_between(-7, 4), "#{from} to #{to}"
+        end
+      end
+    end
+
+    it 'has a level where nothing decays' do
+      [{ feedback_gain: 1 }, { feedback_gain: -1.0 }, { feedback_gain: 0.99999999 }, { decay: 1e6 }, { decay: Float::INFINITY }].each do |o|
+        now, own = [true, false].map { |m| rendered(described_class.reverb(:hall, input: input([phrases[:pluck][0]]), output_channels: 2, mix: 1, extra_time: 0, makeup: m, **o), 2)[0].abs.max }
+        expect(now).to be_between(own, own * 30), o.inspect # (the old hall is 29 dB down)
+      end
     end
 
     it 'stays as loud on a track, without a rebuild or a step' do
@@ -221,11 +252,48 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
     end
   end
 
+  it 'keeps the levels of an old take that plays on into the live session, and saves them' do
+    s = session
+    s.reverb_makeup = false # (Take::Replay#play while it runs)
+    run(s, 'track(:a, seq(C4, E4).n8.loop, fx: ->(x) { x.reverb(:room, mix: 0.5) }) { |c| c.tone.saw.at(0.1).reverb(:hall, mix: 1) }; ' \
+           'bus(:verb) { |x| x.reverb(:hall, mix: 1) }; master { |x| x.reverb(:hall, mix: 0.2) }')
+    s.reverb_makeup = true
+    text = MB::Sound::Session.with_context(session: s) { io.dump(s.arrangement) }
+    expect(text.scan(/reverb\([^)]*\)/)).to all(include('makeup: false'))
+    expect(text.scan('makeup: false').length).to eq(4)
+    # (and what is typed from here is new)
+    run(s, 'track(:a, seq(C4, E4).n8.loop, fx: :off) { |c| c.tone.saw.at(0.1).reverb(:hall, mix: 1) }; bus(:verb) { |x| x.reverb(:hall, mix: 1) }; master { |x| x.reverb(:hall, mix: 0.2) }')
+    expect(MB::Sound::Session.with_context(session: s) { io.dump(s.arrangement) }).not_to include('makeup')
+  end
+
+  it 'plays a new document and a genre as themselves inside an old take' do
+    s = session
+    s.reverb_makeup = false
+    text = "graph #{first}, name: \"s\", kind: :set\n\ntrack :a, seq(A3).n4.loop, fx: :hall do |c|\n  c.hz.sine.reverb(:room, mix: 1)\nend\n"
+    MB::Sound::Session.with_context(session: s) { io.load(text) }
+    expect(s.arrangement.tracks[:a].fx).to eq([MB::Sound::L.fx.hall])
+    expect(MB::Sound::Session.with_context(session: s) { io.dump(s.arrangement) }).to include('reverb(:room, mix: 1, makeup: true)')
+    [:dnb, :techno].each { |g| expect(MB::Sound.genre(g).to_ruby).to match(/reverb.*makeup: true/) }
+  end
+
+  it 'takes an insert from dry to the reverb alone, as loud, with its mix knob' do
+    tk = MB::Sound::Arrangement::TrackKnobs
+    described_class.presets.each_value do |e|
+      mix = tk.insert_specs(e).find { |x| x.name == :mix }
+      at = ->(m) { v = mix.convert.call(m); (v.respond_to?(:values) ? v.values : v).values_at(:dry, :wet) }
+      expect(at.(0)).to eq([1, 0])
+      expect(at.(1)).to eq([0, 1])
+      expect(at.(mix.start)).to match([be_within(1e-9).of(1), be_within(1e-9).of(e.settings[:wet].to_f)])
+    end
+  end
+
   it 'takes settings on a library reverb' do
     e = MB::Sound::L.fx.hall.with(decay: 3, mix: 0.4)
     expect(e.given_path).to eq('L.fx.hall.with(decay: 3, mix: 0.4)')
     x = [phrases[:pluck][0]]
     expect(rendered(e.(input(x)))).to eq(rendered(input(x).reverb(:hall, decay: 3, mix: 0.4)))
+    expect(e.settings).not_to include(:wet) # (`ruby` prints them all)
+    expect(MB::Sound::L.fx.hall.with(makeup: false).with(makeup: true).settings[:wet]).to eq(-18.6.db)
     expect(e.limit.to_ruby).to eq('L.fx.hall.with(decay: 3, mix: 0.4).limit')
     expect { MB::Sound::L.fx.hall.with(decya: 3) }.to raise_error(ArgumentError, /no setting :decya.*decay/m)
     expect { MB::Sound::L.fx.hall.with(mix: 1.hz.lfo) }.to raise_error(ArgumentError, /plain value/)
