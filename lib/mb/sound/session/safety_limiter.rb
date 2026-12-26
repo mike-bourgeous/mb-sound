@@ -81,6 +81,15 @@ module MB
           (@aside_limiter ||= OutputLimiter.new(sample_rate)).limit(main)
         end
 
+        # Makes #aside_limited's limiter if there is none yet.
+        def warm_aside_limiter
+          return if !@safety_limiter || @aside_limiter
+
+          l = OutputLimiter.new(sample_rate)
+          l.limit(Array.new(@channels) { Numo::SFloat.zeros(buffer_size) })
+          @aside_limiter = l
+        end
+
         # The limiter of one place the sound goes.
         class OutputLimiter
           def initialize(sample_rate)

@@ -8,14 +8,15 @@ module MB
       # so its fade, level, mute, and pause work as ever, and nothing of it
       # reaches the master gain, the master chain, a bus, a reader, a
       # recording, a stem, or a render.  From there it goes
-      # - to the phones mix while CUE is heard (Cue#cue_heard?), else
+      # - to the phones mix while CUE is heard (Cue#cue_heard?), at the
+      #   :phones level whatever :cue_mix is, else
       # - straight to the output: added to MAIN after the master chain, its
       #   gain, and MAIN's safety limiter, before the monitor trim.
       #
       # A limiter of its own (SafetyLimiter::SAFETY_CEILING) follows that
       # sum, under a master chain too: the mix and a file at full scale
       # together would pass full scale.  It runs only from the first such
-      # player's first frame until its gain is back at 1, and is
+      # player's first frame until LET_GO after its last, and is
       # bit-transparent below the ceiling, so the output is untouched
       # otherwise.
       #
@@ -24,9 +25,10 @@ module MB
         # Where `play` goes (see .play_output=).
         PLAY_OUTPUTS = %i[direct level main].freeze
 
-        # The limiter of the sum stops once it changes no sample by more than
-        # this (-100 dBFS), so its end can't be heard.
-        RECOVERED = 1e-5
+        # After the last such player the sum's limiter glides out over this
+        # (seconds; several of its releases), so MAIN over the ceiling (under
+        # a master chain) is let go too, without a step.
+        LET_GO = 0.5
 
         def self.included(base)
           base.extend(ClassMethods)
@@ -60,7 +62,8 @@ module MB
         # CUE beside the mix too (while `play` draws its own plot).
         attr_accessor :plot_aside
 
-        # True if a player named +name+ plays beside the mix now.
+        # True if the player named +name+ (not one it is replacing) plays
+        # beside the mix.
         def aside?(name)
           @mutex.synchronize { aside_unlocked?(name) }
         end
@@ -71,20 +74,22 @@ module MB
           @aside_out = nil  # (this buffer's sound for the output, or nil)
           @aside_cue = nil  # (this buffer's sound for the phones, or nil)
           @aside_count = 0
-          @aside_limiting = false
-          @aside_drawn = nil
+          @aside_phones = nil # (whether this buffer's goes to the phones)
+          @aside_left = 0 # (frames the limiter still glides out over)
           @plot_aside = false
         end
 
         def aside_unlocked?(name)
-          @players.each_value.any? { |p| p.name == name && p.aside }
+          @players.each_value.any? { |p| p.name == name && p.aside && p.current? }
         end
 
         # What `play` asked of the player #add is making (nil for a player
         # of the mix): the context's +audition+ field, :direct or :level.
         def aside_asked
           a = Session.context&.audition
-          a if a == :direct || a == :level
+          return nil unless a == :direct || a == :level
+          warm_aside_limiter # (on this thread, not the render thread)
+          a
         end
 
         # Adds +data+ times +gains+ (nil for 1), from frame +offset+ of the
@@ -94,11 +99,10 @@ module MB
           if kind == :level && @master_gain != 1
             gains = gains ? gains * @master_gain : Numo::SFloat.new(frames).fill(@master_gain)
           end
-          heard = cue_heard?
-          add_cue(data, gains, offset, frames) if heard
           return if @aside_count == 0
-
-          sum = heard ? (@aside_cue ||= aside_buffers) : (@aside_out ||= aside_buffers)
+          # (:auto's split engaging inside this buffer takes it from the next)
+          @aside_phones = cue_heard? && !(@cue_output == :auto && @cue_split_from && @cue_split_from > @write_frame) if @aside_phones.nil?
+          sum = @aside_phones ? (@aside_cue ||= aside_buffers) : (@aside_out ||= aside_buffers)
           from = @frame - @write_frame + offset
           sum.each_with_index do |s, c|
             d = data[c % data.length]
@@ -118,7 +122,7 @@ module MB
 
         # Before a buffer of +count+ frames renders.
         def begin_aside(count)
-          @aside_out = @aside_cue = nil
+          @aside_out = @aside_cue = @aside_phones = nil
           @aside_count = count
         end
 
@@ -127,15 +131,30 @@ module MB
         # the ceiling.
         def with_aside(out)
           sum = @aside_out
-          return out if sum.nil? && !@aside_limiting
+          return out if sum.nil? && @aside_left <= 0
 
           main = out.first(@channels)
           main = main.each_with_index.map { |m, c| m + sum[c][0...m.length] } if sum
           limited = aside_limited(main)
-          # (it runs on until its gain has recovered, to within RECOVERED)
-          @aside_limiting = !limited.equal?(main) && (!sum.nil? || main.each_with_index.any? { |m, c| (m - limited[c]).abs.max > RECOVERED })
-          main = limited
+          if sum
+            @aside_left = (LET_GO * sample_rate).round
+            main = limited
+          else
+            main = limiter_glide(main, limited)
+          end
           out.length > main.length ? main + out.drop(main.length) : main
+        end
+
+        # +limited+ gliding back to +main+ over LET_GO (from the end of the
+        # buffer where what played beside the mix ended).
+        def limiter_glide(main, limited)
+          n = main[0].length
+          total = (LET_GO * sample_rate).round
+          k = MB::M.min(n, @aside_left)
+          share = Numo::SFloat.zeros(n)
+          share[0...k] = (Numo::SFloat.new(k).seq * -1 + (@aside_left - 1)) / total if k > 0
+          @aside_left -= k
+          main.each_with_index.map { |m, c| m + (limited[c] - m) * share }
         end
 
         # The mix as the ears near the output hear it, before the trim, for

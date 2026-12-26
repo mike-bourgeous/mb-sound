@@ -24,8 +24,8 @@ module MB
       # It goes to the phones when the output has a CUE (see
       # CueMethods#cue_output), else straight to the output: no master gain
       # or effects, only the monitor trim (#monitor_gain) and a limiter at
-      # -1 dBFS, so a file plays as loud as it is, and #rec_audio, buses, and
-      # sidechains don't hear it (see Session::Aside).  `bg x` plays it in
+      # -1 dBFS, so a file plays as loud as it is, and #rec_audio and buses don't
+      # hear it (see Session::Aside; a sidechain naming :play still does).  `bg x` plays it in
       # the mix.  Genre templates and tracker modules set up tracks, so they
       # play in the mix.  PLAY_OUTPUT=main (Session.play_output = :main)
       # puts every play back in the mix.
@@ -1629,6 +1629,8 @@ module MB
       def visualize_in_ui(screen, spectrum:, stop:)
         kind = spectrum ? :spectrum : :scope
         restore = screen.plot_pane(kind)
+        session = Session.existing if stop # (what `play` plays on CUE is drawn too)
+        session&.plot_aside = true
         if stop.nil?
           restore = nil
           puts "\e[2mvis: the #{kind} pane shows the mix#{screen.is_a?(UI::Tiles) ? " (ui.close :#{kind} takes it out)" : ''}\e[0m"
@@ -1639,6 +1641,7 @@ module MB
       rescue Interrupt
         { pane: kind }
       ensure
+        session&.plot_aside = false
         restore&.call
       end
 

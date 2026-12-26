@@ -31,7 +31,7 @@ RSpec.describe(MB::Sound::Session::Aside, :aggregate_failures) do
 
   let(:ceiling) { MB::Sound::Session::SafetyLimiter::SAFETY_CEILING.to_f }
 
-  it 'reaches the output past the master, and neither the mix, a recording, nor a plain tap' do
+  it 'reaches the output past the master, and neither the mix nor a plain tap' do
     s = session
     s.master(on: :now) { |mix| mix * 0.5 }
     s.add([0.2.constant, 0.2.constant], name: :set, on: :now, fade: 0)
@@ -64,6 +64,21 @@ RSpec.describe(MB::Sound::Session::Aside, :aggregate_failures) do
     expect(after[0]).to eq(plain[0][120000..])
   end
 
+  # (review: a chain peaking over -1 dBFS kept the limiter on for good)
+  it 'lets go of a hot master chain once it has ended, without a step' do
+    a, b = Array.new(2) {
+      s = session
+      s.master(on: :now) { |mix| mix * 1 }
+      s.add(2.3.constant, name: :set, on: :now, fade: 0)
+      [s, @out]
+    }
+    play(b[0], 0.1.constant.until(0.05))
+    plain, got = [a, b].map { |s, out| 60.times { s.process_buffer }; SpecBuffers.join(out.written.map { |w| w[0] }) }
+    expect(got[2400]).to be <= ceiling + 1e-6
+    expect((got[4801..] - got[4800..-2]).abs.max).to be < 1e-3
+    expect(got[30_000..]).to eq(plain[30_000..])
+  end
+
   it 'keeps the sum with the mix under the ceiling, under a master chain too' do
     s = session
     s.master(on: :now) { |mix| mix * 2 }
@@ -77,11 +92,14 @@ RSpec.describe(MB::Sound::Session::Aside, :aggregate_failures) do
     outs = [800, 367, 128].map { |n|
       s = session
       s.add(220.hz.sine.at(0.3), name: :set, on: :now, fade: 0)
-      play(s, 330.hz.sine.at(0.4).until(0.05), fade: 0.01)
-      run(s, 4800 / n + 1, n)[0][0][0...4800]
+      play(s, 330.hz.sine.at(1.4).until(0.05), fade: 0.01) # (into the limiter)
+      run(s, 9600 / n + 1, n)[0][0][0...9600]
     }
-    expect(outs[1]).to eq(outs[0])
-    expect(outs[2]).to eq(outs[0])
+    # (while it plays; the limiter's glide out starts with the next buffer)
+    outs[1..].each do |o|
+      expect(o[0...2400]).to eq(outs[0][0...2400])
+      expect((o - outs[0]).abs.max).to be < 0.01
+    end
   end
 
   it 'goes to the phones alone when the output has them, without splitting a two-channel one' do
@@ -96,6 +114,32 @@ RSpec.describe(MB::Sound::Session::Aside, :aggregate_failures) do
     w, = run(two, 3)
     expect(two.cue_mode).to eq(:off)
     expect(w.map { |c| c[-1].round(5) }).to eq([0.3, 0.1])
+  end
+
+  it 'follows :phones and not :cue_mix, and moves to a split engaged inside a buffer without a gap' do
+    s = session(channels: 4)
+    s.add(0.2.constant, name: :set, on: :now, fade: 0)
+    play(s, 0.3.constant)
+    s.cue_knobs.each { |k| s.turn(k.name, k.name == :phones ? 0.5 : 1.0) }
+    expect(run(s, 4)[0][2][-1]).to be_within(1e-5).of((0.1 + 0.3) * 0.5)
+
+    two = session
+    play(two, 0.3.constant)
+    run(two, 1)
+    two.cue_player(:x, 0.0.constant, start_time: two.transport.position + 400 / 96000r)
+    w, = run(two, 3)
+    expect(w[1].min).to be_within(1e-5).of(0.3)
+    expect(w.map { |c| c[-1].round(5) }).to eq([0.0, 0.3])
+  end
+
+  it 'leaves a player of the mix that takes its name to the solo' do
+    s = session
+    s.add(0.2.constant, name: :set, on: :now, fade: 0)
+    s.solo(:set)
+    play(s, 0.3.constant)
+    run(s, 2)
+    s.add(0.2.constant, name: :play, on: :now, fade: 0.1)
+    expect(run(s, 20)[0][0][-1]).to be_within(1e-6).of(0.1)
   end
 
   it 'plays over a solo, and mute, level, and stop work on it' do

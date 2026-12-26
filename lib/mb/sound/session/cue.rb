@@ -456,7 +456,7 @@ module MB
         # buffer's MAIN mix is limited (#cue_frame): its cue mix (nil for
         # silence), the #cue_mode, the output's channels, the frame of the
         # span MAIN splits from, and :phones and :cue_mix over it.
-        Span = Struct.new(:cue, :mode, :want, :split, :level, :blend)
+        Span = Struct.new(:cue, :mode, :want, :split, :level, :blend, :aside)
         private_constant :Span
 
         # After the span's master chain (+mix+ the MAIN mix, +count+
@@ -477,7 +477,10 @@ module MB
           k = @cue_split_from && @cue_output == :auto && mode == :split ? (@cue_split_from - @frame).clamp(0, count) : 0
           # (copies: a knob's buffer is its next spans' too)
           level, blend = @cue_knobs&.map { |knob| (v = knob.read(@frame, count)).is_a?(Numeric) ? v : v.dup }
-          @cue_parts << [count, Span.new(cue, mode, want, k, level, blend)]
+          # (what `play` puts in the phones, of this span: see Aside)
+          from = @frame - @write_frame
+          aside = @aside_cue&.map { |c| c[from...(from + count)] }
+          @cue_parts << [count, Span.new(cue, mode, want, k, level, blend, aside)]
         end
 
         # What the output gets for +span+ (a Span of +count+ frames): +main+
@@ -500,13 +503,17 @@ module MB
           k > 0 ? out.each_with_index.map { |o, c| k >= count ? plain[c] : plain[c][0...k].concatenate(o[k..]) } : out
         end
 
-        # The phones mix for a span: CUE and +main+ blended by :cue_mix,
-        # scaled by :phones.
+        # The phones mix for a span: CUE and +main+ blended by :cue_mix, plus
+        # what `play` plays (Aside), scaled by :phones.
         def phones_mix(span, main, count)
           cue = span.cue
           level = span.level
           blend = span.blend
-          return cue || Array.new(@channels) { Numo::SFloat.zeros(count) } if level.nil?
+          aside = span.aside
+          if level.nil?
+            return cue || aside || Array.new(@channels) { Numo::SFloat.zeros(count) } if cue.nil? || aside.nil?
+            return cue.each_with_index.map { |x, c| x + aside[c] }
+          end
 
           Array.new(@channels) { |c|
             x = cue ? cue[c] : nil
@@ -516,6 +523,7 @@ module MB
               m = main[c] * blend
               x = x ? x * (1.0 - blend) + m : m
             end
+            x += aside[c] if aside
             level.is_a?(Numeric) && level == 1 ? x : x * level
           }
         end
