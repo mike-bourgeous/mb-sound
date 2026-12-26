@@ -38,12 +38,15 @@ module MB
 
           # The document format that made each change that FileLoader.upgrade
           # makes from a library format on ({ change => library format }).
-          CHANGES = { tween_one_shot: 2, voice_ends: 3, sf2_dc: 4, drive_after_filter: 7, spectral_shimmer: 8, touching_strikes: 9 }.freeze
+          CHANGES = { tween_one_shot: 2, voice_ends: 3, sf2_dc: 4, drive_after_filter: 7, spectral_shimmer: 8, touching_strikes: 9, even_reverbs: 10 }.freeze
 
           # Document text +text+ with what later formats changed written out.
           def current(text)
             format = text[/^\s*graph[\s(]\s*(\d+)/, 1]&.to_i or return text
             _, first = CHANGES.find { |change, _| !GraphIO.since?(format, change) }
+            # (a newer one whose `graph` line says its reverbs are older ones)
+            old = text[/^(?:\s*graph\b.*,|) *reverbs: (\d+)$/, 1]&.to_i
+            first ||= CHANGES[:even_reverbs] if old && !GraphIO.since?(old, :even_reverbs)
             first ? FileLoader.upgrade(text, first - 1) : text
           end
 

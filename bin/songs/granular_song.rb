@@ -121,7 +121,7 @@ module MB::Sound
     cloud = rain.grains(
       scan: 0.25, size: 40.ms, density: 120 * density, pitch_spread: 5, reverse: 0.35, window: :expodec, pan_spread: 1, seed: 2
     ).lp4(7000).delay(per_channel(1.n8.dotted, 1.n4), feedback: 0.45, dry: 1, wet: -5.db) { |fb| fb.filter(:lowpass, cutoff: 2500) }
-      .reverb(:hall, wet: -16.db) * 1.db
+      .reverb(:hall, wet: -14.6.db) * 1.db
 
     sung_pv = voice.stretch(8, mode: :spectral).node.pan(-0.2) * -1.db
     sung_paul = voice.stretch(8, mode: :paul, window: 0.4.seconds).node.pan(0.2) * -1.db
@@ -137,7 +137,7 @@ module MB::Sound
       ) * -1.db
     }
 
-    master { |mix| mix.reverb(:hall, wet: -10.db) }
+    master { |mix| mix.reverb(:hall, wet: -8.6.db) }
 
     case part
     when :drone then bg :drone, drone.(0), fade: 0

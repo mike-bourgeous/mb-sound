@@ -78,6 +78,7 @@ module MB
         when MB::Sound::Generative::Value then v.to_ruby { |x| nested.call(x) }
         when MB::Sound::Library::Generators::Path then v.text
         when MB::Sound::Library::Composed then v.to_ruby # (L.fx.room_smash.limit: a library effect and its methods)
+        when MB::Sound::Library::Entry then v.kind == :effect && !v.given.empty? ? v.given_path : nil # (L.fx.hall.with(decay: 3))
         when Module then class_name(v)
         when Data
           name = class_name(v.class)

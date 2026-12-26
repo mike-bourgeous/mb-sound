@@ -90,7 +90,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `ping_pong/pingpong(time, feedback:, spread:, ...)` A ping-pong delay: echoes alternate left and right (GraphNode::DelayNetwork)
 - `dual_delay/stereo_delay(left, right, feedback:, level:, ...)` A dual delay: two delay lines with their own times, feedback, and cuts
 - `tape_echo(preset, seed:, ...)` A tape echo (GraphNode::TapeEcho): repeats run through a tape sim each pass
-- `reverb(preset, output_channels:, ...)` Appends a reverb to this node (see GraphNode::Reverb)
+- `reverb(preset, output_channels:, ...)` Adds a reverb beside the dry sound, as loud; mix: 1 is only the reverb
 - `convolve/ir(impulse, mix:, wet:, ...)` Convolves this signal with an impulse response (convolution reverb)
 - `chorus/juno_chorus(mode, ...)` Appends a Juno-60-style stereo chorus (see Chorus), returning a stereo bundle
 - `phaser(preset_or_rate, ...)` A phaser (GraphNode::Phaser): moving notches from LFO-swept allpass stages

@@ -99,6 +99,7 @@ module MB
         # The `graph` line's interpreters: what reads each structural key.
         HEADER_INTERPRETERS = [
           HeaderKeys.new('GraphIO::Loader', %i[name kind rack slot options], 'the document says how to build it'),
+          HeaderKeys.new('GraphNode::Reverb::OldLevels', %i[reverbs], 'its reverbs are from before format 50'),
           HeaderKeys.new('the fit tools (FitPatch, HandTune, Take::Reader)', %i[from tuned], 'the tool that wrote the document'),
           HeaderKeys.new('Library::Index', %i[description tags], "the library's index words"),
           MB::Sound::Facts::Consumer.new('GraphIO::Document#meta', %w[graph.meta]),

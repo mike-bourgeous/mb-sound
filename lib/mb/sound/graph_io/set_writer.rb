@@ -746,7 +746,7 @@ module MB
             outs = GraphNode::MixSource.new(channels: width, sample_rate: 48000).outputs
             input = width == 1 ? outs[0] : GraphNode::Channels.new(outs)
             begin
-              f.respond_to?(:patch_context) ? f.patch_context { wrapped.call(input) } : wrapped.call(input)
+              as_defined(tr.name) { f.respond_to?(:patch_context) ? f.patch_context { wrapped.call(input) } : wrapped.call(input) }
             rescue StandardError => e
               error = e
               next
@@ -1052,14 +1052,14 @@ module MB
         # prints the call with the block's own parameter names.  Seeds come
         # from the save's running random state (see #to_s).  Returns
         # the lines, or none with a problem if the block raised.
-        def block_statement(name, args, kwargs, block, block_args, what, values: nil, copies: nil, within: nil)
+        def block_statement(name, args, kwargs, block, block_args, what, values: nil, copies: nil, within: nil, sound: args[0])
           call = GraphNode::Recipe::Call.new(MB::Sound, name, args, kwargs, block, :build, nil, nil, 0, nil, nil)
           # (a track's patch wrapper: its user block, built in its context)
           inner = block.respond_to?(:patch_block) ? block.patch_block : block
           call.block = inner
           wrapped = GraphNode::Recipe.wrap_block(inner, call)
           within ||= block.respond_to?(:patch_context) ? block.method(:patch_context) : ->(&b) { b.call }
-          within.call { wrapped.call(*block_args) }
+          within.call { as_defined(sound) { wrapped.call(*block_args) } }
 
           # The writer prints objects through their calls: a holder whose
           # recipe is this call prints as the statement
@@ -1074,10 +1074,18 @@ module MB
           []
         end
 
+        # Runs the block, which builds code of sound +name+, with the level its
+        # reverbs had where an old take defined it (Session::Container
+        # #reverb_makeup).
+        def as_defined(name, &)
+          old = name.is_a?(Symbol) && @session.container?(name)&.reverb_makeup == false
+          old ? GraphNode::Reverb.with_makeup(false, &) : yield
+        end
+
         # #block_statement for the effects of a bus or the master (+sound+ its
         # name), built in its sound as a track's patch is in its own.
         def chain_statement(sound, args, kwargs, block, block_args, what, call: sound)
-          block_statement(call, args, kwargs, block, block_args, what, values: definitions(sound), copies: held_copies(sound),
+          block_statement(call, args, kwargs, block, block_args, what, values: definitions(sound), copies: held_copies(sound), sound: sound,
                           within: ->(&b) { Arrangement.building_sound(sound, @session, &b) })
         end
 

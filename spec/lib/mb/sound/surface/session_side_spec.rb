@@ -626,7 +626,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       said = []
       model, mapper = fx_mapper(s, side, said, now)
       mix = s.knob_named(:"pad/fx/mix")
-      m0 = MB::Sound::GraphNode::BlendMethods.mix_of(1.0, (-20.db).to_f, :linear)[0]
+      m0 = MB::Sound::GraphNode::BlendMethods.mix_of(1.0, 1.0, :linear)[0]
       expect(mix.latest_value).to be_within(1e-9).of(m0)
       # (on TRACK FX, after the patch's own two FX pages)
       MB::Sound::Session.with_context(session: s) { (%i[press release] * 2).each { |a| model.input(:page4, a) } }

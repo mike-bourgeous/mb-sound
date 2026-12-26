@@ -153,7 +153,7 @@ module MB::Sound
     roll = ->(length, from, to) { tween([from, to], length, curve: :sine, align: :launch, loop: true) }
 
     master { |mix|
-      mix = mix.reverb(:room, wet: -16.db) if room
+      mix = mix.reverb(:room, wet: -21.1.db) if room
       mix.softclip(0.5, 0.98)
     }
 

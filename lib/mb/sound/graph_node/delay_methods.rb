@@ -457,7 +457,11 @@ module MB
         end
         alias multitap_delay multitap
 
-        # Appends a reverb to this node (see GraphNode::Reverb).  Named presets
+        # Adds a reverb beside the dry sound, as loud; mix: 1 is only the reverb.
+        # (See GraphNode::Reverb.)  <tt>mix: 0.2</tt> is
+        # less of it; <tt>mix: 1</tt> (or <tt>dry: 0</tt>) is only the reverb, what a
+        # send wants: <tt>bus(:verb) { |s| s.reverb(:hall, mix: 1) }</tt>, or the bus
+        # plays the dry sound a second time.  Named presets
         # change default parameters, but you can override any of the preset's
         # parameters.
         #
@@ -465,8 +469,7 @@ module MB
         # the outputs are broken out as a multichannel input to the Reverb.
         #
         # Presets: :room, :hall, :stadium, :space, :default (the classic
-        # presets, as they sounded in 2026-01, except :room's wet now at 0 dB
-        # and :hall's compact loops, 2026-10-10), plus the room-size presets
+        # presets), plus the room-size presets
         # :plate, :shimmer, :grit, :lofi, :gated, :drone, and with frequency
         # shifts :spin, :rise, :fall.  See Reverb.presets.
         #
@@ -482,8 +485,13 @@ module MB
         # - layout: +:channels:+, +:stages:+, +:diffusion_range:+,
         #   +:feedback_range:+, +:feedback_gain:+ or +:decay:+, +:seed:+,
         #   +:loop_extra:+, +:feedback_enabled:+, +:predelay:+
-        # - mix: +:wet:+, +:dry:+, +:mix:+, +:extra_time:+ (silence added to
-        #   inputs so the tail rings out)
+        # - mix: +:mix:+ (0 dry to 1 all reverb), or +:wet:+ and +:dry:+.
+        #   A wet level of 1 is as loud as the dry sound, from every preset
+        #   and at every decay time (Reverb::Makeup), so on a bus (mix: 1) a
+        #   send says how loud the reverb is.  Without them both are 1.
+        #   (Sets and takes from before 2026-12-25 keep the levels they
+        #   had.)  +:extra_time:+ is
+        #   silence added to inputs so the tail rings out
         # - modulation: +:modulation:+ (alias +:mod:+; feedback lines) and
         #   +:diffusion_modulation:+ (alias +:diffusion_mod:+): true, a
         #   preset name (:subtle, :lush, :chorus, :seasick), a depth, or a

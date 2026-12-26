@@ -83,7 +83,12 @@ RSpec.describe MB::Sound::Library::Source do
       wrong = entries.filter_map { |e|
         peak, diff = compare(e, buffers: e.name == :riser ? 120 : 45)
         @sessions.each(&:close).clear
-        limit = close.include?(e.name) ? peak * 10**(-100 / 20.0) : 0
+        # (a reverb from before set format 50 has its level in numbers, four decimals of a dB)
+        close_enough = close.include?(e.name) || described_class.text(e).match?(/level: -?[\d.]+\.db/)
+        # (and these two go through a bit crusher after it, whose steps round
+        # the other way now and then: 1 of its 2**10)
+        crushed = %i[ambient_harp ambient_koto].include?(e.name)
+        limit = crushed ? peak * 10**(-50 / 20.0) : close_enough ? peak * 10**(-100 / 20.0) : 0
         "#{e.name}: #{peak < 1e-5 ? 'silent' : "off by #{diff} of #{peak}"}" if diff > limit || peak < 1e-5
       }
       expect(wrong).to eq([])

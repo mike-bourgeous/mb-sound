@@ -251,7 +251,7 @@ module MB
               if LIBRARY_HEADS.include?(head) then Set[:call]
               elsif KIT_HEADS.include?(head) then KIT_NAMES
               elsif INSTRUMENT_HEADS.include?(head) then INSTRUMENT_NAMES
-              elsif EFFECT_HEADS.include?(head) then composing_names
+              elsif EFFECT_HEADS.include?(head) then obj.family == :reverb ? composing_names | Set[:with] : composing_names
               else Set.new
               end
             when MB::Sound::Library::Composed then composing_names

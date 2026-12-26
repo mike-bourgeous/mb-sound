@@ -275,8 +275,8 @@ module MB
 
       # +out+ through the reverb tail of settings +s+ (stereo), or +out+
       # when the tail is a number 0: the library reverb preset +reverb+
-      # (energy-normalized: level 1, so +tail+ is the wet gain in every
-      # preset) with the decay, damping, and low cut of the settings, or the
+      # (at the level its network has by itself, which every +tail+ was tuned
+      # at) with the decay, damping, and low cut of the settings, or the
       # room-size form at +room+.
       def tail(out, s)
         return out unless amount?(s[:tail])
@@ -290,9 +290,10 @@ module MB
         end
         opts[:highpass] = Float(s[:tail_cut]) if amount?(s[:tail_cut])
         out = if type == :room_size
-          out.reverb(room_size: s[:room], seed: TAIL_SEED, **opts)
+          opts = { room_size: s[:room], seed: TAIL_SEED, **opts }
+          out.reverb(**opts, **GraphNode::Reverb::OldLevels.tuned(nil, opts))
         else
-          out.reverb(type, level: 1, extra_time: [Float(s[:tail_length]) * 1.2 + 0.5, 60].min, **opts)
+          out.reverb(type, extra_time: [Float(s[:tail_length]) * 1.2 + 0.5, 60].min, **opts, **GraphNode::Reverb::OldLevels.tuned(type, { **opts, level: 1 }))
         end
         s[:width].is_a?(Numeric) && s[:width] == 1 ? out : out.width(s[:width])
       end

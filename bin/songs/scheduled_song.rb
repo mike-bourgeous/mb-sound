@@ -84,7 +84,7 @@ module MB::Sound
     at_bar(17) do
       stop :kick, :snare, :hats, fade: 0
       stop :bass, fade: 2
-      master { |l, r| [l, r].reverb(:hall, wet: -6.db).map(&glue) }
+      master { |l, r| [l, r].reverb(:hall, wet: -4.6.db).map(&glue) }
     end
 
     # Everything comes back dry, while the reverb's tail rings out
