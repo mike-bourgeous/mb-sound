@@ -109,14 +109,18 @@ module MB
       # every node sees the same buffers as there, buffer-size dependent
       # ones too) up to the buffer holding the frame where +from+ starts:
       # the frame holding its position (where launches there land; see
-      # Session).  Raises if the song ends or +limit+ frames pass first.
+      # Session).  Silent stretches count, as in the whole render: the
+      # timeline keeps moving while something scheduled is still to come
+      # (with +repeating+, an `every` too, in a render with an end).
+      # Raises if the song ends or +limit+ frames pass first.
       # Returns the frames of that buffer before +from+'s frame (the Gate
       # drops them).
-      def preroll(session, from, buffer_size:, limit:, progress: nil)
+      def preroll(session, from, buffer_size:, limit:, repeating: false, progress: nil)
         transport = session.transport
         rate = session.output.sample_rate
         start = transport.position
         frames = 0
+        session.advance_idle = true
 
         loop do
           pos = position(session, from, start)
@@ -130,7 +134,7 @@ module MB
           end
           count = buffer_size
 
-          if session.idle? && !session.schedule_due? && !session.schedule_waiting?(repeating: false)
+          if session.idle? && !session.schedule_due? && !session.schedule_waiting?(repeating: repeating)
             raise ArgumentError, "render(from: #{from.inspect}): the song ended at #{session.stamp(transport.position)} before getting there"
           end
 

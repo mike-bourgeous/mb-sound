@@ -1794,7 +1794,7 @@ module MB
                                 "(preroll: false, or a song_script's --seek, starts there fresh and sooner)\e[0m")
               end
             end
-            skip = RenderWindow.preroll(session, from, buffer_size: buffer_size, limit: limit, progress: progress)
+            skip = RenderWindow.preroll(session, from, buffer_size: buffer_size, limit: limit, repeating: !!(bars || seconds || to), progress: progress)
             from_pos = RenderWindow.position(session, from, 0)
           else
             from_pos = RenderWindow.seek(session, from)

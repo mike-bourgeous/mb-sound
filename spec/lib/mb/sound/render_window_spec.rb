@@ -113,4 +113,46 @@ RSpec.describe(MB::Sound::RenderWindow) do
     expect { render(tmp_path('x.flac'), from: :drop, to: :drop, bars: 1) }.to raise_error(ArgumentError, /to: or bars:/)
     expect { render(tmp_path('x.flac'), from: 40, bars: 1) }.to raise_error(ArgumentError, /from: 40.*ended/)
   end
+
+  # A song written with bg and at_bar, no form: +part+ (a block making a
+  # sound at 0.1) from bar +at+, then a quiet one from bar 8.
+  def scheduled(name, at:, **opts, &part)
+    path = tmp_path("#{name}.wav")
+    MB::Sound.render(path, overwrite: true, gain: 1, bpm: 240, **opts) do
+      start = -> { MB::Sound.bg(:part, part.call) }
+      at == 1 ? start.call : MB::Sound.at_bar(at, &start)
+      MB::Sound.at_bar(8) { MB::Sound.bg(:late, 300.hz.sine.at(0.01).for(2.bars)) }
+    end
+    MB::Sound.read(path)[0]
+  ensure
+    MB::Sound.rewind
+  end
+
+  # The level of each bar of +data+ (48000 frames at 240 BPM).
+  def bar_levels(data)
+    (0...(data.length / 48000)).map { |i| Math.sqrt((data[(i * 48000)...((i + 1) * 48000)]**2).mean) }
+  end
+
+  describe 'a silent gap before from:' do
+    let(:tone) { -> { 200.hz.sine.at(0.1).for(1.bars) } }
+
+    it 'is played through like the rest of the song' do
+      whole = scheduled('whole', at: 1, bars: 9, &tone)
+      win = scheduled('win', at: 1, from: 8, bars: 2, &tone)
+      expect(win).to eq(whole[(7 * 48000)..])
+      expect(win.abs.max).to be > 0.005
+    end
+
+    it 'counts what an every still has to start, in a render with an end' do
+      path = tmp_path('every.wav')
+      MB::Sound.render(path, overwrite: true, gain: 1, bpm: 240, from: 5, bars: 1) do
+        MB::Sound.every(4) { MB::Sound.bg(:hit, 200.hz.sine.at(0.1).for(1.bars)) }
+      end
+      expect(MB::Sound.read(path)[0].abs.max).to be > 0.05
+    end
+
+    it 'still says when the song ended before from:' do
+      expect { scheduled('ended', at: 1, from: 30, bars: 1, &tone) }.to raise_error(ArgumentError, /from: 30.*the song ended/)
+    end
+  end
 end
