@@ -1026,7 +1026,7 @@ module MB
         def track_clip(tr)
           return nil if tr.patch.nil? && (tr.graph.is_a?(Sequence::Clip) || tr.graph.is_a?(Sequence::Kit))
 
-          c = tr.clip
+          c = tr.clip || tr.laid_by
           return nil unless c.is_a?(Sequence::Clip) || c.is_a?(Sequence::Kit)
           tr.clocked&.each { |src, view| return src if view.equal?(c) }
           c

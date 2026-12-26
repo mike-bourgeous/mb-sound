@@ -414,4 +414,20 @@ RSpec.describe('ordinary lines that went wrong', :aggregate_failures) do
       expect((live - again).abs.max).to eq(0), line
     end
   end
+
+  it "saves an instrument's clip while a plain sound is in its place, and has it once loaded" do
+    ['220.hz.saw.at(0.1)', 'seq(E4).n1.loop.tone.saw.at(0.1)'].each do |graph|
+      s = session
+      type(s, 'track :x, seq(A2, C3).n2.loop, L.inst.house_bass', 0)
+      type(s, "track :x, #{graph}", 0)
+      text = MB::Sound::GraphIO.dump(s.arrangement, name: 'z')
+      expect(text).to match(/^x\w* = seq\(A2, C3/)
+      s = session
+      type(s, "MB::Sound::GraphIO.load(#{text.dump}, session: Session.current)", 0)
+      again = MB::Sound::GraphIO.dump(s.arrangement, name: 'z')
+      expect(again.sub(/saved: "[^"]*"/, '')).to eq(text.sub(/saved: "[^"]*"/, ''))
+      type(s, 'track :x, L.inst.house_bass', 0)
+      expect(s.arrangement.tracks[:x].clip&.to_ruby).to include('A2, C3'), graph
+    end
+  end
 end

@@ -305,11 +305,11 @@ module UndoFuzz
       note_clips
     end
 
-    # (a plain sound has none, and says nothing of the one before, but where
+    # (a plain sound has none, which says nothing of the one before, but where
     # undo brought it back: +anew+)
     def note_clips(anew: false)
       list = @session.arrangement.tracks
-      @clips.keep_if { |n, _| list.key?(n) && !(anew && list[n].patch.nil?) }
+      @clips.keep_if { |n, _| list.key?(n) && !(anew && list[n].clip.nil?) }
       list.each { |n, t| @clips[n] = t.clip.to_ruby if t.clip }
     end
 
@@ -390,8 +390,10 @@ module UndoFuzz
       ["not saved: #{e.class}: #{e.message.lines.first}"]
     end
 
-    # (tracks playing and a line's sends are listed as they came)
+    # (tracks playing and a line's sends are listed as they came; and a glide's
+    # last thousandth is on its way)
     def in_any_order(line)
+      line = line.gsub(/\d+\.\d{6,}/) { |v| v.to_f.round(v.to_f > 10 ? 0 : 3).to_s }
       return line.split(/,? /).sort.join(' ') if line.start_with?('playing ')
 
       line.gsub(/end: \{ (.*?) \}/) { "end: #{$1.split(', ').sort}" }

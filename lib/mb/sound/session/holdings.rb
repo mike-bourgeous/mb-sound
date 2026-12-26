@@ -239,7 +239,7 @@ module MB
         def alone?(tr) = !tr.nil? && tr.patch.nil? && (tr.graph.is_a?(Sequence::Clip) || tr.graph.is_a?(Sequence::Kit))
 
         def own_clip(tr)
-          c = tr.clip
+          c = tr.clip || tr.laid_by
           c = tr.graph if alone?(tr)
           return nil unless c.is_a?(Sequence::Clip) || c.is_a?(Sequence::Kit)
 
