@@ -111,7 +111,7 @@ module MB
 
           @asked = @wanted = count
           @wanted_moved = true
-          return if rendered? || !@prepared || rendering_here? || held? # (not prepared yet: #prepare_lanes does it)
+          return if rendered? || !@prepared || attached_cell(:voices)&.delivering? || held? # (not prepared yet: #prepare_lanes does it)
 
           @wanted = nil
           @wanted_moved = false
@@ -147,8 +147,6 @@ module MB
           @batch = batch
           @unused << old if old.is_a?(Batch)
         end
-
-        def rendering_here? = !!@home&.session&.landing_here?
 
         # True while no voice may join or leave: a line typed again waits for its
         # bar, and which voice goes on as which is settled (Session#carry_waits?).
@@ -191,7 +189,13 @@ module MB
                 fresh = places.to_h { |i| [i, Voice.new(MIDI::Allocator::Lane.new(@allocator, i))] }
                 list = fresh.values
                 comes(list, made)
-                list.each { |voice| build_voice(voice, @adds, target, &@voice_block) }
+                # (the block inside a call, as the first voices' ran inside the one
+                # that made the synth: a library sound's own synth, `sq80(...)`,
+                # noted no calls in it.  Run bare it noted them, and the new
+                # voices read knobs of their own under other words.  One the
+                # player typed notes its calls all the same: Recipe.wrap_block.
+                # Only the block: what adopts the voices ran after the call)
+                GraphNode::Recipe.quietly { list.each { |voice| build_voice(voice, @adds, target, &@voice_block) } }
                 if (odd = list.find { |v| v.outputs.length > @channels })
                   raise ArgumentError, "voice #{odd.index + 1} has #{odd.outputs.length} channels, the others #{@channels}"
                 end
@@ -309,11 +313,14 @@ module MB
 
         # Builds the voices for +count+: on a thread of their own while a
         # Session renders in real time, else here (they wait for @land_at all the
-        # same, so a take plays the same notes on the same voices).
+        # same, so a take plays the same notes on the same voices), or where time
+        # stands still for them (a NullOutput's virtual clock runs ahead of any
+        # thread).
         def build_aside(count)
-          return have_batch(build_batch(count)) unless Plan.deferral&.mode == :thread
-
           session = @home&.session
+          out = session&.instance_variable_get(:@output)
+          return have_batch(build_batch(count)) if Plan.deferral&.mode != :thread || (out.is_a?(NullOutput) && out.virtual?)
+
           id = @build_id += 1
           thread = Thread.new {
             batch = Internal.yielding_to_render(session) { GCQuiet.during { build_batch(count) } }

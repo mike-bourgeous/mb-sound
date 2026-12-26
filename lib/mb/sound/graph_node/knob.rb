@@ -953,7 +953,7 @@ module MB
           @in_voices = false # (#in_voices?)
           @follows = nil
           @state_mirrors = nil
-          @deliveries = nil # (nodes that take this knob's value at a block's start: #deliver_to)
+          @deliveries = @delivering = nil # (nodes that take this knob's value at a block's start: #deliver_to)
           @delivered = nil
           @deliver_failed = nil
           @taken = nil # (the last value every node took: #put_back)
@@ -1339,6 +1339,7 @@ module MB
           @lock.synchronize { @deliveries.each { |node, name| list << node << name } }
           list = in_pace(list, moving)
           refused = busy = false
+          @delivering = Thread.current
           i = 0
           while i < list.length
             node = list[i]
@@ -1351,7 +1352,15 @@ module MB
           @delivered = nil if busy # (a build is setting that node: again next block)
           return (@taken = v unless busy) unless refused
           put_back(@taken || @cell&.written)
+        ensure
+          @delivering = nil
         end
+
+        # True where a node is given this knob's value as a block begins, and not
+        # as the node is built (#deliver_to), which may be on the same thread: a
+        # take that replays has its lines between, or inside, its blocks.
+        def delivering? = @delivering.equal?(Thread.current)
+        public :delivering?
 
         # Those of +list+ (#deliver) that take a value on this block.
         private def in_pace(list, moving)
