@@ -46,6 +46,12 @@ In short: `effect_script { |input, p| }` (file or live input, rung out with `Rin
 
 Effects, synths, and songs share `-o/--output` (or a positional audio file) to render instead of playing, `-f/--force`, `-g/--graph` (a drawing of the graph, `node.draw`), `-P/--plot`, `-q/--quiet`, `-L` (a latency profile, audio_io.md), `--ui [LAYOUT]` (below), and play through the background `Session`.
 
+### The opening lines
+
+A song played live starts as it renders: `ScriptRunner#run_song` runs the block inside `Session.opening` (`session/opening.rb`), where the render thread writes silence and renders nothing until the block has returned, so every line for now lands before the first frame and all parts start on one sample, however long one takes to build.  What a render runs before its first frame runs before the clock starts too, on the same thread: `at_bar(1) { ... }` and blocks of the first half bar (`Scheduler#run_opening`); live `--from` seeks there, leaving out parts that are over by then, as a render's `--seek`.  A song that waits inside its block (`wait`, a foreground `play`: `Internal.wait_audio`) starts the clock there; a `sleep` doesn't, and only delays the start.  A block that raises starts nothing.  A session that already plays something doesn't open: its lines land as ever.
+
+A plain song file (`require 'mb/sound/dsl'` without `song_script`) and a song method called at the console still start the clock at their first sound.
+
 ### Parameters and graph code
 
 Parameters are options only (no positional numbers): `name: default` or `name: [default, 'description', '-x', Type, allowed_range_or_array, :required]` in any order after the default (`name: [default, 'description', '-x', Type, range]` in the common case); bad values print the option help.  `ScriptRunner::Param` carries the `MB::Sound::Param` of its declaration (params.md): option help and checks read its range, so an option named like a common control takes the names table's range when it gives none (`mix: 0..1`, `depth: 0..1`, `feedback: -1..1`, `pan`, `width`, `quality`, `sustain`, `voices`; typed entries like `cutoff` only for typed defaults such as `2400.hz`, which parse from the command line).  `--save` writes only declared ranges.  `ScriptRunner.declarations_of(path)` reads a script's declarations without running it (the guard spec, in forks).
@@ -81,7 +87,7 @@ bg :bass, bass.synth(voices: 1) { |v| v.hz.saw.lp4(v.cutoff(900), resonance: 0.4
 bg :hat, grid(16, 'x.x.x.x.x.x.x.xx').repeat(4)
 ```
 
-`ruby song.rb` plays its four bars and ends when everything has rung out.  Looping clips play until Ctrl-C, as with `wait`; the end's wait first warns once, naming them: `song.rb: :hat plays a looping clip, so this plays until Ctrl-C (`.repeat(4)` instead of `.loop`, `.until(8.bars)`, or a scheduled stop: ...)` (`Session#looping_players` counts current players with a looping `MIDI::ClipSource` and no `.until` limit).
+`ruby song.rb` plays its four bars and ends when everything has rung out.  Looping clips play until Ctrl-C, as with `wait`; the end's wait first warns once, naming them: `song.rb: :hat plays a looping clip, so this plays until Ctrl-C (`.repeat(4)` instead of `.loop`, `.until(8.bars)`, or a stop to come: ...)` (`Session#looping_players` counts current players with a looping `MIDI::ClipSource` and no `.until` limit).
 
 - Methods: `main` (Ruby's top-level object) is extended with `MB::Sound::DSL`, generated forwarders `def play(...) = ::MB::Sound.play(...)` for every public command of MB::Sound's own modules (no setters, no Module/Object methods; none of them shadow a Kernel method).  State stays on MB::Sound, so the console, scripts, and DSL files share one model.  Commands added later (HelpMethods on first `help`) are forwarded by `method_missing`, which defines their forwarders.  Other objects, classes, and modules see no new methods.
 - A file's own `def tune(a, b)` makes a method of Object, which Ruby finds after `main`'s module, so calls to `tune` at the top level get the command.  `DSL::Words` (`Object.method_added`, for files that aren't a library's) prints one line at the def: its place, that calls get mb-sound's, and that `def self.tune` (a method of `main` itself) replaces it.  Whether a plain `def` should win is an open question: a song's `play` would then mean its own.

@@ -134,13 +134,13 @@ module MB::Sound
     else
       bg :swarm, swarm, fade: 0
       bg :pad, pad, fade: 0
-      at_bar(5) { bg :ball, ball, fade: 0 }
+      bg :ball, ball, fade: 0, at: bar(5)
       at_bar(9) do
         stop :swarm, fade: 1
         bg :pad, pumped, fade: 0.5
         bg :bass, bass, fade: 0
       end
-      at_bar(15) { outro fade: 2 }
+      outro fade: 2, at: bar(15)
     end
   end
 

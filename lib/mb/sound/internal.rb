@@ -1240,6 +1240,7 @@ module MB
       # through in all are the same as in one step.  With no block
       # scheduled it lets the audio through in one step, as before.
       def wait_audio(session, seconds)
+        session&.end_opening # (a song file that waits in its opening lines: Session::Opening)
         out = session&.instance_variable_get(:@output)
         if out.respond_to?(:virtual?) && out.virtual? && !out.closed?
           scheduler = session.instance_variable_get(:@scheduler)

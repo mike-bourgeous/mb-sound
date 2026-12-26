@@ -183,7 +183,7 @@ module MB
 
           list = names.map(&:inspect).join(', ')
           "#{File.basename($PROGRAM_NAME)}: #{list} #{names.length == 1 ? 'plays a looping clip' : 'play looping clips'}, so this plays until Ctrl-C " \
-            "(`.repeat(4)` instead of `.loop`, `.until(8.bars)`, or a scheduled stop: `at_bar(9) { stop #{names.first.inspect} }`)"
+            "(`.repeat(4)` instead of `.loop`, `.until(8.bars)`, or a stop to come: `stop #{names.first.inspect}, at: bar(9)`)"
         end
       end
 

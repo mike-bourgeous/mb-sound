@@ -55,9 +55,9 @@ song_script(bars: 16) do
   chords = (seq(A3, F3, C4, G3).n1 & seq(C4, A3, E4, B3).n1 & seq(E4, C4, G4, D4).n1).loop
 
   bg :pad, chords.synth(voices: 6) { |v| v.hz.saw.unison(3, detune: 0.15).lp4(1400) * v.amp_env(0.3, 0.5, 0.7, 1.5) }.at(-24.db)
-  at_bar(5) { bg :drums, tr808(beat).at(-10.db) }
-  at_bar(9) { bg :bass, bass.tone.saw.lp4(700, resonance: 0.4).at(-12.db) * bass.amp_env }
-  at_bar(15) { outro fade: 2 }
+  bg :drums, tr808(beat).at(-10.db), at: bar(5)
+  bg :bass, bass.tone.saw.lp4(700, resonance: 0.4).at(-12.db) * bass.amp_env, at: bar(9)
+  outro fade: 2, at: bar(15)
 end
 ```
 
@@ -68,9 +68,10 @@ Some new words here:
 - `synth(voices: 6)` plays a clip with chords on a polyphonic synth: the
   block builds one voice, where `v.hz` is the note's pitch and
   `v.amp_env(attack, decay, sustain, release)` its envelope.
-- `at_bar(5) { ... }` runs the commands inside at the start of bar 5:
-  the drums come in at bar 5, the bass at 9, and everything fades out from
-  bar 15.
+- `at: bar(5)` at the end of a line says when it is heard: the drums come
+  in at bar 5, the bass at 9, and everything fades out from bar 15.  The
+  lines without one are bar 1: the song starts once they are all built, so
+  they start together, however long one takes.
 
 Now from the command line:
 
@@ -103,7 +104,7 @@ require 'mb/sound/dsl'
 song_script(bars: 8, cutoff: [700, 'Bass filter cutoff in Hz', '-c'], shift: [0, 'Semitones to move the bass up or down', '-t']) do |p|
   bass = seq(A1, rest, A1, C2, rest, E2).n8.loop.transpose(p.shift)
   bg :bass, bass.tone.saw.lp4(p.cutoff, resonance: 0.4).at(-12.db) * bass.amp_env
-  at_bar(7) { outro fade: 2 }
+  outro fade: 2, at: bar(7)
 end
 ```
 
@@ -117,10 +118,24 @@ ruby song.rb --shift 5 -o up.flac
 
 ## Things happening over time
 
-Inside a song (or at the console), these schedule what happens next:
+Most commands take a time, in a song and at the console alike:
 
-- `at_bar(9) { ... }` at the start of bar 9.
-- `after(2) { ... }` two bars from now; `after(1.beat) { ... }` a beat.
+- `at: bar(9)` is the start of bar 9, and `at: bar(8, beat: 4)` its last
+  beat before that: `bg :fill, roll, at: bar(8, beat: 4)`.
+- `in: 2.bars` is that long from now, and `on: :beat` the next beat.
+- Without one, a new part starts at the next bar.
+
+```ruby
+bg :low, A1.saw.lp4(300).at(-14.db)
+stop :low, at: bar(3)
+master_gain -12.db, at: bar(5)
+```
+
+Blocks are for several changes at one bar, repeats, and code that looks at
+that moment:
+
+- `at_bar(9) { ... }` runs the commands inside at the start of bar 9.
+- `after(2) { ... }` two bars from now; `after(in: 1.beat) { ... }` a beat.
 - `every(4) { ... }` every four bars (it gives back a handle with
   `.cancel`).
 - `tempo 140, over: 8.bars` speeds up gradually.

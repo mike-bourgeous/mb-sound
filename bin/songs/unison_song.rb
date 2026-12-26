@@ -83,10 +83,10 @@ module MB::Sound
       if part == :bass
         bg :bass, bass_synth, fade: 0
       else
-        at_bar(2) { bg :bass, bass_synth, fade: 0 }
+        bg :bass, bass_synth, fade: 0, at: bar(2)
       end
     end
-    at_bar(7) { outro fade: 2 }
+    outro fade: 2, at: bar(7)
   end
 
   if main_script?(__FILE__)

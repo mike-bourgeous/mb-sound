@@ -67,13 +67,13 @@ module MB::Sound
     master { |mix| mix.reverb(:hall, wet: -10.db).softclip(0.6, 0.98) }
 
     bg :pad, pad, fade: 1
-    at_bar(2) { bg :pluck, pluck, fade: 0 }
+    bg :pluck, pluck, fade: 0, at: bar(2)
     at_bar(3) do
       bg :bass, bass_synth, fade: 0
       bg :hats, hat_synth, fade: 0
       bg :echo, echo, fade: 1
     end
-    at_bar(7) { outro fade: 2 }
+    outro fade: 2, at: bar(7)
   end
 
   song_script(bars: STEREO_SONG_BARS) { stereo_song } if main_script?(__FILE__)

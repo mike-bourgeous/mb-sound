@@ -110,11 +110,11 @@ module MB::Sound
     bg :acid, acid * level, fade: 0
     bg :drums, (kick + hats + clap) * drums.db, fade: 0
 
-    at_bar(5) { swap :acid, poly }
-    at_bar(9) { swap :acid, main.permute(seed: 4) }
-    at_bar(11) { swap :acid, main.permute(seed: 4).transpose(3) }
-    at_bar(13) { swap :acid, main }
-    at_bar(15) { swap :acid, main.acc }
+    swap :acid, poly, at: bar(5)
+    swap :acid, main.permute(seed: 4), at: bar(9)
+    swap :acid, main.permute(seed: 4).transpose(3), at: bar(11)
+    swap :acid, main, at: bar(13)
+    swap :acid, main.acc, at: bar(15)
   end
 
   if main_script?(__FILE__)

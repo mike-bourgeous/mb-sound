@@ -97,10 +97,11 @@ module MB
         # while both still wait).  +known_at+ is, for a change a replayed take
         # line made, where the line was typed ([epoch, position]): the line
         # runs ahead of it, and what read the queue ahead live before then
-        # didn't know the change (KeyChanges#planned_key_at).
+        # didn't know the change (KeyChanges#planned_key_at).  +waits+ is, for
+        # a :line change, the line that runs there (LaterLines::Waiting).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :clip, :knob, :cable, :failed, :under, :target, :through, :container, :waiting, :keeps, :aims, :restores, :known_at, :line,
+          :reissued, :sound, :clip, :knob, :cable, :failed, :under, :target, :through, :container, :waiting, :keeps, :aims, :restores, :known_at, :line, :waits,
           keyword_init: true
         )
 
@@ -111,7 +112,7 @@ module MB
         # Change kinds whose subject isn't a player or :master (no undo
         # snapshots; e.g. scene launches, whose players' changes are
         # separate).
-        NO_SNAPSHOT_KINDS = [:scene, :skip, :rec, :arm, :disarm, :learn, :unlearn, :columns, :record, :stop_record, :pause, :play_on, :keys, :compare].freeze
+        NO_SNAPSHOT_KINDS = [:scene, :skip, :rec, :arm, :disarm, :learn, :unlearn, :columns, :record, :stop_record, :pause, :play_on, :keys, :compare, :line].freeze
 
         # The Journal of changes made to this Session.
         attr_reader :journal
@@ -288,7 +289,7 @@ module MB
         # Returns [cancelled entries, kept set entries].
         def cancel_queued(subject, kind: nil, label: 'cancel')
           cancelled, kept = @render_lock.synchronize {
-            list = @changes.select { |c| c.subject == subject && (kind.nil? || c.kind == kind) }
+            list = @changes.select { |c| c.subject == subject && (kind.nil? || c.kind == kind || (c.waits && c.entry.data[:word] == kind)) }
             own, mine = list.partition { |c| c.entry&.source == :set }
             # (what lands with a start goes with it)
             mine += @changes.select { |c| landing?(c) && mine.any? { |x| x.equal?(c.follows) } }
@@ -308,6 +309,7 @@ module MB
           list.each do |c|
             c.entry = @journal.add(c.entry.with(status: :cancelled))
             c.cable&.cancel!
+            c.waits&.cancel!
           end
         end
 

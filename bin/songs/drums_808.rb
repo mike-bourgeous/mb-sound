@@ -105,8 +105,8 @@ module MB::Sound
     master :club # (mastering-2: the maintainer's Bench pick, the non-clipping club master; the render reaches -8.5 LUFS)
 
     bg :groove, groove.()
-    at_bar(5) { bg :bell, bell.(), fade: 0 }
-    at_bar(8) { bg :fill, fill, fade: 0 }
+    bg :bell, bell.(), fade: 0, at: bar(5)
+    bg :fill, fill, fade: 0, at: bar(8)
     at_bar(9) do
       stop :groove, fade: 0
       stop :bell, fade: 0
@@ -117,7 +117,7 @@ module MB::Sound
       bg :groove, groove.(), fade: 0
       bg :bell, bell.(), fade: 0
     end
-    at_bar(15) { outro fade: 2 }
+    outro fade: 2, at: bar(15)
   end
 
   if main_script?(__FILE__)

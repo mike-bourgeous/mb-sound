@@ -103,9 +103,9 @@ module MB::Sound
       bg :lead, lead_synth, fade: 0
       bg :hat, hat, fade: 0
     end
-    at_bar(9) { bg :arp, arp, fade: 0 }
-    at_bar(11) { bg :counter, counter_synth, fade: 1 }
-    at_bar(15) { outro fade: 2 }
+    bg :arp, arp, fade: 0, at: bar(9)
+    bg :counter, counter_synth, fade: 1, at: bar(11)
+    outro fade: 2, at: bar(15)
   end
 
   song_script(bars: ANTIALIAS_SONG_BARS) { antialias_song } if main_script?(__FILE__)

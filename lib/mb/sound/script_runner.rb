@@ -504,12 +504,16 @@ module MB
             # (a song that never sets master effects gets the preset too)
             Session.current.master(Session.current.mastering_override, on: :now) if Session.current.mastering_override
           end
-          arrange_song(&block)
-          start = @options[:from] ? seek_live(@options[:from]) : 0r
-          if @options[:bars]
-            stop_after_bars(@options[:bars], from: start)
-          elsif @options[:to]
-            stop_at(@options[:to], start)
+          # (the clock waits until the lines are built, so all of them start
+          # on one sample, as in a render: Session::Opening)
+          Session.opening do
+            arrange_song(&block)
+            start = @options[:from] ? seek_live(@options[:from]) : 0r
+            if @options[:bars]
+              stop_after_bars(@options[:bars], from: start)
+            elsif @options[:to]
+              stop_at(@options[:to], start)
+            end
           end
           begin
             live
@@ -706,15 +710,19 @@ module MB
 
       # Live --from: seeks the song there (as `seek` in the console: fresh
       # state, the form plays on from there) and waits for the seek to
-      # land.  Returns the timeline position it landed on.
+      # land (at once while the clock waits for the song's opening lines,
+      # which then start there).  Returns the timeline position it landed on.
       def seek_live(target)
         session = Session.current
         RenderWindow.check_target(session, target, '--from')
         seq = MB::Sound.seek(target).seq
+        session.skip_over_parts if session.opening? # (as a render's --seek: what is over by then stays out)
+        session.end_opening if session.journal[seq].queued?
         session.ensure_running
         sleep 0.005 while (entry = session.journal[seq]).queued?
         raise ArgumentError, "--from #{target.inspect}: the seek #{entry.status}" unless entry.landed?
-        entry.lands.pos
+        # (its entry says where the timeline was: --bars counted from there)
+        RenderWindow.position(session, target, 0) || session.transport.position
       end
 
       # A --from/--to value: a bar number, or a section, label, or marker

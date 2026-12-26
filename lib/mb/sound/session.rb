@@ -23,6 +23,8 @@ require_relative 'session/markers'
 require_relative 'session/seeks'
 require_relative 'session/clip_swaps'
 require_relative 'session/scheduler'
+require_relative 'session/later_lines'
+require_relative 'session/gain_changes'
 require_relative 'session/graph_view'
 require_relative 'session/knobs'
 require_relative 'session/knob_walk'
@@ -58,6 +60,7 @@ require_relative 'session/stems'
 require_relative 'session/cue'
 require_relative 'session/monitor_trim'
 require_relative 'session/pause_fade'
+require_relative 'session/opening'
 require_relative 'session/reconnect'
 require_relative 'session/output_swap'
 require_relative 'session/transport_pause'
@@ -125,6 +128,8 @@ module MB
       include BadNumbers
       include ClipSwaps
       include Seeks
+      include LaterLines
+      include GainChanges
       include GraphView
       include Knobs
       include KnobWalk
@@ -146,6 +151,7 @@ module MB
       include Stems
       include MonitorTrim
       include PauseFade
+      include Opening
       include Reconnect
       include OutputSwap
       include TransportPause
@@ -326,11 +332,13 @@ module MB
           @left_behind = @default.arrangement.tracks.keys.freeze
           @dropped = @default.held_parts(names: true).freeze
           DeviceWires.hand_over(@default)
+          opening = @default.opening?
           @default.close
         end
 
         @output_chosen = !output.nil? && chosen
         @default = output && new(output: output, fade_in: DEFAULT_FADE_IN, fade_out: DEFAULT_FADE_OUT)
+        @default&.begin_opening if opening # (a song file's opening lines go on: Opening)
       end
 
       # Why the last .use_output couldn't change the output in place and
@@ -504,6 +512,7 @@ module MB
         @paused = false
         @render_error = nil # (see #render_error)
         init_pause_fade
+        init_opening
         init_reconnect
         init_output_swap
         init_transport_pause
@@ -569,6 +578,7 @@ module MB
         @ring = nil
         @drive_mode = nil
         @old_strikes = false
+        @old_points = false
         @stems = nil
         @master_block = nil
         @master_preset = nil
@@ -886,7 +896,11 @@ module MB
       # DSL song files warn about them before waiting at the end (see
       # DSL::ExitWait).
       def looping_players
-        list = @render_lock.synchronize { @mutex.synchronize { @players.values.select(&:current?) } }
+        list = @render_lock.synchronize {
+          # (`stop :x, at: bar(9)`, `outro at: bar(33)`)
+          ends = @changes.select { |c| c.kind == :stop || %i[outro stop].include?(c.waits && c.entry.data[:word]) }.map(&:subject)
+          ends.include?(:all) ? [] : @mutex.synchronize { @players.values.select { |p| p.current? && !ends.include?(p.name) } }
+        }
         list.select { |p|
           p.timeline_nodes.any? { |n| n.is_a?(MIDI::ClipSource) && n.looping? } &&
             (p.input.respond_to?(:nodes) ? p.input.nodes : []).none? { |root|
@@ -1582,6 +1596,12 @@ module MB
       # don't strike (MIDI::Touching.old?, Library::Former.holds?).
       attr_accessor :old_strikes
 
+      # True while a take from before 2026-12-26 replays: a position given
+      # with +at:+ still moves to the command's own alignment
+      # (LaunchPoint#resolve), and lines that look at what plays look when they
+      # were typed, not where they land (LaterLines#later).
+      attr_accessor :old_points
+
       # Stops calling a block given to #add_tap.
       def remove_tap(block)
         @mutex.synchronize { @taps.delete(block) }
@@ -1783,6 +1803,9 @@ module MB
             end
             # (the span's end, computed once when the span is the rest)
             r = render_span(n, per_sample, n == remaining && @transport.position.equal?(from) ? to : nil)
+            # Post-chain master gain (pre-chain is in #render_span), each span
+            # with its own (GainChanges)
+            r = r.map { |c| c * @master_gain } if @master_gain_post && @master_gain != 1
             if first.nil?
               first = r
             else
@@ -1803,9 +1826,6 @@ module MB
         # How busy rendering is (before the output blocks), for deciding
         # whether master chains can crossfade
         @load = (MB::U.clock_now - started) * output.sample_rate / count
-
-        # Post-chain master gain (pre-chain is in #render_span)
-        mix = mix.map { |c| c * @master_gain } if @master_gain_post && @master_gain != 1
 
         # The safety limiters (MAIN's without a master chain, then the
         # phones' in #cue_frame) and the monitor trim reach only the output
@@ -2589,7 +2609,7 @@ module MB
       # launch point +point+ (a LaunchPoint, or nil for the default) lands,
       # counting from #now (a scheduled block's time inside one).
       # +timeline_nodes+ give :clip its clips.  +default+ is the alignment
-      # used when +point+ gives no +on:+ (also after +in:+ or +at:+): :auto
+      # used when +point+ gives neither +at:+ nor +on:+ (also after +in:+): :auto
       # (the default) for :now if nothing is playing or waiting to start
       # and :bar otherwise, an +on:+ value, or nil for none (and nil, right
       # away, if +point+ gives nothing).
@@ -2598,7 +2618,7 @@ module MB
         point = LaunchPoint.on(point) if point.is_a?(Symbol)
         default = @players.empty? && !queued_start? ? :now : :bar if default == :auto
         replay = Session.context&.replaying?
-        point.resolve(now: now, transport: @transport, default: default, clip_grid: -> { clip_grid(timeline_nodes) }, replay: replay)
+        point.resolve(now: now, transport: @transport, default: default, clip_grid: -> { clip_grid(timeline_nodes) }, replay: replay, old_points: @old_points)
       end
 
       # The time between moments when every timeline-aligned looping clip

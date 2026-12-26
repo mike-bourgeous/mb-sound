@@ -30,8 +30,9 @@ module MB
         #
         # +owner+ says who scheduled it: :user (ScheduleMethods, at_marker),
         # :form (a song form's own blocks), :take (a take's replayed lines),
-        # or :script (a script's end of --bars).  #cancel with no ids
-        # cancels :user blocks; #reset everything but :take lines.
+        # :line (a line that waits in the change queue: LaterLines), or :script
+        # (a script's end of --bars).  #cancel with no ids
+        # cancels :user blocks; #reset everything but :take and :line ones.
         # +label+ is the command for display (e.g. "at_bar 9"), +status+
         # :pending (waiting for its time), :due (handed to the runner),
         # :running, :ran, or :cancelled.  +held+ (a take's line typed while
@@ -377,7 +378,8 @@ module MB
 
         # The scheduler's panic button (see PlaybackMethods#panic and
         # ScheduleMethods#reset_scheduler): cancels every block except a
-        # take's replayed lines (+keep+ owners), including blocks handed to
+        # take's replayed lines and what waits in the change queue (+keep+
+        # owners), including blocks handed to
         # the runner ahead of their time, and on a realtime session, if the
         # scheduler thread died or a block has been running for longer than
         # +wait+ seconds more, stops that thread (Thread#raise, then
@@ -387,7 +389,7 @@ module MB
         #
         # Returns a Hash: :cancelled (the Handles cancelled), :restarted (nil,
         # or what was wrong with the thread).
-        def reset(wait: RESET_WAIT, keep: [:take])
+        def reset(wait: RESET_WAIT, keep: %i[take line])
           cancelled = @mutex.synchronize {
             @entries.values.reject { |e| keep.include?(e.owner) }.each { |e| cancel_entry(e) }
           }.map { |e| Handle.new(self, e) }
@@ -473,8 +475,26 @@ module MB
         # Starts blocks whose time is before +to+ plus half a bar of
         # lookahead while +playing+, or whose time has come while idle.
         def dispatch(from, to, playing:)
-          horizon = playing ? to + lookahead_whole_notes : from
+          hand_over(from, playing ? to + lookahead_whole_notes : from, here: !@realtime)
+        end
 
+        # Runs, on this thread, the blocks that a render runs before its first
+        # frame, while the clock stands at a song file's opening lines
+        # (Session::Opening): those whose time has come, and with something to
+        # play those of the lookahead too.  A block's own blocks for then run
+        # as well.
+        def run_opening
+          from = @transport.position
+          loop do
+            playing = !@session.idle? || @session.form_keeps_time?(from)
+            break unless hand_over(from, playing ? from + @transport.bar_length * MIN_LOOKAHEAD : from, here: true)
+          end
+        end
+
+        # Starts the blocks whose time is at or before +horizon+ (see
+        # #dispatch), the timeline standing at +from+: on this thread (+here+),
+        # or handed to the scheduler's.  Returns true if there were any.
+        private def hand_over(from, horizon, here:)
           due = @mutex.synchronize {
             list = nil # (made only when something is due: most buffers)
             epoch = @session.epoch
@@ -490,7 +510,7 @@ module MB
             end
             list
           }
-          return if due.nil?
+          return false if due.nil?
 
           # The latest time blocks ran ahead for (any, and one-shot only),
           # for #waiting?
@@ -504,7 +524,7 @@ module MB
             # Blocks for times still ahead must finish in time; blocks whose
             # time has already come run as soon as possible
             deadline = time > from ? time : nil
-            if @realtime
+            if !here
               start_thread
               item = [e, time, deadline]
               @mutex.synchronize { @handed << item }
@@ -513,6 +533,7 @@ module MB
               run(e, time, deadline)
             end
           end
+          true
         end
 
         # Runs the exact entries (see Entry) whose time is before +to+ (or

@@ -151,6 +151,13 @@ module MB
           @undo_lock.synchronize { @redo_stack.dup }
         end
 
+        # Where the next #undo (+verb+ :redo for #redo) lands without an +on:+:
+        # :now for a step of knobs alone, else :bar (see #revert_changes).
+        def undo_default(verb = :undo)
+          step = @undo_lock.synchronize { (verb == :redo ? @redo_stack : @undo_stack).last }
+          step && knob_step?(step) ? :now : :bar
+        end
+
         # Undoes the last undo step (or the last +count+), landing at the
         # launch point (+on:+, +in:+, +at:+; see LaunchPoint; the next bar
         # by default, +on: :now+ for right away; at once by default for a
@@ -557,6 +564,7 @@ module MB
           c.reissued.target = c.target
           c.reissued.keeps = c.keeps
           c.reissued.aims = c.aims
+          c.reissued.waits = LaterLines::Waiting.new(c.waits.label, c.waits.line).wait!(self, c.reissued) if c.waits
           c.reissued
         end
 

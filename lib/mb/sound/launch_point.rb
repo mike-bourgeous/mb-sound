@@ -26,14 +26,17 @@ module MB
     #   bar(33)).  A position that has already passed is an error too (in
     #   live mode it warns and lands now).
     #
-    # The time starts from now, adds +in:+ (or jumps to +at:+), then aligns
-    # forward to +on:+, or without +on:+ to the alignment the command would
-    # have had anyway (maintainer, 2026-10-10: "Tracks should keep the same
-    # time alignment they would have otherwise"): #bg, #swap, #resume, and
-    # #master align to :now if nothing plays, else :bar; Set tracks to
-    # their +q:+ (else the scene's, else the set's #quant); mutes and solos
-    # don't align (right away, or exactly at +in:+/+at:+); #undo aligns to
-    # :bar.  Errors go through MB::Sound.live_error, so a live set skips the
+    # A position given with +at:+ is exact (his answer, 2026-12-26: a new part
+    # starts "at the next bar in both, or at the bar you give"): `bg :fill,
+    # fill, at: bar(8, beat: 4)` starts on beat 4.  With +in:+, the time
+    # starts from now, adds +in:+, then aligns forward to +on:+, or without
+    # +on:+ to the alignment the command would have had anyway (maintainer,
+    # 2026-10-10: "Tracks should keep the same time alignment they would have
+    # otherwise"): #bg, #swap, #resume, and #master align to :now if nothing
+    # plays, else :bar; Set tracks to their +q:+ (else the scene's, else the
+    # set's #quant); mutes and solos don't align (right away, or exactly at
+    # +in:+); #undo aligns to :bar.  +on:+ given with +at:+ aligns forward
+    # from there.  Errors go through MB::Sound.live_error, so a live set skips the
     # command with a warning.
     #
     # +in+ is a Ruby keyword, so methods that take +in:+ read it (with the
@@ -170,19 +173,22 @@ module MB
       # +default+, returns nil (the caller's "right away").  +clip_grid+ is
       # called for :clip (it returns the grid in whole notes).
       #
-      # An absolute +at:+ that has already passed goes through
-      # MB::Sound.live_error (landing now in live mode), unless +replay+ is
-      # true (a take replaying a line that landed late live: it lands now,
-      # where the take forces it anyway).
-      def resolve(now:, transport:, default: nil, clip_grid: nil, replay: false)
+      # An absolute +at:+ is exact: +default+ doesn't move it (with
+      # +old_points+ it does: a take from before 2026-12-26 replays its lines
+      # as they were read then, Session#old_points).  One that has already
+      # passed goes through MB::Sound.live_error (in live mode it lands as
+      # the command does without a point), unless +replay+ is true (a take
+      # replaying a line that landed late live: it lands now, where the take
+      # forces it anyway).
+      def resolve(now:, transport:, default: nil, clip_grid: nil, replay: false, old_points: false)
         return nil if !given? && default.nil?
-        on = @on.nil? ? default : @on
-        on = :now if on.is_a?(Numeric) && on == 0
 
         time = now.to_r
 
         if @at
           time = @at.whole_notes(transport)
+          # (one that has passed starts as the command would without it)
+          default = nil unless old_points || time < now
           if time < now
             MB::Sound.live_error(ArgumentError.new("at: #{@at.inspect} has already passed (the timeline is at #{Session::Stamp.at(now.to_r, transport)}); landing now in live mode")) unless replay
             time = now.to_r
@@ -191,6 +197,8 @@ module MB
           time += @offset.is_a?(Numeric) ? transport.bars_length(time, Sequence::Duration.rational(@offset)) : whole_notes(@offset, transport)
         end
 
+        on = @on.nil? ? default : @on
+        on = :now if on.is_a?(Numeric) && on == 0
         grid = case on
                when nil, :now then return time
                when :beat then 1/4r

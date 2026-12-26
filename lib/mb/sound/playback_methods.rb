@@ -374,6 +374,9 @@ module MB
         point = LaunchPoint.of(binding) or return nil
         fade = PlaybackMethods.fade_over(:stop, fade, over)
         names = names.map { |n| player_name(n) }
+        if names == [:all] && (waits = later_line(:stop, :all, point) { stop(:all, fade: fade, ring: ring) })
+          return waits
+        end
         session_command(names, label: "stop #{names.map(&:inspect).join(', ')}".strip, kind: :stop, all: true) { |session, time|
           time = session.send(:launch_time, point, [], default: nil) if point.given?
           if names.empty?
@@ -441,12 +444,15 @@ module MB
       # (`outro on: 4`, `outro at: bar(33)`; +in:+ is when the fade starts,
       # not its length).  A flow playing
       # ends at the same point (no section begins after it; as `stop
-      # :all`).  #fadeout without names does the same.  Returns the journal
-      # entries, as #stop.  See #stop, and #panic to stop everything right
-      # away.
+      # :all`).  With a bar to come it fades what plays there, parts that
+      # started since included (Session::LaterLines).  #fadeout without names
+      # does the same.  Returns the journal entries, as #stop (its own one
+      # while it waits for its bar).  See #stop, and #panic to stop
+      # everything right away.
       def outro(fade: nil, over: nil, at: nil, on: nil, in: nil)
         point = LaunchPoint.of(binding) or return nil
-        stop(:all, fade: PlaybackMethods.fade_over(:outro, fade, over), at: point)
+        fade = PlaybackMethods.fade_over(:outro, fade, over)
+        later_line(:outro, :all, point, label: 'outro') { stop(:all, fade: fade) } || stop(:all, fade: fade, at: point)
       end
 
       # Fades out and stops the named tracks or players (+names+, as #stop
@@ -507,6 +513,8 @@ module MB
         fade = Session.current.fade_out if fade.nil?
         names = names.map { |n| player_name(n) }
         return resume(at: point, fade: fade) if names.empty?
+        waits = later_line(:fadein, names.first, point, default: :auto, label: "fadein #{names.map(&:inspect).join(', ')}") { fadein(*names, fade: fade) }
+        return waits if waits
 
         one = ->(name) {
           s = Session.current
@@ -929,13 +937,26 @@ module MB
       # back; the placement stays until changed.  Without master effects
       # both give the same samples.
       #
+      # With a launch point (+at:+, +on:+, +in:+; see LaunchPoint), or in a
+      # scheduled block, the change lands there, on the exact sample: one undo
+      # step, returning its journal entry.
+      #
       # Example (bin/sound.rb):
       #     master_gain -6.db
       #     master_gain.to_db   # => -6.0
+      #     master_gain -3.db, at: bar(17)
       #     master_gain 2.db, post: true   # after the master chain
-      def master_gain(gain = nil, post: nil)
+      def master_gain(gain = nil, post: nil, at: nil, on: nil, in: nil)
+        point = LaunchPoint.of(binding) or return nil
         session = Session.current
-        session.master_gain = Decibels.typed_gain(gain, 'master_gain') if gain
+        gain = Decibels.typed_gain(gain, 'master_gain') if gain
+        time = Session.context&.time_for(session) unless session.old_points
+        if (point.given? || time) && !(gain.nil? && post.nil?)
+          return session_command(nil, label: 'master_gain', kind: :master_gain) { |s, t|
+            s.change_master_gain(gain, post: post, at: point, start_time: point.given? ? nil : t)
+          }
+        end
+        session.master_gain = gain if gain
         session.master_gain_post = post unless post.nil?
         session.master_gain
       end
@@ -984,6 +1005,10 @@ module MB
       # console).  A graph given for a player that isn't a track (`bg :x,
       # graph` earlier, or nothing yet) replaces its graph, or starts it,
       # as `bg :x, graph` at the swap's launch point.  See Session#swap.
+      #
+      # Pairs with a bar to come (`swap :drums, b => a, at: bar(13)`) are
+      # looked up where they land, so +b+ may come in with an earlier line
+      # that still waits (Session::LaterLines).
       #
       # A rack slot's name swaps the slot's content (racks R3; see
       # Session#swap_slot): the old content spills over (an instrument
@@ -1046,6 +1071,12 @@ module MB
         given = clips
 
         name = player_name(name)
+        if clips.is_a?(Hash)
+          # (old => new pairs: +old+ may only come in before the swap lands)
+          Session.current.check_swap_pairs(clips)
+          waits = later_line(:swap, name, point, default: :auto) { swap(name, clips) }
+          return waits if waits
+        end
         if clips.is_a?(Library::Entry) || clips.is_a?(Sequence::Clip)
           # (a generator on a track: the track's knobs steer it,
           # Library::Generators.track_clip; another player: the defaults)
@@ -1171,6 +1202,9 @@ module MB
       # still brings back a stopped player (the maintainer, 2026-11-21:
       # `pause`, then `resume` said "No background player to resume").
       #
+      # With a bar to come (`resume :pad, at: bar(21)`), what is stopped by then
+      # comes back, whatever plays now (Session::LaterLines).
+      #
       # Only players with Symbol names are kept after stopping; see
       # #stopped and #forget.  A player a stop is still fading out comes
       # back from where its fade is (the stop is cancelled; its clips play
@@ -1185,6 +1219,8 @@ module MB
         return start if bare && TransportMethods.paused?(Session.current)
         point = LaunchPoint.of(binding) or return nil
         name = player_name(name)
+        waits = later_line(:resume, name || :last, point, default: :auto, label: "resume#{" #{name.inspect}" if name}") { resume(name, fade: fade) }
+        return waits if waits
         session_command(name, label: "resume #{name.inspect}", kind: :resume) { |session, time|
           arr = session.arrangement
           name ||= session.stopped.keys.last
@@ -2084,6 +2120,17 @@ module MB
           e = changes&.reverse&.find { |c| c.kind == kind }&.then { |c| session.journal[c.seq] }
           e ? shown.(e) : value
         end
+      end
+
+      # Has +line+ wait for launch point +point+ when that is a bar to come,
+      # as the command +word+ on +subject+ (Session::LaterLines#later): the
+      # command again without its point, which looks at what plays there.
+      # +default+ is the command's own alignment (Session#launch_time).  Returns
+      # its journal entry, or nil for a line to run now.
+      def later_line(word, subject, point, default: nil, **options, &line)
+        return nil if !point.given? || point.on == :clip # (the clips playing now)
+        session = Session.current
+        session.later(word, subject, session.send(:launch_time, point, [], default: default), **options, &line)
       end
 
       # A player name given to a command: a Symbol or Integer, or a journal

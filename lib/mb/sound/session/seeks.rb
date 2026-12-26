@@ -50,7 +50,7 @@ module MB
 
         # Leaves out what would have ended by the position just sought, when
         # the next buffer runs what was scheduled before it (offline sessions:
-        # RenderWindow.seek).
+        # RenderWindow.seek; a song played from there: ScriptRunner#seek_live).
         def skip_over_parts
           @drop_over = @transport.bpm # (the tempo everything before it starts with)
           self
@@ -379,7 +379,7 @@ module MB
           i = 0
           while (c = @changes[i])
             i += 1
-            next unless (timeline_change?(c) || carry_change?(c) || state_change?(c)) && c.time > from
+            next unless (timeline_change?(c) || carry_change?(c) || state_change?(c) || gain_change?(c)) && c.time > from
 
             to ||= Sequence::Transport.position_at(from, count, per_sample)
             break unless c.time < to # (the queue is in time order)

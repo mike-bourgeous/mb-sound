@@ -144,7 +144,7 @@ module MB::Sound
     when :rain then bg :rain, cloud, fade: 0
     when :voice
       bg :voice, sung_pv, fade: 0
-      at_bar(9) { bg :voice, sung_paul, fade: 0.5 }
+      bg :voice, sung_paul, fade: 0.5, at: bar(9)
     when :spray then bg :spray, spray.(0), fade: 0
     else
       # The sung phrase (A C E D, two bars a note), then the pad's chords
@@ -153,22 +153,22 @@ module MB::Sound
       # rain, moving from G down to D (IV -> I), under the echo's last
       # note, the D, carried into the outro
       bg :drone, drone.(0), fade: 0
-      at_bar(3) { bg :rain, cloud, fade: 1 }
-      at_bar(5) { bg :voice, sung_pv, fade: 0 }
-      at_bar(9) { bg :spray, spray.(0), fade: 1 }
-      at_bar(11) { bg :spray, spray.(5), fade: 0.25 }
-      at_bar(12) { stop :rain, fade: 1 }
+      bg :rain, cloud, fade: 1, at: bar(3)
+      bg :voice, sung_pv, fade: 0, at: bar(5)
+      bg :spray, spray.(0), fade: 1, at: bar(9)
+      bg :spray, spray.(5), fade: 0.25, at: bar(11)
+      stop :rain, fade: 1, at: bar(12)
       at_bar(13) do
         bg :voice, sung_paul, fade: 0.5
         bg :spray, spray.(7), fade: 0.25
       end
-      at_bar(15) { bg :spray, spray.(0), fade: 0.25 }
-      at_bar(16) { bg :rain, cloud, fade: 1 }
+      bg :spray, spray.(0), fade: 0.25, at: bar(15)
+      bg :rain, cloud, fade: 1, at: bar(16)
       at_bar(17) do
         bg :drone, drone.(-5), fade: 1
         stop :spray, fade: 2
       end
-      at_bar(19) { outro fade: 2 }
+      outro fade: 2, at: bar(19)
     end
   end
 

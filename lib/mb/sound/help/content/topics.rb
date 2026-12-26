@@ -1711,7 +1711,15 @@ module MB
 
     Help.topic :schedule, 'Scheduling', group: :time do
       about <<~TEXT
-        Blocks on the Session timeline.  `at_bar`, `after`, `every`, and
+        Most commands take a time of their own: `bg :fill, roll, at:
+        bar(8, beat: 4)` is that beat exactly, `in: 2.bars` that long from
+        now, `on: :beat` the next beat.  Without one, a new part starts at
+        the next bar.  A line that acts on what plays (`resume`, `undo`,
+        `outro`, `swap :x, old => new`, `untrack`) looks at it there, and
+        waits in the queue until then; `undo` takes it back.
+
+        Blocks on the timeline are for several changes at one bar, repeats,
+        and code that looks at that moment.  `at_bar`, `after`, `every`, and
         `at_marker` return a handle: `.cancel` takes the block back
         (`ticks = every(1) { ... }; ticks.cancel`), `cancel` alone cancels
         every scheduled block, `scheduled` lists them, and
@@ -1725,6 +1733,11 @@ module MB
       TEXT
       commands :at_bar, :after, :every, :scheduled, :cancel, :reset_scheduler, :marker, :at_marker
       note :method_modules
+      example 'parts that come and go at their bars' do
+        bg :try, 330.hz.triangle.at(-20.db)
+        bg :try2, 440.hz.triangle.at(-22.db), in: 1.bar
+        outro fade: 1, in: 2.bars
+      end
       example 'a note that answers itself' do
         bg :try, 330.hz.triangle.at(-20.db).until(1.bar)
         after(1) { bg :try2, 440.hz.triangle.at(-22.db).until(1.bar) }
