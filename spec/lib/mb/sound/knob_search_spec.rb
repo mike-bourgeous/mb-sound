@@ -48,6 +48,7 @@ RSpec.describe('finding knobs, and taking a source off one', :aggregate_failures
     it 'searches one sound, and knows the short ending turn takes' do
       expect(run('knobs :lead, /attack|release/').keys).to eq([:"lead/amp_env/attack", :"lead/amp_env/release"])
       expect(run('knobs :lead, :voices').keys).to eq([:"lead/synth/voices"])
+      expect(run('knobs(/voices/, :lead)').keys).to eq([:"lead/synth/voices"])
       expect(run('knobs :"lead/voices"').keys).to eq([:"lead/synth/voices"])
     end
 
@@ -66,6 +67,7 @@ RSpec.describe('finding knobs, and taking a source off one', :aggregate_failures
     it 'says once how to take it off, and both ways do' do
       MB::Sound.live = true
       expect(printed('turn :"lead/voices", 6')).to eq('')
+      expect(printed('turn :cut, 900.hz')).to eq('') # (a Pitch is a number here)
       said = printed('turn :"lead/voices", 0.2.hz.lfo.at(2..12)')
       expect(said).to eq("\e[2mturn :\"lead/synth/voices\", 6 takes this off again (so does undo)\e[0m\n")
       expect(knob.mode).to eq(:follow)

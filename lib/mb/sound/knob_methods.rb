@@ -74,7 +74,7 @@ module MB
       #     knobs :lead, /attack|release/
       def knobs(name = nil, zoom = nil)
         session = Session.current
-        return knobs_matching(name) if name.is_a?(Regexp)
+        name, zoom = zoom, name if name.is_a?(Regexp) # (`knobs /voices/, :lead` too)
         return knobs_matching(zoom, name) unless Session::Knobs::ZOOMS.include?(zoom)
         if zoom.nil? && name == :all && !session.knobs.key?(:all) && !session.arrangement.tracks.key?(:all) && !session.container?(:all)
           name = nil
@@ -217,7 +217,9 @@ module MB
       # 2026-12-26, who tried `unwire`): +still+ is where the knob was.
       def follow_note(name, still, value, follow, result)
         source = follow.nil? ? value : follow
-        return unless MB::Sound.live? && result.is_a?(Session::Journal::Entry) && (source.is_a?(Symbol) || source.respond_to?(:sample))
+        # (a Pitch, `turn :cut, 800.hz`, is a number here)
+        moves = source.is_a?(Symbol) || (source.respond_to?(:sample) && !source.is_a?(Pitch))
+        return unless MB::Sound.live? && result.is_a?(Session::Journal::Entry) && moves
 
         session = Session.current
         return if Session::Knobs::FOLLOW_NOTED[session] || Session.context&.replaying?
