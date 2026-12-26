@@ -91,7 +91,7 @@ MB::Sound.script(
   m.table
   puts
 
-  MB::U.prevent_overwrite(out_file, prompt: true) unless p.overwrite
+  MB::Sound::IOMethods::FileExists.ask(out_file) unless p.overwrite
 
   input_stream = MB::Sound::FFMPEGInput.new(in_file, channels: m.input_channels)
   input = MB::Sound.analytic_signal(input_stream.read(input_stream.frames))

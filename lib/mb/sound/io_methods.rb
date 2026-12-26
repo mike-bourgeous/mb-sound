@@ -117,14 +117,28 @@ module MB
       # replace it: says how (ux-fix-1 item 20: renders in a loop failed
       # with only "File x.flac already exists").  A FileExistsError.
       class FileExists < MB::Util::FileMethods::FileExistsError
-        def initialize(filename)
-          super(filename)
-          @filename = filename
-        end
-
+        # +how+ says how to replace it.
+        #
         # (fixes-21: -f is song_script's option; a plain song file renders
         # with overwrite: true)
-        def to_s = "#{@filename} exists; overwrite: true replaces it (a song_script's -f)"
+        def initialize(filename, how: "overwrite: true replaces it (a song_script's -f)")
+          super(filename)
+          @filename = filename
+          @how = how
+        end
+
+        def to_s = "#{@filename} exists; #{@how}"
+
+        # Asks on the terminal whether to replace +filename+, if it exists
+        # (MB::Util::FileMethods#prevent_overwrite).  Where nobody can answer
+        # (a job, an agent: no terminal, the input at its end), raises saying
+        # +how+.
+        def self.ask(filename, how: 'add -f to replace it')
+          MB::U.prevent_overwrite(filename, prompt: true)
+        rescue EOFError
+          $stdout.puts # (after the question)
+          raise new(filename, how: how)
+        end
       end
 
       # Opens the given file as an output stream with a :write method.  The
@@ -139,7 +153,7 @@ module MB
         if overwrite == false && File.exist?(filename)
           raise FileExists.new(filename)
         end
-        MB::U.prevent_overwrite(filename, prompt: overwrite == :prompt) unless overwrite == true
+        FileExists.ask(filename) unless overwrite == true
 
         MB::Sound::FFMPEGOutput.new(filename, channels: channels, sample_rate: sample_rate, **kwargs)
       end

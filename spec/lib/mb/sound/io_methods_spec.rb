@@ -285,6 +285,17 @@ RSpec.describe(MB::Sound::IOMethods) do
         expect(File.size(name)).to be > 0
       end
 
+      it 'says the file exists and how to replace it where nobody can answer' do
+        name = tmp_path('sound_write_exists.flac')
+        FileUtils.touch(name)
+        expect(STDIN).to receive(:readline).and_raise(EOFError, 'end of file reached')
+        allow(STDOUT).to receive(:write)
+        expect {
+          MB::Sound.write(name, [Numo::SFloat.zeros(4)], overwrite: :prompt)
+        }.to raise_error(MB::Sound::IOMethods::FileExists, "#{name} exists; add -f to replace it")
+        expect(File.size(name)).to eq(0)
+      end
+
       it 'raises an error if told not to overwrite' do
         name = tmp_path('sound_write_exists.flac')
         FileUtils.touch(name)

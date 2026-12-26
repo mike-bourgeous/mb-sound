@@ -11,7 +11,7 @@ MB::Sound.script(args: 4..) { |(in_file, out_file, *pairs)|
   abort "Unable to read input file #{in_file.inspect}" unless File.readable?(in_file)
   abort 'Expected an even number of values forming timestamp/delay pairs' if pairs.length.odd?
 
-  MB::U.prevent_overwrite(out_file, prompt: true)
+  MB::Sound::IOMethods::FileExists.ask(out_file, how: 'choose another name')
 
   delays = pairs.map { |v| Float(v) }.each_slice(2).map { |ts, delay|
     raise "Received a negative timestamp #{ts}" if ts < 0

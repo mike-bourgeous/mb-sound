@@ -148,6 +148,7 @@ module MB
         [
           ScriptRunner::InputError, RenderWindow::TargetError,
           DeviceOutput::Unavailable, DeviceOutput::NoSuchDevice,
+          MB::Util::FileMethods::FileExistsError,
         ]
       end
 
