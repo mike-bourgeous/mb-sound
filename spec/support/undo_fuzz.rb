@@ -62,6 +62,10 @@ module UndoFuzz
     ->(n, r, o) { "track :#{n}, #{r}, L.inst.house_bass#{o}" },
     ->(n, r, o) { "track(:#{n}, #{r}#{o}) { |c| c.synth { |v| v.hz.saw.lp4(900) * v.amp_env(0.01, 0.1, 0.8, 0.02) } * 0.2 }" },
     ->(n, r, o) { "track(:#{n}, #{r}#{o}) { |c| c.tone.saw.lp4(700) * 0.1 }" },
+    # (notes that both tracks play: a clip, an arpeggio; :y higher, as two
+    # synths on the same notes are as loud as their phases have it)
+    ->(n, r, o) { "track(:#{n}, #{r}#{o}) { |_| $undo_fuzz_clip#{'.transpose(7)' if n.to_s == 'y'}.synth { |v| v.hz.saw.lp4(900) * v.amp_env(0.01, 0.1, 0.8, 0.02) } * 0.2 }" },
+    ->(n, r, o) { "track(:#{n}, #{r}#{o}) { |_| $undo_fuzz_arp#{'.transpose(7)' if n.to_s == 'y'}.synth { |v| v.hz.saw.lp4(900) * v.amp_env(0.01, 0.1, 0.8, 0.02) } * 0.2 }" },
     ->(n, _r, o) { "track :#{n}, #{n.to_s == "y" ? 277 : 220}.hz.saw.lp4(900).at(0.1)#{o}" },
   ].freeze
   OPTIONS = {
@@ -201,6 +205,7 @@ module UndoFuzz
       MB::Sound::Session.instance_variable_set(:@default, @session)
       @looks = [] # ([undo depth => look], by the number of steps there are)
       @lines = {} # (the line that made step n)
+      say('$undo_fuzz_clip = seq(C3, E3, G3, B3).n8.loop.notes; $undo_fuzz_arp = seq([C4, E4, G4]).n1.loop.notes.arp(:up, 16)')
       @clips = {} # ({ track => the clip its instrument had last, as Ruby })
       catch(:failed) { walk(words) }
     ensure
