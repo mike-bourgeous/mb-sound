@@ -23,9 +23,22 @@ module MB
       def read(filename, max_frames: nil, sample_rate: 48000, metadata_out: nil, channels: nil)
         input = file_input(filename, resample: sample_rate, channels: channels)
         metadata_out.merge!(input.metadata) if metadata_out.is_a?(Hash)
-        input.read(max_frames || input.frames)
+        frames = max_frames || input.frames
+        frames > 0 || max_frames ? input.read(frames) : IOMethods.read_unknown(input)
       ensure
         input&.close
+      end
+
+      # What an FFMPEGInput whose file doesn't say its length has (a FLAC whose
+      # writer was stopped before it could: everything written until then).
+      # Raises if that is nothing.
+      def self.read_unknown(input)
+        parts = []
+        while !(data = input.read(input.sample_rate.to_i)).first.empty?
+          parts << data
+        end
+        input.no_audio! if parts.empty?
+        parts.transpose.map { |c| c[0].concatenate(*c.drop(1)) }
       end
 
       # Writes an Array of Numo::NArrays (one per channel) into the given

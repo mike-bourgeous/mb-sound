@@ -241,6 +241,7 @@ require_relative 'sound/controls'
 require_relative 'sound/b_control'
 require_relative 'sound/timeline_interpolator'
 
+require_relative 'sound/ffmpeg_log'
 require_relative 'sound/io_base'
 require_relative 'sound/io_input'
 require_relative 'sound/io_output'

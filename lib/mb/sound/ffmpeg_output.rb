@@ -42,8 +42,8 @@ module MB
       #            of formats supported by your copy of ffmpeg.  This may, for
       #            example, allow playback of audio to a sound card.
       # +loglevel+ - A log level to pass to ffmpeg (e.g. 'warning', 'error').
-      #              The default is 8, which suppresses all or nearly all
-      #              console output from ffmpeg.
+      #              By default a file's ffmpeg prints nothing, and its errors
+      #              go in what #close raises.
       # +buffer_size+ - The number of samples per channel per buffer to return
       #                 in #buffer_size.  This value is sometimes used as the
       #                 minimum quantity of writable data, and on Linux is also
@@ -80,13 +80,17 @@ module MB
         # no codec is specified (ffmpeg's own default is 16 bits).
         codec ||= 'pcm_f32le' if %w[.wav .w64].include?(@extname&.downcase)
 
+        # What a file's ffmpeg says is kept for the error (see #close), unless
+        # a loglevel lets it through to the terminal
+        log = FFMPEGLog.new unless loglevel || format
+
         # no shellescape because no shell
         super(
           [
             'ffmpeg',
             '-nostdin',
             '-y',
-            '-loglevel', loglevel || '8',
+            '-loglevel', loglevel || (log ? 'error' : '8'),
             '-ar', @sample_rate.to_s,
             '-ac', channels.to_s,
             '-f', 'f32le',
@@ -100,7 +104,8 @@ module MB
           ],
           channels,
           buffer_size,
-          sample_rate: @sample_rate
+          sample_rate: @sample_rate,
+          log: log
         )
       end
 
@@ -108,11 +113,21 @@ module MB
       # error.
       def close
         super.tap { |result|
-          # TODO: capture ffmpeg output for the error message
           # (an unknown status: the process starter died while ffmpeg ran)
           next if result.nil? || result.success? || result.unknown?
-          raise "Writing to #{@filename} failed with result #{result.exitstatus}: #{result}"
+          raise "Writing to #{@filename} failed: #{why(result)}"
         }
+      ensure
+        @log&.delete
+      end
+
+      # Writes +data+ (see IOOutput#write).  If ffmpeg has quit, raises an
+      # error with its reason, not only the broken pipe.
+      def write(data)
+        super
+      rescue Errno::EPIPE
+        close
+        raise
       end
 
       # Tell other classes that this output can accept writes of any size, not

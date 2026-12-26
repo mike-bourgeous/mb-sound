@@ -26,13 +26,14 @@ module MB
       # +audio_only+ is true); and :format, containing a Hash describing the
       # file as a whole.
       def self.parse_info(filename, format: nil, audio_only: true)
-        cmd = ['ffprobe', '-loglevel', '8', '-print_format', 'json', '-show_format', '-show_streams']
+        cmd = ['ffprobe', '-loglevel', 'error', '-print_format', 'json', '-show_format', '-show_streams']
         cmd.push('-select_streams', 'a') if audio_only
         cmd.push('-f', format.to_s) if format
         cmd << filename.to_s
         # (through the process starter: no fork of the console while audio plays)
-        raw_info, _, status = NoDevices.reading(filename.to_s, format) { Starter.capture(*cmd, err: nil) }
-        raise "ffprobe failed for #{filename.inspect}: #{status}\n\t#{raw_info}" unless status.success? || (status.unknown? && !raw_info.empty?)
+        raw_info, said, status = NoDevices.reading(filename.to_s, format) { Starter.capture(*cmd) }
+        said = FFMPEGLog.quote(said).delete_prefix("#{filename}: ")
+        raise "ffprobe can't read #{filename.inspect}: #{said.empty? ? status : said}" unless status.success? || (status.unknown? && !raw_info.empty?)
 
         convert_values(JSON.parse(raw_info, symbolize_names: true)).tap { |h|
           h[:streams]&.sort_by! { |s| s[:index] || 0 }
@@ -102,8 +103,8 @@ module MB
       #            of formats supported by your copy of ffmpeg.  This may, for
       #            example, allow you to record audio from a sound card.
       # +loglevel+ - A log level to pass to ffmpeg (e.g. 'warning', 'error').
-      #              The default is 8, which suppresses all or nearly all
-      #              console output from ffmpeg.
+      #              By default a file's ffmpeg prints nothing, and its errors
+      #              go in what #close raises.
       # +buffer_size+ - The number of samples per channel per buffer to return
       #                 in #buffer_size.  This value is sometimes used as the
       #                 minimum quantity of readable data, and on Linux is also
@@ -120,6 +121,9 @@ module MB
         @metadata = @raw_info.dig(:format, :tags) || {}
 
         raise "Stream index must be an integer" unless stream_idx.is_a?(Integer)
+        # (an empty file has a stream by its extension, of 0 channels at 0 Hz)
+        streams = @raw_info[:streams] || []
+        no_audio! if !format && streams.none? { |s| s[:sample_rate].to_i > 0 && s[:channels].to_i > 0 }
         unless @raw_info[:streams][stream_idx]
           raise "Stream index is out of range of audio streams (0..#{@raw_info[:streams].size - 1})"
         end
@@ -167,27 +171,37 @@ module MB
         resample_opt = resample ? "-ar '#{@sample_rate}'" : ''
         channels_opt = channels ? "-ac '#{channels}' -af 'aresample=matrix_encoding=dplii'" : ''
         format_opt = format ? "-f #{format.shellescape}" : ''
-        log_opt = "-loglevel #{loglevel&.to_s&.shellescape || 8}"
+        # (a file's errors are kept for #close, unless a loglevel lets them
+        # through to the terminal)
+        log = FFMPEGLog.new unless loglevel || format
+        log_opt = "-loglevel #{loglevel&.to_s&.shellescape || (log ? 'error' : 8)}"
 
         command = [
           "sh", "-c",
           "ffmpeg -nostdin #{log_opt} #{format_opt} -i #{fnesc} #{resample_opt} " +
           "#{channels_opt} -map 0:#{@stream_id} -f f32le -"
         ]
-        NoDevices.reading(filename, format) { super(command, channels, buffer_size, sample_rate: @sample_rate) }
+        NoDevices.reading(filename, format) { super(command, channels, buffer_size, sample_rate: @sample_rate, log: log) }
       end
 
       # Closes the input stream and raises an error if ffmpeg returned an
       # error.
       def close
         super.tap { |result|
-          # TODO: capture ffmpeg output for the error message
           # (an unknown status: the process starter died while ffmpeg ran)
           next if result.nil? || result.unknown?
           unless result.success? || result.exitstatus == EMPIRICAL_EPIPE_STATUS
-            raise "Reading from #{@filename} failed with status #{result.exitstatus}: #{result}"
+            raise "Reading from #{@filename} failed: #{why(result)}"
           end
         }
+      ensure
+        @log&.delete
+      end
+
+      # Raises for a file that has no sound to give.
+      def no_audio!
+        size = File.size?(@filename)
+        raise "No audio in #{@filename}#{" (it's empty: a render that failed or is still running?)" if size.nil?}"
       end
 
       # Returns a playback progress as a percentage of the total length from 0
