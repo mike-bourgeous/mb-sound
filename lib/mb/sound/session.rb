@@ -499,6 +499,7 @@ module MB
         @buffer_size = buffer_size
         @realtime = realtime
         @advance_idle = false
+        @drop_over = nil # (see Seeks#skip_over_parts)
         @raise_errors = raise_errors
         @paused = false
         @render_error = nil # (see #render_error)
@@ -513,6 +514,7 @@ module MB
         @questions_names = nil # (#questions_names?)
         @one_synth = @hands_win = nil # (Arrangement::OneSynth)
         @failed_players = {} # (name => the error a player of that name stopped with; see #player_failed)
+        @planning_carry = nil # (the name whose carry #add is planning: #carry_waits?)
         @last_carry = nil # (the last swap's Carry::Plan; see #last_carry)
         @spills = 0 # (see #spills)
         @taps = []
@@ -862,6 +864,14 @@ module MB
       end
       private :source_readers
 
+      # The clip sources that players other than +name+ play ({ source => true },
+      # by identity).
+      def clips_of_others(name)
+        list = @mutex.synchronize { @players.each_value.reject { |p| p.name == name }.flat_map(&:timeline_nodes) }
+        list.grep(MIDI::ClipSource).to_h { |s| [s, true] }.compare_by_identity
+      end
+      private :clips_of_others
+
       # The timeline nodes of the player named +name+ (playing, stopped, or
       # waiting in the change queue), or an empty Array.
       def timeline_nodes_of(name)
@@ -975,6 +985,7 @@ module MB
         Plan.install(nodes) # fused plans (see MB::Sound::Plan), after the input's branches
         say_idle_oversampling(found, name) if Container::Run.enabled
         timeline_nodes = Notes::Arrivals.with(found.grep(Sequence::TimelineNode).uniq, found)
+        found.each { |n| n.timeline_list = timeline_nodes if n.is_a?(Synth) } # (voices may join: Synth::Growth)
         # The graph's Synths (see #align_grids), first-buffer setups (e.g.
         # drum voices' skipping), and node set (see Strip#graph_node_set),
         # from one walk here, on the thread that builds it, rather than by
@@ -1025,7 +1036,8 @@ module MB
             pending&.kind == :bg && pending.graph ? pending : nil
           }
           old = follows ? nil : @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? } }
-          carried = Carry.plan(follows ? follows.graph : old.input, nodes, found: found, clip: clip, line: line) if follows || old
+          @planning_carry = name # (to the end: #carry_waits?)
+          carried = Carry.plan(follows ? follows.graph : old.input, nodes, found: found, clip: clip, line: line, playing: clips_of_others(name)) if follows || old
           # (+full_now+: a time for a swap that cuts, sooner than +time+;
           # Arrangement#rebuild_track in sound design)
           time = full_now if full_now && carried&.full?
@@ -1084,7 +1096,14 @@ module MB
           start_thread
         end
         name
+      ensure
+        @planning_carry = nil if carry
       end
+
+      # True while a rebuild of player +name+ that carries on from what plays
+      # waits to land.  What goes on as what is settled by then, voice by
+      # voice, so none joins or leaves until it has landed (Synth::Growth).
+      def carry_waits?(name) = @planning_carry == name || @changes.any? { |c| c.subject == name && c.carries }
 
       # Keeps a graph #add prepared as a stopped player named +name+, which
       # #resume starts (Arrangement::OneSynth#ready: a synth that waits for
@@ -1897,6 +1916,7 @@ module MB
         # Changes landing in this span, after scheduled blocks (which may
         # queue some for it)
         commit_due(from, to, per_sample)
+        drop_over_parts(from) if @drop_over # (a render's --seek: Seeks)
         # (what the keys play on each track, wherever they were aimed)
         follow_keys(@frame, count)
 
@@ -1911,6 +1931,7 @@ module MB
         @mutex.synchronize { players.clear; @players.each_value { |p| players << p } }
         @span_players = players # for Strip#asleep_reads
         @span_graphs = nil
+        players.each { |p| wake_ringing_clips(p) if !p.started && p.start < to }
         # Graphs waiting to start keep in step with shared nodes (see Strip;
         # before the knobs, whose cables read some)
         note_cables
@@ -2681,6 +2702,7 @@ module MB
           p.timeline_nodes.each { |n| n.clock_resync(again) if n.respond_to?(:clock_resync) }
         end
 
+        fade_for_ring(p) if p.ring&.active && p.ring.stop_frame.nil? && p.stop_at && (p.stop_at < to || (p.stop_at <= from && to == from))
         ringing = p.ring&.active && !p.fade_out
         # (on a paused transport, from == to: a stop landing there is due;
         # TransportPause)

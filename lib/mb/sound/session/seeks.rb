@@ -48,6 +48,14 @@ module MB
           change(:seek, target, time, data: { to: target }) { |_t| apply_seek(target) }
         end
 
+        # Leaves out what would have ended by the position just sought, when
+        # the next buffer runs what was scheduled before it (offline sessions:
+        # RenderWindow.seek).
+        def skip_over_parts
+          @drop_over = @transport.bpm # (the tempo everything before it starts with)
+          self
+        end
+
         private
 
         # True for changes that move the timeline (they land on exact frames
@@ -171,6 +179,21 @@ module MB
 
           seek_position(target)
           nil
+        end
+
+        # Stops the players that would have ended before timeline position
+        # +from+ (RenderWindow::Ends), started late by a seek to it: the
+        # schedule's blocks from before it all run there, each starting its
+        # part from the beginning (carols-fixes-1: a render from bar 9 played
+        # every earlier part at once).  Once, for #skip_over_parts.
+        def drop_over_parts(from)
+          seconds = @transport.bpm == @drop_over && @transport.tempo_map.static?
+          @drop_over = nil
+          over = @mutex.synchronize { @players.values }.select { |p|
+            !p.heard? && p.start < from && p.input.respond_to?(:nodes) &&
+              RenderWindow::Ends.new(@transport, seconds: seconds).over_by?(p.input.nodes, p.start, from)
+          }
+          over.each { |p| retire(p) }
         end
 
         # Works out a playing form's passes up to a position target here

@@ -266,7 +266,9 @@ module MB
         end
         alias double_time doubletime
 
-        # Returns a Kit with every row's notes shortened (see Clip#legato).
+        # Returns a Kit with every row's notes shortened to +fraction+ of their
+        # steps: their gate time, staccato at 0.5 (see Clip#legato, the same
+        # for a clip: `seq(C4, E4).n8.legato(0.85)`).
         def legato(fraction)
           Kit.new(@rows.transform_values { |c| c.legato(fraction) })
         end

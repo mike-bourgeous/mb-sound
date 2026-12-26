@@ -16,6 +16,7 @@ RSpec.describe('/proc paths') do
     'lib/mb/sound/help/content/topics.rb' => 'a shell command shown in the PipeWire help text',
     'spec/proc_paths_spec.rb' => 'this guard',
     'spec/lib/mb/sound/process_stats_spec.rb' => 'compares ProcessStats with /proc on Linux',
+    'spec/lib/mb/sound/ffmpeg_output_spec.rb' => "how many threads an ffmpeg runs, behind ProcessStats.linux?",
     'spec/lib/mb/sound/no_devices_spec.rb' => "a process's open sockets and sound devices (none counted where there is no /proc)",
     'spec/ext/mb/sound/fast_latency_spec.rb' => 'compares FastLatency.rss_bytes with /proc/self/statm where it is readable',
     'spec/support/fork_script.rb' => "a hung child's threads and wait channels, behind ProcessStats.linux?",

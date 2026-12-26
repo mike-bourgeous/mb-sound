@@ -16,6 +16,7 @@ RSpec.describe(MB::Sound::ScriptingMethods) do
       'an input error' => [MB::Sound::ScriptRunner::InputError, 'no file "nosuch.flac"'],
       'a render window error' => [MB::Sound::RenderWindow::TargetError, '--from no section :drp'],
       'a misspelled device' => [MB::Sound::DeviceOutput::NoSuchDevice, 'No output device matches "x"'],
+      'an output file that exists' => [MB::Util::FileMethods::FileExistsError, 'File x.flac already exists'],
     }
 
     it 'covers every error class it prints' do
@@ -28,7 +29,7 @@ RSpec.describe(MB::Sound::ScriptingMethods) do
       errors.each do |what, (klass, message)|
         it "#{helper} prints #{what} without a backtrace and exits 2" do
           stub_const('ARGV', [])
-          allow_any_instance_of(MB::Sound::ScriptRunner).to receive(:"run_#{kind}").and_raise(klass, message)
+          allow_any_instance_of(MB::Sound::ScriptRunner).to receive(:"run_#{kind}").and_raise(klass.allocate.tap { |e| e.define_singleton_method(:to_s) { message } })
 
           status = nil
           expect {

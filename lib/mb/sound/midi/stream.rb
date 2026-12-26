@@ -214,6 +214,7 @@ module MB
           # Set by #spy
           @take_over = @handed = nil # (see #take_over)
           @standing = @standing_epoch = nil # (see #standing_from)
+          @played_on = false # (see #played_on)
           @spies = nil
           @spy_frame = nil
           @spy_base = nil
@@ -438,6 +439,9 @@ module MB
           return standing(time).select(&:note_on?) if @played_on
           @source.respond_to?(:past) ? @source.past(time, seconds) : []
         end
+
+        # True once anything has read this stream.
+        def read? = !@last_to.nil?
 
         # Says that this stream was there before the graph that asks for its past
         # (Session::Carry): what it sent is what was heard.

@@ -953,7 +953,7 @@ module MB
           @in_voices = false # (#in_voices?)
           @follows = nil
           @state_mirrors = nil
-          @deliveries = nil # (nodes that take this knob's value at a block's start: #deliver_to)
+          @deliveries = @delivering = nil # (nodes that take this knob's value at a block's start: #deliver_to)
           @delivered = nil
           @deliver_failed = nil
           @taken = nil # (the last value every node took: #put_back)
@@ -1315,6 +1315,17 @@ module MB
           self
         end
 
+        # True if some node takes this knob's value (#deliver_to).
+        def delivers? = !@deliveries.nil?
+
+        # Has those nodes get ready for value +v+ (Declared#prepare_setting).
+        def prepare_delivery(v)
+          list = @lock.synchronize { @deliveries.to_a } # (WeakMap: [[node, name], ...])
+          x = delivered_value(@spec.clamp(v))
+          list.each { |node, name| node.prepare_setting(name, x) if node.respond_to?(:prepare_setting) }
+          self
+        end
+
         # Gives the nodes of #deliver_to value +v+, if it isn't what they
         # have.  While the knob moves, +moving+ is the block's first frame,
         # and a setting with a pace (Declared::Declaration#pace) waits for it.
@@ -1328,6 +1339,7 @@ module MB
           @lock.synchronize { @deliveries.each { |node, name| list << node << name } }
           list = in_pace(list, moving)
           refused = busy = false
+          @delivering = Thread.current
           i = 0
           while i < list.length
             node = list[i]
@@ -1340,7 +1352,15 @@ module MB
           @delivered = nil if busy # (a build is setting that node: again next block)
           return (@taken = v unless busy) unless refused
           put_back(@taken || @cell&.written)
+        ensure
+          @delivering = nil
         end
+
+        # True where a node is given this knob's value as a block begins, and not
+        # as the node is built (#deliver_to), which may be on the same thread: a
+        # take that replays has its lines between, or inside, its blocks.
+        def delivering? = @delivering.equal?(Thread.current)
+        public :delivering?
 
         # Those of +list+ (#deliver) that take a value on this block.
         private def in_pace(list, moving)

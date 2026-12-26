@@ -207,7 +207,22 @@ RSpec.describe('a clip that several tracks play', :aggregate_failures) do
       }.transpose
     end
 
+    # (its own clip, a note at a time: C2 D2 E2)
+    own = "track(:y, seq(C2, D2, E2).n8.loop) { |c| (c.#{voices}).pan(1) }"
+
     sources.each do |what, source|
+      it "leaves the track that plays #{what} alone where another's line goes from a clip of its own to them, and back" do
+        x = "#{line.(:x, '$shared_notes')}; bg :x"
+        shared = heard(source, [["#{x}; #{line.(:y, '$shared_notes')}; bg :y", 6]], 800)
+        alone = heard(source, [["#{x}; #{own}; bg :y", 6]], 800)
+        [[line.(:y, '$shared_notes'), own], [line.(:y, '$shared_notes'), 'undo']].each do |to, back|
+          got = heard(source, [["#{x}; #{own}; bg :y", 1.3], [to, 2.5], [back, 2.2]], 800)
+          expect(got[0]).to eq(shared[0]), "x, #{back}"
+          expect(got[1][250...460]).to eq(shared[1][250...460]), "y on them: #{got[1][250...460].uniq}"
+          expect(got[1].last(230)).to eq(alone[1].last(230)), "y, #{back}: #{got[1].last(230).uniq}"
+        end
+      end
+
       [800, 367].each do |size|
         it "ends and starts every note of #{what} once where one track's line is typed again (#{size} frames)" do
           both = "#{line.(:x, '$shared_notes')}; #{line.(:y, '$shared_notes')}; bg :x; bg :y"

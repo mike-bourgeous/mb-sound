@@ -239,6 +239,10 @@ module MB
             end
           end
 
+          # Runs the block as at the top level, whatever call runs here: what it
+          # makes is noted, and named, the same wherever it is asked for.
+          def from_top(&) = Internal.with_local(:mb_sound_recipe, State.new(0, nil, [], 0), &)
+
           # True while calls are recorded (MB_SOUND_RECIPES isn't 0).
           def enabled?
             @enabled
@@ -418,7 +422,7 @@ module MB
               end
               note_outputs(result) if result.is_a?(Channels)
             elsif rec.call.scope != call.scope
-              (rec.scoped ||= {}.compare_by_identity)[call.scope] ||= call
+              (rec.scoped ||= {}.compare_by_identity)[call.scope] ||= call unless Thread.current[:mb_sound_recipe_unlisted]
             end
           end
 
@@ -622,6 +626,11 @@ module MB
             end
           end
 
+          # Runs the block, in which a build block that runs again (a Synth's, for
+          # voices that join as it plays: Synth::Growth) isn't noted with its
+          # first runs: they are what prints, and hold what they built.
+          def unlisted(&) = Internal.with_local(:mb_sound_recipe_unlisted, true, &)
+
           # Wraps a build block so each call of it runs at depth 0 and records
           # an Invocation on +call+.
           def wrap_block(block, call)
@@ -629,7 +638,7 @@ module MB
               # Keyword arguments (a rack's extra ports) follow the
               # positional ones in the invocation's args
               inv = Invocation.new(kw.empty? ? bargs : bargs + kw.values, nil, {}, false, nil, call)
-              (call.invocations ||= []) << inv
+              (call.invocations ||= []) << inv unless Thread.current[:mb_sound_recipe_unlisted]
               st = Recipe.state
               saved = [st.depth, st.current]
               st.depth = 0

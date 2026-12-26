@@ -67,6 +67,41 @@ RSpec.describe('mb/sound/dsl') do
     expect(Integer(out[/frames (\d+)/, 1])).to be >= 1.25 * 48000
   end
 
+  it "says at once when a file's own helper has a command's name, and lets def self replace it" do
+    helper = tmp_path('helper.rb')
+    File.write(helper, "def spectrum(x) = x\n")
+    out, status = run_song(<<~RUBY)
+      require_relative 'helper'
+      require 'mb/sound/dsl'
+
+      def tune(a, b) = a + b
+      def play(x) = x
+      def tune(a, b) = a * b
+      def my_own(x) = x + 1
+      def self.key(a, b) = a + b
+      class Reel
+        def snap(x) = x
+      end
+
+      def chord_of(x) = key(x, 2) + my_own(3)
+      puts "own: \#{chord_of(1)}"
+      begin
+        puts "theirs: \#{tune(1, 2)}"
+      rescue ArgumentError
+        puts 'ours'
+      end
+    RUBY
+    expect(status).to be_success, out
+    expect_script_warnings(/is also a word of mb-sound's/)
+    expect(out.lines.grep(/word of mb-sound's/)).to eq([
+      ['helper.rb:1', :spectrum], ['song.rb:4', :tune], ['song.rb:5', :play],
+    ].map { |at, name|
+      "#{at}: `#{name}` is also a word of mb-sound's, and calling it here gets mb-sound's, not this def: " \
+        "give yours another name, or write `def self.#{name}` to use yours\n"
+    })
+    expect(out).to include("own: 7\nours\n")
+  end
+
   it "doesn't wait again after an explicit wait, and ends right away on an exception" do
     out, status = run_song(<<~RUBY)
       require 'mb-sound/dsl'

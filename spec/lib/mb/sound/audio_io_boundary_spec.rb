@@ -9,7 +9,7 @@ require_relative '../../../support/boundary_check'
 # crossing fails here (spec/support/boundary_check.rb has the rules).
 module AudioIOBoundary
   FILES = (
-    %w[array_input background_output concealment device_input device_output exit_close ffmpeg_input ffmpeg_output
+    %w[array_input background_output concealment device_input device_output exit_close ffmpeg_input ffmpeg_log ffmpeg_output
        input_buffer_wrapper output_buffer_wrapper io_base io_input io_output jack null_input null_output device_output/queue_rule reconnector].map { |f| "mb/sound/#{f}.rb" } +
     %w[event event_log source file_source live_source input output connection_wait ports virtual_input midi_file control_map realtime_reader tempo_map bridge].map { |f| "mb/sound/midi/#{f}.rb" }
   ).freeze

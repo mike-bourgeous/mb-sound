@@ -501,6 +501,9 @@ module MB
       # #value_guess).
       DURATION_SECONDS = %i[seconds secs sec in_seconds as_seconds to_secs to_sec].freeze
 
+      # Words for how hard a note is played, tried on a Note.
+      NOTE_LEVELS = %i[vel velocity v].freeze
+
       # Mode names and wave shapes tried as methods on values (ux-friction-1
       # round 2: the maintainer's `scale.phrygian`, `A2.minor`, and
       # `1.beat.ramp.lfo`), and what they meant, or nil.
@@ -511,6 +514,10 @@ module MB
           "scale(#{name.inspect}) (a mode by name; scale(#{name.inspect}, :a) on A)"
         elsif r.is_a?(Note) && Scale.names.include?(name)
           "scale(#{name.inspect}, #{r.name}) (the mode first, then the root)"
+        elsif r.is_a?(Note) && NOTE_LEVELS.include?(name)
+          # (carols-fixes-1: `C4.vel(0.3)`, tried by four of six musicians)
+          v = e.args.length == 1 && e.args[0].is_a?(Numeric) ? RubyValue.text(e.args[0]) : 0.3
+          "#{r.name}.n8.vel(#{v}) (a note takes its velocity once it has a length; #{r.name}.n4 is a step as long as seq's)"
         elsif r.is_a?(Sequence::Duration) && Tone::WAVE_TYPES.include?(name)
           d = RubyValue.to_ruby(r)
           "#{d}.lfo.#{name} (the shape comes after .lfo; #{d}.hz.#{name} is a tone at that rate)"

@@ -202,7 +202,7 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     it 'says why a setting has no knob, by the class or the call that has it' do
       s = playing(:room, patch: ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.5, 0.2) }.reverb(:room, mix: 0.2) })
       expect { run(s) { turn :'x/reverb/output_channels', 4 } }.to raise_error(ArgumentError, /has no knob: reverb reads output_channels: once, as the sound is built/)
-      expect { run(s) { turn :'x/synth/voices', 4 } }.to raise_error(ArgumentError, /has no knob: how many voices are built/)
+      expect { run(s) { turn :'x/synth/spares', 4 } }.to raise_error(ArgumentError, /has no knob: how many voices are built beside the count/)
       expect { run(s) { turn :'x/reverb/sise', 4 } }.to raise_error(ArgumentError, /No knob :"x\/reverb\/sise"/)
     end
 

@@ -79,7 +79,9 @@ RSpec.describe('one slot table', :aggregate_failures) do
       want = want.transform_values { |pages| pages.map { |page| page.map { |n| now(inst, n) } } }
       got = table(s)
       i = info(s)
-      expect(got.keys).to match_array(want.keys)
+      # (a section with nothing but detail is no part of the table: AMP, for how
+      # many voices a sound without an amp envelope has)
+      expect(got.reject { |_, pages| (pages.flatten.compact - detail(i)).empty? }.keys).to match_array(want.keys)
       want.each do |sec, pages|
         expect(got[sec].first(pages.length)).to eq(pages), "#{sec}: #{got[sec].inspect}"
         # (pages after the table's hold what is inside the sound, never one

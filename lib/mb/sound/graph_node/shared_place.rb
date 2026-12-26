@@ -95,7 +95,7 @@ module MB
           # voices they need no keeping there, since nothing there sleeps apart;
           # what the voices read is kept in time by the synth.
           def follow_lane(_idx, nodes, reader)
-            return @synth.follow_lane(@lanes[0], nodes, reader) && self if @lanes
+            return @synth.follow_lane(lanes[0], nodes, reader) && self if @lanes
 
             now = @synth ? @synth.stream_time : @notes.select { |n| n.sample_rate == @rate }.map(&:cursor).max || @notes[0].cursor
             nodes.each { |n| n.join(now) }
@@ -103,22 +103,27 @@ module MB
           end
 
           def unfollow_lane(_idx, nodes)
-            @synth.unfollow_lane(@lanes[0], nodes) if @lanes
+            lanes.each { |l| @synth.unfollow_lane(l, nodes) } if @lanes
             self
           end
 
           def follow_handover(_idx, node, old, new)
-            @synth.follow_handover(@lanes[0], node, old, new) if @lanes
+            @synth.follow_handover(lanes[0], node, old, new) if @lanes
             self
           end
 
           # (every voice that reads the node has what it keeps in step looked
           # at again)
           def rewire_lane(_idx, node, &)
-            (@lanes || []).reduce(-> { yield }) { |change, i| -> { @synth.rewire_lane(i, node, &change) } }.call
+            (lanes || []).reduce(-> { yield }) { |change, i| -> { @synth.rewire_lane(i, node, &change) } }.call
           end
 
           def lane_graphs = nil
+          def graph_of(_at) = nil
+
+          # The lanes of the voices that all read the node, or nil: those there
+          # are now (more may join, or some leave: Synth::Growth).
+          def lanes = @lanes && @synth.voice_list.select { |v| v.node_ids.key?(@node.__id__) }.map(&:lane)
 
           # The notes to start from (MIDI::Allocator#notes_now).
           def notes_now(_idx) = @synth ? @synth.notes_now : @notes.map(&:notes_now).max_by(&:length)
@@ -128,7 +133,7 @@ module MB
             return @notes.none?(&:read?) unless @synth
             return !@synth.rendered? unless @lanes
 
-            @lanes.all? { |i| @synth.asleep?(i, node) }
+            lanes.all? { |l| @synth.asleep?(l, node) }
           end
 
           def rendered_frames = @synth&.rendered_frames

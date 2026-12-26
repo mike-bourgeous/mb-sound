@@ -246,12 +246,18 @@ module MB
         # For a node built ahead that hasn't been read yet, when it joins a
         # playing voice (Synth#follow_lane).  Returns self.
         def join(time)
-          @reader.cursor = @start_cursor = time
-          @generation = @reader.generation
-          @pending_chase = nil
+          begin_at(time)
           first_value
           take_standing(time)
           state_moved!
+        end
+
+        # #join for a node as it was made: what it holds before its first note
+        # stays.
+        def begin_at(time)
+          @reader.cursor = @start_cursor = time
+          @generation = @reader.generation
+          @pending_chase = nil
         end
 
         # Goes on from its stream's present, +now+, where its graph starts to

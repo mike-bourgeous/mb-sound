@@ -53,6 +53,10 @@ module MB
           gm(gm)
         end
 
+        # Each segment's time as given, before GM2 time scaling (x1 without
+        # its controllers): name => time.
+        attr_reader :base_times
+
         # Turns GM2 time scaling on or off (see the class description).
         # Returns self.
         def gm(enabled = true)

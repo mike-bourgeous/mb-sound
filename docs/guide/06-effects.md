@@ -20,10 +20,11 @@ A dotted-eighth echo, repeats fading by half:
 
 <!-- check: bars=2 -->
 ```ruby
-bg :pluck, pluck.delay(1.n8.dotted, feedback: 0.5)
+bg :pluck, pluck.delay(1.n8.dotted, feedback: 0.5, dry: 1)
 ```
 
-Delay times are note lengths, so they follow the tempo.  A tape echo with
+`delay` gives only the echoes; `dry: 1` keeps the note they repeat.  Delay
+times are note lengths, so they follow the tempo.  A tape echo with
 its wobble and darkening repeats, a plate reverb, a chorus:
 
 <!-- check: bars=2 -->

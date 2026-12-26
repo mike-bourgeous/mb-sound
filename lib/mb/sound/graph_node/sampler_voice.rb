@@ -101,6 +101,13 @@ module MB
         # The channel of the instrument's samples played.
         attr_reader :channel
 
+        # True for a voice that plays its sample once by itself, with no
+        # notes.
+        def once? = @once
+
+        # Semitones added to every note.
+        def semitones = @transpose
+
         # The random seed for round robins.
         attr_reader :seed
 

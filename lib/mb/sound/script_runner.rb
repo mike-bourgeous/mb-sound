@@ -798,7 +798,7 @@ module MB
             o.on('--lufs LUFS', 'Loudness target for a render (LUFS, or a name like spotify): the mastering preset\'s, else normalizes the file') { |v|
               @options[:lufs] = v.match?(/\A[-+]?\d/) ? Float(v) : v.to_sym
             }
-            o.on('--seek', 'With --from in a render: seek there (faster, fresh state: no tails from before) instead of playing up to it') { @options[:seek] = true }
+            o.on('--seek', 'With --from in a render: seek there (faster, fresh state: no tails from before, parts still playing start over) instead of playing up to it') { @options[:seek] = true }
             o.on(
               '--take [FILE]',
               'Record the run as a take and save its replay script to FILE (default: the takes directory; replay with ' \

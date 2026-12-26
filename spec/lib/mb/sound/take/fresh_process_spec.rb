@@ -91,6 +91,28 @@ RSpec.describe(MB::Sound::Take, 'replayed in a fresh process') do
     expect(difference(live, again)).to be < 1e-6
   end
 
+  it 'has the voices of a turned count join and leave on the frames they did (Synth::Growth)' do
+    live, again, = both([
+      'track(:lead) { |c| c.synth(voices: 4) { |v, i| v.hz.saw.lp4(per_voice(300.0..4000.0)) * v.amp_env }.at(-20.db) }; ' \
+      'bg :lead, (seq([A3, E4]).n2 | seq([C3, E3, G3, B3, D4, F4]).n4).loop, on: :now',
+      'turn :"lead/voices", 9', 'turn :"lead/voices", 3', 'undo', 'turn :"lead/voices", 12, on: :bar',
+    ], gap: 0.7)
+    expect(difference(live, again)).to eq(0)
+  end
+
+  # (a review's find, read-voices: the sound built again had 9 voices at once
+  # live, and grew them late in the replay, whose lines run on the thread that
+  # renders)
+  it 'has them where the sound is built again as the count moves, by a line or at a bar, and with an LFO on it' do
+    live, again, = both([
+      'track(:lead, seq([C3, E3, G3], [D3, F3, A3]).n2.loop) { |c| c.synth(voices: 4) { |v, i| v.hz.saw.lp4(900) * v.amp_env(0.01, 0.2, 0.6, 0.5) }.at(-20.db) }; bg :lead, on: :now',
+      'turn :"lead/voices", 9', 'fx :lead, ->(s) { s.delay(0.1, feedback: 0.3) }', 'at_bar(3) { fx :lead, ->(s) { s.delay(0.2, feedback: 0.3) } }',
+      'turn :"lead/voices", 0.7.hz.lfo.at(2..14)', '1', 'mute :lead', 'turn :"lead/voices", 6; unmute :lead', 'snap :a; turn :"lead/voices", 13',
+      'recall :a, over: 1.n2', 'fx :lead, ->(s) { s.delay(0.1, feedback: 0.5) }',
+    ], gap: 0.6)
+    expect(difference(live, again)).to eq(0)
+  end
+
   it 'draws the seeds a random audition drew, so what comes after it sounds as it did' do
     live, again, text, = both([
       'play 110.hz.saw.rnd.at(-180.db).until(1.beat)',

@@ -1423,7 +1423,8 @@ module MB
       # buffer size the whole render has); stems start there too.
       # +preroll: false+ seeks there instead (Session#seek, as `seek :drop`
       # in the console): faster for a section late in a long song, with
-      # fresh state (no tails from before).  See RenderWindow.
+      # fresh state: no tails from before, parts over by then left out, and
+      # one still playing there from its beginning.  See RenderWindow.
       #
       #     render 'drop.flac', from: :drop, bars: 8 { my_song }
       #     render 'drop.flac', from: :drop, to: :breakdown, preroll: false { my_song }
@@ -1794,7 +1795,7 @@ module MB
                                 "(preroll: false, or a song_script's --seek, starts there fresh and sooner)\e[0m")
               end
             end
-            skip = RenderWindow.preroll(session, from, buffer_size: buffer_size, limit: limit, progress: progress)
+            skip = RenderWindow.preroll(session, from, buffer_size: buffer_size, limit: limit, repeating: !!(bars || seconds || to), progress: progress)
             from_pos = RenderWindow.position(session, from, 0)
           else
             from_pos = RenderWindow.seek(session, from)
@@ -1934,9 +1935,13 @@ module MB
         failed = true
         raise
       ensure
-        session&.stems&.close(session.frame - (hold&.trimmed || 0))
-        hold&.flush
-        session&.close
+        begin
+          session&.stems&.close(session.frame - (hold&.trimmed || 0))
+        ensure
+          # (a mix whose ffmpeg quit was closed by the error being raised)
+          hold&.flush unless failed && hold.respond_to?(:closed?) && hold.closed?
+          session&.close
+        end
         # An error before the first frame (a --from the song lacks, a patch
         # that raises) leaves no empty file behind (ux-fix-2), but a file
         # the render didn't open (FileExists without overwrite: +output+

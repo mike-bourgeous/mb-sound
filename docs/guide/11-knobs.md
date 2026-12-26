@@ -243,6 +243,25 @@ recall :smooth, over: 1
 - A knob that follows a link stays with its link.
 - `snaps` lists them.
 
+## More voices, or fewer
+
+How many notes a sound plays at once is a knob too, while it plays:
+
+<!-- check: bars=1 -->
+```ruby
+turn :"pad/voices", 12
+```
+
+<!-- check: quiet -->
+```ruby
+undo
+```
+
+- What sounds goes on; the new voices wait for the next notes.
+- With fewer voices than you hold, the oldest notes stop.
+- A bass or a lead that plays one note at a time has no such knob: type
+  its line again with the `voices:` you want.
+
 ## Sends are cables too
 
 A send to a bus (chapter 6) has a name, `:"pad>echo"`, and that name is a

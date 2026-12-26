@@ -1525,9 +1525,12 @@ module MB
         t.spread_band(phase, rate)
       end
 
-      # Adds the given other +tone+ as a frequency modulator for this tone,
-      # using the given modulation +index+ in Hz (good values range from 100
-      # to 10000; the index can also be applied to the other Tone using #at).
+      # Frequency modulation, its depth (+index+) in Hz: adds the given other
+      # +tone+, times +index+, to this tone's frequency (good values range
+      # from 100 to 10000; the index can also be applied to the other Tone
+      # using #at).  An index in radians, as FM synths and books count it, is
+      # for #pm (`pm(330.hz, 2.5.rad)`, the same sound for a sine modulator)
+      # or times the modulator's frequency here (`fm(330.hz, 2.5 * 330)`).
       # The index is a number or a node: an envelope as the index makes a
       # sound that is bright at the strike and mellows as it rings.  This is
       # true linear frequency modulation -- the rate of phase is modulated --
@@ -1613,8 +1616,10 @@ module MB
         end
       end
 
-      # Adds the given other +tone+ or signal graph as a phase modulation
-      # source for this tone.  Like #fm, but added to the phase given to the
+      # Phase modulation, its depth (+index+) in cycles, or in radians with
+      # `2.5.rad` (an FM index as FM synths and books count it; 2.5 alone is
+      # 2.5 cycles, 15.7 radians): adds the given other +tone+ or signal
+      # graph to this tone's phase.  Like #fm, but added to the phase given to the
       # oscillator, rather than to the frequency itself.  The phase
       # modulation is in cycles: the modulator's output (times +index+, a
       # number or node, if given) is a phase offset in cycles, so

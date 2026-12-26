@@ -109,9 +109,9 @@ RSpec.describe('Sleeper random catch-up', :aggregate_failures) do
       synth = m::Synth.new(riff.notes, voices: 2) { |v| m.noise * env(v) + m.drift(5) * env(v) * 0.1 }
       m.seed(5)
       awake = m::Synth.new(riff.notes, voices: 2, skip_idle: false) { |v| m.noise * env(v) + m.drift(5) * env(v) * 0.1 }
-      tone = ->(s) { s.instance_variable_get(:@lane_graphs)[1].find { |n| n.is_a?(m::Tone) && m::NodeTraits.of(n).catch_up } }
+      tone = ->(s) { s.voice_list[1].graph.find { |n| n.is_a?(m::Tone) && m::NodeTraits.of(n).catch_up } }
       # (the second lane sleeps from its first silent cell on)
-      until synth.skipped_lanes.include?(1) && synth.instance_variable_get(:@slept)[1] > 0
+      until synth.skipped_lanes.include?(1) && synth.voice_list[1].slept > 0
         synth.sample(800)
         awake.sample(800)
       end
