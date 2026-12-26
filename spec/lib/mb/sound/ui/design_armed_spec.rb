@@ -24,7 +24,7 @@ RSpec.describe('a track whose clip was stopped', :aggregate_failures) do
 
   # Tracks whose voices put out their note's number: what is heard says which
   # clip, or key, plays (:bass's times 1000).
-  ARMED_LEAD = 'track(:lead, seq(C3, E3).n8.loop) { |c| c.synth(voices: 1) { |v| v.number * v.gate } }'
+  ARMED_LEAD = 'track(:lead, seq(C3, E3).n8.loop) { |c| c.synth(voices: 1) { |v| v.number * v.gate } }'.freeze
   ARMED_BASS = 'track(:bass, seq(C1).n8.loop) { |c| c.synth(voices: 1) { |v| v.number * v.gate * 1000 } }'
   ARM_LEAD = "arm :lead, input: 'K'"
 
@@ -101,6 +101,7 @@ RSpec.describe('a track whose clip was stopped', :aggregate_failures) do
       line('stop :all, fade: 0')
       notes(1)
       line(design)
+      expect(@session.arrangement.arm_problems).to eq([])
       expect(notes(1.5)).to eq([])
       expect(notes(2)).to eq([60]), design
     end
@@ -112,7 +113,13 @@ RSpec.describe('a track whose clip was stopped', :aggregate_failures) do
     expect(notes(3)).to eq([55])
     line('stop :lead')
     line('design :off')
+    line("arm :lead, input: 'K', monitor: false") # (for recording alone)
+    notes(1)
+    expect(line('design :lead').to_s).to include('plays its clip on MAIN')
+    line('design :off')
     line('disarm :lead')
+    line('stop :lead, fade: 0')
+    notes(1)
     expect(line('design :lead').to_s).to include('plays its clip on MAIN')
     expect_true_to_ear
     line('wire :lead, seq(R).n1.loop.stream')
@@ -140,6 +147,15 @@ RSpec.describe('a track whose clip was stopped', :aggregate_failures) do
       expect(notes).to eq([]), lines.inspect
       expect(@session.arrangement.arm_problems).to eq([])
     end
+  end
+
+  it 'finds nothing to resume on a track without a clip, whose kept synth only waited for keys' do
+    start('track(:lead) { |c| c.synth(voices: 1) { |v| v.number * v.gate } }', ARM_LEAD)
+    notes(1)
+    line('disarm :lead')
+    notes(1)
+    line('resume :lead')
+    expect(@session.playing_after_queue?(:lead)).to eq(false)
   end
 
   it 'leaves the other tracks and the scene alone when a stop with the keys on is undone in the next section' do
@@ -181,39 +197,144 @@ RSpec.describe('a track whose clip was stopped', :aggregate_failures) do
     $stderr = was
   end
 
-  WALK_LINES = [
-    'bg :lead, on: :now', 'bg :lead', 'stop :lead', 'stop :lead, fade: 0', 'stop :lead, on: :bar', 'stop :all, fade: 0', 'undo', 'undo on: :now', 'redo!', 'redo! on: :now',
-    'design :lead', 'design :lead, keys: false', 'design :pad', 'design :off', ARM_LEAD, "arm :pad, input: 'K'", 'disarm :lead', 'disarm', ARMED_LEAD,
-    ARMED_LEAD.sub('v.gate', 'v.gate * 1.0'), ARMED_LEAD.sub('C3, E3', 'G3'), 'go :on', 'go :quiet, on: :now', 'go :other', 'resume :lead', 'level :lead, 1',
-    'MB::Sound::Session.current.arrangement.screen_keys(:lead)', 'MB::Sound::Session.current.arrangement.screen_keys(nil)', 'cue :lead', 'launch :lead', 'swap :lead, seq(A3).n8.loop',
-  ].freeze
+  it 'says what will sound while the last lines wait for their bar' do
+    code = ARMED_LEAD.sub('v.gate', 'v.gate * 1.0')
+    [
+      [[], ['stop :lead, on: :bar'], false],
+      [[], ['stop :lead, on: :bar', 'undo'], true],
+      [[], ['stop :lead, on: :bar', 'undo', 'redo!'], false],
+      [[], [code, 'stop :lead'], false],
+      [[], ['stop :lead, on: :bar', code], false],
+      [[], ['go :quiet'], false],
+      [['stop :lead'], ['bg :lead'], true],
+      [['stop :lead'], ['bg :lead', 'undo'], false],
+      [['stop :lead'], ['bg :lead', 'undo', 'redo!'], true],
+      [['stop :lead'], ['swap :lead, seq(G3).n8.loop'], true],
+      [['stop :lead'], ['undo'], true],
+      [['stop :lead', 'undo on: :now'], ['redo!'], false],
+      [['stop :all, fade: 0', 'bg :lead, on: :now'], ['undo'], false],
+    ].each do |landed, waiting, plays|
+      start(ARMED_LEAD, 'scene :quiet, lead: :off', ARM_LEAD, 'bg :lead, on: :now')
+      notes(0.6)
+      landed.each { |l| line(l); notes(0.6) }
+      waiting.each { |l| line(l) }
+      expect(@session.arrangement.clip_playing?(:lead)).to eq(plays), [landed, waiting].inspect
+      notes(2.1)
+      expect([@session.arrangement.clip_playing?(:lead), notes(0.6).any?]).to eq([plays, plays]), [landed, waiting].inspect
+    end
+  end
 
-  def walk(seed, steps)
+  # (its drums that only the keys play, and rows a shorter kit dropped, are
+  # silent on clips of their own)
+  it 'knows that a stopped drum kit is silent, and brings it back' do
+    beat = ->(rows) { "track :lead, grid(#{rows}).loop, L.kit.tr909" }
+    [
+      [beat.("kick: 'x...', clap: '..x.'"), 'bg :lead, on: :now', ARM_LEAD, beat.("kick: 'x.x.', clap: '..x.'")],
+      [beat.("kick: 'x...', clap: '..x.'"), ARM_LEAD, 'bg :lead, on: :now', "bg :lead, grid(kick: 'x.x.').loop, on: :now"],
+      [ARM_LEAD.sub('arm', beat.("kick: 'x...'") + '; arm'), 'bg :lead, on: :now'],
+    ].each do |lines|
+      start(*lines)
+      expect([loud?, @session.arrangement.clip_playing?(:lead)]).to eq([true, true]), lines.inspect
+      2.times do
+        line('stop :lead')
+        loud?(2)
+        expect(line('design :lead').to_s).to include('its clip is silent')
+        expect([loud?, @session.arrangement.clip_playing?(:lead), @session.keys_on?(:lead)]).to eq([false, false, true]), lines.inspect
+        line('bg :lead, on: :now')
+        expect([loud?, @session.arrangement.clip_playing?(:lead)]).to eq([true, true]), lines.inspect
+      end
+    end
+  end
+
+  # True if anything is heard over the next +seconds+.
+  def loud?(seconds = 1.5)
+    Array.new((seconds * 60).ceil) { @session.process_buffer[0].dup.tap { |x| @heard << x }.abs.max }.max > 1e-3
+  end
+
+  it 'replays a stop in a scheduled block, and does nothing for a stop that changed nothing in a take' do
+    start(ARMED_LEAD, 'bg :lead, on: :now', ARM_LEAD, 'at_bar(2) { stop :lead }')
+    expect { expect(notes(3)).to contain_exactly(48, 52) }.to output(/its clip stops/).to_stderr
+    expect(notes(1)).to eq([])
+    out = replayed(@take.to_ruby)
+    expect(split(out[-48_000..].to_a.each_slice(800).select { |x| x.length == 800 }, :lead)).to eq([])
+
+    # (a take from before this branch, where the track counted as resting)
+    start(ARMED_LEAD, 'bg :lead, on: :now', ARM_LEAD)
+    notes(1)
+    line('stop :lead')
+    notes(2)
+    code = @take.to_ruby
+    stop = code[/^  r\.line .*\n    stop :lead\n/]
+    out = replayed(code.sub(stop, stop.sub(/, \[.*?\], <</, ', [], <<')))
+    expect(split(out[-48_000..].to_a.each_slice(800).select { |x| x.length == 800 }, :lead)).to contain_exactly(48, 52)
+  end
+
+  # The lines a walk draws from, for a track whose line is +lead+, with what
+  # else it may be typed as and other clips.
+  walk_lines = ->(lead, retyped, other, clips) {
+    [
+      'bg :lead, on: :now', 'bg :lead', 'stop :lead', 'stop :lead, fade: 0', 'stop :lead, on: :bar', 'stop :all, fade: 0', 'undo', 'undo on: :now', 'redo!', 'redo! on: :now',
+      'design :lead', 'design :lead, keys: false', 'design :pad', 'design :off', ARM_LEAD, "arm :pad, input: 'K'", 'disarm :lead', 'disarm', lead, retyped, other,
+      'go :on', 'go :quiet, on: :now', 'go :other', 'resume :lead', 'level :lead, 1', 'cue :lead', 'launch :lead', "swap :lead, #{clips[1]}",
+      'MB::Sound::Session.current.arrangement.screen_keys(:lead)', 'MB::Sound::Session.current.arrangement.screen_keys(nil)',
+    ]
+  }
+  MELODY_WALK = [ARMED_LEAD, ['seq(D3).n8.loop', 'seq(A3).n8.loop'], 0.6, walk_lines.(ARMED_LEAD, ARMED_LEAD.sub('v.gate', 'v.gate * 1.0'), ARMED_LEAD.sub('C3, E3', 'G3'), ['seq(D3).n8.loop', 'seq(A3).n8.loop'])].freeze
+  KIT_LINE = "track :lead, grid(8, kick: 'x...x...', clap: '..x...x.').loop, L.kit.tr909"
+  KIT_CLIPS = ["grid(8, kick: 'x.x.x.x.').loop", "grid(8, kick: 'x...x...', clap: 'x...x...', rim: '.x.x.x.x').loop"].freeze
+  KIT_WALK = [KIT_LINE, KIT_CLIPS, 2, walk_lines.(KIT_LINE, KIT_LINE.sub('L.kit.tr909', 'L.kit.tr808'), KIT_LINE.sub("'x...x...', clap", "'x.x.x.x.', snare"), KIT_CLIPS)].freeze
+
+  # +steps+ times: up to three lines, some before the last has landed, then what
+  # the track says against what sounds.  +settle+: seconds until all has landed
+  # and rung out.
+  def walk(seed, steps, kind = MELODY_WALK)
+    lead, clips, settle, lines = kind
     rng = Random.new(seed)
-    start(ARMED_LEAD, 'track(:pad, seq(R).n1.loop) { |c| c.synth(voices: 1) { |v| v.gate * 0 } }', 'scene :on, lead: :on', 'scene :quiet, lead: :off', 'scene :other, lead: seq(D3).n8.loop', bpm: 480)
+    start(lead, 'track(:pad, seq(R).n1.loop) { |c| c.synth(voices: 1) { |v| v.gate * 0 } }', 'scene :on, lead: :on', 'scene :quiet, lead: :off', "scene :other, lead: #{clips[0]}", bpm: 480)
     log = []
     steps.times do
       rng.rand(1..3).times do
-        log << WALK_LINES.sample(random: rng)
+        log << lines.sample(random: rng)
         begin
           line(log.last)
         rescue ArgumentError => e
           log[-1] = "#{log.last} (#{e.message[0, 50]})"
         end
-        notes(rng.rand * 0.2) if rng.rand < 0.5
+        notes(rng.rand * 0.2) if rng.rand < 0.4
       end
-      notes(0.6) # (all that waits has landed)
-      expect_true_to_ear("seed #{seed}, #{log.last(12).inspect}", 0.3)
+      notes(settle)
+      says = @session.arrangement.clip_playing?(:lead)
+      heard = loud?(0.6)
+      expect(says).to eq(heard), "seed #{seed}, #{log.last(12).inspect}: says #{says ? 'its clip plays' : 'its clip is silent'}, which #{heard ? 'sounds' : "doesn't sound"}"
     end
   end
 
-  ([RSpec.configuration.seed] + [1, 2, 3]).each_with_index do |seed, i|
-    it "says what sounds through a random walk (seed #{i.zero? ? 'from RSpec' : seed})" do
-      walk(seed, 14)
+  # The notes heard in +out+, one after another, without how long they rest (a
+  # replay doesn't wait where the timeline stood still).
+  def melody(out)
+    (0...out.length / 800).map { |i| out[i * 800 + 400].round }.chunk_while { |x, y| x == y }.select { |c| c.length > 2 && c[0] != 0 }.map(&:first).chunk_while { |x, y| x == y }.map(&:first)
+  end
+
+  ([RSpec.configuration.seed] + [1, 2]).each_with_index do |seed, i|
+    name = i.zero? ? 'from RSpec' : seed
+    it "says what sounds through a random walk (seed #{name})" do
+      walk(seed, 12)
+    end
+
+    it "says what sounds through a random walk of a drum kit (seed #{name})" do
+      walk(seed, 6, KIT_WALK)
     end
   end
 
-  it 'says what sounds through more random walks', :slow, render_budget: { seconds: 1600, reason: '60 walks of about 20 s' } do
+  # (1024: a retyped line waited for its bar as `stop :all` took its graph, and
+  # the replay, where it still waits, asked the queue for it)
+  it 'replays a random walk' do
+    walk(1024, 16)
+    expect(melody(replayed(@take.to_ruby))).to eq(melody(SpecBuffers.join(@heard)))
+  end
+
+  it 'says what sounds through more random walks', :slow, render_budget: { seconds: 3000, reason: '60 walks of about 20 s and 20 of about 35 s' } do
     (100...160).each { |seed| walk(seed, 20) }
+    (100...120).each { |seed| walk(seed, 10, KIT_WALK) }
   end
 end

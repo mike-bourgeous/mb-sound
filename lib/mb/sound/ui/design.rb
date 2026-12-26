@@ -231,7 +231,7 @@ module MB
               keep_surface_pane
             else UI.off
             end
-            playing = @last && !Session.current.chain_name?(@last) ? "; #{@last.inspect} plays on (stop #{@last.inspect})" : ''
+            playing = @last && !Session.current.chain_name?(@last) && Session.current.arrangement.clip_playing?(@last) ? "; #{@last.inspect} plays on (stop #{@last.inspect})" : ''
             "design off: #{kind == :tiles || kind == :band ? "back to ui #{name.inspect}" : 'ui off'}#{playing}#{keys.map { |m| "; #{m}" }.join}"
           end
 

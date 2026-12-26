@@ -69,10 +69,7 @@ module MB
 
         # True if the player named +name+ (playing, stopped, or waiting to
         # start) plays nothing but silent clips (Hands.rest_for).
-        def rests?(name)
-          list = timeline_nodes_of(name).grep(MIDI::ClipSource).select(&:port)
-          !list.empty? && list.all? { |s| resting_source?(s) }
-        end
+        def rests?(name) = !rest_of_nodes(timeline_nodes_of(name)).nil?
 
         # The silent clip or kit (Hands.rest_for) that is all player +name+ plays
         # of clips once the changes waiting in the queue have landed, or nil:
@@ -98,16 +95,11 @@ module MB
         private
 
         # (@mutex held, or a player that is no longer in use)
-        def waits_for_keys?(p)
-          list = p.timeline_nodes.grep(MIDI::ClipSource).select(&:port)
-          !list.empty? && list.all? { |s| resting_source?(s) }
-        end
+        def waits_for_keys?(p) = !rest_of_nodes(p.timeline_nodes).nil?
 
         # True if stopped player +p+ is only a synth for the keys: its track has
         # no clip that `resume` could bring back.
         def hidden_rest?(name, p) = waits_for_keys?(p) && @arrangement&.clip_of(name).nil?
-
-        def resting_source?(s) = Hands.rest?(s.ring_clip || s.pending_clip || s.clip)
 
         # #rest_after_queue as of queued Change +change+, before it lands (nil:
         # after the last one).  Called with @render_lock held.
@@ -135,18 +127,23 @@ module MB
         end
 
         # The silent clip that clip sources +nodes+ play, or nil.
-        def rest_of_nodes(nodes)
-          first = nil
-          nodes.each do |n|
-            next unless n.is_a?(MIDI::ClipSource) && n.port
-            return nil unless resting_source?(n)
-            first ||= n
-          end
-          first && Hands.rest_of(first.ring_clip || first.pending_clip || first.clip)
-        end
+        def rest_of_nodes(nodes) = rest_in(nodes) { |n| (n.ring_clip || n.pending_clip || n.clip) if n.is_a?(MIDI::ClipSource) && n.port } || nil
 
-        # The silent clip or kit that all of +clips+ are of, or false.
-        def rest_in(clips) = !clips.empty? && clips.all? { |c| Hands.rest?(c) } && Hands.rest_of(clips[0])
+        # The silent clip or kit (Hands.rest_for) that all of +list+ are of, or
+        # false: its clips, or what the block gives for each (nil for none).
+        # Empty clips beside it don't count: a kit's drums that only the keys
+        # play wait on ones of their own, and so do rows it no longer has.
+        def rest_in(list)
+          rest = nil
+          list.each do |x|
+            clip = block_given? ? yield(x) : x
+            next if clip.nil?
+            if Hands.rest?(clip) then rest ||= clip
+            elsif !clip.events.empty? then return false
+            end
+          end
+          !rest.nil? && Hands.rest_of(rest)
+        end
 
         def init_track_keys
           @hands = {}.freeze

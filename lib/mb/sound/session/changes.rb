@@ -177,7 +177,7 @@ module MB
         # +follows+ (a queued Change), until that has landed, no earlier than
         # it.
         def change(kind, subject, time, data: {}, undoes: nil, starts: nil, graph: nil, split: false, spill: false, hold: nil, follows: nil, knob: nil,
-          restores: nil, &action)
+          restores: nil, rest: nil, &action)
           raise IOError, 'Session is closed' if @closed
           raise ArgumentError, 'Pass a block to apply the change' unless action
 
@@ -219,7 +219,7 @@ module MB
             check_late(kind, subject, time, pos) unless queue
             seq = @journal.next_seq
             c = Change.new(seq: seq, kind: kind, subject: subject, time: time, action: action, starts: starts, graph: graph, split: split, spill: spill, hold: hold,
-                           follows: follows, knob: knob, restores: restores, known_at: queue && context.now ? [epoch, context.now].freeze : nil)
+                           follows: follows, knob: knob, restores: restores, rest: rest, known_at: queue && context.now ? [epoch, context.now].freeze : nil)
 
             c.entry = @journal.add(Journal::Entry.new(
               seq: seq, kind: kind, subject: subject,

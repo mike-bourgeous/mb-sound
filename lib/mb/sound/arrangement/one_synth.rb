@@ -154,7 +154,10 @@ module MB
         def rest_clip(name, time)
           tr = tracks[name]
           return nil unless one_synth? && tr&.patch? && @session.playing_after_queue?(name) && !keys_of(name).empty? && @session.hands?(name)&.ports?
-          return :rested if resting?(name)
+          # (nor was there anything to stop where a take's line changed nothing: a
+          # track that wrongly counted as resting, before 2026-12-26)
+          forced = Session.context&.forced
+          return :rested if resting?(name) || (forced && forced.first.nil?)
           @session.swap(name, { tr.clip => Session::Hands.rest_for(tr.clip) }, start_time: early(tr, time || @session.now))
           :rested
         rescue ArgumentError
