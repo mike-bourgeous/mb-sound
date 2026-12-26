@@ -1,4 +1,6 @@
-# What a track says of its clip is what sounds (Session#rest_after_queue).
+# What a track says of its clip is what sounds (Session#rest_after_queue), and
+# `design` starts no clip on a track with a keyboard armed (the maintainer,
+# 2026-12-26: "clip started playing again even though I have the kronos").
 RSpec.describe('a track whose clip was stopped', :aggregate_failures) do
   let(:ev) { MB::Sound::MIDI::Event }
   let(:b) { MB::Sound::Take.console_binding }
@@ -61,6 +63,65 @@ RSpec.describe('a track whose clip was stopped', :aggregate_failures) do
     expect(says).to eq(heard.any?), "#{label}: says #{says ? 'its clip plays' : 'its clip is silent'}, heard #{heard}"
   end
 
+  it 'is left silent by design with a keyboard armed, the line saying so, and played by the keys; bg starts it' do
+    start(ARMED_LEAD, 'bg :lead, on: :now', ARM_LEAD, 'stop :lead', key: 6)
+    expect(notes).to eq([])
+    expect(line('design :lead').to_s).to include('its clip is silent, the keys play it (bg :lead starts it)', 'K plays :lead')
+    expect(notes(3)).to eq([])
+    expect(notes(2)).to eq([60])
+    line('bg :lead')
+    expect(notes(3)).to contain_exactly(48, 52)
+    expect(line('design :lead').to_s).to include(', playing;')
+    expect_true_to_ear
+  end
+
+  it "is left silent in every order of stop, arm, and retyping, by a scene's :off, and once another track had the keys" do
+    [
+      ['stop :lead, fade: 0', ARM_LEAD],
+      [ARM_LEAD, 'stop :lead', ARMED_LEAD.sub('v.gate', 'v.gate * 1.0')],
+      [ARM_LEAD, 'stop :all, fade: 0'],
+      [ARM_LEAD, 'stop :lead', 'undo on: :now', 'redo! on: :now'],
+      ['stop :lead, fade: 0', 'undo on: :now', 'redo! on: :now', ARM_LEAD],
+      ['scene :quiet, lead: :off', 'go :quiet, on: :now', ARM_LEAD],
+      [ARM_LEAD, 'stop :lead', 'track(:pad, seq(R).n1.loop) { |c| c.synth(voices: 1) { |v| v.gate } }', 'design :pad'],
+    ].each do |lines|
+      start(ARMED_LEAD, 'bg :lead, on: :now')
+      lines.each { |l| line(l); notes(0.6) }
+      expect(line('design :lead').to_s).to include('its clip is silent'), lines.inspect
+      expect_true_to_ear(lines)
+      line('bg :lead')
+      expect_true_to_ear(lines)
+    end
+  end
+
+  it 'has a synth for its keys after stop :all where design moves another keyboard, or none' do
+    ['design :lead', 'design :lead, keys: false'].each do |design|
+      start(ARMED_LEAD, 'track(:pad, seq(R).n1.loop) { |c| c.synth(voices: 1) { |v| v.gate } }', "arm :pad, input: 'N'", 'bg :lead, on: :now', ARM_LEAD, key: 4)
+      notes(1)
+      line('stop :all, fade: 0')
+      notes(1)
+      line(design)
+      expect(notes(1.5)).to eq([])
+      expect(notes(2)).to eq([60]), design
+    end
+  end
+
+  it 'plays with design where a clip is given, where no keyboard is armed, and where the keys are a wire' do
+    start(ARMED_LEAD, ARM_LEAD)
+    expect(line('design :lead, seq(G3).n8.loop').to_s).to include('plays its clip on MAIN')
+    expect(notes(3)).to eq([55])
+    line('stop :lead')
+    line('design :off')
+    line('disarm :lead')
+    expect(line('design :lead').to_s).to include('plays its clip on MAIN')
+    expect_true_to_ear
+    line('wire :lead, seq(R).n1.loop.stream')
+    line('stop :lead')
+    notes(1)
+    expect(line('design :lead').to_s).to include('plays its clip on MAIN')
+    expect_true_to_ear
+  end
+
   # (the arrangement kept its own list of the tracks that rest, which an undo
   # didn't know of where the synth had started for keys outside its steps)
   it 'can be stopped after undo brings its clip back, whatever brought its keys' do
@@ -68,6 +129,8 @@ RSpec.describe('a track whose clip was stopped', :aggregate_failures) do
     [
       ['stop :lead, fade: 0', screen, 'undo on: :now'],
       [ARM_LEAD, 'design :lead', 'stop :all, fade: 0', 'level :lead, 1', 'undo on: :now', 'undo on: :now'],
+      [ARM_LEAD, 'stop :all, fade: 0', 'design :lead', 'undo on: :now'],
+      ['stop :lead, fade: 0', ARM_LEAD, 'design :lead', 'undo on: :now', 'undo on: :now'],
     ].each do |lines|
       start(ARMED_LEAD, 'bg :lead, on: :now')
       notes(1)
@@ -88,6 +151,34 @@ RSpec.describe('a track whose clip was stopped', :aggregate_failures) do
     line('undo on: :now')
     expect(@session.arrangement.undo_state.then { |s| [s[:scene], s[:tracks][:lead].clip.events.map(&:value)] }).to eq([:b, [57]])
     expect(notes(1, track: :bass)).to eq([24])
+  end
+
+  it 'replays: the clip stays silent, and a take from before this starts it, as it did' do
+    start(ARMED_LEAD, 'bg :lead, on: :now', ARM_LEAD)
+    notes(1)
+    line('stop :lead')
+    notes
+    line('design :lead')
+    notes
+    code = @take.to_ruby
+    expect(code).to include('[:clip, :lead, :silent]')
+    live = SpecBuffers.join(@heard)
+    now = replayed(code)
+    n = [now.length, live.length].min
+    expect((now[0...n] - live[0...n]).abs.max).to be < 1e-6
+    before = replayed(code.sub(/(, )?\[:clip, :lead, :silent\](, )?/, ''))
+    expect(before[(4.5 * 48_000).to_i..].abs.max).to be > 40
+  end
+
+  def replayed(code)
+    out = []
+    r = b.eval(code[/^MB::Sound::Take::Replay\.new.*^end/m])
+    was = $stderr
+    $stderr = StringIO.new
+    r.render(MB::Sound::NullOutput.new(channels: 2, sleep: false), tail: 0) { |m| out << m[0].dup }
+    SpecBuffers.join(out)
+  ensure
+    $stderr = was
   end
 
   WALK_LINES = [
