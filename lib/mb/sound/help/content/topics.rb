@@ -335,7 +335,12 @@ module MB
         takes 4 bars to come back down.  It starts at its first keyframe
         when it launches.  `loop: true` repeats it, back to the first value
         over one more step: `tween([100.hz, 5000.hz], 2.bars, loop: true)`
-        is up and down every 4 bars.
+        is up and down every 4 bars.  `over:` is the whole length instead:
+        `tween([300.hz, 3000.hz], over: 8.bars)`.  Or give each value its
+        time, as in `turn`: `tween(0 => 300.hz, 8 => 3000.hz, 12 =>
+        800.hz)` in bars (or lengths) from the start, or the song's bar
+        numbers, `tween(bar(1) => 300.hz, bar(33) => 3000.hz)`, which moves
+        with the timeline wherever the sound starts.
         `curve:` may be a list, one per step, cycling like the steps
         (breakpoint automation, each segment with its own shape: `:hold
         :linear :fast :slow :smooth :sharp`), and so may a glide's `shape:`, one
@@ -359,6 +364,9 @@ module MB
       end
       example 'a filter that opens over a bar and stays open (a one-shot tween)' do
         bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar)).until(2.bars)
+      end
+      example 'values at their own times: open for a bar, half shut by the next beat' do
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween(0 => 200.hz, 1 => 3000.hz, 5.beats => 700.hz)).until(2.bars)
       end
       example 'a curve per step: up fast, hold and drop, then back along :sharp (looping)' do
         bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz, 600.hz], 2.beats, curve: [:fast, :hold, :sharp], loop: true)).until(2.bars)

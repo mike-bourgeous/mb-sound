@@ -355,6 +355,10 @@ module GraphSweep
       ['tween and glide', ->(c) {
         c.sig.filter(:lowpass, cutoff: c.s.tween([300.0, 3000.0, 600.0], 1.n64, curve: :smooth), quality: 2) + c.notes.hz.glide(0.002, from: 110.hz).square.at(0.3)
       }],
+      # Values with times, from the start and on the timeline (Sequence::TweenKeys)
+      ['tween with times and bar numbers', ->(c) {
+        c.sig * c.s.tween(0 => 0.0, 1.n64 => 1.0, 3.n64 => 0.25) + c.sig * c.s.tween(c.s.bar(1.02) => 0.0, c.s.bar(1.05) => 0.5)
+      }],
       # A curve per step (Glide curve lists, Chase#index; tween-curves-1)
       ['tween with a curve per step', ->(c) {
         c.sig * c.s.tween([0.0, 1.0, 0.25, 0.75], [1.n64, 1.n32], curve: [:fast, :hold, MB::Sound::Curve[:elastic, overshoot: 0.3]])

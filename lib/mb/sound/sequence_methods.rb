@@ -379,6 +379,25 @@ module MB
       # that is on the timeline.  +loop: true+ repeats it (back to the
       # first value over the last step), for LFO-like sweeps.
       #
+      # Values can also say when they come, as in `turn` (carols-answers-1):
+      #
+      # - `time => value`: 0, bars (a number), or lengths (`8.bars`,
+      #   `10.seconds`) from where the tween starts, in any order;
+      # - `bar(n) => value`: the song's own bar numbers.  The value is where
+      #   the timeline has it wherever the sound is launched or the song is
+      #   sought to, so one tween moves over a whole song;
+      # - +over:+: how long the values given take together (a number of bars
+      #   or a length), in even steps.
+      #
+      # Before its first time a tween has its first value, after its last the
+      # last.  A looping one ends, and starts again, at its last time, on the
+      # value it began with.
+      #
+      #     tween(0 => 300.hz, 8 => 3000.hz, 12 => 800.hz)       # bars from the start
+      #     tween(bar(1) => 300.hz, bar(33) => 3000.hz, bar(65) => 500.hz)   # over the song
+      #     tween([300.hz, 3000.hz], over: 8.bars)                # there in 8 bars
+      #     tween(0 => 0.2, 4 => 0.8, 6.bars => 0.2, loop: true)  # up for 4 bars, down for 2
+      #
       # +step+ is the time between two keyframes, not the length of the
       # whole tween: a length (e.g. `1.bar`, `2.beats`, `3.n16`; a plain
       # number counts bars) or an Array of lengths, one per value
@@ -430,12 +449,24 @@ module MB
       #     tween([0, 1, 0.4, 0.8], [1.beat, 3.beats, 1.bar, 2.beats], curve: [:fast, :slow, :hold, :sharp])
       #     tween([100.hz, 5000.hz, 100.hz], 2.bars)   # up for 2 bars, down for 2, then holds 100 Hz
       #     tween([100.hz, 5000.hz], 2.bars, loop: true)   # up and down in 4 bars, again and again
-      def tween(values, step = 1.bar, curve: :smoothstep, time: nil, overshoot: nil, cycles: nil, log: nil, loop: false, align: :timeline)
+      def tween(values = nil, step = nil, over: nil, curve: :smoothstep, time: nil, overshoot: nil, cycles: nil, log: nil, loop: false, align: :timeline, **keys)
+        unknown = keys.keys.grep(Symbol)
+        raise ArgumentError, "unknown keyword#{'s' if unknown.length > 1}: #{unknown.map(&:inspect).join(', ')} (tween takes over:, curve:, time:, overshoot:, cycles:, log:, loop:, align:, and times as in 0 => 300.hz)" unless unknown.empty?
+        values, keys = nil, values.merge(keys) if values.is_a?(Hash)
+        unless keys.empty?
+          raise ArgumentError, 'Give a tween either times (0 => 300.hz, 8.bars => 3000.hz) or values with a step or over:, not both' unless values.nil? && step.nil? && over.nil?
+          Sequence::Clip.tween_values(keys.values, log) # checks the values early
+          curve = Sequence::TweenKeys.curves(curve, keys, transport: transport)
+          return Sequence::TweenKeys.clip(keys, transport: transport, loop: loop, align: align).tween(time, curve: curve, overshoot: overshoot, cycles: cycles, log: log)
+        end
+
         values = Array(values)
         raise ArgumentError, 'A tween needs at least one value' if values.empty?
         Sequence::Clip.tween_values(values, log) # checks the values early
+        raise ArgumentError, 'Give a tween a step (between two values) or over: (all of them together), not both' unless step.nil? || over.nil?
+        step = Sequence::TweenKeys.step(over, values.length, transport: transport, loop: loop) unless over.nil?
 
-        steps = Array(step).map { |s|
+        steps = Array(step || 1.bar).map { |s|
           s.is_a?(Numeric) ? Sequence::Duration.rational(s) * transport.bar_length : Sequence::Duration.whole_notes(s)
         }
         start = 0r
