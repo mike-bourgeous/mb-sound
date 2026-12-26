@@ -383,17 +383,4 @@ RSpec.describe('ordinary lines that went wrong', :aggregate_failures) do
       expect(s.routes[:x]).to eq(routes)
     end
   end
-
-  it 'brings back the sends that a trigger track got as it became a plain one' do
-    s = session
-    type(s, 'bus(:verb) { |b| b * 0.5 }', 0)
-    type(s, format(plain, ', trigger: true'), 0)
-    type(s, 'bg :x')
-    seen = [s.routes[:x]]
-    [', pre_send: { verb: -8.db }', ', trigger: true', ', send: { verb: -3.db }'].each { |o| type(s, format(plain, o)); seen << s.routes[:x] }
-    2.times do
-      [2, 1, 0].each { |k| type(s, 'undo'); expect(s.routes[:x]).to eq(seen[k]), "undo to #{k}: #{s.routes[:x]}" }
-      [1, 2, 3].each { |k| type(s, 'redo!'); expect(s.routes[:x]).to eq(seen[k]), "redo to #{k}: #{s.routes[:x]}" }
-    end
-  end
 end

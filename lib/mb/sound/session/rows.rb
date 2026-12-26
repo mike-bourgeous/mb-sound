@@ -80,30 +80,21 @@ module MB
         end
 
         # Makes +name+ a trigger track or a plain one again (Session#note_undo_extra),
-        # with the rows it had: +state+ is #trigger_state.  The rows it leaves are
-        # kept in the state on the other side of the step: a playing track's sends
-        # came at their bar, after the step was noted.
+        # with the rows it had: +state+ is #trigger_state.
         TriggerStep = Struct.new(:session, :name) do
           def restore_undo_state(state)
-            state.across.rows = session.trigger_state(name).rows if state.across
-            session.route(name, trigger: state.trigger)
-            session.send(:place_rows, state.rows) unless state.trigger
+            session.route(name, trigger: state[0])
+            session.send(:place_rows, state[1]) unless state[0]
           end
         end
 
-        TriggerState = Struct.new(:trigger, :rows, :across)
-
         # Whether +name+ is a trigger track, and its rows, for #note_trigger.
-        def trigger_state(name) = TriggerState.new(trigger_track?(name), route_undo_snapshot(RouteSubject.new(name)))
+        def trigger_state(name) = [trigger_track?(name), route_undo_snapshot(RouteSubject.new(name))]
 
         # Notes in the running command that a track's line made +name+ a trigger
         # track, or a plain one again: +before+ is its #trigger_state before.
         def note_trigger(name, before)
-          return if before.trigger == trigger_track?(name)
-
-          after = trigger_state(name)
-          after.across, before.across = before, after
-          note_undo_extra(@trigger_steps[name] ||= TriggerStep.new(self, name), before, after)
+          note_undo_extra(@trigger_steps[name] ||= TriggerStep.new(self, name), before, trigger_state(name)) unless before[0] == trigger_track?(name)
         end
 
         # Puts back what #trigger_state gave, for a line that is refused.
@@ -313,13 +304,7 @@ module MB
           RoutePlan.new(name: name, to: r.to, sends: sends)
         end
 
-        # (a trigger track has none to put back: what lands on it changes nothing,
-        # and a plan of none would take out those it gets as a plain one)
-        def route_undo_snapshot(subject)
-          return RoutePlan.new(name: subject.name, to: :keep) if trigger_track?(subject.name)
-
-          route_plan(subject.name) || RoutePlan.new(name: subject.name, to: nil, sends: {})
-        end
+        def route_undo_snapshot(subject) = route_plan(subject.name) || RoutePlan.new(name: subject.name, to: nil, sends: {})
 
         def restore_route_change(subject, original, time)
           # (what is typed before it lands changes it: #keep_send; one that never
