@@ -32,6 +32,10 @@ module MB
     #   inside `module MB::Sound`.  Lookups inside other classes and modules
     #   raise NameError as before.  (`Object.const_get(:C4)` also resolves,
     #   since Ruby can't tell it from a top-level lookup.)
+    # - Helpers of the file's own: `def tune(a, b)` at the top level doesn't
+    #   replace the command of that name (it is a method of Object, which
+    #   Ruby looks at after this module), so it says so when it is defined
+    #   (Words).  `def self.tune` does replace it.
     # - The end of the program: when the file's code finishes normally
     #   while the background Session still has something playing or queued
     #   (`bg`, `track`, `start`), the program waits for it to end, as
@@ -46,6 +50,7 @@ module MB
     # See design/notes/scripts.md.
     module DSL
       @wait_at_exit = true
+      @noted_words = {} # (see .note_own_word)
 
       class << self
         # True (default) to wait for background playback when the program
@@ -89,6 +94,8 @@ module MB
           refresh!
           main = TOPLEVEL_BINDING.receiver
           main.extend(self)
+          Object.private_instance_methods(false).each { |name| note_own_word(name) } # (files required before)
+          Object.singleton_class.prepend(Words) unless Object.singleton_class.include?(Words)
           Object.singleton_class.prepend(Constants) unless Object.singleton_class.include?(Constants)
           ExitClose.register(ExitWait, first: true)
           # (with MB_SOUND_SHORT_ERRORS=1, as persona rooms set it, an error
@@ -98,11 +105,44 @@ module MB
           main
         end
 
+        # Prints one line for +name+, just defined at the top level of a file
+        # of the program's own, if it is one of these commands: calls there
+        # get the command (carols-fixes-1: five of six musicians got "wrong
+        # number of arguments" from ours at a line calling their own helper).
+        def note_own_word(name)
+          return unless method_defined?(name) && !@noted_words.key?(name)
+
+          file, line = Object.instance_method(name).source_location
+          return if file.nil? || library_file?(file)
+
+          @noted_words[name] = true
+          warn "#{File.basename(file)}:#{line}: `#{name}` is also a word of mb-sound's, and calling it here gets mb-sound's, not this def: " \
+            "give yours another name, or write `def self.#{name}` to use yours"
+        end
+
+        # True if +file+ is a library's (Ruby's, a gem's, mb-sound's), not the
+        # program's.
+        def library_file?(file)
+          @library_dirs ||= [File.expand_path('../..', __dir__), RbConfig::CONFIG['rubylibprefix'], *(Gem.path if defined?(Gem))].compact.map { |d| "#{d}/" }
+          file.start_with?('<internal:', *@library_dirs)
+        end
+
         # True if the top-level constant +name+ comes from MB::Sound (see
         # Constants).
         def constant?(name)
           (defined?(MB::Sound::Note) && name != :Note && MB::Sound::Note.name?(name)) ||
             MB::Sound.const_defined?(name, false)
+        end
+      end
+
+      # Prepended to Object's singleton class: hears of every method the
+      # program's files define at the top level (see DSL.note_own_word).
+      module Words
+        private
+
+        def method_added(name)
+          super
+          MB::Sound::DSL.note_own_word(name) if equal?(Object) # (every class inherits this)
         end
       end
 
