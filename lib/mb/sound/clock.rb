@@ -212,6 +212,15 @@ module MB
         bp[1] + (rf - bp[0]) * bp[2]
       end
 
+      # True if #run_position knows run frame +rf+: a clock whose speed moves
+      # remembers its cells since it was defined, one with a ratio the song's
+      # tempos (Sequence::Bends).
+      def remembers?(rf, ctx)
+        return @kind != :ratio || ctx.timeline.bends.remembers?(rf) unless variable?
+        run_position(ctx.run_frame, ctx) # (its first cell, before any span)
+        @cell_lock.synchronize { @cells.first[0] <= rf }
+      end
+
       # The step per frame (exact) at run frame +rf+.
       def step(rf, ctx)
         breakpoint(rf.to_r, ctx)[2]
@@ -369,7 +378,6 @@ module MB
           @bends = Sequence::Bends.new
           @pos = 0r
           @at = 0
-          @generation = 0
         end
 
         # The frames read so far.
@@ -378,7 +386,6 @@ module MB
         # Goes on from timeline position +pos+.
         def move(pos)
           @pos = pos.to_r
-          @generation += 1
         end
 
         # Frames up to +to+ are read now (those read before stay as they were).
@@ -386,7 +393,7 @@ module MB
           count = to - @at
           return if count <= 0
           per = per_sample_at(@at)
-          @bends.note(@at, count, @at, @pos, @pos, per, true, @generation, @clock_rate, transport.meters) { |frame| Sequence::Bends::Ruler.new(nil, per * @clock_rate, frame) }
+          @bends.note(@at, count, @at, @pos, @pos, per, true, @clock_rate, transport.meters)
           @at = to
           @pos += count * per
           @bends.done(@pos, true)
@@ -395,15 +402,13 @@ module MB
         def timeline = self
         def meters(_frame = nil) = transport.meters
 
-        private def bend_rate = @clock_rate
-
         private def each_stretch(a, b)
           b ||= a + 1
           # (before anything is read: at the tempo there is)
           if @bends.rows.empty?
             per = per_sample_at(a)
             pos = @pos + a * per
-            return yield(a, b, pos, per, Sequence::Bends::Row.new(a, a, pos, pos, pos / per / @clock_rate, per, nil, 0, transport.meters, Sequence::Bends::Ruler.new(nil, per * @clock_rate, 0)))
+            return yield(a, b, pos, per, Sequence::Bends::Row.new(a, a, pos, pos, per, nil, transport.meters))
           end
           @bends.each(a, b) { |from, to, row| yield from, to, row.pos_at(from), row.step, row }
           return if b <= @bends.to

@@ -10,10 +10,10 @@ module MB
       #
       #     value(frame) = curve(clock.position(frame) - start)
       #
-      # Nothing else decides it.  +start+ is fixed where the tween lands; it
-      # keeps no place and hears of no tempo change, pause, or seek, so a frame
-      # has the same value in whatever order it is asked for, at any buffer
-      # size, and after any history.  The clock (the Session's Transport, or a
+      # Nothing else decides it.  In bars it follows the song, also when that
+      # seeks; in seconds it runs by the time played since it began.  It hears of
+      # no tempo change, pause, or seek, so a frame has the same value in
+      # whatever order it is asked for, at any buffer size, and after any history.  The clock (the Session's Transport, or a
       # MB::Sound::Clock) answers with straight lines (Places#pieces), and the
       # curve is walked along them (Curve::Points#walk).
       #
@@ -38,14 +38,14 @@ module MB
         # The Curve::Points it walks, its x in #unit.
         attr_reader :curve
 
-        # What x counts: :whole_notes from the start, :seconds from it, or
-        # :bars, the song's own bar numbers.
+        # What x counts: :whole_notes from the start, :seconds played since it
+        # began, or :bars, the song's own bar numbers.
         attr_reader :unit
 
-        # When it began: [place on the song's timeline, run frame], both exact,
-        # or nil before it has.  All it keeps of the song: where that is in
-        # seconds, or on a clock, is asked of them (#zero), so a tempo map, a
-        # clock, or a line that changes later changes nothing it remembers.
+        # When it began: [place on the song's timeline, run frame], both exact
+        # (the second nil where nothing knows it any more), or nil before it has.
+        # All it keeps: where that is on a clock is asked of the clock (#zero), so
+        # a clock or a line that changes later changes nothing it remembers.
         attr_reader :began
 
         # The Clock it is on, or a named one's name; nil on the song.
@@ -134,7 +134,7 @@ module MB
         def value_at(pos = nil, frame: nil, transport: nil, stream: nil)
           if frame.nil?
             raise ArgumentError, 'A tween on a clock, or in seconds, has its value at a frame (value_at(frame: n))' if pos.nil? || @clocking || @unit == :seconds
-            x = (@unit == :bars ? (transport || self.transport).bar_at(pos) : pos.to_r * @scale) - zero(nil)
+            x = (@unit == :bars ? (transport || self.transport).bar_at(pos) : pos.to_r * @scale) - zero
             return @curve.walk(@loop ? x + back(x) : x, 0, 0).value
           end
           v = values(frame, 1, keep: false)
@@ -223,45 +223,52 @@ module MB
         end
 
         # The run frame of its clock at timeline position +pos+: when it was
-        # last there.
+        # last there, or nil if the song was and that is forgotten.
         def run_when_at(pos)
           session = Session.span&.session
           return (@free ||= new_free).run_frame if session.nil?
-          session.transport.bends.run_when_at(pos) || session.run_frame_of(pos)
+          bends = session.transport.bends
+          bends.run_when_at(pos) || (session.run_frame_of(pos) unless bends.forgot? && pos < session.transport.position)
         end
 
         # True if it counts from where it began; a looping one on the song's
-        # timeline, and bar numbers, count from the song's start.
+        # timeline or a clock, and bar numbers, count from the start of those.
         def from_began? = @unit != :bars && (@from_turn || @loop.nil? || @align == :launch)
 
-        # Where it counts seconds from, on the song's timeline.
-        def since = from_began? && @began ? @began[0] : 0r
-
-        # Where x is 0, on what #lines gives (@scale made it x).
-        def zero(ctx)
-          return clock_zero(ctx) if @clocking
+        # Where x is 0, on what #lines gives (@scale made it x), for a read of
+        # frame +from+ on.
+        def zero(ctx = nil, from = nil, keep = false)
+          return clock_zero(ctx, from, keep) if @clocking
           return 0r if @began.nil?
-          return @unit == :seconds ? 0r : @began[0] * @scale if from_began?
+          return (@began[1] || begin_now(ctx, from, keep)) * @scale if @unit == :seconds
+          return @began[0] * @scale if from_began?
           return 0r if @ahead_by == 0
-
           # (a track's lead: the timeline that its notes play)
-          case @unit
-          when :bars then -@ahead_by / transport.bar_length
-          when :seconds then -transport.seconds_of(@ahead_by)
-          else -@ahead_by * @scale
-          end
+          @unit == :bars ? -@ahead_by / transport.bar_length : -@ahead_by * @scale
         end
 
         # The same on its clock: where that was when the tween began, asked
         # once for each clock (one whose speed moves forgets).
-        def clock_zero(ctx)
+        def clock_zero(ctx, from, keep)
           return 0r unless from_began? && @began
           clock = clock_in(ctx)
           kept = @clock_zero
           return kept[1] * @scale if kept && kept[0].equal?(clock.defined)
-          at = clock.run_position(@began[1], ctx)
-          @clock_zero = [clock.defined, at].freeze
+          run = @began[1]
+          run = begin_now(ctx, from, keep) unless run && clock.remembers?(run, ctx)
+          at = clock.run_position(run, ctx)
+          @clock_zero = [clock.defined, at].freeze if keep
           at * @scale
+        end
+
+        # Begins anew at frame +from+, and says so: what it counts by no longer
+        # knows when that was.  Returns the run frame there.
+        def begin_now(ctx, from, keep)
+          run = ctx.timeline.pieces(from..., unit: :run) { |_, _, at, _| break at }
+          return run unless keep
+          @began = [@began[0], run].freeze
+          warn "A tween #{@clocking ? "on #{@clocking.is_a?(Symbol) ? @clocking.inspect : @clocking.to_ruby}" : 'in seconds'} begins again: its start is older than what the clock remembers"
+          run
         end
 
         # The clock in +ctx+, with #curve's unit in one of its (@scale).
@@ -350,7 +357,8 @@ module MB
 
           @walk_row = nil if keep
           ctx = @session || @free || (@free = new_free)
-          zero = zero(ctx)
+          @scale = 1 / ctx.clock_rate if @unit == :seconds && !@clocking
+          zero = zero(ctx, from, keep)
           curve = drawn(ctx, from)
           out = nil
           at = 0
@@ -398,7 +406,7 @@ module MB
         # Its clock's straight lines over frames [+a+, +b+).
         def lines(ctx, a, b, &)
           return clock_in(ctx).pieces(a...b, ctx, &) if @clocking
-          ctx.timeline.pieces(a...b, unit: @unit, since: (since if @unit == :seconds), &)
+          ctx.timeline.pieces(a...b, unit: @unit == :seconds ? :run : @unit, &)
         end
 
         # What takes +x+ back into the loop.

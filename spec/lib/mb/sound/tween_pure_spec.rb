@@ -82,18 +82,14 @@ RSpec.describe 'A tween is a pure function of its clock' do
       expect(in_bars.map { |a, _, pos, _| pos }).to eq(in_bars.map { |a, *| s.transport.position(a, unit: :bars) })
     end
 
-    it 'has bars through the meter map, and seconds that go on through ramps and follow seeks' do
+    it 'has bars through the meter map' do
       s = session
       run(s, "#{KNOBS}at_bar(2) { meter 3, 4 }; at_bar(2) { tempo 60 }")
       play(s, [], 250_000, 800)
       expect(s.transport.position(96_000, unit: :bars)).to eq(2)
       expect(s.transport.position(96_000 + 144_000, unit: :bars)).to eq(3)
-      expect(s.transport.position(200_000, unit: :seconds)).to eq(200_000 / 48_000r)
       expect(s.transport.pieces(90_000...240_100, unit: :bars).map(&:first)).to eq([90_000, 96_000])
-      run(s, 'seek 2')
-      s.process_buffer
-      expect(s.transport.position(s.frame - 800, unit: :seconds)).to eq(2)
-      expect { s.transport.pieces(0...10, unit: :beats) }.to raise_error(ArgumentError, /whole_notes, bars, seconds/)
+      expect { s.transport.pieces(0...10, unit: :beats) }.to raise_error(ArgumentError, /whole_notes, bars, run/)
     end
 
     it 'refuses a frame from before what it remembers, and live says so once' do
@@ -136,17 +132,6 @@ RSpec.describe 'A tween is a pure function of its clock' do
         s.process_buffer
         expect(bpm.(s)).to eq(120)
       end
-    end
-
-    it 'has a tween in seconds where the song played through has it' do
-      value = lambda { |script|
-        s = session
-        run(s, "#{KNOBS}$pure = tween([0.0, 0.8], 8.seconds, curve: :linear); bg :x, $pure, on: :now, fade: 0; at_bar(1.5) { tempo 240 }; at_bar(3) { tempo 180 }")
-        play(s, script, 340_000, 800)
-        f = (0...340_000).bsearch { |x| s.transport.position(x) >= 4.5 }
-        $pure.value_at(frame: f)
-      }
-      expect(value.([[8000, 'seek 5']])).to be_within(1e-4).of(value.([]))
     end
   end
 
@@ -234,6 +219,47 @@ RSpec.describe 'A tween is a pure function of its clock' do
     expect((MB::Sound.read(file)[0][0...140_000] - live[0...140_000]).abs.max).to be < 1e-3 # (a 16-bit file)
   ensure
     MB::Sound::Plan.enabled = old
+  end
+
+  # (a log of 4 s in place of 68: a line typed again after its clock forgot)
+  it 'is the same live, in a take, and in a render, in seconds and where it begins again' do
+    stub_const('MB::Sound::Sequence::Bends::LIMIT', 240)
+    stub_const('MB::Sound::Clock::MAX_CELLS', 240)
+    form = ->(by) { "track(:x, seq(60).n1.loop) { |c| c.trigger * 0 + #{by} * tween([0.1, 0.5], 12.seconds) + #{by} * tween([0.1, 0.4], 40.bars).clocked(5/4r) + #{by} * tween([0.1, 0.3], 8.bars).clocked(:tide) }" }
+    lines = [
+      [0, "#{KNOBS}#{form.(1.0)}; bg :x, on: :now, fade: 0; tempo :pace; turn :pace, 1.bar.lfo.at(110..180); turn :flow, 0.5"],
+      [60, 'seek 5'], [100, 'pause'], [130, 'unpause'], [150, 'seek 2.5'], [420, form.(0.9)],
+    ]
+    s = session
+    take = MB::Sound::Take.new(session: s)
+    live = nil
+    expect {
+      live = SpecBuffers.join(Array.new(560) { |i|
+        lines.each { |at, code| MB::Sound::Session.with_context(session: s) { take.line(code, MB::Sound::Take.console_binding) } if at == i }
+        s.process_buffer[0].dup
+      })
+    }.to output(/\A(A tween on (5\/4r|:tide) begins again: [^\n]*\n){2}\z/).to_stderr
+    path = tmp_path('seconds.rb')
+    expect { take.save(path) }.to output(/Saved the take/).to_stdout
+    load path
+    again = []
+    expect {
+      MB::Sound::Take::Replay.last.render(MB::Sound::NullOutput.new(channels: 1, sleep: false), buffer_sizes: [367, 368], tail: 0, max_seconds: 10) { |mix| again << mix[0].dup }
+    }.to output(/(begins again.*){2}/m).to_stderr
+    again = SpecBuffers.join(again)
+    n = [again.length, live.length].min
+    expect(n).to be > 400_000
+    expect((again[0...n] - live[0...n]).abs.max).to be < 1e-6
+
+    code = "#{KNOBS}bg :x, tween([0.1, 0.5], 5.seconds) * 1, on: :now, fade: 0; at_bar(1.5) { tempo 70 }; at_bar(2) { seek 6 }; at_bar(6.5) { accel 170, over: 1 }; at_bar(7.2) { seek 3 }"
+    s = session
+    run(s, code)
+    live = play(s, [], 250_000, 800)
+    file = tmp_path('seconds.flac')
+    MB::Sound.render(file, seconds: 5, gain: 1, overwrite: true) { MB::Sound.module_eval(code, __FILE__, __LINE__) }
+    expect((MB::Sound.read(file)[0][0...240_000] - live[0...240_000]).abs.max).to be < 1e-3 # (a 16-bit file)
+    x = (Numo::DFloat.new(240_000).seq + 1) / 240_000
+    expect((live[0...240_000] - (0.1 + 0.4 * (x * x * (3 - 2 * x)))).abs.max).to be < 1e-6
   end
 
   # What reads ahead plays the song as it was foretold: `.with_buffer(n)` up to

@@ -87,6 +87,8 @@ end
 ```
 
 With `bar`, starting or seeking anywhere finds the value of that bar.
+In bars a tween follows the song, also when you seek; in seconds
+(`tween([300.hz, 3000.hz], 20.seconds)`) it runs by the time played.
 Without `bar`, the times count from where the sound starts: `tween(0 =>
 300.hz, 4 => 3000.hz)` opens over its first four bars.  Either way it goes
 with the song: when the tempo changes on the way, it still arrives on its
