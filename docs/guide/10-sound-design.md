@@ -115,6 +115,61 @@ bg :lead, A1.saw.at(-16.db).lp4(knob(:scrub).aease(open.fit))
 
 `help :curves` has more: jumps, tremolos, and distortion you draw.
 
+## How notes meet
+
+A bass or a lead plays one note at a time, and what happens between two
+notes is half its character.  There are two cases.  With a gap, however
+small, the new note is *struck*: its envelopes start again.  With no gap
+it is *legato*: they go on, and a `glide` slides to the new pitch.
+
+A clip's notes sound for 0.99 of their length, so a plain line strikes
+every note.  `legato(1)` joins them, and `~` slides from one note to the
+next:
+
+<!-- check: bars=2 -->
+```ruby
+line = seq(A1, A1, C2, G1).n8.loop
+track(:bass, line) { |c|
+  c.synth(voices: 1) { |v| v.hz.glide(60.ms).saw.lp4(500 + v.env(0.002, 0.2, 0.2, 0.1) * 2000) * v.amp_env(0.003, 0.3, 0.6, 0.05) }.at(-12.db)
+}
+bg :bass
+```
+
+<!-- check: bars=1 -->
+```ruby
+turn :"bass/legato", 1          # one long note that slides
+turn :"bass/legato", 0.4        # short
+turn :"bass/glide/retrigger", 0 # now it slides to every note, gap or not
+```
+
+Each part says for itself what it does.  `retrigger:` is for struck
+notes: an envelope starts from where it is (0) or from zero (1), a glide
+slides (0) or jumps (1), and `.saw.retrigger` starts the wave over too.
+`legato: false` has a part treat joined notes as struck.  An acid line is
+all of it from zero: `v.hz.glide(60.ms).saw.retrigger * v.amp_env(0.003,
+0.4, 0, 0.05, retrigger: 1)`.  An envelope that falls to zero (a pluck)
+strikes at joined notes too, or it would play one note and go silent; put
+`.legato` on it to let it ring through.
+
+Go far past 1 and each note is still held when the next ones start.
+Give that to an arpeggiator, and the line plays its own chords:
+
+<!-- check: bars=2 -->
+```ruby
+line = seq(C3, G3, Eb3, Bb3).n4.loop
+track(:arp, line.arp(:up, 16, gate: 0.6)) { |c|
+  c.synth(voices: 6) { |v| v.hz.saw.lp4(1400) * v.amp_env(0.002, 0.15, 0.4, 0.1) }.at(-14.db)
+}
+bg :arp
+```
+
+<!-- check: bars=2 -->
+```ruby
+turn :"arp/legato", 3           # a chord of the last three notes, one new each beat
+turn :"arp/legato", 4           # all four
+turn :"arp/legato", 8.bars.lfo.at(0.5..4)
+```
+
 ## Seeing inside a sound
 
 `draw(waves: true)` draws a sound as its modules, each one a scope, all

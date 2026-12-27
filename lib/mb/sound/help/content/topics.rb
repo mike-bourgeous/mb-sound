@@ -333,10 +333,25 @@ module MB
       about <<~TEXT
         Envelopes land exactly on their targets at whole samples; curves
         are signed dB (+60 falls like a 60 dB exponential).  Without a gate
-        they are one-shots.  On notes, each one strikes; with `.legato`,
-        notes that overlap the last or are slid (`~`) go on without an
-        attack, as on a 303, and with `.legato(:touching)` so do notes
-        written end to end.  `tween(values, step)` moves through keyframes
+        they are one-shots.
+
+        How notes meet in one voice, by the gap alone: after a gap, however
+        small, a note is struck; one that touches or overlaps the last, or
+        is slid to (`~`), is legato.  A clip's notes sound for 0.99 of
+        their lengths, so they are struck; `clip.legato(1)` or the track's
+        knob (`turn :"bass/legato", 1`) joins them.  At a legato note
+        envelopes, waves, and LFOs go on and a glide slides
+        (`legato: false` on a part: there it is struck too).  At a struck
+        one an envelope starts from where it is, lower the slower its
+        attack (`retrigger:` from 0, where it is, to 1, zero), a wave
+        starts over only from silence (`.saw.retrigger`: also where its
+        volume starts from zero), and a glide jumps (`retrigger: 0`: it
+        slides).  Each is a knob: `turn :"bass/env/retrigger", 1`.
+        An envelope that decays to zero (sustain 0) strikes at joined
+        notes too, or a line would die away: `.legato` on it lets it ring
+        through, and `~` always does.
+
+        `tween(values, step)` moves through keyframes
         once, with `step` between each two (not the whole length), and
         holds the last: `tween([300.hz, 3000.hz], 2.bars)` rises over two
         bars and stays open; `tween([100.hz, 5000.hz, 100.hz], 2.bars)`
@@ -373,7 +388,10 @@ module MB
         bg :try, 220.hz.saw.at(-12.db).lp4(300 + env([[3000, 0.002], [0, 0.4, 40]])) * env([[1, 0.002], [0, 0.8, 60]])
       end
       example 'a line where only the slid note has no attack' do
-        bg :try, seq(D2, D2, ~F2, A1).n8.loop.synth(voices: 1) { |v| v.hz.glide(60.ms, legato: true).saw.at(-10.db).lp4(900) * v.env(0.002, 0.3, 0, 0.02).legato }.until(2.bars)
+        bg :try, seq(D2, D2, ~F2, A1).n8.loop.synth(voices: 1) { |v| v.hz.glide(60.ms).saw.at(-10.db).lp4(900) * v.env(0.002, 0.3, 0, 0.02) }.until(2.bars)
+      end
+      example 'the same line joined: one long note that slides' do
+        bg :try, seq(D2, D2, F2, A1).n8.legato(1).loop.synth(voices: 1) { |v| v.hz.glide(60.ms).saw.at(-10.db).lp4(900) * v.env(0.002, 0.3, 0.6, 0.02) }.until(2.bars)
       end
       example 'a sweep on its own clock: up and down every 1.7 seconds, whatever the tempo' do
         bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar, loop: true).clocked(1.7.seconds)).until(2.bars)
@@ -996,10 +1014,10 @@ module MB
         as a bass.  Each note strikes the kick's resonator at the note's
         pitch, starting punch above it and falling onto it over sweep, so
         it lands in tune; the ring falls 60 dB over decay while the note
-        is held and over release after it.  It is mono: a note that starts
-        while another is held (a slide, `~A1`, or any overlap) glides there
-        over glide without a new strike (retrigger: :always strikes every
-        note, still gliding).  A strike while the last note rings plays on
+        is held and over release after it.  It is mono: a legato
+        note (a slide, `~A1`, or any that touches or overlaps the last)
+        glides there over glide without a new strike (legato: false
+        strikes every note, still gliding).  A strike while the last note rings plays on
         a second ring and chokes the first, so it starts clean.  Then the
         kick's click (click, its brightness tone) and a drive stage (drive:
         up to 30 dB into the shaper; shaper: :fuzz, a dB-curve fuzz, the
@@ -1023,7 +1041,7 @@ module MB
         its shape in dB; off at settle 0), drive, drive_track (dB per octave of drive from
         E2: negative drives high notes less), shaper, cutoff, tone, click,
         keytrack (dB per octave from E2: -3 evens out a line spanning
-        octaves), retrigger, level.
+        octaves), legato, level.
 
         The presets are library entries: `play L.inst.trap_808` plays an
         808 line, `track :bass, seq(E1.n2, (~G1).n4, A1.n4).loop,
@@ -1040,7 +1058,7 @@ module MB
         bg :try, bass808(seq(E1.n4, E1.n8, (~G1).n8, A1.n4, R.n8, E1.n8).loop).at(-6.5.db)
       end
       example 'a distorted 808, every note struck' do
-        bg :try, bass808(seq(E1.n8, E1.n8, (~G1).n8, A1.n8, R.n4, D2.n8, C2.n8).loop, :dirty_808, retrigger: :always).at(-6.db)
+        bg :try, bass808(seq(E1.n8, E1.n8, (~G1).n8, A1.n8, R.n4, D2.n8, C2.n8).loop, :dirty_808, legato: false).at(-6.db)
       end
       example 'a slow pitch settle after each strike' do
         bg :try, bass808(seq(E1.n1, A1.n2, G1.n2).loop, :jungle_808, settle: 80, settle_time: 0.9, settle_curve: 15).at(-7.db)
@@ -1641,8 +1659,11 @@ module MB
         `clip.show` prints a clip as text: `:grid` (grid characters, so a
         kit's `show.rows` parse back), `:roll` (a piano roll), or
         `:degrees` (scale degrees in the session key).
-        `clip.legato(0.85)` is the notes' gate time (staccato 0.5, touching
-        1): how much of its step each one sounds.
+        `clip.legato(0.85)` is the notes' gate time: how much of its
+        length each one sounds (0.99 unless said: a small gap, so each is
+        struck; staccato 0.5; 1 joins them, more overlaps).  On a track it
+        is a knob, `turn :"bass/legato", 1`, up to 8, which reaches an
+        `arp` after the clip too: past 1 a line plays its own chords.
         `lead.within(E1..E2)` moves every note into a register by octaves
         (same degrees; generators keep generating, streams too).
         `clip.edit(move: 1/16r, notes: 3)` changes single notes (picked
@@ -3849,7 +3870,7 @@ module MB
         every node, plumbing too; a kit picks its voice with v/V.  A param
         this voice and clip can't make heard shows dim, `· not heard here`,
         the reason when picked (a filter envelope's release under a short
-        amp release; a legato glide when no notes overlap).
+        amp release; a glide when no notes are joined).
 
         / finds: only the settings whose name has what you type (Esc
         clears it; a control surface's DESIGN pages follow the same find).
