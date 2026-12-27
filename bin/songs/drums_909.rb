@@ -96,11 +96,14 @@ module MB::Sound
     bg :house, house.()
     bg :ride, ride.(), fade: 0, at: bar(5)
     bg :roll, roll, fade: 0, at: bar(7)
+    # (built here, before the house beat of bar 13: kits draw their noise from
+    # one seed, in the order they are built)
+    drop = techno.()
     at_bar(9) do
       stop :house, fade: 0
       stop :ride, fade: 0
       bg :crash, crash, fade: 0
-      bg :techno, techno.(), fade: 0
+      bg :techno, drop, fade: 0
     end
     bg :house, house.(), fade: 0, at: bar(13)
     outro fade: 2, at: bar(15)
