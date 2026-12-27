@@ -7,7 +7,7 @@ module MB
       # The maintainer's live chain on an acoustic SoundFont kit
       # (2026-11-21) as one library effect:
       #
-      #     master { it.reverb(:room, wet: 0.db).compress(threshold: -50.db, attack: 250.ms).*(30.db).softclip(0.7, 1) }
+      #     master { it.reverb(:room, wet: -5.1.db).compress(threshold: -50.db, attack: 250.ms).*(30.db).softclip(0.7, 1) }
       #
       # is `master { it.room_smash(:slow_smash) }` (the same gains: the
       # compressor's reference-level auto makeup gives +24 dB at -50 dB, and
@@ -171,7 +171,7 @@ module MB
         def self.room_of(input, room, channels)
           return input if room.is_a?(Numeric) && room == 0
 
-          wet = input.reverb(:room, dry: 0, wet: room, output_channels: channels)
+          wet = input.reverb(:room, dry: 0, wet: room, output_channels: channels, **Reverb::OldLevels.tuned(:room, wet: 1))
           wet = wet.mono_below(MONO_BELOW) if channels == 2
           input + wet
         end

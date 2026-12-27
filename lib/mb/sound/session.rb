@@ -62,6 +62,7 @@ require_relative 'session/reconnect'
 require_relative 'session/output_swap'
 require_relative 'session/transport_pause'
 require_relative 'session/safety_limiter'
+require_relative 'session/aside'
 require_relative 'session/rows'
 require_relative 'session/links'
 require_relative 'session/snaps'
@@ -161,6 +162,7 @@ module MB
       include WireOrder
       include Buses # (strip rules and steps, undo subjects: registered, so include order doesn't matter)
       include Cue
+      include Aside
       include SetClear
       include Slots
 
@@ -200,9 +202,11 @@ module MB
         :container, # (the sound a track's graph was built with, whose knobs it reads; nil for others; see Sounds)
         :ends_after, # (nodes whose ending starts its quiet ring-out; Tails#end_after)
         :ends_tail, # (that ring-out's cap in seconds, nil for Master::MAX_TAIL_SECONDS; Tails#end_after)
+        :ends_quiet, # (what a play listens for before it ends: PlaybackEnd::Quiet; Tails#end_after)
         :pause_level, :pause_ramp, # (the strip's pause level and its Fades::Ramp while the transport pauses; nil for 1; TransportPause)
         :pause_whole, # (true while it holds as a whole: not rendered once faded; TransportPause)
         :bad_warned, # (true once its bad numbers were reported; BadNumbers)
+        :aside, # (one of Aside::ASIDES for a `play` beside the mix, nil for a player of the mix; Aside)
         keyword_init: true
       ) do
         # True unless this player is being replaced or stopped.
@@ -518,6 +522,7 @@ module MB
         @last_carry = nil # (the last swap's Carry::Plan; see #last_carry)
         @spills = 0 # (see #spills)
         @taps = []
+        @heard_taps = nil # (see #add_tap)
         @audio_stats = nil # (per-second levels; AudioStats)
         @master_chains = []
         @order = []
@@ -555,6 +560,7 @@ module MB
         init_safety_limiter(safety_limiter.nil? ? realtime : safety_limiter)
         init_buses
         init_cue(cue_output)
+        init_aside
         init_warming
         init_slots
         @names = Names.new(self)
@@ -569,6 +575,8 @@ module MB
         @ring = nil
         @drive_mode = nil
         @old_strikes = false
+        @reverb_makeup = true
+        @echo_dry = nil
         @stems = nil
         @master_block = nil
         @master_preset = nil
@@ -993,6 +1001,7 @@ module MB
         # SamplerVoice#prime_render)
         Internal.with_local(:mb_sound_prime_realtime, @realtime) { input.prime }
         description = shorten(description || playable.description)
+        aside = aside_asked # (`play`: beside the mix; see Aside)
 
         # Its code compiled here rather than where it lands, or in the
         # background, the change held until it is done (see Warming)
@@ -1074,7 +1083,7 @@ module MB
           c = change(:bg, name, time, data: { description: description, fade: fade }, starts: timeline_nodes, graph: input, split: !carried.nil?, spill: spill, hold: hold,
                      follows: follows) { |t|
             add_now(name: name, input: input, description: description, timeline_nodes: timeline_nodes, start: t, fade: fade, explicit_fade: explicit_fade,
-                    carry: carried, clip: clip, spill: spill, container: container)
+                    carry: carried, clip: clip, spill: spill, container: container, aside: aside)
           }
           c.clip = clip
           c.line = line
@@ -1527,9 +1536,14 @@ module MB
       # arrays are reused for the next buffer, so a block that keeps them
       # keeps copies (dropouts-2; #process_buffer's callers get new ones).
       # The block runs on the rendering thread, so it must return quickly.  Returns the block, for #remove_tap.
-      def add_tap(&block)
+      # With +heard: true+ it gets what plays beside the mix too (see Aside),
+      # for drawing what `play` plays.
+      def add_tap(heard: false, &block)
         raise ArgumentError, 'Pass a block to tap the mix' unless block
-        @mutex.synchronize { @taps << block }
+        @mutex.synchronize {
+          @taps << block
+          (@heard_taps ||= {}.compare_by_identity)[block] = true if heard
+        }
         block
       end
 
@@ -1582,9 +1596,22 @@ module MB
       # don't strike (MIDI::Touching.old?, Library::Former.holds?).
       attr_accessor :old_strikes
 
+      # False while a take from before set format 50 replays: reverbs that
+      # don't say play at their networks' own level
+      # (GraphNode::Reverb.default_makeup).
+      attr_accessor :reverb_makeup
+
+      # 0 while a take from before set format 51 replays: a delay with
+      # `feedback:` that doesn't say plays its echoes alone
+      # (GraphNode::DelayMethods.echo_dry).  Else nil.
+      attr_accessor :echo_dry
+
       # Stops calling a block given to #add_tap.
       def remove_tap(block)
-        @mutex.synchronize { @taps.delete(block) }
+        @mutex.synchronize {
+          @taps.delete(block)
+          @heard_taps&.delete(block)
+        }
       end
 
       # The background rendering thread (nil before #add starts it), for
@@ -1730,6 +1757,7 @@ module MB
         # at 256 frames); callers of #process_buffer keep what it returns
         @reuse_mix = Thread.current.equal?(@thread)
         @write_frame = @frame # (MidiOuts)
+        begin_aside(count)
         # (per-second levels: copies only; see AudioStats)
         stats = @audio_stats
         stats&.begin_buffer(@frame, count, @transport.position, epoch)
@@ -1807,14 +1835,16 @@ module MB
         # Post-chain master gain (pre-chain is in #render_span)
         mix = mix.map { |c| c * @master_gain } if @master_gain_post && @master_gain != 1
 
+        preview_aside
+
         # The safety limiters (MAIN's without a master chain, then the
         # phones' in #cue_frame) and the monitor trim reach only the output
         # (see SafetyLimiter, MonitorTrim)
-        write_output(pause_faded(monitored(cue_frame(safety_limited(mix), count)))) # with CUE (see Cue); pauses fade (PauseFade); a gone output: Reconnect
+        write_output(pause_faded(monitored(with_aside(cue_frame(safety_limited(mix), count))))) # with CUE (see Cue) and `play` (see Aside); pauses fade (PauseFade); a gone output: Reconnect
         record_mix(mix, @frame - count)
         call_taps(mix)
         stats&.end_buffer(mix, count)
-        @ui_feed&.publish(self, mix, count, @load)
+        @ui_feed&.publish(self, drawn_with_aside(mix), count, @load)
         mix
       end
 
@@ -2107,13 +2137,31 @@ module MB
       def close
         return if @closed
         @closed = true
-        ExitClose.unregister(self)
-        Reconnector.forget(self)
-        @output.release_writer if @output.respond_to?(:release_writer) # (a virtual clock's; NullOutput)
-        @thread&.join(5)
-        MB::Sound::UI::Yielding.unfollow(@thread) if @thread && defined?(MB::Sound::UI::Yielding) # (yielders stop following it)
-        @output.end_stream if @output.respond_to?(:end_stream) # (DeviceOutput: no concealment of the end)
-        close_recordings
+        begin
+          ExitClose.unregister(self)
+          Reconnector.forget(self)
+          @output.release_writer if @output.respond_to?(:release_writer) # (a virtual clock's; NullOutput)
+          @thread&.join(5)
+          MB::Sound::UI::Yielding.unfollow(@thread) if @thread && defined?(MB::Sound::UI::Yielding) # (yielders stop following it)
+          @output.end_stream if @output.respond_to?(:end_stream) # (DeviceOutput: no concealment of the end)
+        ensure
+          begin
+            close_recordings # (after a Ctrl-C or an error there too: a recording is never cut short)
+          ensure
+            close_rest # (after a Ctrl-C in that wait, which comes once it is over)
+          end
+        end
+      end
+
+      # Returns true if #close was called.
+      def closed?
+        @closed
+      end
+
+      private
+
+      # The end of #close: what closes after the recordings.
+      def close_rest
         midi_inputs.each_value { |m| m.input = nil unless m.replaying? }
         @scheduler.close
         @plan_deferral&.close
@@ -2123,13 +2171,6 @@ module MB
         # (the graphs stay; see Strip.structure_check)
         check_structure! if Strip.structure_check
       end
-
-      # Returns true if #close was called.
-      def closed?
-        @closed
-      end
-
-      private
 
       # Remembers the inputs among +nodes+ (a graph's nodes, from #add)
       # that read from a process (FFMPEGInput's ffmpeg: file_input, a
@@ -2162,7 +2203,7 @@ module MB
 
       # Starts a graph built by #add at timeline position +start+, handing
       # over from the graph it replaces (applied by the change queue).
-      def add_now(name:, input:, description:, timeline_nodes:, start:, fade:, explicit_fade:, carry: nil, clip: nil, spill: false, container: nil)
+      def add_now(name:, input:, description:, timeline_nodes:, start:, fade:, explicit_fade:, carry: nil, clip: nil, spill: false, container: nil, aside: nil)
         @mutex.synchronize {
           # (a carrying rebuild's player that hasn't played yet stands in for
           # the one it replaced, which stopped on its frame: it is replaced
@@ -2253,7 +2294,7 @@ module MB
           end
 
           np = start_player(name: name, input: input, description: description, timeline_nodes: timeline_nodes, start: start, fade: fade, after: after,
-                            carried: carried_from && [carried_from.start, carried_from.launch, @transport.generation].freeze, clip: clip, container: container)
+                            carried: carried_from && [carried_from.start, carried_from.launch, @transport.generation].freeze, clip: clip, container: container, aside: aside)
           if carried_from && (q = @players[@next_serial]) && q.name == name
             # (a carried player goes on as the old one: from its start and
             # launch, so a seek back before the swap doesn't leave it
@@ -2414,7 +2455,8 @@ module MB
             timeline_nodes: p.timeline_nodes,
             start: start,
             fade: fade,
-            container: p.container
+            container: p.container,
+            aside: p.aside
           )
         }
       end
@@ -2462,7 +2504,7 @@ module MB
 
       # Creates and registers a Player.  Called with @mutex held.  Returns
       # the name.
-      def start_player(name:, input:, description:, timeline_nodes:, start:, fade:, after: nil, carried: nil, clip: nil, container: nil)
+      def start_player(name:, input:, description:, timeline_nodes:, start:, fade:, after: nil, carried: nil, clip: nil, container: nil, aside: nil)
         start_player_spies(name, input) # (readers' spies; see Buses)
         @failed_players.delete(name)
         @let_go.delete(name)
@@ -2482,11 +2524,13 @@ module MB
           fade_in: fade,
           fading_out: false,
           keep: false,
-          strip_level: initial_strip_level(name),
+          # (beside the mix a solo elsewhere doesn't count: Aside)
+          strip_level: aside && !@muted.include?(name) ? 1.0 : initial_strip_level(name),
           strip_ramp: nil,
           asleep: false,
           ring: nil,
-          cue: initial_cue_levels(name), # (see Cue)
+          cue: initial_cue_levels(name, aside), # (see Cue)
+          aside: aside,
           carried: carried,
           clip: clip,
           container: container
@@ -2856,8 +2900,8 @@ module MB
           if quiet
             ending = quiet.ends_at - base
             if ending <= offset
-              note_rung_out(p, base + offset, rate)
-              return retire(p, keep: true, at: base + offset)
+              return ring_slept(p, base + offset, rate) if ring_over?(p, base + offset)
+              ending = quiet.ends_at - base
             end
             frames = ending - offset if ending < offset + frames
           elsif p.ends_after
@@ -2902,13 +2946,10 @@ module MB
           if quiet
             cap_ring(p, base + offset + frames, rate)
             keep = follow_ring(p, data, base + offset, frames, rate)
-            if keep < frames || quiet.ends_at <= base + offset + frames
+            if (keep < frames || quiet.ends_at <= base + offset + frames) && ring_over?(p, base + offset + keep)
               rung_out = true
               frames = keep
-              if frames == 0
-                note_rung_out(p, base + offset, rate)
-                return retire(p, keep: true, at: base + offset)
-              end
+              return ring_slept(p, base + offset, rate) if frames == 0
             end
           end
 
@@ -2966,10 +3007,7 @@ module MB
             end
           end
 
-          if rung_out
-            note_rung_out(p, base + offset + frames, rate)
-            return retire(p, keep: true, at: base + offset + frames)
-          end
+          return ring_slept(p, base + offset + frames, rate) if rung_out
 
           # Its ending nodes ended (asked on the grid): it rings out from
           # here until quiet (see Tails#end_after)
@@ -3094,7 +3132,7 @@ module MB
         # (a reused copy, taken under the lock: no Array a buffer)
         taps = @mutex.synchronize { @taps.empty? ? NO_TAPS : (@taps_copy ||= []).replace(@taps) }
         taps.each do |t|
-          t.call(mix)
+          t.call(@heard_taps&.key?(t) ? drawn_with_aside(mix) : mix)
         rescue => e
           remove_tap(t)
           warn "Removed a mix tap that raised #{e.class}: #{e.message}"
@@ -3163,6 +3201,7 @@ module MB
       def start_thread
         return if @thread&.alive?
         return if Reconnector.waiting?(self) # (it starts the thread once the output is back)
+        first = @thread.nil?
 
         # The console measures what it plays (AudioStats.console)
         self.audio_stats = AudioStats.console if @realtime && AudioStats.console && @audio_stats.nil?
@@ -3208,6 +3247,9 @@ module MB
         # the first (`latency :low`) closed while the thread still wrote, which
         # printed "Background session stopped with an error: IOError: This
         # output is closed" at the maintainer's exit (2026-12-23)
+        # (a recording may have registered it before its output opened: anew,
+        # so that it closes before the output and what that opened)
+        ExitClose.unregister(self) if first
         ExitClose.register(self)
         ExitClose.close_after(@output, self)
       end

@@ -158,9 +158,11 @@ module MB
         #   (`transpose`);
         # - two Pitches (`it.hz + 150.hz`), or a frequency node and a Pitch
         #   (`it.freq + 150.hz`, which adds a 150 Hz sine to the
-        #   frequency): MB::Sound.live_error naming `it.freq + 150` (nodes
+        #   frequency): an ArgumentError naming `it.freq + 150` (nodes
         #   have no `.hz`; `(it.freq + 150).tone` is an oscillator there)
-        #   and, for two sines, `.sine` on each; live mode warns and sums.
+        #   and, for two sines, `.sine` on each.  Live mode plays the sum
+        #   and says in one line what plays (his-notes-2: an ArgumentError
+        #   "ignored", and then the sound, read as two answers).
         # Tones (`it.hz.saw + 150.hz.sine`) and other nodes pass silently.
         def self.check_pitch(op, left, right)
           lp = left.is_a?(MB::Sound::Pitch)
@@ -169,7 +171,8 @@ module MB
 
           if lp && rp || (rp && !left.is_a?(MB::Sound::Pitch) && ArgTypes.frequency?(left))
             hz = right.constant? ? num(right.frequency) : 'n'
-            what = lp ? "#{pitch_text(left)} #{op} #{pitch_text(right)} mixes two full-scale sines (a Pitch used as a signal is a sine)" :
+            live = MB::Sound.live?
+            what = lp ? "#{pitch_text(left)} #{op} #{pitch_text(right)} #{live ? 'plays two sines at once, each at full scale' : 'mixes two full-scale sines (a Pitch used as a signal is a sine)'}" :
                         "#{freq_text(nil)} #{op} #{pitch_text(right)} #{op == :+ ? 'adds' : 'subtracts'} a full-scale #{hz == 'n' ? '' : "#{hz} Hz "}sine #{op == :+ ? 'to' : 'from'} the frequency"
             hint =
               if lp && left.constant? && right.constant?
@@ -180,7 +183,9 @@ module MB
                 "for #{hz} Hz #{op == :+ ? 'above' : 'below'} it write #{freq} #{op} #{hz} (a node of Hz, as cutoff: takes; (#{freq} #{op} #{hz}).tone is an oscillator)"
               end
             mix = lp ? "; to mix two sines, #{pitch_text(left)}.sine #{op} #{pitch_text(right)}.sine" : ''
-            MB::Sound.live_error(ArgumentError.new("#{what}; #{hint}#{mix}"))
+            raise ArgumentError, "#{what}; #{hint}#{mix}" unless live
+
+            warn "\e[33m#{what}; #{hint}\e[0m"
             return
           end
 

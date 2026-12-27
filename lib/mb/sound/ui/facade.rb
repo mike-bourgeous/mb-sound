@@ -238,8 +238,8 @@ module MB
                          "(ui.perf :report#{p.running? ? ', :stop' : ''}, :save)")
         end
 
-        # The sound-design preview's wave mode: with no argument, :off or
-        # :live; :live draws the preview every frame from the values the
+        # The sound-design preview's wave mode: with no argument, says which
+        # and what it could be; :live (or :on) draws the preview every frame from the values the
         # playing voice used in its latest buffer (UI::WaveView, a
         # prototype), :off the 4/s chart previews (the default;
         # MB_SOUND_UI_WAVES=live at start sets :live).  Returns the mode.
@@ -247,8 +247,14 @@ module MB
         #     ui.waves :live
         #     ui.waves          # => :live
         def waves(mode = nil)
-          return WaveView.mode if mode.nil?
-          WaveView.mode = mode.to_sym
+          if mode.nil?
+            puts "\e[2mui.waves is #{WaveView.mode.inspect}: :live (or :on) draws the preview every frame as the voice plays, :off four times a second\e[0m"
+            return WaveView.mode
+          end
+          # (`ui.waves :on`, refused: his desk, 2026-12-26)
+          WaveView.mode = { on: :live, live: :live, off: :off, true => :live, false => :off }.fetch(mode.respond_to?(:to_sym) ? mode.to_sym : mode) {
+            raise ArgumentError, "ui.waves takes :live (or :on) or :off (got #{mode.inspect}#{Facade.did_you_mean(mode, %i[live on off])})"
+          }
         end
 
         # Smooth frames (ui-perf-2; on by default since ui-looks-1, the

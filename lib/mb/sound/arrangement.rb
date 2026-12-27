@@ -1463,21 +1463,26 @@ module MB
         return @session.forget_container(name) if had.nil?
         c = @session.container?(name) or return
         c.abandon_build
-        c.drive_mode = drive_was
+        c.drive_mode, c.reverb_makeup, c.echo_dry = drive_was if drive_was
       end
       private :forget_failed_build
 
       # Gives track +name+'s container the drive mode its new patch's
       # filters have without a `drive_mode:` (Session::Container#drive_mode:
       # :input while a set from before format 46 loads, else nil), which its
-      # later builds keep; returns the one it had (+had+: the track before,
-      # or nil).
+      # later builds keep, and likewise its reverbs' level and the dry level
+      # of its echoes (Session::Container#reverb_makeup, #echo_dry); returns
+      # the ones it had (+had+: the track before, or nil).
       def take_drive_mode(name, had)
         mode = Filter::FourPole.given_drive_mode
         return nil if had.nil? && mode.nil?
         c = @session.container_track(name)
-        return c.drive_mode if c.same_sound? # (a save playing what it saved)
-        c.drive_mode.tap { c.drive_mode = mode }
+        was = [c.drive_mode, c.reverb_makeup, c.echo_dry]
+        return was if c.same_sound? # (a save playing what it saved)
+        c.drive_mode = mode
+        c.reverb_makeup = @session.reverb_makeup == false ? false : nil
+        c.echo_dry = @session.echo_dry
+        was
       end
       private :take_drive_mode
 
@@ -1787,7 +1792,7 @@ module MB
       # Track, whole, so a new option of its line is undone too.
       def undo_state
         @mutex.synchronize {
-          { tracks: @tracks.transform_values(&:dup), scene: @current_scene, arms: (@arms || {}).dup, resting: @resting.dup }
+          { tracks: @tracks.transform_values(&:dup), scene: @current_scene, arms: (@arms || {}).dup }
         }
       end
 
@@ -1800,7 +1805,6 @@ module MB
         moved = @mutex.synchronize {
           @current_scene = state[:scene]
           @arms = state[:arms].dup if state[:arms]
-          @resting = state[:resting].dup if state[:resting]
           state[:tracks].filter_map { |n, was|
             tr = @tracks[n] or next
             had = [tr.graph, tr.ahead]
@@ -1820,7 +1824,6 @@ module MB
         @mutex.synchronize {
           @current_scene = before[:scene] if @current_scene == after[:scene]
           @arms = before[:arms].dup if @arms == after[:arms]
-          @resting = before[:resting].dup if @resting == after[:resting]
           before[:tracks].each do |n, was|
             tr = @tracks[n] or next
             done = after[:tracks][n] or next
@@ -2713,7 +2716,6 @@ module MB
           land_numbers(tr.name, last_change(tr.name), sound) if numbers
           note_copy_build(tr.name, tr.build_rev) if one_synth?
           @mutex.synchronize { tr.clip = clip } unless carry || rest
-          @mutex.synchronize { rest ? @resting[tr.name] = clip : @resting.delete(tr.name) } unless carry
         elsif @session.resumable?(tr.name) && @session.keeps_graph?(tr.name, tr.graph)
           clip = nil unless plays_clips?(tr)
           @session.resume(tr.name, start_time: time, fade: fade || 0)

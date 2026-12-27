@@ -58,6 +58,10 @@ RSpec.describe('UI notes with the sound they are about', :aggregate_failures) do
     expect(ui::NoteLog.capture(band, session: @session)[:sound]).to include(track: :lead)
     expect(ui::NoteLog.records).to eq([n.data])
     md = File.read(n.path)
+    # (the code it ran: his-notes-2)
+    commit = MB::Sound::Take::Versions.commit
+    expect(rec[:code]).to include(commit: commit)
+    expect(md).to include("- **code**: #{commit}") if commit
     expect(md).to include('- **about**: track :lead, note_fit, reference darker (hearing the patch), at 12 ms 3.00 kHz', "- **data**: #{n.data}")
     expect(n.to_s).to include('at 12 ms 3.00 kHz')
     # (the patch and its reference as an image, offline, from the record)

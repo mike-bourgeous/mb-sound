@@ -72,6 +72,26 @@ Some new words here:
   the drums come in at bar 5, the bass at 9, and everything fades out from
   bar 15.
 
+A value can move over the whole song too.  `tween` takes the bar numbers
+where it should be somewhere, and is on its way in between:
+
+<!-- check: script -->
+```ruby
+require 'mb/sound/dsl'
+
+song_script(bars: 8) do
+  cutoff = tween(bar(1) => 300.hz, bar(5) => 3000.hz, bar(8) => 500.hz)
+  bg :pad, seq(A2, A2, G2, F2).n1.loop.tone.saw.lp4(cutoff).at(-14.db)
+  at_bar(8) { outro fade: 1 }
+end
+```
+
+With `bar`, starting or seeking anywhere finds the value of that bar.
+(A tempo change in the middle of a step isn't followed yet: the step keeps
+the time it began with.)  Without `bar`, the times count from where the
+sound starts: `tween(0 => 300.hz, 4 => 3000.hz)` opens over its first four
+bars.
+
 Now from the command line:
 
 ```sh
@@ -90,6 +110,25 @@ ffmpeg knows work as file names.  Like playing, a render keeps the master
 file and in `--report`; `master_gain 0.db` at the top of the song turns
 that off.  `--master` adds a mastering preset; leaving it out means no
 preset, not unity gain.
+
+## Your own words
+
+A part you want twice, or a sound with settings of its own, can be a word
+you make, with Ruby's `def`:
+
+<!-- check: program -->
+```ruby
+require 'mb/sound/dsl'
+
+def buzz(clip, cutoff) = clip.tone.saw.lp4(cutoff, resonance: 0.4).at(-12.db) * clip.amp_env
+
+bg :low, buzz(seq(A1, rest, A1, C2).n8.repeat(4), 500)
+bg :high, buzz(seq(A3, C4, E4, C4).n8.repeat(4), 2000)
+```
+
+Name it what you like.  If mb-sound has that word already (`tune`, `play`,
+`key`), yours wins in your song from the `def` on, and a line says so when
+the song starts; mb-sound's is still there as `MB::Sound.tune`.
 
 ## Your own options
 

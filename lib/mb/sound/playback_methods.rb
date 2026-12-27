@@ -17,13 +17,23 @@ module MB
         over
       end
 
-      # Plays +sound+ in the foreground: it starts right away in the
-      # background Session (mixed with anything playing there, through the
-      # master chain, the master gain, and the monitor trim) and the prompt
-      # waits until it ends; Ctrl-C stops it (and returns to the prompt).
-      # While it plays, the mix is plotted (see #visualize) unless +plot+
-      # is false, +quiet+ is true, or PLOT=0; +graphical+ and +spectrum+ as
-      # for #visualize.  Returns nil.
+      # Plays +sound+ in the foreground, for a listen: it starts right away
+      # in the background Session, in time with anything playing there but
+      # beside its mix, and the prompt waits until it ends; Ctrl-C stops it
+      # (and returns to the prompt).
+      # It goes to the phones when the output has a CUE (see
+      # CueMethods#cue_output), else straight to the output: no master
+      # gain or effects, so you can pull the mix down and still listen to
+      # something new, and #rec_audio and buses don't hear it (see
+      # Session::Aside; a sidechain naming :play still does).  How loud is
+      # #preview_gain: at 0 dB a recording read from a file (`play
+      # 'x.flac'`, `Sample['x.flac']` and its trims and slices) plays as it
+      # is, and anything else as loud as on a track at the master gain's
+      # starting -10 dB.  #monitor_gain turns it down with everything, and a
+      # limiter keeps it under -1 dBFS.  `bg x` plays in the mix.  Genre
+      # templates and tracker modules set up tracks, so they play in the mix.
+      # PLAY_OUTPUT=main (Session.play_output = :main) puts every play back
+      # in the mix.
       #
       # Anything playable plays (see Playable.graph), each in a useful way:
       # - graphs and bundles (oscillators play until Ctrl-C), Pitches and
@@ -67,6 +77,7 @@ module MB
         end
         point = LaunchPoint.of(binding) or return nil
         return start(at: point) if no_sound
+        given = sound # (a recording on a clock is still one: .recording?)
         sound = Sequence::Clocked.apply(sound, clock) if clock
         foreground = Session.context&.session.nil? && Session.current.realtime?
 
@@ -107,6 +118,8 @@ module MB
         header += "\e[2m#{playable.note}\e[0m\n" if playable.note
         header += "\e[33mPress Ctrl-C to stop\e[0m\n" unless playable.ends
         session = Session.current
+        aside = PlaybackMethods.play_aside(given)
+        header += "\e[2m#{PlaybackMethods.aside_note(session, aside)}\e[0m\n" if aside
         nodes = session.transport_paused? ? session.timeline_nodes_in(playable) : nil
         if nodes && (session.after_pause?(session.send(:launch_time, point, nodes)) || !session.listens_through?(:play, nodes))
           header += "\e[33mThe transport is #{Session::TransportPause::PAUSED_NOTE}; Ctrl-C gives it up\e[0m\n"
@@ -114,15 +127,56 @@ module MB
         $stderr.puts header unless quiet
 
         row = Take.note_audition(:refused)
-        Session.with_context_fields(audition: true) do
+        Session.with_context_fields(audition: aside || true) do
           bg(:play, playable, at: point, fade: fade || 0) or return nil
           row[-1] = :played if row
-          ending = PlaybackEnd.new(session, busy: -> { session.playing_after_queue?(:play) })
+          quietly = PlaybackEnd.quietly(playable.nodes)
+          ending = PlaybackEnd.new(session, busy: -> {
+            quietly = nil if quietly&.call(session, :play) # (asked again while its start waits for a bar)
+            session.playing_after_queue?(:play)
+          })
           next if wait_for_player(ending, plot: plot_option(plot, quiet), graphical: graphical, spectrum: spectrum, header: header)
           row[-1] = :stopped if row
           stop(:play, fade: STOP_FADE)
         end
         nil
+      end
+
+      # How a foreground #play of +sound+ goes beside the mix (one of
+      # Session::Aside::ASIDES), or nil for one in the mix.
+      def self.play_aside(sound)
+        case Session.play_output
+        when :main then nil
+        else recording?(sound) ? :recording : :level
+        end
+      end
+
+      # True if +sound+ is a recording, read from a file: its path, or a
+      # Sample read from it, with what was cut or edited from that (#trim,
+      # #slices, #stretch, ...).  Its #node, or an effect on it, is a graph,
+      # as loud as on a track.  So is audio made in the session (a #bounce,
+      # an array, #capture_audio), and a #breakbeat, which is the library's.
+      def self.recording?(sound)
+        sound = sound.sample if sound.is_a?(Sample::Slices)
+        return sound.from_file? && !(sound.origin.file && SamplerMethods.breakbeat_name(sound.origin.file)) if sound.is_a?(Sample)
+        sound.is_a?(String) && Playable.sound_file?(sound)
+      end
+
+      # What #play says about how loud a sound beside the mix is (+aside+: see
+      # .play_aside), and, when that differs from what the mix is or keeps,
+      # where it plays: on CUE, past the master effects, in no recording.
+      def self.aside_note(session, aside)
+        level = if aside == :recording then 'as loud as it was recorded'
+                elsif (session.master_gain - Session::DEFAULT_MASTER_GAIN).abs < 1e-6 then 'as loud as on a track'
+                else 'as loud as on a track at master_gain -10 dB'
+                end
+        g = Session.preview_gain_text
+        level = "#{level}, preview_gain #{g}" if g
+        parts = []
+        parts << 'on CUE, in the phones' if session.aside_in_phones?
+        parts << 'past the master effects' if session.master_active?
+        parts << 'not in the recording' unless session.recording_audio.empty?
+        [level, *parts].join(', ') + (parts.empty? ? '' : ' (bg plays it in the mix)')
       end
 
       # The fade when Ctrl-C stops a sound #play is playing (bars, about 10
@@ -382,6 +436,7 @@ module MB
             end_flow(session, time, 'stop :all')
             session.remove(fade: fade, time: time, ring: ring).tap { PlaybackMethods.still_recording(session) }
           else
+            asked = names
             # (a track his keys play: its clip stops, and its synth plays on)
             rested = names.select { |n| n.is_a?(Symbol) && session.arrangement.rest_clip(n, time) }
             unless rested.empty?
@@ -403,11 +458,16 @@ module MB
                 elsif !stopped.include?(name)
                   playing = session.players.keys
                   list = playing.empty? ? 'nothing is playing' : "playing: #{playing.map(&:inspect).join(', ')}"
+                  # (`stop :lead, :now`: the maintainer, 2026-12-26)
+                  if !session.arrangement.tracks.key?(name) && (w = LaunchPoint.as_name(:stop, name, asked - LaunchPoint::ALIGNMENTS))
+                    warn "stop #{asked.map(&:inspect).join(', ')}: #{name.inspect} is no player; #{w}, and fade: 0 stops without the fade"
+                    next
+                  end
                   rec = RECORDING_WORDS.include?(name) ? PlaybackMethods.recording_note(session) : nil
                   warn "No background player #{name.inspect} is playing (#{list})#{rec ? "; #{rec}" : (Form.suggest(name, playing.grep(Symbol)) if name.is_a?(Symbol))}"
                 end
               end
-            }
+            }.then { |stopped| rested + stopped }
           end
         }
       end
@@ -830,7 +890,7 @@ module MB
       #
       # Example (bin/sound.rb):
       #     master { |mix| mix.softclip(0.5, 0.95) }
-      #     master { |mix| mix.filter(:highpass, cutoff: 30).reverb(:room).softclip(0.5, 0.95) }
+      #     master { |mix| mix.filter(:highpass, cutoff: 30).reverb(:room, mix: 0.15).softclip(0.5, 0.95) }
       #     master { |l, r| [l, r.delay(0.012)] }   # Haas widening
       #     master :club                             # loud dance master, -0.5 dBTP
       #     master :streaming, platform: :apple, ride: true
@@ -963,6 +1023,25 @@ module MB
         Session.monitor_gain
       end
       alias monitor monitor_gain
+
+      # Returns the preview gain (linear, 1.0 = 0 dB): how loud #play plays
+      # beside the mix, on CUE or straight to the output, whatever the
+      # master gain is (see Session::Aside), so you can pull the mix down and
+      # still listen to something new.  With a +gain+ (linear, +10 dB at
+      # most), sets it first.  At 0 dB a recording read from a file plays as
+      # it is, and anything else as loud as on a track at the master gain's
+      # starting -10 dB.  #monitor_gain turns it down with everything else.
+      # Like that one it is for this console: not in a saved set, not
+      # undone, and a take's replay skips it.
+      #
+      # Example (bin/sound.rb):
+      #     preview_gain -6.db      # what you play is quieter, the mix unchanged
+      #     preview_gain.to_db      # => -6.0
+      #     master_gain -30.db; play L.inst.acid     # the mix far down, the new sound as before
+      def preview_gain(gain = nil)
+        Session.preview_gain = Decibels.typed_gain(gain, 'preview_gain') if gain
+        Session.preview_gain
+      end
 
       # Changes the sequence a background player (see #bg) plays, keeping
       # its synth and effects as they are, e.g. to try a new bass line
@@ -1586,6 +1665,8 @@ module MB
       def visualize_in_ui(screen, spectrum:, stop:)
         kind = spectrum ? :spectrum : :scope
         restore = screen.plot_pane(kind)
+        session = Session.existing if stop # (what `play` plays on CUE is drawn too)
+        session&.plot_aside = true
         if stop.nil?
           restore = nil
           puts "\e[2mvis: the #{kind} pane shows the mix#{screen.is_a?(UI::Tiles) ? " (ui.close :#{kind} takes it out)" : ''}\e[0m"
@@ -1596,6 +1677,7 @@ module MB
       rescue Interrupt
         { pane: kind }
       ensure
+        session&.plot_aside = false
         restore&.call
       end
 
@@ -1608,6 +1690,7 @@ module MB
         puts "\e[2mvis: the mix (Ctrl-C returns)\e[0m" if stop.nil?
         UI.warm_up
         start = MB::U.clock_now
+        session.plot_aside = !stop.nil?
         band.start
         if stop
           sleep 0.05 until stop.call
@@ -1618,6 +1701,7 @@ module MB
       rescue Interrupt
         visualize_result(start, band&.stats&.[](:frames))
       ensure
+        session.plot_aside = false
         band&.stop
       end
 
@@ -1629,7 +1713,7 @@ module MB
         output = session.output
         due = []
         due_lock = Mutex.new
-        tap = session.add_tap { |mix|
+        tap = session.add_tap(heard: true) { |mix|
           delay = output.respond_to?(:latency) ? output.latency : 0
           due_lock.synchronize {
             due << [MB::U.clock_now + delay, mix.map(&:dup)] # (the render thread reuses its mix)
@@ -1639,6 +1723,7 @@ module MB
 
         header = "\e[H\e[J#{header || "\e[36mVisualizing the background mix\e[0m\n"}\n"
         $stdout.write header
+        session.plot_aside = !stop.nil?
         plot_output = PlotOutput.new(session.output, plot: plotter(graphical: true), graphical: true, spectrum: spectrum,
                                      header_lines: header.lines.count, window_size: 1 << 20) # (the whole buffer, whatever its size)
 
@@ -1667,6 +1752,7 @@ module MB
       rescue Interrupt
         visualize_result(start, frames)
       ensure
+        session.plot_aside = false
         session.remove_tap(tap) if tap
       end
 

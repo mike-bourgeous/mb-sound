@@ -518,7 +518,7 @@ RSpec.describe(MB::Sound::GraphNode::FeedbackLoop) do
     end
 
     it 'keeps a short comb through a lowpass tuned as the :pitch mode does (bit for bit)' do
-      a = impulse.delay(96.samples, feedback: 0.98, smoothing: false) { |fb| fb.filter(:lowpass, cutoff: 1000, quality: 0.707) }
+      a = impulse.delay(96.samples, feedback: 0.98, dry: 0, smoothing: false) { |fb| fb.filter(:lowpass, cutoff: 1000, quality: 0.707) }
       b = impulse.feedback(sustain: false) { |fb, input| (input + fb * 0.98).delay(96.samples, smoothing: false).filter(:lowpass, cutoff: 1000, quality: 0.707) }
       expect(a.sample(4800)).to eq(b.sample(4800))
     end
@@ -536,7 +536,7 @@ RSpec.describe(MB::Sound::GraphNode::FeedbackLoop) do
       expect(dm::PITCH_COMPENSATION_BELOW).to eq(0.02)
 
       # A 200 Hz comb through a DC blocker: :echo left it 38 cents sharp
-      a = impulse.delay(240.samples, feedback: 0.98, smoothing: false, &blocker)
+      a = impulse.delay(240.samples, feedback: 0.98, dry: 0, smoothing: false, &blocker)
       b = impulse.feedback(sustain: false, compensate: :pitch) { |fb, input| blocker.((input + fb * 0.98).delay(240.samples, smoothing: false)) }
       expect(a.sample(4800)).to eq(b.sample(4800))
     end

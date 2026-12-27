@@ -236,6 +236,8 @@ module MB
             return found if found
             known = (list.select(&:named?).map(&:name) + captures.keys).uniq
             hint = DidYouMean::SpellChecker.new(dictionary: known.map(&:to_s)).correct(key.to_s).first
+            # (`launch :lead, :now`; for `bg :lead, on: :now`)
+            LaunchPoint::ALIGNMENTS.include?(key) and return MB::Sound.live_error(ArgumentError.new("No clip #{key.inspect} for track #{name.inspect}; #{LaunchPoint.as_name(:bg, key, [name])}"))
             MB::Sound.live_error(ArgumentError.new("No clip #{key.inspect} for track #{name.inspect}#{hint ? " (did you mean :#{hint}?)" : known.empty? ? '' : " (clips: #{known.map(&:inspect).join(', ')})"}"))
           else
             return ref if slot_clip?(ref)

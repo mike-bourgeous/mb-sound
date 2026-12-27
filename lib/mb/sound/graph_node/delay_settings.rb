@@ -9,7 +9,7 @@ module MB
 
         param :delay, 0.3, range: 0.001..4.0, unit: 's', clamp: false, role: :time, place: 0, description: 'Delay time (glides there as smooth: says)'
         param :feedback, 0.5, range: 0.0..1.0, role: :tone, description: 'Repeat gain (at 1 the echoes never end; below 0 every other one flips)'
-        param :dry, 0.0, range: 0.0..2.0, role: :level, description: 'Level of the input'
+        param :dry, 1.0, range: 0.0..2.0, role: :level, description: 'Level of the input'
         param :wet, 1.0, range: 0.0..2.0, role: :level, description: 'Level of the echoes'
         param :mix, 0.5, range: 0.0..1.0, role: :mix, description: 'Dry/wet crossfade at equal power'
         param :interpolation, :sinc, range: %i[linear cubic sinc], tier: :switch, role: :tone, description: 'How delays between samples are read'

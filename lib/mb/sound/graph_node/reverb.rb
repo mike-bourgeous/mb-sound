@@ -23,6 +23,10 @@ module MB
       # output counts follow Reverb.channel_trim (mono in or out +3 dB
       # each, as before 2026-10-10).
       #
+      # A long decay is loud and a short one quiet, so #reverb takes the
+      # network's own level off again (Makeup): there, +:wet:+ 1 is as loud
+      # as the dry sound from every preset.
+      #
       # See MB::Sound::GraphNode#reverb for a starting point for parameters,
       # as it's easy to make something that sounds bad.
       #
@@ -145,9 +149,24 @@ module MB
           modulation: :subtle,
           predelay: 0,
           dry: 1,
-          wet: -6.db,
+          wet: 1,
           seed: 0,
         }.freeze
+
+        # What the presets and the room-size form (nil) had for +:wet:+ and
+        # +:level:+ until 2026-12-25, when each network played at its own
+        # level, as sets, library files, and takes from before then still do
+        # (Reverb.old_levels, OldLevels; GraphIO::FORMATS :even_reverbs).  OLD_LEVELS_OF names the presets
+        # there were.
+        OLD_LEVELS = Hash.new({ wet: -6.db }.freeze).update(
+          room: { wet: -10.db, lines: [8, 4] },
+          hall: { wet: -20.db, lines: [8, 4] },
+          stadium: { wet: -6.db, lines: [4, 3] },
+          space: { wet: -4.5.db, lines: [16, 4] },
+          default: { wet: 1, lines: [8, 4] },
+        ).freeze
+
+        OLD_LEVELS_OF = %i[room hall stadium space plate shimmer grit lofi gated drone spin rise fall default].freeze
 
         # Diffusion delay range (seconds) of the room-size layout at
         # room_size 1 (scaled by 0.3 + 0.7 * room_size).
@@ -162,8 +181,7 @@ module MB
         # for stereo in and out (old: every input on each of its lines at
         # gain 1, Hadamard matrices of +/-1, wet scaled by 1 / (stages *
         # n**2), or 1 / n without stages; new: see the class comment).
-        # Classic presets use it as their +:level:+, so their +:wet:+ values
-        # (and wet values in songs) keep their meaning and sound.
+        # The classic presets had it as their +:level:+ (OLD_LEVELS).
         def self.classic_level(n, stages)
           old = stages == 0 ? 1.0 / n : 1.0 / (stages * n * n)
           Math.sqrt(n / 2.0) * n**(stages / 2.0) * old / Math.sqrt(2)
@@ -189,6 +207,46 @@ module MB
         # it (Arrangement::TrackKnobs::INSERT_MIX; reverb-mix-1).
         MIX_LAW = :linear
 
+        # +params+ (a shipped preset's settings, or the room-size form's where
+        # +preset+ is nil) with the levels they had before the make-up gain.
+        def self.old_levels(preset, params)
+          old = OLD_LEVELS[preset]
+          params.except(:level).merge(wet: old[:wet], makeup: OldLevels::OWN, **(old[:lines] ? { level: classic_level(*old[:lines]) } : {}))
+        end
+
+        # Whether a reverb whose call and preset don't say (OldLevels) gets
+        # the make-up gain: true, but false inside .with_makeup(false) (an
+        # older document loading), while a take from before it replays
+        # (Session#reverb_makeup), and in what that take defined
+        # (Session::Container#reverb_makeup).
+        def self.default_makeup
+          given = Thread.current[:mb_sound_reverb_makeup]
+          return given unless given.nil?
+          return true unless defined?(MB::Sound::Session)
+          return false if MB::Sound::Session::Container.current&.reverb_makeup == false
+          !old_session?
+        end
+
+        # True while a take from before the make-up gain replays in the
+        # running Session.
+        def self.old_session?
+          session = MB::Sound::Session.context&.session
+          session.respond_to?(:reverb_makeup) && session.reverb_makeup == false
+        end
+
+        # Gives reverbs made in the block that don't say the make-up gain
+        # (+on+ true) or their networks' own level (false).  Returns the block's value.
+        def self.with_makeup(on, &) = MB::Sound::Internal.with_local(:mb_sound_reverb_makeup, on, &)
+
+        # +entry+, or a shipped reverb preset's as it was before the make-up
+        # gain where .default_makeup is false (OldLevels; alone or with methods, a Library::Composed).
+        def self.entry_as_of(entry)
+          return entry if default_makeup
+          return entry.with(entry: entry_as_of(entry.entry)) if entry.is_a?(MB::Sound::Library::Composed)
+          return entry unless entry.is_a?(MB::Sound::Library::Entry) && entry.family == :reverb && entry.kind == :effect && entry.shelf&.shipped? && OLD_LEVELS_OF.include?(entry.name)
+          entry.settings.key?(:makeup) ? entry : entry.with(makeup: OldLevels::OWN)
+        end
+
         # [dry, wet] linear levels a preset's +settings+ play (a Hash as
         # Reverb.preset_settings gives; the room-size form's defaults where
         # it sets none, else #initialize's 1 and 1), before +:mix:+ and
@@ -196,6 +254,16 @@ module MB
         def self.preset_levels(settings)
           s = settings.key?(:room_size) ? ROOM_DEFAULTS.merge(settings) : settings
           [(s[:dry] || 1).to_f, (s[:wet] || 1).to_f]
+        end
+
+        # [dry, wet] for a knob at +mix+ on a preset whose own balance +dry+
+        # and +wet+ sits at +start+: only the dry sound at 0, that balance at
+        # +start+, only the reverb, as loud, at 1, and straight lines between.
+        def self.balance(mix, start, dry, wet)
+          m = mix.to_f.clamp(0.0, 1.0)
+          return [1.0 + (dry - 1.0) * m / start, wet * m / start] if m < start
+          u = start < 1 ? (m - start) / (1.0 - start) : 0.0
+          [dry * (1.0 - u), wet + (1.0 - wet) * u]
         end
 
         # True if a reverb with feedback +modulation+ (the +:modulation:+
@@ -257,14 +325,14 @@ module MB
         # `reverb :name, room_size: ..., decay: ...` lines): known-reasonable
         # parameters for the reverb algorithm (plus an
         # extra_time value for roughly how long it takes for the reverb to ring
-        # out).  The classic presets (:room, :hall, :stadium, :space,
-        # :default) keep their 2026-01 structure and level (their +:level:+ is
-        # the old structure's gain, see Reverb.classic_level; other channel
-        # counts follow Reverb.channel_trim).  :stadium, :space, and :default
-        # still sound exactly as in 2026-01 (impulse responses null to
-        # -122..-143 dB); :room plays its wet at -10 dB (user, 2026-10-11:
-        # 0 dB too wet, the original -16 dB too low; otherwise the same) and,
-        # since 2026-10-10 (user's pick by ear), :hall has
+        # out).  Used plainly (`reverb(:hall)`) each plays the dry sound and a
+        # reverb as loud (+dry: 1+, +wet: 1+; the maintainer's pick on :hall,
+        # :plate, and :shimmer, 2026-12-26).  Until then each had a balance of
+        # its own (OLD_LEVELS).  Presets with a +:level:+ have what the gain can't work out, measured
+        # (saturation, a gate, shifts: design/notes/reverbs.md, Levels).
+        # The classic presets (:room, :hall, :stadium, :space,
+        # :default) keep their 2026-01 structure; since 2026-10-10 (user's
+        # pick by ear), :hall has
         # compact loops (+loop_extra: 0+, the same decay per second).
         # Presets with +:room_size:+ use the room-size layout; their
         # +:damping:+ values were retuned on 2026-10-10 for
@@ -283,7 +351,7 @@ module MB
         param :shift, 0.0, range: 0.0..100.0, unit: 'Hz', description: 'Frequency shift in the feedback lines (Hz, lines in +/- pairs; 0 off)'
         param :diffusion_shift, 0.0, range: 0.0..100.0, unit: 'Hz', description: 'Frequency shift in the diffusion lines (Hz, lines in +/- pairs; 0 off)'
 
-        preset :room, about: 'Subtle in-room reverb', tags: %i[small subtle],
+        preset :room, about: 'A small room', tags: %i[small subtle],
           channels: 8,
           stages: 4,
           diffusion_range: 0.01,
@@ -294,8 +362,6 @@ module MB
           tuned_loop_extra: CLASSIC_LOOP_EXTRA,
           predelay: 0,
           dry: 1,
-          wet: -10.db, # since 2026-10-11 (user: 0 dB too wet, -16 dB too low)
-          level: classic_level(8, 4),
           seed: 0,
           extra_time: 1
 
@@ -312,8 +378,6 @@ module MB
           tuned_loop_extra: CLASSIC_LOOP_EXTRA,
           predelay: 0,
           dry: 1,
-          wet: -20.db,
-          level: classic_level(8, 4),
           seed: 5,
           extra_time: 6
 
@@ -329,8 +393,6 @@ module MB
           tuned_loop_extra: CLASSIC_LOOP_EXTRA,
           predelay: 0,
           dry: 1,
-          wet: -6.db,
-          level: classic_level(4, 3),
           seed: 13,
           extra_time: 8
 
@@ -345,8 +407,7 @@ module MB
           tuned_loop_extra: CLASSIC_LOOP_EXTRA,
           predelay: 0.01,
           dry: 1,
-          wet: -4.5.db,
-          level: classic_level(16, 4),
+          level: 1.5.db,
           seed: 0,
           extra_time: 36
 
@@ -361,6 +422,7 @@ module MB
         preset :shimmer, about: 'A big space whose tail climbs in octaves', tags: %i[big octaves dreamy],
           room_size: 0.8,
           decay: 6,
+          level: -1.4.db,
           damping: 0.6,
           highpass: 150,
           # (his pick by ear, 2026-12-24; until then 0.5 of the :grains)
@@ -371,6 +433,7 @@ module MB
 
         preset :grit, about: 'A tail that saturates and crumbles as it decays', tags: %i[dirty saturated],
           room_size: 0.6,
+          level: 3.0.db,
           decay: 4,
           damping: 0.22,
           highpass: 80,
@@ -382,6 +445,7 @@ module MB
         preset :lofi, about: 'Wobbly, dark, and bit crushed', tags: %i[dark wobbly crushed],
           room_size: 0.5,
           decay: 3,
+          level: 1.0.db,
           lowpass: 3000,
           highpass: 200,
           crush: 8,
@@ -393,6 +457,7 @@ module MB
         preset :gated, about: '1980s gated reverb: a big room cut off 0.25 s after the hit', tags: %i[eighties short],
           room_size: 0.7,
           decay: 2.5,
+          level: -1.0.db,
           damping: 0.34,
           gate: 0.25,
           threshold: -30.db,
@@ -401,6 +466,7 @@ module MB
 
         preset :drone, about: 'Endless ambient wash (30 s decay)', tags: %i[endless ambient],
           room_size: 1.0,
+          level: 3.0.db,
           decay: 30,
           damping: 0.72,
           highpass: 60,
@@ -429,6 +495,7 @@ module MB
           room_size: 0.8,
           decay: 8,
           damping: 0.35,
+          level: 3.0.db,
           highpass: 80,
           shift: -26..-14,
           modulation: :subtle,
@@ -445,8 +512,6 @@ module MB
           tuned_loop_extra: CLASSIC_LOOP_EXTRA,
           predelay: 0,
           dry: 1,
-          wet: 1,
-          level: classic_level(8, 4),
           seed: 0,
           extra_time: 2
 
@@ -609,6 +674,12 @@ module MB
         # The network (Reverb::Network).
         attr_reader :network
 
+        # The preset `reverb(preset, **options)` takes: :default where it names
+        # none, nil for the room form.
+        def self.preset_of(preset, options)
+          preset || ((options.keys & %i[room_size decay damping]).empty? ? :default : nil)
+        end
+
         # See GraphNode#reverb -- this method just allows passing an input
         # array or node.  A nil +preset+ means the room-size layout if any
         # of +:room_size:+, +:decay:+, or +:damping:+ is given, else
@@ -620,20 +691,32 @@ module MB
 
           options[:modulation] = options.delete(:mod) if options.key?(:mod)
           options[:diffusion_modulation] = options.delete(:diffusion_mod) if options.key?(:diffusion_mod)
+          own = options.delete(:makeup) if [OldLevels::OWN, OldLevels::EVEN].any? { |o| o.equal?(options[:makeup]) }
           unknown = options.keys - OPTIONS
           raise ArgumentError, "Unknown reverb options: #{unknown.join(', ')}" unless unknown.empty?
 
           options = options.compact
-          if preset.nil?
-            preset = (options.keys & [:room_size, :decay, :damping]).empty? ? :default : nil
-          end
+          preset = preset_of(preset, options)
 
           if preset
-            params = Reverb.preset_settings(preset)
+            entry = Reverb.preset_entry(preset)
+            params = entry.settings
+            shipped = entry.shelf&.shipped?
           else
-            params = { room_size: ROOM_DEFAULTS[:room_size] }
+            params = { room_size: ROOM_DEFAULTS[:room_size], wet: ROOM_DEFAULTS[:wet] }
+            shipped = true
           end
-          params = params.merge(options)
+          # (a library file's own preset says it in its file: Library::FORMAT 10)
+          own = params[:makeup] if own.nil? || !shipped
+          makeup = own ? !own.equal?(OldLevels::OWN) : !shipped || default_makeup
+          if !makeup
+            params = old_levels(preset, params) if shipped && !params.key?(:makeup)
+            params = { wet: OLD_LEVELS[nil][:wet] }.merge(params) if params.key?(:room_size) # (an older library preset that gives none)
+          elsif options.key?(:mix)
+            # (the preset's own balance is for plain use)
+            params = params.merge(wet: 1, dry: 1)
+          end
+          params = params.except(:makeup).merge(options)
           # (the grains' own setting asks for them)
           params[:shimmer_mode] = :grains if options.key?(:shimmer_window) && !options.key?(:shimmer_mode)
           params.delete(:feedback_gain) if options.key?(:decay) && !options.key?(:feedback_gain)
@@ -664,6 +747,7 @@ module MB
 
           cells = EffectSection.new(ReverbSettings, :reverb, input.is_a?(Array) ? input[0] : input)
           inputs.each { |i| cells.beside(i) } if input.is_a?(Array)
+          params[:makeup] = makeup_settings(params) if makeup
           params = live_settings(cells, params) if cells.live?
 
           node = MB::Sound::GraphNode::Reverb.new(
@@ -673,7 +757,12 @@ module MB
             **params
           )
             .tap { |n| n.named((preset || :reverb).to_s) }
-          live_decay(cells, node, params[:decay]) if cells.live?
+          node.dry_unsaid = (options.keys & %i[mix wet dry]).empty? && !params.key?(:mix) && !(!shipped && params.key?(:dry)) &&
+                            !old_session? && !(defined?(MB::Sound::Arrangement::TrackKnobs) && MB::Sound::Arrangement::TrackKnobs.loading?)
+          if cells.live?
+            live_decay(cells, node, params[:decay])
+            (Makeup::TURNS - [:decay]).each { |n| node.follow_makeup(n, cells.derive(params[n]) { |s| s }) if params[n].is_a?(GraphNode) }
+          end
           cells.hand(:duck, cells.signed(:duck, params[:duck])) { |v| node.network.duck = node.duck_db(v) } unless params[:duck].nil?
           cells.built(output_channels > 1 ? Channels.new(node.outputs) : node)
         end
@@ -728,7 +817,22 @@ module MB
           t = cells.live_time(:decay, written.nil? ? t0 : written)
           return unless t.is_a?(GraphNode)
           node.network.decay_power = cells.derive(t) { |s| t0 / s }
+          node.follow_makeup(:decay, cells.derive(t) { |s| s })
         end
+
+        # For internal use.  What of +params+ (#reverb's, before they turn) the
+        # make-up gain is worked out from (Makeup.gain): the loop's filters in
+        # Hz.  A signal in one of them counts as none.
+        def self.makeup_settings(params)
+          hz = ->(v) {
+            v = v.constant? ? v.frequency : nil if v.is_a?(MB::Sound::Pitch)
+            v.is_a?(Numeric) ? v.to_f : 0.0
+          }
+          cut = params[:low_cut]
+          cut = cut_by_default?(params[:modulation], params[:shift_low_cut]) if cut.nil?
+          { highpass: hz.(params[:highpass]), lowpass: hz.(params[:lowpass]), low_cut: cut == true ? LOW_CUT : hz.(cut) }
+        end
+        private_class_method :makeup_settings
 
         # For internal use.  .live_settings for the frequency shifts in +p+: a
         # number turns, from 0 too (the kernel fades the shifters in, and at 0
@@ -998,12 +1102,17 @@ module MB
         #             +:low_cut:+, since the loop turns the little that gets
         #             in into rumble under 45 Hz.  It thins pads and drones.
         #             Fixed when built, as the other two cuts are.
+        # +:makeup:+ - the make-up gain on the wet sound: nil or false for
+        #             none (the network's own level: louder the longer it
+        #             decays), or what Makeup.gain takes besides the layout
+        #             (a Hash; .reverb gives it, its
+        #             default).
         def initialize(upstream:, channels:, output_channels:, stages:, sample_rate:, diffusion_range: nil, feedback_range: nil, feedback_gain: nil, feedback_enabled: true, predelay: 0, wet: 1, dry: 1, level: 1, seed: 0,
                        diffusion_delays: nil, feedback_delays: nil, loop_extra: 0, tuned_loop_extra: nil, decay: nil, mix: nil, damping: nil, damping_design: :exact, lowpass: nil, highpass: nil, drive: nil, drive_mode: :soft, crush: nil,
                        shimmer: nil, shimmer_mode: :grains, shimmer_pitch: 12, shimmer_window: 0.05, freeze: nil, stretch: nil, max_stretch: nil, modulation: nil, diffusion_modulation: nil,
                        duck: nil, gate: nil, threshold: -30.db,
                        shift: nil, diffusion_shift: nil, shift_dc_block: true,
-                       shift_low_cut: false, low_cut: nil, input_low_cut: false)
+                       shift_low_cut: false, low_cut: nil, input_low_cut: false, makeup: nil)
           @random = Random.new(seed)
           @seed = seed
 
@@ -1071,6 +1180,11 @@ module MB
           @live_range = [0.0, 0.0] # (reused by #gain_values)
           @live_wet = nil
           @live_dry = nil
+          @makeup_follow = nil # (see #follow_makeup)
+          @makeup_at = nil
+          @makeup_law = nil
+          @makeup_now = nil
+          @makeup_held = nil
           unless mix.nil?
             mix = gain_input(mix, 'mix')
             raise ArgumentError, 'Mix must be a number from 0 to 1' if mix.is_a?(Float) && !mix.between?(0, 1)
@@ -1169,9 +1283,12 @@ module MB
 
           # Each output's group of lines, scaled to the energy of all lines,
           # then by the channel-count trim (see Reverb.channel_trim)
+          # and the make-up gain (Makeup)
           @channel_trim = self.class.channel_trim(@upstreams.length, @output_channels)
+          @makeup_settings = makeup || nil
+          @makeup = @makeup_settings ? Makeup.gain(@layout, rate: @sample_rate, **@makeup_settings) : 1.0
           @output_scales = partition_outputs(Array.new(@channels) { |i| i }, @output_channels).map { |g|
-            Math.sqrt(@channels.to_f / g.length) * @channel_trim
+            Math.sqrt(@channels.to_f / g.length) * @channel_trim * @makeup
           }
 
           @line_samplers = @line_inputs.uniq(&:object_id).map { |n| [n.object_id, n.get_sampler] }.to_h
@@ -1255,8 +1372,66 @@ module MB
         # Its tail rings out under another reverb of the same sound, whose
         # decay time the knob they share has from here (Session::Tails): it
         # keeps its own, until #release_tail where an undo brings it back.
-        def hold_tail = @network.hold_decay
-        def release_tail = @network.release_decay
+        def hold_tail
+          @makeup_held = @makeup_now
+          @network.hold_decay
+        end
+
+        def release_tail
+          @makeup_held = nil
+          @network.release_decay
+        end
+
+        # The make-up gain on the wet sound (Makeup; 1 without one).
+        attr_reader :makeup, :makeup_law
+
+        # True where neither the call nor its preset said how much of the dry
+        # sound goes on (`reverb(:hall)`: all of it), so a send may not have
+        # meant it (#dry_on?); false once that was said (Session::Buses
+        # #say_dry_send), and in a loading document or an old take.
+        attr_accessor :dry_unsaid
+
+        # The nodes between a bus's input and its reverb that leave the sound
+        # what it is (with a bus's gain nodes and its settings' knobs).
+        PLAIN_NODES = %w[Channel Tee Branch NodeSequence Silence Multiplier MapNode Strip SampleWrapper FourPole FilterBank
+                         Constant FromHeld Setting Live Knob Reader].freeze
+
+        # True if this reverb plays its input's own dry sound beside it without
+        # being asked to, with nothing before it but filters and gains (after a
+        # delay its dry sound is the echoes).
+        def dry_on?
+          !!@dry_unsaid && @upstreams.all? { |u|
+            u.graph.all? { |n|
+              n.is_a?(Numeric) || (PLAIN_NODES.include?(n.class.name.to_s.split('::').last) && !n.instance_variable_get(:@base_filter).is_a?(MB::Sound::Filter::Delay))
+            }
+          }
+        end
+
+        # Whether it has one.
+        def makeup? = !@makeup_settings.nil?
+
+        # Has the make-up gain go with what +node+ gives for setting +name+
+        # (one of Makeup::TURNS; the decay in seconds, a filter in Hz):
+        # Makeup::Follow.  Not with a filter that was a signal when built,
+        # which the gain doesn't count.
+        def follow_makeup(name, node)
+          return if @makeup_settings.nil? || @layout.taps.nil?
+          i = Makeup::TURNS.index(name)
+          return unless name == :decay || @makeup_settings[name] > 0
+          @makeup_law ||= makeup_law_from([decay_time || Makeup::LONGEST, *@makeup_settings.values_at(*Makeup::TURNS.drop(1))])
+          (@makeup_follow ||= Array.new(Makeup::TURNS.length))[i] = node.get_sampler
+          update_live
+        end
+
+        # The Makeup::Follow of this network +built+ with these numbers
+        # (Makeup::TURNS).
+        def makeup_law_from(built)
+          @makeup_at = built.dup # (each one's latest, one Array for all blocks)
+          Makeup::Follow.new(built, feedback_delays.sum / feedback_delays.length / @sample_rate, @sample_rate) { |t, highpass, lowpass|
+            Makeup.energy(@layout, rate: @sample_rate, power: t > 0 ? built[0] / t : Float::INFINITY, **@makeup_settings, highpass: highpass, lowpass: lowpass)
+          }
+        end
+        private :makeup_law_from
 
         # Session::Carry's adoption (NodeTraits' +carry+ :adopt): true if
         # reverb +old+'s network runs the same kernel design (lines, delays,
@@ -1283,6 +1458,7 @@ module MB
         def carry_adopt(old)
           @network.swap_kernel(old.network)
           NodeTraits.swap_ivars(self, old, ADOPT_IVARS)
+          @makeup_law.go_on_from(old.makeup_law) if @makeup_law && old.makeup_law
           op = old.instance_variable_get(:@padded_inputs)
           if @padded_inputs
             @padded_inputs.zip(op).each { |a, b| a.carry_adopt(b) }
@@ -1325,7 +1501,7 @@ module MB
               ["input_#{idx + 1}", u]
             }.to_h,
             **@network.sources,
-            **{ wet: @wet, dry: @dry, level: @level, mix: @mix, predelay: @predelay, shimmer: @shimmer_amount }.select { |_, v| v.respond_to?(:sample) },
+            **{ wet: @wet, dry: @dry, level: @level, mix: @mix, makeup: @makeup_follow&.at(0), makeup_highpass: @makeup_follow&.at(1), makeup_lowpass: @makeup_follow&.at(2), predelay: @predelay, shimmer: @shimmer_amount }.select { |_, v| v.respond_to?(:sample) },
           }
         end
 
@@ -1346,7 +1522,7 @@ module MB
             c.sample_rate = @sample_rate unless c.sample_rate == @sample_rate
           end
           # (the gains' nodes too: a knob or an LFO there counts its frames)
-          [@wet, @dry, @level, @mix].each { |g| g.sample_rate = @sample_rate if g.respond_to?(:sample_rate=) && g.sample_rate != @sample_rate }
+          [@wet, @dry, @level, @mix, *@makeup_follow].each { |g| g.sample_rate = @sample_rate if g.respond_to?(:sample_rate=) && g.sample_rate != @sample_rate }
           self
         end
 
@@ -1426,7 +1602,7 @@ module MB
 
         # Whether any output gain is a node (read every sample).
         def update_live
-          @live = [@wet, @dry, @level, @mix].any? { |v| v.respond_to?(:sample) }
+          @live = [@wet, @dry, @level, @mix, *@makeup_follow].any? { |v| v.respond_to?(:sample) }
         end
 
         # Computes the wet gain (+:wet:+ x +:mix:+ x +:level:+, before each
@@ -1442,6 +1618,17 @@ module MB
           m = @mix.nil? ? nil : gain_values(@mix, n)
           m = m.is_a?(Numeric) ? m.clamp(0.0, 1.0) : m.clip(0.0, 1.0) unless m.nil?
           @live_wet = m.nil? ? w * l : w * m * l
+          if @makeup_follow
+            i = -1
+            while (i += 1) < @makeup_follow.length
+              next unless (node = @makeup_follow[i])
+              v = gain_values(node, n)
+              @makeup_at[i] = v.is_a?(Numeric) ? v : v[-1]
+            end
+            g = @makeup_held || @makeup_law.gain(@makeup_at, n)
+            @makeup_now = g.is_a?(Numeric) ? g : g[-1]
+            @live_wet *= g
+          end
           @live_dry = m.nil? ? d : d * (1 - m)
         end
 
@@ -2044,4 +2231,6 @@ module MB
 end
 
 require_relative 'reverb/network'
+require_relative 'reverb/makeup'
+require_relative 'reverb/old_levels'
 require_relative 'reverb/ruby_kernel'

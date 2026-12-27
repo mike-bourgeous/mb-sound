@@ -275,12 +275,12 @@ module MB::Sound
       # tail in rests (the :lift knob blends it in, on by default since
       # patches-5; the lifted return 6 dB down), ducked by the kick
       bus(:hall) { |sig|
-        wet = sig.filter(:highpass, cutoff: 250, quality: 0.7).reverb(:hall, mix: 1) * hall.db
+        wet = sig.filter(:highpass, cutoff: 250, quality: 0.7).reverb(:hall, mix: 1) * (hall - 18.6).round(2).db # (+hall+ counts from the 18.6 dB the hall lost until reverb-level-1)
         lifted = wet.compress(threshold: 0.db, ratio: 1, upward_threshold: -36.db, upward_ratio: 4, max_gain: 12.db,
                               attack: 0.01, release: 0.15, upward_attack: 0.02, detector: :rms, rms: 0.05)
         (wet * (knob(:lift) * -1 + 1) + lifted * (knob(:lift) * TV_LIFT_TRIM)).duck(:drums, only: :kick, amount: -6.db, release: 1.n8)
       }
-      bus(:echo) { |sig| sig.delay(1.n8.dotted, feedback: 0.4) }
+      bus(:echo) { |sig| sig.delay(1.n8.dotted, feedback: 0.4, dry: 0) }
       duck = ->(node, amount) { node.duck(:drums, only: :kick, amount: amount, release: 1.n16) }
       # (dry levels as the original's reverb mixes left them: 0.65 and 0.75)
       track(:pad, send: { hall: 0.35 }, level: 0.6 * 0.65) { |clip| dnb_pad_voice(clip, hall: nil) }

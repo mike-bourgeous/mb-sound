@@ -41,7 +41,11 @@ turn :"bass/cutoff", 300, over: 2
 
 - `knobs :bass, :all` lists the rest: every number inside its filter,
   envelopes, and effects.
+- `knobs :attack` finds knobs by part of a name, in every sound;
+  `knobs /attack|release/` takes a Regexp.
 - `turn :bass, cutoff: 500, env: 3` turns two at once.
+- `turn :"bass/cutoff", 0.2.hz.lfo.at(200..2000)` lets an LFO turn it;
+  a number takes the LFO off again.
 - `undo` puts a turn back.
 
 The same goes for sounds you write yourself: a `lp4(800)` in a track's
@@ -269,7 +273,7 @@ knob:
 
 <!-- check: quiet -->
 ```ruby
-bus(:echo) { |s| s.delay(1.n8.dotted, feedback: 0.5) }
+bus(:echo) { |s| s.delay(1.n8.dotted, feedback: 0.5, dry: 0) }
 feed :pad, :echo, -9.db
 ```
 
@@ -284,7 +288,7 @@ swells it.  And one bus can feed another, here the echoes into a hall:
 <!-- check: bars=1 -->
 ```ruby
 bus(:hall) { |s| s.reverb(:hall, mix: 1) }
-feed :echo, :hall, -6.db
+feed :echo, :hall, -12.db
 wire :"pad>echo", 0.5.hz.lfo, 0.3
 ```
 

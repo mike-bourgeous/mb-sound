@@ -412,7 +412,7 @@ module MB
           inside = (lo.nil? || v >= lo) && (hi.nil? || (range.exclude_end? ? v < hi : v <= hi))
           return default if inside
           limited = retype(default, v.clamp(lo || -Float::INFINITY, hi || Float::INFINITY))
-          MB::Sound.live_error(Error.new(
+          Internal.limited(Error.new(
             "#{what}the default #{literal(default)} is outside #{literal(range)}#{" (#{description})" if description}; " \
             "limited to #{literal(limited)} (clamp: false lets it leave the range)"
           ))
@@ -641,7 +641,7 @@ module MB
         return value if !clamp || ((lo.nil? || v >= lo) && (hi.nil? || v <= hi))
 
         limited = v.clamp(lo || -Float::INFINITY, hi || Float::INFINITY)
-        MB::Sound.live_error(Error.new(
+        Internal.limited(Error.new(
           "#{what || name}: #{Param.literal(value)} is outside #{Param.literal(range)}#{" (#{description})" if description}; limited to #{Param.literal(value.is_a?(Numeric) && !value.is_a?(MB::Sound::Decibels) ? limited : typed(limited))}"
         ))
         value.is_a?(Numeric) && !value.is_a?(MB::Sound::Decibels) ? limited : typed(limited)

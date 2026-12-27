@@ -312,7 +312,7 @@ module MB::Sound
     }
     echo = talk.delay(1.n8.dotted, feedback: 0.25, wet: 1, dry: 0).filter(:highpass, cutoff: 500, quality: 0.7) * 0.12
     low = ((talk + echo) * (round1 ? 0.6 : 0.7) + low_sub * sub * 0.34).filter(:lowpass, cutoff: cutoff, quality: round1 ? 0.8 : 1.3)
-    low.duck(small_talk_ghost_kick).reverb(:hall, mix: 0.07, highpass: 300, output_channels: 2)
+    low.duck(small_talk_ghost_kick).reverb(:hall, dry: 0.93, wet: -44.4.db, highpass: 300, output_channels: 2)
   end
 
   # The groove's bong bass: offbeat notes ducked by the kick, saturated
@@ -360,7 +360,7 @@ module MB::Sound
       sung = saws.formant(:u, :o, :a, voice: :tenor, morph: vowel)
       (sung * v.env(0.004, 0.2, 0.12, 0.12, gm: false)).filter(:highpass, cutoff: 140, quality: 0.7)
     }
-    (chant * level).delay(1.n8.dotted, feedback: feedback, wet: send, dry: 1).reverb(:hall, mix: 0.18, output_channels: 2)
+    (chant * level).delay(1.n8.dotted, feedback: feedback, wet: send, dry: 1).reverb(:hall, dry: 0.82, wet: -33.5.db, output_channels: 2)
   end
 
   # The impact: a sine falling two octaves to the root, with a short
@@ -370,7 +370,7 @@ module MB::Sound
       dive = n.env(0, 0.3, 0, 0.1, curve: :linear, gm: false)
       freq = n.freq * (2 ** (dive * 2))
       (freq.tone * n.env(0.001, 1.4, 0, 0.3, gm: false) * 1.3).softclip(0.5, 0.95)
-    }.reverb(:hall, mix: 0.2, highpass: 200, output_channels: 2) * 0.35
+    }.reverb(:hall, dry: 0.8, wet: -34.7.db, highpass: 200, output_channels: 2) * 0.35
   end
 
   # A white-noise riser: a resonant bandpass sweeping up over 4 bars with a

@@ -329,6 +329,40 @@ module MB
         end
         private :bake_varying
 
+        # This clip (which doesn't loop) baked through +spec+, an `:alternate`
+        # strum, as #bake does.  With an odd number of chords the result
+        # keeps the other stroke too, the same chords starting up, so that
+        # #loop and #repeat go down, up, down instead of repeating the first
+        # (the maintainer, 2026-12-26, of a loop of one chord: "alternate
+        # strum is only going :down").
+        def bake_alternating(spec)
+          current = Sequence.current_transport
+          transport = Transport.new(bpm: current.bpm, bar_length: current.bar_length)
+          # (the other stroke takes no seed from the session: it draws nothing)
+          notes, _, after = MB::Sound.with_seed(0) {
+            first = Clip.counters_of(Clip.bake_probe(spec.method(:apply), @length, transport))
+            Clip.bake_notes(self, spec.method(:apply), transport, counters: first.map { |c| c && [*c[0..1], 1] })
+          }
+          bake(spec).tap { |c|
+            next unless after.compact.first.last.even? # (from 1: an odd number of strokes)
+
+            events = notes.map { |start, length, value, velocity| Event.new(start: start, length: length, value: value, velocity: velocity) }
+            c.other_stroke = Clip.new(events, length: [@length, *events.map(&:end_time)].max, seed: @seed, performed: @performed)
+          }
+        end
+        private :bake_alternating
+
+        # The clip #repeat and #loop play every second time (see
+        # #bake_alternating), or nil.
+        attr_accessor :other_stroke
+        protected :other_stroke, :other_stroke=
+
+        # This clip and its #other_stroke in turn, +count+ in all.
+        def strokes_in_turn(count)
+          (1...count).reduce(self) { |clip, i| clip | (i.odd? ? @other_stroke : self) }
+        end
+        private :strokes_in_turn
+
         # How a cycle cut from +src+ (#bake_cycles, #bake_varying) moves
         # its transforms' counters on (for CycleCounters): a Proc taking a
         # cycle's events (before +src+'s probabilities and conditions are

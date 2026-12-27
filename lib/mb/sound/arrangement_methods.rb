@@ -739,7 +739,7 @@ module MB
 
           hint = GraphIO.suggest(n, known)
           if hint.empty?
-            $stdout.puts "\e[2m#{command} #{n.inspect}: nothing is named #{n.inspect} yet; it applies when a player of that name starts\e[0m" if MB::Sound.live?
+            $stdout.puts "\e[2m#{command} #{n.inspect}: nothing is named #{n.inspect} yet; it applies when a player of that name starts#{(w = LaunchPoint.as_name(command, n, names - LaunchPoint::ALIGNMENTS)) && "; #{w}"}\e[0m" if MB::Sound.live?
             next
           end
           MB::Sound.live_error(ArgumentError.new("#{command} #{n.inspect}: no track, player, bus, or mute group #{n.inspect}#{hint} (tracks lists them)"))

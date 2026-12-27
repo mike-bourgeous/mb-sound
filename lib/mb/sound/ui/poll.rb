@@ -255,10 +255,20 @@ module MB
           PatchRender::Source.new(track: name, synth: walk[:synth], clip: tr&.clip, bpm: t.bpm, bar_length: t.bar_length, key: t.key,
                                   tuning: s.tuning, channels: s.instance_variable_get(:@channels) || 2, note: note&.freeze,
                                   words: "#{name} #{info.code}".freeze, live: walk[:live], frames: (walk[:frames] ||= -> { s.frames_rendered }),
-                                  thread: (walk[:thread] ||= -> { s.render_thread }), drive_mode: s.container?(name)&.drive_mode || s.drive_mode)
+                                  thread: (walk[:thread] ||= -> { s.render_thread }), drive_mode: s.container?(name)&.drive_mode || s.drive_mode,
+                                  echo_dry: s.container?(name)&.echo_dry || s.echo_dry, cells: !!s.container?(name)&.inner,
+                                  wired: wired_knobs(s, name, info.knobs))
         rescue StandardError => e
           warn_once(e)
           nil
+        end
+
+        # PatchRender::Source#wired for track +name+, whose code
+        # reads the knobs +read+ (names), or nil.
+        def wired_knobs(s, name, read)
+          own = "#{name}/"
+          found = s.knobs.filter_map { |n, k| [n, k.heard] if (n.start_with?(own) || read.include?(n)) && (!k.cables.empty? || k.following) }
+          found.to_h.freeze unless found.empty?
         end
 
         # The clocks (Session#clocks: its own mutex; positions read without

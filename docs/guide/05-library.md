@@ -152,7 +152,8 @@ sixteenth.
 
 SoundFont files (`.sf2`) are instruments too: `sf2('font.sf2', 0)` is
 its first program (a GM piano in most fonts), played like any
-instrument (`help :soundfonts`).
+instrument.  `soundfonts` lists the ones installed on your computer, and
+`sf2` takes the name it shows (`help :soundfonts`).
 
 ## Saving your own
 

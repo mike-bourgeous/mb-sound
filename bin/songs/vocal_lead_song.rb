@@ -106,10 +106,10 @@ module MB::Sound
       # end, a little hall; the hook's clip plays both, so swaps move both
       sub = hook.synth(voices: 1) { |v| v.hz.glide(0.04, legato: true).sine * v.env(0.004, 0.3, 0.8, 0.08).legato(:touching) }
       echo = lead.delay(1.n8.dotted, feedback: 0.3, wet: 1, dry: 0).filter(:highpass, cutoff: 400, quality: 0.7) * 0.2
-      lead = (lead + echo).reverb(:hall, mix: 0.1, highpass: 250, output_channels: 2) * 0.56 + sub * 0.27
+      lead = (lead + echo).reverb(:hall, dry: 0.9, wet: -41.0.db, highpass: 250, output_channels: 2) * 0.56 + sub * 0.27
     else
       # The lead, with a dotted-eighth echo and a little hall
-      lead = (lead + lead.delay(1.n8.dotted, feedback: 0.3, wet: 1, dry: 0) * 0.25).reverb(:hall, mix: 0.15, output_channels: 2) * 0.5
+      lead = (lead + lead.delay(1.n8.dotted, feedback: 0.3, wet: 1, dry: 0) * 0.25).reverb(:hall, dry: 0.85, wet: -35.1.db, output_channels: 2) * 0.5
 
       # The bass stays on the root: offbeat eighths with a sixteenth pickup
       bass_line = seq(R, A1, R, A1, R, A1, R, A1.n16, A1.n16).n8.loop

@@ -91,7 +91,7 @@ module MB::Sound
     }
     chords = chords.filter(:lowpass, cutoff: 1800, quality: 0.7) * 0.45
 
-    master { |mix| mix.reverb(:hall, wet: -12.db).softclip(0.6, 0.98) }
+    master { |mix| mix.reverb(:hall, wet: -10.6.db).softclip(0.6, 0.98) }
 
     if part == :all || part == :deep
       bg :deep, deep, fade: 0

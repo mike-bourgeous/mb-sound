@@ -147,7 +147,7 @@ module MB
         # with_seed: a block whose random draws start from a given seed
         # (MB::Sound.with_seed; fit-patch-2: fits print it around a voice),
         # walked as document code.)
-        TOP_EXTRA = (Set[:per_voice, :per_channel, :per_harmonic, :scale, :tones, :weights, :harmony, :markov, :lsystem, :knob, :cc, :modes, :breakbeat, :with_seed, :midi_out] |
+        TOP_EXTRA = (Set[:per_voice, :per_channel, :per_harmonic, :scale, :tones, :weights, :harmony, :markov, :lsystem, :knob, :cc, :modes, :breakbeat, :with_seed, :midi_out, :bar] |
                      MB::Sound::Rack::CONSTRUCTORS).freeze
 
         # Methods whose blocks build graphs (run once per call as document
@@ -251,7 +251,7 @@ module MB
               if LIBRARY_HEADS.include?(head) then Set[:call]
               elsif KIT_HEADS.include?(head) then KIT_NAMES
               elsif INSTRUMENT_HEADS.include?(head) then INSTRUMENT_NAMES
-              elsif EFFECT_HEADS.include?(head) then composing_names
+              elsif EFFECT_HEADS.include?(head) then obj.family == :reverb ? composing_names | Set[:with] : composing_names
               else Set.new
               end
             when MB::Sound::Library::Composed then composing_names

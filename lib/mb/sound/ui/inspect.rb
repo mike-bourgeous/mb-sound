@@ -48,10 +48,13 @@ module MB
         # sw_amt)`), so a row modulated by an envelope says which knobs set
         # its base (tuner-fixes-1).
         #
+        # +bases+ ({ param => [knob names] }): of the params something moves, the
+        # knobs that set where each starts (Inspect::Bases).
+        #
         # +notes+ (frozen Strings): the node's commentary (`meta.notes`,
         # Meta::Carrier#note), shown quoted as text (metadata-2).
         NodeInfo = Data.define(:key, :label, :role, :count, :params, :preview, :knobs, :live, :binds, :section, :what, :dest, :voice, :channels, :param_knobs,
-                               :recipe_key, :masked, :param_feeds, :notes, :link, :entries, :columns, :part, :rank) do
+                               :recipe_key, :masked, :param_feeds, :notes, :link, :entries, :columns, :part, :rank, :bases) do
           # (+link+: for a TRACK FX row, the number of the insert's effect
           # it belongs to, 1 for the first; Arrangement::Fx.insert_nodes)
           # (+entries+: the row's settings as Entry records, in the
@@ -62,7 +65,7 @@ module MB
           # params the section's pages hold: Slots)
           def initialize(key:, label:, role:, count:, params:, preview:, knobs:, live: nil, binds: {}.freeze, section: nil, what: nil, dest: [].freeze,
                          voice: nil, channels: 1, param_knobs: {}.freeze, recipe_key: nil, masked: {}.freeze, param_feeds: {}.freeze, notes: [].freeze, link: nil,
-                         entries: [].freeze, columns: {}.freeze, part: nil, rank: nil)
+                         entries: [].freeze, columns: {}.freeze, part: nil, rank: nil, bases: {}.freeze)
             super
           end
 
@@ -71,6 +74,13 @@ module MB
           def knob_of(name)
             v = params.values[name]
             v&.label.is_a?(Symbol) ? v.label : param_knobs[name]
+          end
+
+          # The knob the row's arrows, a typed value, and its meter turn:
+          # #knob_of, or the one that sets the base of a param something moves
+          # (nil where none does, or several).
+          def turned_by(name)
+            knob_of(name) || (bases[name]&.length == 1 ? bases[name][0] : nil)
           end
         end
 
@@ -610,6 +620,9 @@ module MB
               next unless call && n.voice.nil? && tr&.patch?
 
               twin = entry[:twins][i]
+              # (a number inside a rack or a library effect in `fx` is the
+              # effect's, left out or written: #insert_bind)
+              library = n.section == :track_fx && lb.library_insert?(tr, n.link)
               # (choices and flags the code wrote, and settings left at
               # their defaults: entries a later slice makes turnable live)
               taken = shown.keys | binds.keys | (entry[:shown][i]&.gone || [])
@@ -631,7 +644,7 @@ module MB
                 elsif lb.literal?(v) && !v.is_a?(Notes::NotePitch)
                   # (a number the code wrote that the row's node doesn't
                   # show: a compressor's threshold, kept by its outputs)
-                  e = default_entry(track, entry, cnode, n, name, v, all, call, kind: :written)
+                  e = default_entry(track, entry, cnode, n, name, v, all, call, kind: :written, library: library)
                   next if seen[e.id]
 
                   seen[e.id] = true
@@ -645,7 +658,7 @@ module MB
                   add.(structural_entry(n, name, v, :default, call))
                   next
                 end
-                e = default_entry(track, entry, cnode, n, name, v, all, call)
+                e = default_entry(track, entry, cnode, n, name, v, all, call, library: library)
                 next if seen[e.id]
 
                 seen[e.id] = true
@@ -771,10 +784,12 @@ module MB
           # row +n+ (node +obj+): bound while building (each turn rebuilds
           # the track, its state carried) through LiteralBinding's unwritten
           # slot, or :fixed with the reason it can't be.
-          def default_entry(track, entry, obj, n, name, v, all, call, kind: :default)
+          def default_entry(track, entry, obj, n, name, v, all, call, kind: :default, library: false)
             lb = Arrangement::LiteralBinding
             ranged, from = Param.value_range(name, v, method: call.written || call.name)
             param = Inspect::Entries.param_for(name, ranged)
+            raise lb::LibraryEffect, INSERT_UNBOUND if library
+
             t = lb.target(entry[:roots], obj, name, all: all)
             (entry[:entry_targets] ||= {})[[t.key, t.slot].freeze] = t
             kname, qualified = lb.knob_name(track, t, entry[:roots], all: all)
@@ -1024,10 +1039,12 @@ module MB
                                 # sections view leaves out can't be reached by Up and Down,
                                 # inspector-nav-1; the guard keeps Classify#unfit empty)
                                 section: r.section == :other ? :mod : r.section, what: r.section == :other ? 'unsorted'.freeze : r.what, dest: r.dest, voice: r.voice, part: r.part, rank: r.rank, channels: r.channels, param_knobs: pk,
-                                param_feeds: pf, notes: Inspect.notes_of(n))
+                                param_feeds: pf, bases: Bases.of(n, pk, pf), notes: Inspect.notes_of(n))
             # (a node inside an effect with nothing of its own to show: its
-            # settings are the effect's)
-            info = info.with(section: :plumbing, what: 'effect internals') if shown_of[i] && shown_of[i].cells.nil? && snap.values.empty? && !info.preview
+            # settings are the effect's.  Not an effect in `fx` whose written
+            # numbers are all knobs now: the ones its call leaves out, a
+            # delay's wet, are entries of this row alone; surface-columns-1)
+            info = info.with(section: :plumbing, what: 'effect internals') if shown_of[i] && shown_of[i].cells.nil? && snap.values.empty? && !info.preview && !(insert.key?(n) && left_out?(n))
             [n, info, r.nodes, extras, shown_of[i], r.twin]
           }
 
@@ -1408,6 +1425,16 @@ module MB
         # The detail of a knob param joined to a row (see .snapshot).
         KNOB = 'knob'.freeze
 
+        # True if +node+'s recorded call leaves a number at its default
+        # (Gatherer#entries_of offers those).
+        def left_out?(node)
+          lb = Arrangement::LiteralBinding
+          c = lb.call_of(node) or return false
+          lb.dsl_defaults(c).any? { |name, v| lb.literal?(v) && !(v.is_a?(Integer) && lb.count?(name, v)) && !c.kwargs.key?(name) && !Gatherer::INTERNAL_SETTINGS.include?(name) }
+        rescue StandardError
+          false
+        end
+
         # The literal arguments of +node+'s recorded call missing from
         # +values+ (see .snapshot), as { name => ParamValue }.
         def literal_params(node, values)
@@ -1566,6 +1593,7 @@ module MB
   end
 end
 
+require_relative 'inspect/bases'
 require_relative 'inspect/classify'
 require_relative 'inspect/entries'
 require_relative 'inspect/filter'

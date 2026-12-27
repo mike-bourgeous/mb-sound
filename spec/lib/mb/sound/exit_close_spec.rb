@@ -72,6 +72,24 @@ RSpec.describe(MB::Sound::ExitClose) do
     [a, first, b].each { |o| described_class.unregister(o) if o }
   end
 
+  it 'closes the rest after a Ctrl-C or an exit in one, then ends by it' do
+    closed = []
+    a, b = Object.new, Object.new
+    a.define_singleton_method(:close) { closed << :a }
+    b.define_singleton_method(:close) { raise Interrupt }
+    allow(described_class).to receive(:objects).and_return([b, a])
+    expect { described_class.close_all }.to raise_error(Interrupt)
+    expect(closed).to eq([:a])
+
+    # (a script's `trap('TERM') { exit 3 }`; the first one's status stays)
+    b, c = Object.new, Object.new
+    b.define_singleton_method(:close) { exit 3 }
+    c.define_singleton_method(:close) { exit 4 }
+    allow(described_class).to receive(:objects).and_return([b, c, a])
+    expect { described_class.close_all }.to raise_error(SystemExit) { |e| expect(e.status).to eq(3) }
+    expect(closed).to eq([:a, :a])
+  end
+
   it 'is the only way library code closes things at exit' do
     # A block given to at_exit is a GC root: whatever it refers to lives
     # until the process exits.  Register objects with ExitClose instead.

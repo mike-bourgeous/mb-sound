@@ -447,6 +447,7 @@ module MB
         # +time+.  False for clocked clips (their speed isn't known yet).
         def over_from_by?(start, time)
           return false if @ring_clip || @pending_swap || @clip.looping? || @clip.clocking || time.nil?
+          return @clip.length <= time.to_r if @clip.placed?
           (start || transport.position).to_r + @clip.length <= time.to_r
         end
 
@@ -742,12 +743,12 @@ module MB
           here = [@lands_at && @lands_at + @ahead].freeze
           if @clip.launch_aligned?
             @carried_origin = here unless was.launch_aligned? && was.clocking.nil? == @clip.clocking.nil?
-          elsif @clip.looping?
+          elsif @clip.looping? || @clip.placed?
             @swap_anchor = nil
             @carried_origin = 0r
           else
             @swap_anchor = nil
-            @carried_origin = here if was.looping? || was.clocking.nil? != @clip.clocking.nil?
+            @carried_origin = here if was.looping? || was.placed? || was.clocking.nil? != @clip.clocking.nil?
           end
         end
         private :carry_place
@@ -974,11 +975,12 @@ module MB
         # launched at +launch+ (exact) in a graph whose first sample starts
         # at +origin+: 0 for timeline loops, +launch+ for launch-aligned
         # loops (so loop edges stay on the musical grid), +origin+ for
-        # non-looping clips (their first edge on the first sample).
+        # non-looping clips (their first edge on the first sample), but for
+        # those placed on the timeline (Sequence::TweenKeys), 0 too.
         def clip_origin(clip, launch, origin)
           if clip.launch_aligned?
             launch
-          elsif clip.looping?
+          elsif clip.looping? || clip.placed?
             0r
           else
             origin

@@ -40,6 +40,62 @@ RSpec.describe 'SoundFont kits by name and role', :aggregate_failures do
     expect(MB::Sound::Drums::InstalledKits.found(:acoustic)).to be_nil
   end
 
+  # (carols-answers-1: six musicians went looking for what was installed)
+  it 'lists what is installed: names sf2 takes, where each is, and how to play one' do
+    expect(MB::Sound.soundfonts).to eq([])
+    expect(MB::Sound.soundfonts.to_s).to match(/\A\(no SoundFonts: searched #{Regexp.escape(dir)}; MB_SOUND_SOUNDFONTS adds folders, and sf2\('.*'\) opens any file\)\z/)
+    other = File.dirname(tmp_path('more/x'))
+    [[dir, 'Spec_Pearl'], [File.join(dir, 'gm'), 'Spec_GM'], [other, 'spec_pearl'], [other, 'Spec']].each do |folder, name|
+      FileUtils.mkdir_p(folder)
+      SF2Writer.drum_kit(File.join(folder, "#{name}.sf2"), keys: 35..40, name: name)
+    end
+    font_path.only = [dir, other]
+    list = MB::Sound.soundfonts
+    # (a name an earlier folder has, or one that starts two of its fonts', needs its path)
+    expect(list).to eq(['Spec_GM', 'Spec_Pearl', File.join(other, 'Spec.sf2'), File.join(other, 'spec_pearl.sf2')])
+    list.each { |x| expect(MB::Sound.sf2(x).presets.length).to eq(1) }
+    lines = list.to_s.lines(chomp: true)
+    expect(lines.length).to eq(5)
+    expect(lines[0]).to match(%r{\ASpec_GM     +0\.\d MB  #{Regexp.escape(dir)}/gm\z})
+    expect(lines[2]).to include("sf2(#{File.join(other, 'Spec.sf2').inspect})")
+    expect(lines[4]).to eq('sf2("Spec_GM").presets lists the sounds in one; track :keys, sf2("Spec_GM", 0) plays its preset 0')
+    expect(list.inspect).to eq(list.to_s)
+
+    font_path.only = []
+    expect(MB::Sound.soundfonts.to_s).to include('none of their folders exists')
+  end
+
+  # (the review: one name in Latin-1, from an old archive, and there was no
+  # list; and `sf2('Good')` beside it failed)
+  it 'lists and loads beside a badly encoded name, in a time that grows with the fonts' do
+    bad = "Fl\xFCgel".dup.force_encoding(Encoding::UTF_8)
+    ['Good', bad].each { |name| SF2Writer.drum_kit(File.join(dir, "#{name}.sf2"), keys: 35..40, name: 'x') }
+    list = MB::Sound.soundfonts
+    expect(list.length).to eq(2)
+    list.each { |x| expect(MB::Sound.sf2(x).presets.length).to eq(1) }
+    expect(list.to_s).to be_valid_encoding.and include("Fl\uFFFDgel", 'Good')
+    expect(font_path.names.length).to eq(2)
+
+    # (one name twice in a folder: no warning, the second by its path; a
+    # folder reached by a link too: once)
+    FileUtils.mkdir_p(File.join(dir, 'b'))
+    FileUtils.cp(File.join(dir, 'Good.sf2'), File.join(dir, 'b', 'Good.sf2'))
+    link = File.join(File.dirname(dir), 'link')
+    File.symlink(dir, link)
+    font_path.only = [dir, link]
+    expect { list = MB::Sound.soundfonts }.not_to output.to_stderr
+    good = list.reject { |x| MB::Sound::MediaIndex.clean(x).include?("\uFFFD") }
+    expect(good.length).to eq(2)
+    expect(good).to include('Good')
+
+    # (each font found the others again: 1,000 took 2 s)
+    paths = Array.new(2000) { |i| "/fonts/#{i % 40}/Font #{i}.sf2" }
+    allow(font_path).to receive_messages(dirs: ['/a', '/b'], fonts: paths, find: nil)
+    allow(MB::Sound::MediaIndex).to receive(:for).and_return(nil)
+    expect(font_path).not_to receive(:find)
+    expect(font_path.installed.length).to eq(2000)
+  end
+
   # The level of the first hit of +note+ on +inst+ (a constant per key in
   # SF2Writer.drum_kit fonts; 0 when nothing plays).
   def hit(inst, note, velocity: 0.8)

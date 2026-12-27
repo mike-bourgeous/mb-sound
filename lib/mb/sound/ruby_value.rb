@@ -68,6 +68,7 @@ module MB
           v.origin || !v.value.is_a?(Numeric) ? nil : seconds(v.value)
         when MB::Sound::Length::Attack, MB::Sound::Tempo, MB::Sound::Clock then v.to_ruby
         when MB::Sound::Interval then interval(v)
+        when MB::Sound::LaunchPoint::Bar then v.to_s # (bar(9), a tween's times)
         when MB::Sound::Sequence::Duration then duration(v)
         when MB::Sound::Phase then phase(v)
         when MB::Sound::Pitch then pitch(v)
@@ -78,6 +79,7 @@ module MB
         when MB::Sound::Generative::Value then v.to_ruby { |x| nested.call(x) }
         when MB::Sound::Library::Generators::Path then v.text
         when MB::Sound::Library::Composed then v.to_ruby # (L.fx.room_smash.limit: a library effect and its methods)
+        when MB::Sound::Library::Entry then v.kind == :effect && !v.given.empty? ? v.given_path : nil # (L.fx.hall.with(decay: 3))
         when Module then class_name(v)
         when Data
           name = class_name(v.class)

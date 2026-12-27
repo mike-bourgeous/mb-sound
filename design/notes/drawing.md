@@ -69,7 +69,7 @@ For understanding a sound: "seeing the input waveforms into an FM or distortion 
 - **Scale:** each box fits its wave and prints the scale.  A wave over full scale *at the output* spills out of its box in red with its level; inside the sound a level over 1 clips nothing, so it only prints its scale.
 - **Fit** (`Wiring::Layout.fit`): width depends on the faces' width and height on their height, all but the cable tracks, so three small layouts foretell the size and a few settle it.  A map too big leaves out its modulators (each setting still says how far it moves), then sums and products, and says so; one still too wide shows the last box with its neighbors.
 - **The lens** (`Wiring::Lens`): a shaper's curve with the input turned below it and the output beside it; FM as pitch, wave, and partials; a filter's response over the partials in and out; a large scope for the rest.  **Strips** (`Wiring::Strips`): every module across the whole width on one time axis, cables in a gutter, for a narrow, tall terminal.
-- **The pane** reads on a `PatchRender::Worker` when the voice, its note, or a knob it reads changes, and draws on a `ChartWorker`; a frame copies cells.  It follows the inspector's row by recipe key.
+- **The pane** reads on a `PatchRender::Worker` when the voice, its note, or a knob it reads changes, and draws on a `ChartWorker`; a frame copies cells.  It follows the inspector's row by recipe key.  A number in the code that was turned is a knob in its copy (`PatchRender::TurnedCells`), so its box says the value now; the others read as written.  A knob that a live cable or an LFO moves is drawn at one moment, taken when the LFO went on or something else turned.
 
 ### The rack pane
 

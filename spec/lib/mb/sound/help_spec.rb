@@ -671,7 +671,7 @@ RSpec.describe MB::Sound::Help do
         /gate time/ => /:sequences/,
       }.each { |words, found| expect(text(MB::Sound.help(words))).to match(found), words.inspect }
       expect(text(MB::Sound.help('legato'))).to include('staccato')
-      expect(text(MB::Sound.help('delay'))).to match(/echoes alone.*dry: 1/)
+      expect(text(MB::Sound.help('delay'))).to match(/feedback: \(dry: 0: echoes alone\)/)
       expect(text(MB::Sound.help('fm'))).to match(/depth \(index\) in Hz.*2\.5\.rad/m)
       expect(text(MB::Sound.help('pm'))).to match(/depth \(index\) in cycles, or in radians with 2\.5\.rad/)
     end

@@ -71,6 +71,9 @@ module MB
       # Voices of the default patch and demo phrases.
       VOICES = 8
 
+      # Files that hold notes or an instrument rather than a recording.
+      NOTE_FILES = %w[.mid .midi .sfz .sf2].freeze
+
       # Silence between slices when Slices play (seconds).
       SLICE_GAP = 0.15
 
@@ -277,6 +280,12 @@ module MB
           node = MB::Sound.file_input(path, resample: sample_rate.round)
           Graph.new(nodes: node.outputs, description: file_description(path), ends: true, note: nil)
         end
+      end
+
+      # True if .graph plays the file +path+ as a recording (not as notes, on
+      # an instrument).
+      def sound_file?(path)
+        !NOTE_FILES.include?(File.extname(path).downcase)
       end
 
       # A MIDI file on the default patch (PATCH), read from +from+ seconds

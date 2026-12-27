@@ -884,6 +884,12 @@ module MB
         @allocator.lanes.all?(&:ended?) && @voice_list.all? { |voice| voice.notes.idle? }
       end
 
+      # True once nothing more plays here: #ended?, or it knows where it ends
+      # (#end_frame: its source is over and its voices released and quiet),
+      # which comes first where a voice never says that it is idle.  What it
+      # gives from then on is the +:tail+.
+      def notes_over? = !@end_frame.nil? || ended?
+
       # Used by Output#sample: computes a frame of every channel the first
       # time any channel is sampled, or when a channel is sampled again
       # (like ChannelMixer), and returns channel +index+.

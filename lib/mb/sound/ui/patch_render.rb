@@ -137,9 +137,17 @@ module MB
         # after the render thread finishes a buffer, .slack), +thread+ (a
         # Proc giving the live session's render thread, or nil: Worker
         # threads give it the GVL whenever it wants it, Yielding), and
-        # +drive_mode+ the track's (Session::Container#drive_mode).
-        Source = Data.define(:track, :synth, :clip, :bpm, :bar_length, :key, :tuning, :channels, :note, :words, :live, :frames, :thread, :drive_mode) do
-          def initialize(words: nil, live: nil, synth: nil, frames: nil, thread: nil, drive_mode: nil, **rest) = super(words: words, live: live, synth: synth, frames: frames, thread: thread, drive_mode: drive_mode, **rest)
+        # +drive_mode+ and +echo_dry+ the track's (Session::Container's).
+        # +cells+: the numbers its code wrote are knobs (the track's
+        # Container is #inner), so the copy's are too (.voice_of).
+        # +wired+: { knob name => what its readers hear now } for the knobs
+        # of the track, or that its code reads, that a live cable moves or that follow a signal (`wire
+        # :"bell/cutoff", lfo`), which the copy hasn't: its picture is of the
+        # moment it was taken, when the LFO was put on or something else turned
+        # (never one after another as it moves: a reading costs a third of a
+        # second of a core).
+        Source = Data.define(:track, :synth, :clip, :bpm, :bar_length, :key, :tuning, :channels, :note, :words, :live, :frames, :thread, :drive_mode, :echo_dry, :cells, :wired) do
+          def initialize(words: nil, live: nil, synth: nil, frames: nil, thread: nil, drive_mode: nil, echo_dry: nil, cells: false, wired: nil, **rest) = super(words: words, live: live, synth: synth, frames: frames, thread: thread, drive_mode: drive_mode, echo_dry: echo_dry, cells: cells, wired: wired, **rest)
         end
 
         # A drum kit standing in for a Synth in a Source (hand-tune-1: a
@@ -187,7 +195,7 @@ module MB
           # that had them)
           def copy_key
             s = source
-            [s.synth&.voice_block.object_id, s.synth&.seed, input.note, s.bpm, s.bar_length, s.key, s.tuning.object_id, s.channels, s.drive_mode,
+            [s.synth&.voice_block.object_id, s.synth&.seed, input.note, s.bpm, s.bar_length, s.key, s.tuning.object_id, s.channels, s.drive_mode, s.echo_dry, s.cells,
              knobs.map(&:first)].freeze
           end
         end
@@ -281,6 +289,24 @@ module MB
           def close
             scope&.close unless shared
             self.scope = nil
+          end
+        end
+
+        # A copy's container that makes knobs only of the numbers turned since
+        # the code wrote them (+values+: the track's knobs' by name), so a
+        # reader of the copy's graph (the wiring pane) finds the rest as
+        # written: a number said as one, a level folded into its cable.
+        class TurnedCells < Session::Container
+          def initialize(session, name, values)
+            super(session, name, inner: true)
+            @values = values
+          end
+
+          private
+
+          def cell(path, param, written, kind, base: nil)
+            v = @values[Session::Name.join(@name, Session::Container.normal(path)).to_sym]
+            super unless v.nil? || same?(v, written)
           end
         end
 
@@ -545,16 +571,17 @@ module MB
           # +plan+ false leaves the copy unplanned (UI::ToneCycle samples one
           # oscillator inside it, which a fused region's member doesn't
           # promise; unplanned gives the same samples by the as-if rule).
-          def build(job, rate, pace, scopes = nil, plan: true)
+          # +turned+: see .cells_for (a copy for this job's values only).
+          def build(job, rate, pace, scopes = nil, plan: true, turned: false)
             t0 = now
-            copy = build_at(job, rate, pace, scopes, plan: plan)
+            copy = build_at(job, rate, pace, scopes, plan: plan, turned: turned)
             # (a node that can't run at a lower rate; also inside a graph
             # document's voice, whose loader wraps the error: hand-tune-1's
             # fit patches, a param read by lp4 straight from the track's
             # 48 kHz knob)
             if copy.error && rate != RATES.last && (copy.error.start_with?('MB::Sound::GraphNode::SampleRateHelper', 'RuntimeError') || copy.error.include?('sample rate is'))
               copy.close unless scopes
-              copy = build_at(job, RATES.last, pace, scopes, plan: plan)
+              copy = build_at(job, RATES.last, pace, scopes, plan: plan, turned: turned)
             end
             copy.want = rate
             copy.ms = ((now - t0) * 1000).round(1)
@@ -562,23 +589,28 @@ module MB
           end
 
           # One copy of the voice at +rate+ (see .build).
-          def build_at(job, rate, pace, scopes = nil, plan: true)
+          def build_at(job, rate, pace, scopes = nil, plan: true, turned: false)
             src = job.source
             synth = src.synth
             scope = nil
+            # (a copy whose numbers are knobs has a scope of its own: they are
+            # read as it is built, and a kept scope's are still where the copy
+            # before left them; an lp4 said the drive of the turn before)
+            scopes = nil if src.cells
             Internal.strictly do
               Internal.with_private_rng(synth.seed || 0) do
                 slack(src.frames, pace)
                 scope = scopes ? scope_kept(job, rate, scopes) : scope_for(job, rate)
                 rest(pace)
                 feed = NoteFeed.new
+                cells = cells_for(job, scope, turned)
                 v = Notes.new(feed, sustain: false, sample_rate: rate)
                 slack(src.frames, pace)
                 graph = Session.with_context(session: scope) {
                   if synth.respond_to?(:copy_voice)
                     synth.copy_voice(feed)
                   else
-                    Synth.with_lane(0, synth.lanes.length) { MB::Sound.with_seed(synth.seed) { synth.voice_block.call(v, 0) } }
+                    voice_of(cells, src) { Synth.with_lane(0, synth.lanes.length) { MB::Sound.with_seed(synth.seed) { synth.voice_block.call(v, 0) } } }
                   end
                 }
                 rest(pace)
@@ -637,6 +669,34 @@ module MB
             Copy.new(key: job.copy_key, scope: scope, shared: !scopes.nil?, error: "#{e.class}: #{e.message}".lines.first.chomp)
           end
 
+          # The container of a copy of +job+'s voice, where the track's numbers
+          # are knobs (Source#cells), else nil: named as the track's, so the
+          # numbers read +scope+'s copies of those knobs.  `turn
+          # :"bell/filter/cutoff", 229` on a cutoff the code wrote as 35 left
+          # every picture at 35 (his note, 2026-12-26).  One for each build,
+          # since a container keeps names from its earlier ones.
+          # +turned+: only the numbers that hold another value now are knobs
+          # (TurnedCells).
+          def cells_for(job, scope, turned)
+            src = job.source
+            return unless src.cells
+
+            c = turned ? TurnedCells.new(scope, src.track, job.knobs.to_h { |n, v, _| [n, v] }) : Session::Container.new(scope, src.track, inner: true)
+            c.drive_mode = src.drive_mode
+            c.echo_dry = src.echo_dry
+            c
+          end
+
+          # What the block builds, a voice of +source+'s track whose numbers
+          # +cells+ (.cells_for) makes knobs.
+          def voice_of(cells, source, &block)
+            return yield if cells.nil?
+
+            Arrangement::TrackKnobs.building(source.track, cells.session) {
+              Session::Container.adopting(cells) { GraphNode::Recipe.counting(&block) }
+            }
+          end
+
           # The nodes of the graph of +outputs+ (numbers left out).
           def graph_nodes(outputs)
             outputs.flat_map { |o| [o, *o.graph(include_tees: true)] }.uniq(&:__id__).reject { |n| n.is_a?(Numeric) }
@@ -648,7 +708,7 @@ module MB
           # before every render anyway.
           def scope_kept(job, rate, scopes)
             src = job.source
-            key = [src.bpm, src.bar_length, src.key, src.tuning.object_id, src.channels, src.drive_mode, rate, job.knobs.map { |n, _, sp| [n, sp] }].freeze
+            key = [src.bpm, src.bar_length, src.key, src.tuning.object_id, src.channels, src.drive_mode, src.echo_dry, rate, job.knobs.map { |n, _, sp| [n, sp] }].freeze
             scopes.delete_if { |k, sc| k != key && (sc.close || true) } if scopes.length > 2
             scopes[key] ||= scope_for(job, rate)
           end
@@ -668,9 +728,12 @@ module MB
             opts[:tuning] = src.tuning if src.tuning
             scope = Session.new(**opts)
             scope.drive_mode = src.drive_mode
+            scope.echo_dry = src.echo_dry
             job.knobs.each do |name, value, sp|
               next scope.knob(name, sp.choice(value), range: sp.param.range, takeover: sp.takeover, smooth: sp.smooth) if sp.choices?
-              scope.knob(name, value, range: sp.range, curve: sp.curve, unit: sp.unit, takeover: sp.takeover, smooth: sp.smooth)
+              # (its whole declaration: a time held as a tempo length is read
+              # as one)
+              scope.knob(name, nil, param: sp.param, takeover: sp.takeover, smooth: sp.smooth).start_at(value)
             end
             scope
           end
@@ -1264,11 +1327,27 @@ module MB
 
           # The key that decides whether a render is current: the track, its
           # voice block by identity, the input (PatchRender.input's id), the
-          # length, and the values of the knobs the graph reads (+read+:
-          # names).
+          # length, and the values of the knobs the graph reads
+          # (.values_read).
           def self.key_of(source, input, knobs, read, seconds)
-            values = read.map { |n| knobs.find { |k| k.name == n }&.value }
-            [source.track, source.synth&.voice_block.object_id, input.id, seconds, *values].freeze
+            [source.track, source.synth&.voice_block.object_id, input.id, seconds, *values_read(source, knobs, read)].freeze
+          end
+
+          # The values of the knobs of +knobs+ (KnobValues) that move
+          # +source+'s voice: those it names (+read+), then the track's own,
+          # which are the numbers its code wrote (:"bell/filter/cutoff"), and
+          # which of those move by themselves (Source#wired).
+          def self.values_read(source, knobs, read)
+            own = "#{source.track}/"
+            wired = source.wired || {}
+            read.map { |n| wired.key?(n) ? nil : knobs.find { |k| k.name == n }&.value } + knobs.filter_map { |k| k.value if k.name.start_with?(own) && !wired.key?(k.name) } + wired.keys
+          end
+
+          # Job#knobs for +knobs+ (KnobValues): what each holds, or what a live
+          # cable makes of it (Source#wired).
+          def self.rows(source, knobs)
+            wired = source.wired
+            knobs.map { |k| [k.name, wired&.[](k.name) || k.value, k.spec].freeze }.freeze
           end
 
           # The Input for +source+ now (kept while its clip, words, the guess
@@ -1303,7 +1382,7 @@ module MB
             urgent = @shown.nil? || @shown.track != source.track
             if @debounce.submit?(now, urgent: urgent)
               @seq += 1
-              rows = @knobs.map { |k| [k.name, k.value, k.spec].freeze }.freeze
+              rows = Driver.rows(@source, @knobs)
               worker.submit(Job.new(seq: @seq, key: @key, source: @source, input: @job_input, knobs: rows, seconds: PatchRender.seconds,
                                     picture: picture_for(@source)))
               @running_key = @key

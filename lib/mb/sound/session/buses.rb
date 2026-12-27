@@ -139,9 +139,36 @@ module MB
             take_chain_sound(c, chain, [block, to || :master, description].freeze)
           }
 
+          say_dry_send(name, chain: chain)
           start_thread if @realtime
           c
         end
+
+        # Says that what is sent to +bus+ is heard twice, dry from its track and
+        # dry from the bus, where the bus's newest chain ends with a reverb that
+        # plays the dry sound too, unasked: a plain `reverb(:hall)` (the
+        # maintainer, 2026-12-26: "it should be clear from docs or usage that dry
+        # is included").  +from+ is the name whose send is being made, else one
+        # that sends already.  Once for each time the bus is defined
+        # (Reverb#dry_unsaid).  Not for a bus that a track plays into (to:, or
+        # will at its bar), which is right to keep its dry sound, nor for what a
+        # document or an old take makes.
+        def say_dry_send(bus, from = nil, chain: nil)
+          # (what the bus is defined as: an undo puts the chain back at its bar)
+          code = bus_definitions[bus]&.first
+          chain ||= @mutex.synchronize { @buses[bus]&.chains&.reverse&.find { |c| c.block.equal?(code) } }
+          outs = chain&.nodes or return
+          reverbs = outs.map { |n| n.instance_variable_get(:@owner) || n }.uniq(&:__id__)
+          return unless !reverbs.empty? && reverbs.all? { |r| r.is_a?(GraphNode::Reverb) && r.dry_on? }
+
+          coming = routed_names.to_h { |n| [n, coming_route(n)] }
+          return if coming.any? { |_, (to, _)| to == bus }
+          from ||= coming.find { |_, (_, sends)| (level, _, muted = sends[bus]) && level != 0 && !muted }&.first or return
+          reverbs.each { |r| r.dry_unsaid = false }
+          warn "bus #{bus.inspect}: its reverb plays the dry sound too, so #{from.inspect} is heard twice; for only the reverb: " \
+               "bus(#{bus.inspect}) { |s| s.reverb(:hall, mix: 1) } (with your preset)"
+        end
+        private :say_dry_send
 
         # The buses: a Hash from name to a description, e.g.
         # "verb: reverb (to master)" (noting its sends, sleep, and mutes).
@@ -418,6 +445,7 @@ module MB
           data.merge!(turn_data(value, over, curve)) unless value.nil?
           data[:from] = from if from
           data[:pre] = pre unless pre.nil?
+          say_dry_send(bus, name) unless value.nil? || value == 0
           keep_send(name, bus, time)
           change(:send, name, time, data: data) { |t|
             frame = @landing_frame || @frame

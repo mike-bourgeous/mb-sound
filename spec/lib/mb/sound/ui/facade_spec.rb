@@ -71,11 +71,13 @@ RSpec.describe(MB::Sound::UI::Facade, :aggregate_failures) do
   end
 
   it 'switches the live wave view with ui.waves, off by default' do
-    expect(facade.waves).to eq(:off)
+    expect { expect(facade.waves).to eq(:off) }.to output(/ui.waves is :off: :live \(or :on\) draws/).to_stdout
     expect(facade.waves(:live)).to eq(:live)
     expect(MB::Sound::UI::WaveView.live?).to eq(true)
-    expect(facade.waves).to eq(:live)
-    expect { facade.waves(:loud) }.to raise_error(ArgumentError, /one of \[:off, :live\]/)
+    expect { expect(facade.waves).to eq(:live) }.to output(/is :live/).to_stdout
+    expect(facade.waves(:off)).to eq(:off)
+    expect(facade.waves(:on)).to eq(:live) # (his desk, 2026-12-26)
+    expect { facade.waves(:loud) }.to raise_error(ArgumentError, /takes :live \(or :on\) or :off/)
   ensure
     MB::Sound::UI::WaveView.mode = :off
   end

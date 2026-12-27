@@ -15,8 +15,9 @@ module MB
         # voice for it (none given).  +keys+: what happened to the keyboards
         # (Arrangement::Keys::Moved).
         # +effects+: what it is where it isn't a track ("bus :verb").
-        Opened = Data.define(:track, :instrument, :created, :clip, :played, :knobs, :row, :entry, :blank, :keys, :effects) do
-          def initialize(blank: false, keys: [].freeze, effects: nil, **rest)
+        # +silent+: true where its clip was left silent (#clip_for_you?).
+        Opened = Data.define(:track, :instrument, :created, :clip, :played, :knobs, :row, :entry, :blank, :keys, :effects, :silent) do
+          def initialize(blank: false, keys: [].freeze, effects: nil, silent: false, **rest)
             super
           end
 
@@ -31,6 +32,7 @@ module MB
               end
             play = if played then "plays #{clip} on MAIN#{entry.respond_to?(:lands) && entry.lands ? " from #{entry.lands}" : ''}"
                    elsif clip&.start_with?('nothing') then "plays #{clip}"
+                   elsif silent then "its clip is silent, the keys play it (bg #{track.inspect} starts it)"
                    else 'playing'
                    end
             k =
@@ -117,12 +119,13 @@ module MB
             created = existing.nil?
             clip_text = nil
             blank = existing.nil? && instrument.nil?
+            silent = clip.nil? && !own.nil? && !arr.clip_playing?(name) && clip_for_you?(arr, name)
             if instrument || existing.nil?
               # (a new track without an instrument starts from the init
               # voice: sound-design-2, the maintainer's "Init, based on 2osc
               # morph with optional am/fm/sync")
               instrument ||= BLANK
-              unless arr.clip_playing?(name)
+              unless silent || arr.clip_playing?(name)
                 # (the clip it plays next, known now: the track's check
                 # builds the instrument for it, and the play below takes
                 # that build instead of building it again)
@@ -145,7 +148,7 @@ module MB
             end
             tr = arr.tracks[name]
             clip ||= tr && own_clip(arr, name, tr)
-            played = !arr.clip_playing?(name) || values.any? { |v| v.is_a?(Sequence::Clip) || v.is_a?(Sequence::Kit) }
+            played = (!silent && !arr.clip_playing?(name)) || values.any? { |v| v.is_a?(Sequence::Clip) || v.is_a?(Sequence::Kit) }
             if clip.nil?
               clip, clip_text = played ? preview_for(session, name, instrument) : [tr&.clip, arr.design_preview_playing(name)]
               return opened(session, name, instrument, created, clip_text, false, nil, blank: blank) if played && clip.nil?
@@ -161,7 +164,22 @@ module MB
               @open = true
               session.arrangement.open_inner(name)
             end
-            opened(session, name, instrument, created, clip_text || clip_name(clip), played, entry, blank: blank)
+            arr.keys_ready(name) if silent
+            r = opened(session, name, instrument, created, clip_text || clip_name(clip), played, entry, blank: blank)
+            silent ? r.with(silent: true) : r
+          end
+
+          # True where `design` starts no clip on track +name+, which isn't
+          # playing its own: a keyboard is armed on it, so the hands play it, and
+          # `bg` is there for the clip (the maintainer, 2026-12-26: "clip started
+          # playing again even though I have the kronos").  This is the one
+          # place that decides it.  A take keeps the answer in its line; one from
+          # before starts the clip, as it did.
+          private def clip_for_you?(arr, name)
+            return !!Take.replay_choice(:clip, name) if Session.context&.replaying?
+            return false unless arr.keyboard_on?(name)
+            Take.note_choice(:clip, name, :silent)
+            true
           end
 
           # Plays track +name+ on MAIN as `design` plays a track that isn't
@@ -213,7 +231,7 @@ module MB
               keep_surface_pane
             else UI.off
             end
-            playing = @last && !Session.current.chain_name?(@last) ? "; #{@last.inspect} plays on (stop #{@last.inspect})" : ''
+            playing = @last && !Session.current.chain_name?(@last) && Session.current.arrangement.clip_playing?(@last) ? "; #{@last.inspect} plays on (stop #{@last.inspect})" : ''
             "design off: #{kind == :tiles || kind == :band ? "back to ui #{name.inspect}" : 'ui off'}#{playing}#{keys.map { |m| "; #{m}" }.join}"
           end
 
@@ -395,7 +413,8 @@ module MB
         # on track :bass's voice with the inspector on its filter (its
         # keys live: s f a o x jump to SOURCE FILTER AMP MOD FX, arrows
         # turn, Enter types or binds, P the panel), playing it on MAIN if
-        # it isn't playing.  `design :bass, L.inst.dnb.dnb_reese, riff`
+        # it isn't playing (with a keyboard armed on it, you play it, and
+        # `bg` starts its clip).  `design :bass, L.inst.dnb.dnb_reese, riff`
         # makes the track with that instrument first (either order; any
         # instrument `track` takes; a new track without one starts from the
         # init voice, `preset :init`), and plays riff (else its clip, else a

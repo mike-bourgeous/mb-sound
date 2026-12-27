@@ -365,7 +365,7 @@ RSpec.describe(MB::Sound::Session::Buses) do
     # +sizes+; returns the mix and the frame the bus fell asleep on.
     def tail_run(sizes)
       s = new_session
-      s.bus(:echo) { |sig| sig.delay(0.5, feedback: 0) }
+      s.bus(:echo) { |sig| sig.delay(0.5, feedback: 0, dry: 0) }
       s.add(1.constant.until(0.25), name: :x, to: :echo)
       asleep = nil
       total = 0
@@ -415,7 +415,7 @@ RSpec.describe(MB::Sound::Session::Buses) do
       Dir.mktmpdir do |dir|
         path = File.join(dir, 'tail.flac')
         MB::Sound.render(path, channels: 1, gain: 1) do
-          MB::Sound.bus(:echo) { |sig| sig.delay(1, feedback: 0) }
+          MB::Sound.bus(:echo) { |sig| sig.delay(1, feedback: 0, dry: 0) }
           MB::Sound.bg(:x, 0.5.constant.until(0.1), to: :echo)
         end
         data = MB::Sound.read(path)[0]

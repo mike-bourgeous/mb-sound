@@ -128,6 +128,14 @@ module MB
         new(at: at, on: on, offset: offset)
       end
 
+      # What to say of +name+, given to +command+ as a name after +before+,
+      # where it is a launch point (`stop :lead, :now`), or nil: "say when with
+      # on: (stop :lead, on: :now)".
+      def self.as_name(command, name, before)
+        return nil unless ALIGNMENTS.include?(name) && !before.empty?
+        "say when with on: (#{command} #{before.map(&:inspect).join(', ')}, on: #{name.inspect})"
+      end
+
       # True for Durations and Lengths.
       def self.length_like?(value)
         value.is_a?(Length)

@@ -129,6 +129,16 @@ module MB
         @log&.delete
       end
 
+      # Ends an output that got no audio without making its file, or touching
+      # one that is there: ffmpeg opens it only at the first samples, or, with
+      # #close, at the end of its input (which left an unreadable file).
+      def discard
+        @child&.kill(:KILL)
+        close
+      rescue RuntimeError
+        nil # (the kill)
+      end
+
       # Writes +data+ (see IOOutput#write).  If ffmpeg has quit, raises an
       # error with its reason, not only the broken pipe.
       def write(data)

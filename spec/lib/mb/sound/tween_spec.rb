@@ -22,6 +22,118 @@ RSpec.describe('Tweens (MB::Sound.tween, Clip#tween, smooth(curve:))') do
   before { MB::Sound.bpm(120) }
 
   describe 'MB::Sound.tween' do
+    # (carols-answers-1; four of six musicians asked for a value that moves
+    # over a whole song: a tween took the gaps between its values only)
+    describe 'with times, as turn takes them' do
+      let(:tween) { ->(code) { MB::Sound.module_eval(code, __FILE__, __LINE__) } }
+
+      it 'counts bars and lengths from where it starts, and holds its first and last values' do
+        gaps = take(tween.('tween([300, 3000, 800], [1.bar, 2.beats], curve: :linear)'), 6)
+        ['tween(0 => 300, 1 => 3000, 6.beats => 800, curve: :linear)', 'tween({ 6.beats => 800, 0 => 300, 2.seconds => 3000 }, curve: :linear)'].each do |code|
+          expect(take(tween.(code), 6)).to eq(gaps), code
+        end
+        late = take(tween.('tween(1 => 300, 2 => 3000, curve: [:linear])'), 6)
+        expect(late[0...96000].to_a.uniq).to eq([300.0])
+        expect(late[143999]).to be_within(0.5).of(1650)
+        expect(late[192000..].to_a.uniq).to eq([3000.0])
+        # (each step its own curve, the wait before the first none of them)
+        expect(take(tween.('tween(1 => 0, 2 => 1, 3 => 0, curve: [:hold, :linear])'), 6)[96000..])
+          .to eq(take(tween.('tween(0 => 0, 1 => 1, 2 => 0, curve: [:hold, :linear])'), 4))
+        # (pitches in octaves, as ever)
+        expect(take(tween.('tween(0 => 200.hz, 1 => 3200.hz, curve: :linear)'), 1)[-1]).to be_within(0.1).of(800)
+      end
+
+      it 'takes over: as the length of the whole' do
+        expect(take(tween.('tween([300, 3000, 800], over: 2.bars)'), 5)).to eq(take(tween.('tween([300, 3000, 800], 1.bar)'), 5))
+        expect(take(tween.('tween([300, 3000], over: 2)'), 5)).to eq(take(tween.('tween([300, 3000], 2.bars)'), 5))
+        expect(take(tween.('tween([300, 3000], over: 2.seconds, loop: true)'), 5)).to eq(take(tween.('tween([300, 3000], 2.beats, loop: true)'), 5))
+      end
+
+      it 'loops from its last time, on the value it began with' do
+        expect(take(tween.('tween(0 => 0, 1 => 1, 2 => 0, loop: true)'), 9)).to eq(take(tween.('tween([0, 1], 1.bar, loop: true)'), 9))
+        expect(take(tween.('tween(0 => 0, 1 => 1, 6.beats => 0, loop: true)'), 9)).to eq(take(tween.('tween([0, 1], [1.bar, 2.beats], loop: true)'), 9))
+      end
+
+      it 'has bar numbers where the timeline has them, wherever it is launched, at any buffer size' do
+        code = 'tween(bar(2) => 300, bar(3) => 3000, bar(4) => 800, curve: :linear)'
+        whole = take(tween.(code), 8)
+        [[0, 300], [96000, 300], [143999, 1650], [191999, 3000], [239999, 1900], [287999, 800], [383999, 800]].each { |at, v| expect(whole[at]).to be_within(0.1).of(v), at.to_s }
+        # (launched before, on, between, and after its times)
+        [[0, 800], [48000, 367], [96000, 800], [130000, 64], [200000, 800], [300000, 800]].each do |pre, size|
+          out = launched_tween(tween.(code), pre: pre, buffer_size: size, bars: 1)
+          start = (pre.to_f / size).ceil * size
+          stop = [out.length, whole.length].min
+          diff = (out[start...stop] - whole[start...stop]).abs.max
+          expect(diff).to be < 0.01, "launched at #{pre}: #{diff}"
+        end
+      end
+
+      # (the review of carols-answers-1: a list of seconds starts at 0.seconds)
+      it 'takes 0 in any unit' do
+        want = take(tween.('tween(0 => 300.0, 1.bar => 900.0)'), 3)
+        %w[0.0 0.seconds 0.ms 0.samples 0.bars 0.beats].each { |zero| expect(take(tween.("tween(#{zero} => 300.0, 2.seconds => 900.0)"), 3)).to eq(want), zero }
+        expect { tween.('tween([1, 2], over: 0.seconds)') }.to raise_error(ArgumentError, /over 0/)
+      end
+
+      it 'follows seeks and meters, and a line typed again' do
+        s = MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 1, sleep: false), transport: MB::Sound::Sequence::Transport.new(bpm: 120), channels: 1, buffer_size: 800, realtime: false, raise_errors: true)
+        run = ->(line) { MB::Sound::Session.with_context(session: s) { MB::Sound.module_eval(line) } }
+        heard = ->(bars) { SpecBuffers.join(Array.new((bars * 120).round) { s.process_buffer[0].dup }) }
+        run.('bpm 120; bg :x, tween(bar(1) => 0, bar(9) => 0.8, curve: :linear), on: :now')
+        heard.(1)
+        run.('seek 5')
+        heard.(0.25)
+        expect(heard.(0.25)[-1]).to be_within(0.001).of(0.45)
+        run.('bg :x, tween(bar(5) => 0.1, bar(7) => 0.5, curve: :linear), on: :now')
+        heard.(0.25)
+        expect(heard.(0.25)[-1]).to be_within(0.001).of(0.3)
+        run.('seek 6')
+        expect(heard.(0.5)[-1]).to be_within(0.001).of(0.4)
+        run.('seek 9')
+        expect(heard.(0.5)[-1]).to be_within(0.001).of(0.5)
+        # (the meter map's bars: bar 13 is a half bar sooner)
+        run.('seek 11; meter 1, 2')
+        run.('bg :x, tween(bar(12) => 0, bar(14) => 0.8, curve: :linear), on: :now; seek 13')
+        expect(heard.(0.125)[-1]).to be_within(0.005).of(0.5)
+        expect(s.looping_players).to eq([]) # (it plays once)
+      ensure
+        s&.close
+      end
+
+      it 'prints and loads as typed' do
+        {
+          'tween(0 => 300.hz, 8.bars => 3000.hz, 10 => 800.hz)' => 'tween(0 => 300.hz, 8.bars => 3000.hz, 10 => 800.hz)',
+          'tween({ bar(1) => 0.2, bar(9, beat: 3) => 1 }, curve: :linear)' => 'tween({ bar(1) => 0.2, bar(9, beat: 3) => 1 }, curve: :linear)',
+          'tween([0, 1], over: 8.bars)' => 'tween([0, 1], over: 8.bars)',
+        }.each do |code, text|
+          t = tween.(code)
+          expect(t.to_ruby).to eq(text)
+          doc = MB::Sound::GraphIO.dump(110.hz.saw * t, name: 'tw')
+          again = MB::Sound::GraphIO.load(doc)
+          expect(MB::Sound::GraphIO.dump(again, name: 'tw')).to include(text)
+          expect(take(again, 1)).to eq(take(110.hz.saw * tween.(code), 1))
+        end
+      end
+
+      it 'says what it takes' do
+        {
+          'tween(0 => 1, bar(3) => 2)' => /all bar numbers .* or all lengths/,
+          'tween(0 => 1, 1.bar => 2, 1 => 3)' => /times are the same/,
+          'tween(0 => 1, 2 => 3, loop: true)' => /looping tween ends on the value it starts with/,
+          'tween(bar(1) => 1, bar(2) => 1, loop: true)' => /plays once/,
+          'tween([1, 2], 1.bar, over: 2.bars)' => /not both/,
+          'tween([1, 2], 0 => 3)' => /not both/,
+          'tween([1], over: 2.bars)' => /two or more/,
+          'tween([1, 2], over: 0)' => /over 0/,
+          'tween(-1 => 1, 2 => 3)' => /0 or more/,
+          'tween(:a => 1)' => /unknown keyword: :a/,
+          "tween('a' => 1)" => /times are bars/,
+          'tween(0 => 1, 1 => 200.hz)' => /mix Pitches/,
+          'tween' => /at least one value/,
+        }.each { |code, message| expect { tween.(code) }.to raise_error(ArgumentError, message), code }
+      end
+    end
+
     describe 'one-shot by default (fixes-21)' do
       it 'plays once and holds its last value' do
         out = take(MB::Sound.tween([300.0, 3000.0], 1.bar, curve: :linear), 6) # a bar is 2 s

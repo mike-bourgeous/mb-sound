@@ -40,6 +40,52 @@ module MB
         # The most fonts a missing name's error lists (see #missing).
         MISSING_LIST = 10
 
+        # A font on the search path: its +name+ and +path+, and what to give
+        # `sf2` for it, +load+: the name, or the path of one that another font
+        # of that name comes before.
+        Installed = Data.define(:name, :path, :load)
+
+        # What `soundfonts` returns: what to give `sf2` for each font there
+        # (Strings), printed one per line with where it is and how to play it.
+        class Listing < Array
+          # +fonts+ are Installed, +dirs+ the folders searched.
+          def initialize(fonts, dirs)
+            super(fonts.map(&:load))
+            @fonts = fonts
+            @dirs = dirs
+          end
+
+          def to_s
+            if @fonts.empty?
+              where = @dirs.empty? ? "none of their folders exists: #{DIRS.first} is the first" : "searched #{@dirs.join(', ')}"
+              return "(no SoundFonts: #{where}; MB_SOUND_SOUNDFONTS adds folders, and sf2('/path/to/font.sf2') opens any file)"
+            end
+
+            names = @fonts.map { |f| MediaIndex.clean(f.name) }
+            wide = names.map(&:length).max
+            first = @fonts.first.load.inspect
+            [
+              *@fonts.zip(names).map { |f, name| "#{name.ljust(wide)}  #{size(f.path)}  #{f.load == f.name ? MediaIndex.clean(File.dirname(f.path)) : "sf2(#{f.path.inspect})"}" },
+              "sf2(#{first}).presets lists the sounds in one; track :keys, sf2(#{first}, 0) plays its preset 0",
+            ].join("\n")
+          end
+
+          def inspect = to_s
+
+          def pretty_print(pp)
+            pp.text(to_s)
+          end
+
+          private
+
+          def size(path)
+            mb = File.size(path) / 1e6
+            format(mb < 10 ? '%6.1f MB' : '%6.0f MB', mb)
+          rescue SystemCallError
+            '     ? MB'
+          end
+        end
+
         # Raised for a name that matches several fonts.
         class Ambiguous < ArgumentError; end
 
@@ -90,7 +136,39 @@ module MB
         # The names (file names without .sf2) of every font on the search
         # path, the first of each name, sorted.
         def names
-          dirs.flat_map { |d| fonts(MediaIndex.for(d, extensions: EXTENSIONS)).map { |f| File.basename(f, '.*') } }.uniq { |n| stem(n) }.sort_by(&:downcase)
+          dirs.flat_map { |d| fonts(MediaIndex.for(d, extensions: EXTENSIONS)).map { |f| File.basename(f, '.*') } }.uniq { |n| stem(n) }.sort_by { |n| stem(n) }
+        end
+
+        # Every font on the search path (see Installed), in the order the
+        # folders are searched, each folder's by name; one that two folders
+        # reach (a link) once.
+        def installed
+          seen = {}
+          before = [] # (the lookup names of each folder searched so far, sorted)
+          dirs.flat_map { |dir|
+            taken = {}
+            list = fonts(MediaIndex.for(dir, extensions: EXTENSIONS)).filter_map { |path|
+              key = stem(path)
+              first = !taken.key?(key) # (#find's: the first of the name in path order)
+              taken[key] = true
+              next if seen.key?(id = [real(path), key])
+              seen[id] = true
+              # (#find stops in an earlier folder that has the name, or one
+              # that starts with it)
+              hidden = before.any? { |names| names.bsearch { |n| n >= key }&.start_with?(key) }
+              name = File.basename(path, '.*')
+              [key, Installed.new(name: name, path: path, load: first && !hidden ? name : path)]
+            }
+            before << taken.keys.sort
+            list.sort_by.with_index { |(key, _), i| [key, i] }.map(&:last)
+          }
+        end
+
+        # Where +path+ leads through links.
+        def real(path)
+          File.realpath(path)
+        rescue SystemCallError
+          path
         end
 
         # A message for +name+ when no font has it: the fonts whose names
@@ -122,7 +200,7 @@ module MB
         # The lookup form of a font file or name: its base name without the
         # extension, as MediaIndex compares names.
         def stem(name)
-          base = File.basename(name.to_s.tr('\\', '/'))
+          base = File.basename(MediaIndex.clean(name).tr('\\', '/'))
           base = base.sub(/\.sf2\z/i, '')
           MediaIndex.key(base)
         end

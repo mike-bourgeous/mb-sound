@@ -64,12 +64,18 @@ module MB
         # (see GraphIO::Loader#old_drive_arguments), `reverb(:shimmer)` its
         # settings before format 8 (GraphIO::Loader#old_shimmer_arguments), legato
         # envelopes hold through touching notes before format 9
-        # (GraphIO::Loader#old_legato_arguments), and a
+        # (GraphIO::Loader#old_legato_arguments), reverbs and reverb presets
+        # the `level:` they had before format 10
+        # (GraphNode::Reverb::OldLevels), delays with `feedback:` and
+        # neither `dry:` nor `mix:` gain `dry: 0` before format 11
+        # (GraphIO::Loader#old_delay_arguments), and a
         # `library N` line names the current format.  Text without changes to make
-        # comes back as it was.
-        def self.upgrade(text, version)
-          return text if version >= Library::FORMAT
+        # comes back as it was.  +old_reverbs+: whether its reverbs are from
+        # before format 10, which a newer document's `graph` line can say.
+        def self.upgrade(text, version, old_reverbs: version < 10)
+          return text if version >= Library::FORMAT && !old_reverbs
           inserts = []
+          with_done = []
           stack = [Prism.parse(text).value]
           until stack.empty?
             n = stack.pop
@@ -101,6 +107,8 @@ module MB
                 end
               end
               inserts.concat(old_legato_calls(n, args, kw)) if version < 9
+              inserts.concat(old_reverb_calls(n, args, kw, with_done, text)) if old_reverbs
+              inserts.concat(old_delay_calls(n, kw)) if version < 11
             end
             stack.concat(n.compact_child_nodes)
           end
@@ -175,8 +183,92 @@ module MB
           }
         end
 
+        # What keeps Prism call +n+ at the level reverbs had before format 10,
+        # as .old_legato_calls gives it: the `level:` in numbers for a reverb or
+        # a library file's own reverb preset, in the `with` of a shipped one
+        # (`L.fx.hall`).  A comment on its line says so where the decay, the mix,
+        # or the room isn't a plain number.  +done+ holds the calls a `with` spoke for.
+        def self.old_reverb_calls(n, args, kw, done, text)
+          levels = GraphNode::Reverb::OldLevels
+          shipped = ->(c) {
+            c.is_a?(Prism::CallNode) && c.arguments.nil? && c.receiver && fx_head?(c.receiver) && GraphNode::Reverb::OLD_LEVELS_OF.include?(c.name)
+          }
+          given, unread = plain_settings(kw)
+          if n.name == :with && shipped.(n.receiver) && kw
+            done << n.receiver
+            preset = n.receiver.name
+          elsif shipped.(n)
+            return [] if done.any? { |c| c.equal?(n) }
+            return [[n.message_loc.end_offset, ".with(level: #{MB::Sound::RubyValue.text(levels.level(n.name, {}))})", 0, true]]
+          elsif n.name == :reverb && !(n.receiver && fx_head?(n))
+            line = n.receiver.nil? # (`reverb :mine, room_size: 0.6`, a preset's line)
+            preset = args[0].is_a?(Prism::SymbolNode) && !line ? args[0].unescaped.to_sym : nil
+            preset = GraphNode::Reverb.preset_of(preset, line ? { room_size: 0.5 } : given.merge(unread.to_h { |k| [k, 0] }))
+            return [] unless levels.shipped?(preset)
+            # (what a preset's line leaves out was the default's)
+            given = { wet: GraphNode::Reverb::OLD_LEVELS[nil][:wet], **given } if line && !unread.include?(:wet)
+          else
+            return []
+          end
+          # (one that can't be read is there: the preset's isn't)
+          given = { **unread.intersection(%i[wet level]).to_h { |k| [k, 1] }, **given }
+          level = MB::Sound::RubyValue.text(levels.level(preset, given))
+          edits = []
+          if unread.intersect?(%i[decay mix room_size damping])
+            at = text.byteindex("\n", n.location.end_offset) || text.bytesize
+            edits << [at, "#{' #' unless text.byteslice(n.location.end_offset...at).include?('#')} #{levels::MOVES}"]
+          end
+          if (e = kw&.elements&.find { |x| x.respond_to?(:key) && x.key.is_a?(Prism::SymbolNode) && x.key.unescaped == 'level' })
+            l = e.value.location
+            return edits << [l.start_offset, unread.include?(:level) ? "(#{e.value.slice}) * #{level}" : level, l.length]
+          end
+          return edits << [n.message_loc.end_offset, "(level: #{level})", 0, true] if args.empty? && !n.closing_loc
+          at = args.empty? ? n.closing_loc.start_offset : args.last.is_a?(Prism::BlockArgumentNode) ? nil : n.arguments.location.end_offset
+          at ? edits << [at, "#{', ' unless args.empty?}level: #{level}"] : edits
+        end
+
+        # The keywords +kw+ gives as plain numbers, Symbols, and true or false
+        # (a Hash), and the names of its others.
+        def self.plain_settings(kw)
+          unread = []
+          given = (kw&.elements || []).each_with_object({}) { |e, h|
+            next unless e.respond_to?(:key) && e.key.is_a?(Prism::SymbolNode)
+            name = e.key.unescaped.to_sym
+            next unless GraphNode::Reverb::OPTIONS.include?(name)
+            v = case (t = e.value.slice)
+                when /\A-?\d[\d_]*\z/ then t.delete('_').to_i
+                when /\A-?\d[\d_]*(\.\d+)?(e-?\d+)?\z/i then Float(t)
+                when /\A(-?\d+(\.\d+)?)\.db\z/ then $1.to_f.db
+                when /\A(\d+(\.\d+)?)\.(hz|seconds|ms)\z/ then $3 == 'ms' ? $1.to_f / 1000 : $1.to_f
+                when /\A:(\w+)\z/ then $1.to_sym
+                when 'true' then true
+                when 'false' then false
+                end
+            v.nil? ? unread << name : h[name] = v
+          }
+          [given, unread]
+        end
+
+        # True for `L.fx` and `L.fx.reverb`.
+        def self.fx_head?(n)
+          n = n.receiver if n.is_a?(Prism::CallNode) && n.name == :reverb && n.arguments.nil?
+          n.is_a?(Prism::CallNode) && n.name == :fx && n.receiver.is_a?(Prism::ConstantReadNode) && n.receiver.name == :L
+        end
+
+        # What keeps Prism call +n+ an echo without its dry sound, as before
+        # format 11 (GraphIO::Loader#old_delay_arguments), as
+        # .old_legato_calls gives it.
+        def self.old_delay_calls(n, kw)
+          return [] unless n.receiver && GraphNode::DelayMethods::ECHO_CALLS.include?(n.name) && kw
+          said = kw.elements.select { |e| e.respond_to?(:key) && e.key.is_a?(Prism::SymbolNode) }.to_h { |e| [e.key.unescaped, e.value] }
+          given = said.reject { |_, v| v.is_a?(Prism::NilNode) }
+          return [] if !given.key?('feedback') || given['feedback'].is_a?(Prism::FalseNode) || given.key?('dry') || given.key?('mix')
+          return [[said['dry'].location.start_offset, '0', said['dry'].location.length]] if said.key?('dry') # (`dry: nil`)
+          [[kw.location.end_offset, ', dry: 0']]
+        end
+
         def self.in_place(node) = [node.location.start_offset, ':touching', node.location.length]
-        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_calls, :old_legato_settings, :in_place
+        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_calls, :old_legato_settings, :old_reverb_calls, :plain_settings, :old_delay_calls, :in_place
 
         # Library entry +entry+'s statement with its meaning in the current
         # format: what anything but this loader reads of it (printing, copying),
@@ -228,6 +320,10 @@ module MB
               @old_shimmer = version < 8
               # (format 8 legato envelopes held through touching notes)
               @old_legato = version < 9
+              # (format 9 reverbs played at their networks' own levels)
+              @old_reverb = version < 10
+              # (format 10 delays with feedback: left the dry sound out)
+              @old_delay = version < 11
               next
             end
             if st.is_a?(Prism::LocalVariableWriteNode)
@@ -308,7 +404,9 @@ module MB
             raise error(node, "#{node.name} #{name} takes no block") if node.block
             owner = Library.families[node.name].owner
             keys = owner.preset_keys
-            if keys && !(bad = kwargs.keys - keys).empty?
+            asked = kwargs.keys
+            kwargs = old_reverb_arguments(nil, node.name, kwargs) if @old_reverb
+            if keys && !(bad = asked - keys).empty?
               raise error(node, "#{node.name} #{name.inspect}: unknown setting#{'s' if bad.length > 1} #{bad.map(&:inspect).join(', ')}#{GraphIO.suggest(bad[0], keys)}")
             end
             family = node.name

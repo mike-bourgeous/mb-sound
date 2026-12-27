@@ -87,6 +87,90 @@ module MB
         )
       end
 
+      # When nothing more of a play will be heard (.quietly): +seconds+ of
+      # quiet, and nothing in +lines+ (delays, loops, convolvers) that will
+      # sound without a new input.  +inside+: [[a Synth's voice, the lines in
+      # it], ...], which count until the voice has ended (nothing reads them
+      # then, whatever they hold).
+      Quiet = Data.define(:seconds, :lines, :inside) do
+        # True if the lines hold nothing to come (NodeTraits' idle check).
+        def empty? = NodeTraits.all_idle?(lines) && inside.all? { |voice, list| voice.done || NodeTraits.all_idle?(list) }
+      end
+
+      # Seconds of quiet where the graph has a node that can't say what it
+      # holds (a reverb): a tail that a slow LFO or a gate behind it silences
+      # for a while comes back within it, but for the slowest.
+      UNSURE_SECONDS = 3
+
+      # Nodes without a main input that have nothing of their own to come once
+      # the notes are over: numbers, knobs, what only moves other things (an
+      # LFO, a drift, the tempo: one that sounds is RingHint's drone), the
+      # silence a reverb rings into, a loop's own output, an envelope, a note's
+      # gate.  Any other (a file, a sample, grains) may sound after a silence.
+      PASSIVE = [GraphNode::Constant, GraphNode::Knob, GraphNode::Knob::Reader, GraphNode::Silence, GraphNode::Drift, GraphNode::Dust,
+                 GraphNode::FeedbackLoop::Variable, Sequence::TempoNode, Tone, Envelope, MB::Sound::Notes::Node, Synth, Synth::Output].freeze
+
+      # Nodes that may hold or start something whatever comes in: a Ruby block,
+      # and a part of a sequence with a length of its own (`phrase.and_then(tone
+      # .until(2.seconds))`).
+      OWN_TIME = [GraphNode::ProcNode, GraphNode::TimeLimit].freeze
+
+      # A Synth as Session#end_after asks it (Synth#notes_over?).
+      Voices = Data.define(:synth) do
+        def ended? = synth.notes_over?
+      end
+
+      # What ends a play of +nodes+ (a node a channel) once nothing more of it
+      # will be heard, or nil where that isn't known, so its graph's own end
+      # does: a callable taking the Session and the player's name, true once
+      # the player has it (one queued for the next bar hasn't yet).
+      #
+      # It ends when every synth's notes are over, and what comes out has been
+      # quiet for Quiet#seconds with nothing left in the effects.  A Synth gives
+      # ten seconds of silence after its last voice (Synth::TAIL_SECONDS), so
+      # that what follows it can ring, and a play waited them out: "Play waited
+      # a long time before returning" (his desk, 2026-12-26: 11 s after a bass
+      # line).  The graph's own end still ends it where that comes first.
+      def self.quietly(nodes)
+        ends, quiet = quiet_of(nodes)
+        ends && ->(session, name) { session.end_after(name, ends, max_tail: Float::INFINITY, hush: quiet) > 0 }
+      end
+
+      # [the Synths' Voices and the clips read without one, Quiet] for
+      # .quietly, or nil.
+      def self.quiet_of(nodes)
+        # (a sum with a drone or falling dust in it sounds on)
+        return unless nodes.all? { |n| GraphNode::RingHint.after_notes(n) == :quiet }
+
+        # (nodes of several outputs, a ping-pong's, are no GraphNodes)
+        all = nodes.flat_map { |n| [n, *n.graph(include_tees: true)] }.uniq(&:__id__).grep_v(Numeric)
+        synths = all.grep(Synth)
+        own = {}
+        synths.each { |s| [*s.graph, *s.voice_list.flat_map { |v| v.graph.to_a }].each { |n| own[n.__id__] = true unless n.equal?(s) } }
+        after = all.reject { |n| own[n.__id__] }
+        # (a voice without a synth, a drum head struck by a clip's trigger:
+        # over with its clip; membrane_thud's play never returned)
+        clips = after.grep(MIDI::ClipSource)
+        return if synths.empty? && clips.empty?
+
+        sounding = after.reject { |n| n.is_a?(MIDI::Source) || n.is_a?(MIDI::Stream) || !n.respond_to?(:sources) }
+        return if sounding.any? { |n| OWN_TIME.any? { |c| n.is_a?(c) } || !(PASSIVE.any? { |c| n.is_a?(c) } || GraphNode::RingHint.fed?(n)) }
+
+        shots = after.grep(Envelope).select(&:one_shot?)
+        long = ->(list) { list.uniq(&:__id__).select { |n| NodeTraits.of(n).memory == :long }.partition { |n| NodeTraits.of(n).idle_check } }
+        lines, unsure = long.(after)
+        voices = synths.flat_map(&:voice_list).filter_map { |v|
+          asked, not_asked = long.(v.graph.to_a)
+          unsure += not_asked
+          [v, asked.freeze].freeze unless asked.empty?
+        }
+        # (a reverb can't say what its network holds, but its predelay can)
+        lines += unsure.grep(GraphNode::Reverb).flat_map(&:predelays).select { |n| NodeTraits.of(n).idle_check }
+        [synths.map { |s| Voices.new(synth: s) } + clips + shots,
+         Quiet.new(seconds: unsure.empty? ? QuietRun::QUIET_SECONDS : UNSURE_SECONDS, lines: lines.freeze, inside: voices.freeze)]
+      end
+      private_class_method :quiet_of
+
       attr_reader :state
 
       # True if the tail ran out with players still playing (the caller

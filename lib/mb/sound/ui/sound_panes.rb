@@ -180,8 +180,16 @@ module MB
           end
 
           def key_turn(state, step)
-            return literal_turn(state, step) || super if picked(state).nil?
+            return literal_turn(state, step) || base_note(state) || super if picked(state).nil?
             super
+          end
+
+          # What a key says on a picked param that something moves and no one
+          # knob starts (#base_text), else nil.
+          def base_note(state)
+            name, _, _, row = picked_param(state)
+            text = name && base_text(state[:snap].inspector.nodes[row], name)
+            "#{name}#{text.sub(';', ':')}" unless text.to_s.empty?
           end
 
           # The inspected track's build knobs (InspectInfo#build_knobs: also
@@ -582,7 +590,7 @@ module MB
 
           # The values of the knobs row +n+'s shown params read (an Array).
           def tail_knobs(n, knobs)
-            shown_params(n).filter_map { |name, _| (kn = n.knob_of(name)) && knobs[kn]&.value }.freeze
+            shown_params(n).filter_map { |name, _| (kn = n.turned_by(name)) && knobs[kn]&.value }.freeze
           end
 
           # True when the knobs row +n+'s params read have +vals+ (no objects
@@ -590,7 +598,7 @@ module MB
           def tail_knobs_same?(vals, n, knobs)
             i = 0
             shown_params(n).each do |name, _|
-              kn = n.knob_of(name) or next
+              kn = n.turned_by(name) or next
               v = knobs[kn]&.value
               next if v.nil?
               return false unless i < vals.length && vals[i] == v
@@ -606,11 +614,12 @@ module MB
             bits << "→ #{n.dest.join(', ')}" unless n.dest.empty?
             bits << 'stereo' if n.channels > 1
             sum = shown_params(n).filter_map { |name, v|
-              kn = n.knob_of(name)
+              kn = n.turned_by(name)
               # (a knob setting it through arithmetic: named, not its number
               # in this param's unit; tuner-fixes-1)
               next "#{SHORTS[name] || name} ← #{Session::Name[kn].leaf}" if kn && v.label != kn && n.param_knobs.key?(name)
-              unit = v.unit.nil? && kn && knobs[kn]&.spec ? Panes.unit_of(knobs[kn].spec, name) : v.unit
+              based = kn && !n.knob_of(name)
+              unit = (v.unit.nil? || based) && kn && knobs[kn]&.spec ? Panes.unit_of(knobs[kn].spec, name) : v.unit
               t = value_text(v, param_value(n, name, v, knobs), unit: unit)
               # (a knob's param by the knob's name, as its knob row says it:
               # "resonance", not "reso"; the review's minor items)
@@ -622,7 +631,7 @@ module MB
           # A param's value now: its knob's (turned values follow), else
           # the snapshot's.
           def param_value(n, name, v, knobs)
-            kn = n.knob_of(name)
+            kn = n.turned_by(name)
             kn && knobs[kn] ? knobs[kn].value : v.value
           end
 
@@ -644,11 +653,20 @@ module MB
           # "2.5" on the second), as the faders and sliders have it; '' for
           # one that is on none.
           def column_tag(n, name)
-            at = n.columns[name] or return ''
+            at = n.columns[name] || base_column(n, name) or return ''
             COLUMN_TAGS[at] ||= (at[0] == 1 ? at[1].to_s : at.join('.')).freeze
           end
 
           COLUMN_TAGS = {}
+
+          # The column of the knob that sets +name+'s base, where the pages have
+          # it under the knob's own name (`tone` for a lowpass's cutoff).
+          def base_column(n, name)
+            return if n.bases.empty? || (kn = n.turned_by(name)).nil? || n.knob_of(name)
+
+            n.columns.each { |x, at| return at if n.params.values[x]&.label == kn }
+            nil
+          end
 
           # One param row: its column (#column_tag), name, a meter for a
           # knob, the value, what else moves it (a knob's name dim).
@@ -657,7 +675,7 @@ module MB
             tag = column_tag(n, name)
             c.text(indent - 1 - tag.length, y, tag, :dim) unless tag.empty?
             x = c.run_pad(indent, y, name.is_a?(Symbol) ? name.name : name.to_s, 10, sel ? :key : :name, reverse: sel)
-            kn = n.knob_of(name)
+            kn = n.turned_by(name)
             k = kn && knobs[kn]
             mods = modulators(info, n, name)
             masked = n.masked[name]
@@ -671,7 +689,7 @@ module MB
               # tone into its lowpass's cutoff: its own value and unit, not
               # the param's; tuner-fixes-1, the maintainer's "What is this
               # 0.4Hz filter doing?")
-              direct = v.label == kn || !n.param_knobs.key?(name)
+              direct = v.label == kn || !(n.param_knobs.key?(name) || n.bases.key?(name))
               unless pm[3] && pm[0].eql?(value) && pm[1] == direct && pm[2].equal?(k.spec)
                 # (the value column's width: as wide as the range's ends
                 # print, growing to the widest value shown since, so the
@@ -695,7 +713,7 @@ module MB
               tail =
                 if masked then sel ? (pm[5] ||= "  #{masked}".freeze) : NOT_HEARD_TAIL
                 elsif direct then (pm[6] ||= "  #{kn}".freeze)
-                else (pm[7] ||= "  via #{kn}".freeze)
+                else (pm[7] ||= "  #{n.knob_of(name) ? 'via' : 'base'} #{kn}".freeze)
                 end
               c.text_fit(x, y, tail, [c.w - x, 0].max, :dim)
             elsif !v.value.nil?
@@ -716,14 +734,25 @@ module MB
               # cutoff control; it should say where to adjust the base
               # frequency"; tuner-fixes-1)
               unless pm[11] && pm[12] == c.glyph_set
-                feeds = n.param_feeds[name]
-                base = feeds ? "; set by #{feeds.map { |f| Session::Name[f].leaf }.join(', ')}" : ''
+                base = base_text(n, name)
                 pm[11] = (mods.empty? ? "#{c.glyph(:arrow)} #{v.label || v.detail}#{base}" : "← #{mods.join(', ')}#{base}").freeze
                 pm[12] = c.glyph_set
               end
               c.text_fit(x + 1, y, pm[11], [c.w - x - 1, 0].max, :dim)
             end
             y + 1
+          end
+
+          # Why the keys turn nothing on a param something moves: no knob sets
+          # where it starts, or several do.
+          def base_text(n, name)
+            bases = n.bases[name]
+            return '' if bases.nil?
+
+            words = ->(list) { list.map { |f| Session::Name[f].leaf }.join(', ') }
+            return "; several set its base: #{words.(bases)}" unless bases.empty?
+
+            "; no base to turn, only #{words.(n.param_feeds[name] || [])}"
           end
 
           # #draw_param's texts by row (weak, by identity): { param => [...] }.
@@ -762,7 +791,7 @@ module MB
           def shown_params(n)
             if (f = Inspect.filter)
               # (the shared filter: / here, `surface.only`; never kept)
-              return shown_unfiltered(n).select { |name, _| Inspect.param_matches?(n, name, f) }.freeze
+              return shown_unfiltered(n).select { |name, _| Inspect.param_matches?(n, name, f) || (b = n.bases[name]&.first) && Inspect::Filter.match?(f, label: name.to_s, name: b) }.freeze
             end
 
             shown_unfiltered(n)
@@ -773,6 +802,11 @@ module MB
             return hit if hit
             vals = n.params.values.to_a
             vals = vals.reject { |name, v| v.value.nil? && NOTE_PARAMS.include?(name) } if n.section
+            # (a knob that sets the base of a param here is that param's row:
+            # one place to look and to turn it; `cutoff ← acid_env` with
+            # `bell/cutoff` a row below was his "still bugs me", 2026-12-26)
+            based = n.bases.each_key.filter_map { |name| n.turned_by(name) if vals.any? { |x, _| x == name } }
+            vals = vals.reject { |name, v| v.detail == Inspect::KNOB && based.include?(v.label) } unless based.empty?
             # (an oscillator's start phase last: rarely what you came for,
             # and bound it rebuilds the track on every press; the review's
             # #22, where it was the first SOURCE stop)
@@ -781,7 +815,7 @@ module MB
             # live knobs M5)
             unless n.columns.empty?
               last = Inspect::Slots::NO_COLUMN
-              vals = vals.each_with_index.sort_by { |(name, _), i| [n.columns[name] || last, i] }.map(&:first)
+              vals = vals.each_with_index.sort_by { |(name, _), i| [n.columns[name] || base_column(n, name) || last, i] }.map(&:first)
             end
             SHOWN[n] = vals.freeze
           end
@@ -850,7 +884,7 @@ module MB
           # env's and a layer env's attack).
           def cell_names(info, entries)
             base = entries.map { |e|
-              kn = e[0] == :knob ? e[1] : info.nodes[e[3]].knob_of(e[1])
+              kn = e[0] == :knob ? e[1] : info.nodes[e[3]].turned_by(e[1])
               # (a knob's cell is named after the knob: bass/glide is glide, not time)
               kn ? Session::Name[kn].leaf.to_s : (SHORTS[e[1]] || e[1]).to_s
             }
@@ -865,7 +899,7 @@ module MB
 
           # A panel entry's value as text ("2400 Hz", "4ms").
           def cell_value_text(info, e, knobs, state)
-            kn = e[0] == :knob ? e[1] : info.nodes[e[3]].knob_of(e[1])
+            kn = e[0] == :knob ? e[1] : info.nodes[e[3]].turned_by(e[1])
             if kn && (k = knobs[kn])&.spec
               value, = shown_value(state, kn, k)
               v = e[0] == :param ? e[2] : GraphNode::Traversable::ParamValue.new(value: value, type: :control, unit: nil, range: nil, label: kn, detail: nil)
@@ -878,7 +912,7 @@ module MB
           # or dots (a literal), the value.
           def draw_cell(c, info, e, name, knobs, state, sel)
             x = c.run_pad(0, 0, name, 10, sel ? :key : :name, reverse: sel)
-            kn = e[0] == :knob ? e[1] : info.nodes[e[3]].knob_of(e[1])
+            kn = e[0] == :knob ? e[1] : info.nodes[e[3]].turned_by(e[1])
             vtext = cell_value_text(info, e, knobs, state)
             mw = (c.w - x - vtext.length - 2).clamp(2, 10)
             if kn && (k = knobs[kn])&.spec
@@ -1002,7 +1036,7 @@ module MB
             end
             if (pp = picked_param(state)) && !knob_of(state, pp)
               name, _v, b = pp
-              return "#{name}: driven by #{pp[1].detail || 'a node'}" unless b
+              return base_note(state) || "#{name}: driven by #{pp[1].detail || 'a node'}" unless b
               return "#{name}: #{b.reason}" unless b.line
               return [*flush(state), PaneKeys::Ask['', b.line, :bind]]
             end
@@ -1264,7 +1298,7 @@ module MB
                   # (counts stay out: read once while the patch builds, never knobs)
                   # (and a preset's numbers: its params are the knobs already, so F
                   # shows them, bindable: the maintainer, 2026-10-30: "Toggle")
-                  next [:param, name, v, j] if m.knob_of(name)
+                  next [:param, name, v, j] if m.turned_by(name)
                   # (a written literal, or a plain number a node keeps, an
                   # envelope's attack: the review's #26, where a hand-written
                   # patch's panel showed one cell and none of its env's)
@@ -1300,7 +1334,7 @@ module MB
             # (a start phase; an unnamed node input, a filter bank's param_1;
             # a count, read-only; the review's #14 and #22)
             return true if e[1] == :phase || e[1].to_s.match?(/\Aparam_\d+\z/) || (e[2] && Arrangement::LiteralBinding.count?(e[1], e[2].value))
-            kn = info.nodes[e[3]]&.knob_of(e[1])
+            kn = info.nodes[e[3]]&.turned_by(e[1])
             !kn.nil? && info.build_knobs&.include?(kn) == true
           end
 
@@ -1332,7 +1366,7 @@ module MB
           # nil.
           def knob_of(state, pp)
             n = state[:snap]&.inspector&.nodes&.[](pp[3])
-            n&.knob_of(pp[0]) || (pp[1].label.is_a?(Symbol) ? pp[1].label : nil)
+            n&.turned_by(pp[0]) || (pp[1].label.is_a?(Symbol) ? pp[1].label : nil)
           end
 
           # The picked knob: a knob row, or a param row a knob drives

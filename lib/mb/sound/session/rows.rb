@@ -109,6 +109,7 @@ module MB
         # change that is no part of a track's line.
         def apply_route(plan, time: nil, after: nil, kind: :route)
           name = plan.name
+          plan.sends.each { |bus, (level, _)| say_dry_send(bus, name) unless [nil, 0, :keep].include?(level) } if kind == :route && plan.sends && !(plan.to.is_a?(Symbol) && plan.sends.key?(plan.to))
           unless route_heard?(name)
             before = route_undo_snapshot(RouteSubject.new(name))
             place_rows(plan)

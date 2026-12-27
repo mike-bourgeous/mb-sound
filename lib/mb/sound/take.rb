@@ -90,7 +90,7 @@ module MB
       # block or draw during a replay).  Lines of nothing but these are kept
       # in the script as comments, except `play` and `plot`, which a replay
       # runs without playing or drawing (see Take::Foreground).
-      FOREGROUND = %w[play plot vis visualize wait spy take changes players stopped scheduled scenes tracks markers metas knobs snaps buses routes help now lesson monitor monitor_gain ls ui keys fg jobs debug_dump].freeze
+      FOREGROUND = %w[play plot vis visualize wait spy take changes players stopped scheduled scenes tracks markers metas knobs snaps buses routes help now lesson monitor monitor_gain preview_gain ls ui keys fg jobs debug_dump].freeze
 
       # A `play` line with no sound (only launch points): the transport's
       # start (TransportMethods#start), which replays, unlike foreground
@@ -1098,6 +1098,8 @@ module MB
           # before 2026-12-23 don't say so, and replay with :input)
           drive_mode: s.drive_mode || Filter::FourPole::DEFAULT_DRIVE_MODE,
           touching_strikes: !s.old_strikes, # (takes saved before 2026-12-25 don't say so)
+          reverb_makeup: s.reverb_makeup, # (takes saved before set format 50 don't say so)
+          echo_dry: s.echo_dry || 1, # (takes saved before set format 51 don't say so)
           rng: [Marshal.dump(MB::Sound::Internal.root_rng)].pack('m0'),
           root_seed: MB::Sound::Internal.root_seed,
           time: Time.now.strftime('%Y-%m-%d %H:%M:%S'),

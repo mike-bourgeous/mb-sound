@@ -17,7 +17,15 @@ module MB
       about <<~TEXT
         Everything plays through one background Session that mixes every
         player on a shared timeline; `play` is the foreground version
-        (waits until the sound ends; Ctrl-C to stop).  Commands return
+        (waits until the sound ends; Ctrl-C to stop).  `play` is a listen
+        beside the mix: on CUE when the output has it (`help :cue`), else
+        straight to the output, past the master gain and effects, and no
+        recording hears it.  `preview_gain -6.db` sets how loud it is, so
+        you can pull the mix down and still listen to something new.  At
+        0 dB a sound file, or a Sample read from one, is as loud as it was
+        recorded, and anything else as loud as on a track at the master
+        gain's starting -10 dB.  `monitor_gain` turns down what you play
+        and the mix together.  `bg x` plays in the mix.  Commands return
         journal entries that say where they land.  Sounds end through
         envelopes, clips, `until` (alias `for`: `.for(2.bars)`), or `stop`
         (`fadeout :pad` fades one track out over 4 bars and `fadein :pad`
@@ -35,7 +43,7 @@ module MB
         collections slow until `gc :normal`; `now` shows it), and `gc
         :lines` holds them off only while each console line runs.
       TEXT
-      commands :bg, :stop, :outro, :fadeout, :fadein, :panic, :players, :stopped, :resume, :forget, :play, :wait, :master_gain, :monitor_gain, :warm_up, :gc
+      commands :bg, :stop, :outro, :fadeout, :fadein, :panic, :players, :stopped, :resume, :forget, :play, :wait, :master_gain, :monitor_gain, :preview_gain, :warm_up, :gc
       dsl :at, :until, :for, :and_then
       note :method_modules, :scripts
       see :sets, :now, :files
@@ -335,7 +343,14 @@ module MB
         takes 4 bars to come back down.  It starts at its first keyframe
         when it launches.  `loop: true` repeats it, back to the first value
         over one more step: `tween([100.hz, 5000.hz], 2.bars, loop: true)`
-        is up and down every 4 bars.
+        is up and down every 4 bars.  `over:` is the whole length instead:
+        `tween([300.hz, 3000.hz], over: 8.bars)`.  Or give each value its
+        time, as in `turn`: `tween(0 => 300.hz, 8 => 3000.hz, 12 =>
+        800.hz)` in bars (or lengths) from the start, or the song's bar
+        numbers, `tween(bar(1) => 300.hz, bar(33) => 3000.hz)`: a launch,
+        a seek, or the line typed again finds the value of its bar.  (A
+        step under way doesn't follow a tempo change, a pause, or a `meter`
+        change yet.)
         `curve:` may be a list, one per step, cycling like the steps
         (breakpoint automation, each segment with its own shape: `:hold
         :linear :fast :slow :smooth :sharp`), and so may a glide's `shape:`, one
@@ -359,6 +374,9 @@ module MB
       end
       example 'a filter that opens over a bar and stays open (a one-shot tween)' do
         bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar)).until(2.bars)
+      end
+      example 'values at their own times: open for a bar, half shut by the next beat' do
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween(0 => 200.hz, 1 => 3000.hz, 5.beats => 700.hz)).until(2.bars)
       end
       example 'a curve per step: up fast, hold and drop, then back along :sharp (looping)' do
         bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz, 600.hz], 2.beats, curve: [:fast, :hold, :sharp], loop: true)).until(2.bars)
@@ -419,8 +437,20 @@ module MB
         echoes with presets (`L.fx.delay`: :reel, :slapback, :ping_pong,
         :dub), and feedback loops that run one sample at a time in C.
 
-        The FDN reverb with presets; frequency shifters in its lines.  A
-        small room that rings metallic: `shift: 2` is the cure.  `shift:
+        An echo plays the note and its repeats: `delay(1.n8.dotted,
+        feedback: 0.4)`, like `ping_pong`, `dual_delay`, and `tape_echo`.
+        `wet: 0.5` makes the repeats quieter, `mix: 0.3` crossfades, and
+        `dry: 0` leaves the note out, for an echo on a bus that parts send
+        to.  A `delay(20.ms)` without `feedback:` or `mix:` is no echo but
+        the sound itself, later: `x + x.delay(5.ms)` is a comb, and
+        `multitap` gives its taps alone.
+
+        The FDN reverb with presets.  `mix:` goes from dry (0) to all
+        reverb (1), which is as loud as the dry sound from every preset;
+        `reverb(:hall)` alone plays the dry sound too, with a reverb as
+        loud: wet.  `mix: 0.2` is a light one, and on a bus `mix: 1` (or
+        `dry: 0`) leaves the dry sound out.  Frequency
+        shifters in its lines: a small room that rings metallic: `shift: 2` is the cure.  `shift:
         2` sends the lines both ways in +/- pairs; a Range spreads them
         evenly (`15..25` climbs forever, `-25..-15` sinks; `-2..2` leaves
         lines near 0 Hz that still ring, so it isn't `2`: a small room's
@@ -483,7 +513,7 @@ module MB
         with the whole round trip.
 
         Inside a feedback loop the shifter shifts every repeat once more:
-        `delay(0.25, feedback: 0.6, dry: 1) { |d| d.freq_shift(30) }`
+        `delay(0.25, feedback: 0.6) { |d| d.freq_shift(30) }`
         spirals each echo 30 Hz higher than the one before.  A DC offset
         comes out of a shifter as a tone at hz (and around a spiral at
         hz, 2 hz, ...): `freq_shift(30, dc_block: true)` highpasses the
@@ -526,7 +556,7 @@ module MB
       see :dynamics, :mixing
       example 'a dotted-eighth echo' do
         blip = seq(E5, rest, rest, rest, B4, rest, rest, rest).n8.loop
-        bg :try, (blip.tone.triangle.at(-14.db) * blip.amp_env).delay(1.n8.dotted, feedback: 0.5, dry: 1)
+        bg :try, (blip.tone.triangle.at(-14.db) * blip.amp_env).delay(1.n8.dotted, feedback: 0.5)
       end
       example 'a dual delay: 3/16 left, 5/16 right, repeats darkening' do
         blip = seq(E5, rest, rest, rest, B4, rest, rest, rest).n8.loop
@@ -575,7 +605,7 @@ module MB
       example 'a spiral: each echo shifted 40 Hz lower than the last' do
         clip = seq(E4, rest, rest, B4, rest, rest, rest, rest).n8.loop
         notes = clip.tone.triangle.at(-14.db) * clip.amp_env
-        bg :try, notes.delay(0.3, feedback: 0.65, dry: 1) { |d| d.freq_shift(-40) }
+        bg :try, notes.delay(0.3, feedback: 0.65) { |d| d.freq_shift(-40) }
       end
       example 'a fuzz drawn in dB' do
         bass = seq(A1, A1, C2, G1).n8.loop
@@ -647,13 +677,14 @@ module MB
 
         The same by hand: `sig * 0.7 + sig.resonate(:plate) * 0.3` (using
         `sig` twice is fine: the graph branches it).  Some effects mix
-        themselves: `reverb(mix: 0.3)`, `chorus(mix:)`, `delay(dry:, wet:)`
-        or `delay(mix:)` (delays, `ping_pong`, and `tape_echo` crossfade at
+        themselves: `reverb(mix: 0.3)`, `chorus(mix:)`, `delay(0.3,
+        feedback: 0.4, mix: 0.3)` or its `dry:` and `wet:` (delays, `ping_pong`, and `tape_echo` crossfade at
         equal power), and the dynamics' `mix:` (parallel compression).  For one effect
         shared by several tracks, send them to a bus (`bus(:verb) { |s|
         s.reverb(:hall, mix: 1) }`, then `track(:keys, send: { verb: -12.db
         })` or `feed :keys, :verb, -6.db`): the bus is all wet, and each
-        send sets how much goes in.
+        send sets how much goes in: at -12 dB the reverb is about 12 dB
+        under the part, whichever preset.
       TEXT
       commands :bus, :feed, :knob
       dsl :blend, :resonate, :reverb, :chorus, :delay
@@ -1170,13 +1201,15 @@ module MB
         samples, 30 / 34 / 42 on 48 kHz ones:
         `sf2('Black_Pearl', mips: :raw, taps: 54)`.
 
+        `soundfonts` lists the fonts installed here, with where each one
+        is; `sf2` takes the name it gives.
         A name without a slash finds an installed font: `sf2('Black_Pearl')`
         (on $MB_SOUND_SOUNDFONTS, /usr/share/sounds/sf2 and the other
         SoundFont folders, ~/Library/Audio/Sounds/Banks on a Mac; Tab
         offers the names), saved as the name.  Drum kit presets map drum
         roles to their keys (`roles: false` plays the font's own keys).
       TEXT
-      commands :sf2, :soundfont
+      commands :soundfonts, :sf2, :soundfont
       see :sampler, :sequences
     end
 
@@ -2096,7 +2129,9 @@ module MB
 
         Every track has a knob for every number its code gives a filter
         or an envelope, by path, designed or not (`knobs :wah, :all` lists
-        them; `knobs :wah` its panel, `knobs :all` everything), and
+        them; `knobs :wah` its panel, `knobs :all` everything; `knobs
+        /voices/` or `knobs :cutoff` finds them by part of a name, `knobs
+        :wah, /attack|release/` among one track's), and
         arithmetic with numbers is cables around them (its
         operands turn): with `e = v.env(0.002, 0.3, 0, 0.2)`,
         `v.hz.saw.lp4(e * 1500 + 250)` is the cutoff knob at 250, `turn
@@ -2139,6 +2174,10 @@ module MB
         (`link :"pad/filter", :"keys/filter"`).  Turning one that follows
         takes it out of the link; `undo`, or the `link` line again, puts
         it back.
+
+        `turn :cut, 0.2.hz.lfo.at(400..2000)` has an LFO (or any node, or
+        another knob by its name) move the knob itself; `turn :cut, 800`, a
+        number again, takes it off, and so does `undo`.
 
         Any knob takes a cable, one of the set's too: `wire :cut,
         0.2.hz.lfo, 1.oct` for everything that reads `:cut`, `wire :cut,
@@ -2213,9 +2252,11 @@ module MB
         bus level (-10 dB of headroom, before or after the chain).  `master
         { it }` and `master_gain 0.db` play the mix as it is (no safety
         limiter, no -10 dB master gain); the monitor trim (`help.level`,
-        `monitor_gain`) only turns down.
+        `monitor_gain`) only turns down.  `preview_gain` is for what `play`
+        plays beside the mix, which the master gain never touches: pull the
+        mix down and still listen to something new.
       TEXT
-      commands :level, :pan, :key_level, :mute, :unmute, :solo, :unsolo, :mutes, :master, :master_gain, :monitor_gain
+      commands :level, :pan, :key_level, :mute, :unmute, :solo, :unsolo, :mutes, :master, :master_gain, :monitor_gain, :preview_gain
       note :arrangement, :master_effects
       see :buses, :dynamics, :mastering
       example 'a level down over a bar' do
@@ -2297,7 +2338,11 @@ module MB
       about <<~TEXT
         Named buses with their own effects: tracks send a level to them
         (`send:`, `feed`) or play all of their sound into them (`to:`): one
-        kind of bus for reverbs, groups, and returns alike.  `send:` is
+        kind of bus for reverbs, groups, and returns alike.  A track that
+        sends is still heard itself, so an effect on a send plays only its
+        own sound: `reverb(:hall, mix: 1)` (or `dry: 0`), since a plain
+        `reverb(:hall)` passes the dry sound too, and an echo takes `dry:
+        0` (`s.delay(3.n16, feedback: 0.4, dry: 0)`).  `send:` is
         post-fader; `pre_send: { verb: -6.db }` is pre-fader (after fades,
         before the level), so `level :lead, 0` silences the dry sound while
         the reverb still gets it, though a muted track sends nothing;
@@ -2349,7 +2394,7 @@ module MB
       end
       example 'a pre-fader send: only the reverb, no dry sound' do
         bus(:try_wash) { |sig| sig.reverb(:hall, mix: 1) }
-        bg :try_lead, seq(E4, G4, B4, rest).n8.loop.tone.saw.at(-6.db).until(1.bar), pre_send: { try_wash: 1 }
+        bg :try_lead, seq(E4, G4, B4, rest).n8.loop.tone.saw.at(-24.db).until(1.bar), pre_send: { try_wash: 1 }
         level :try_lead, 0
       end
       example 'duck a pad by the kick of a drum track' do
@@ -2379,7 +2424,9 @@ module MB
         splits them (MAIN mono left, phones right) from the first cue, or
         `cue_output :phones` / `:off`.  The phones have a safety limiter
         of their own at -1 dBFS, under a master chain too, so a loud cue
-        never turns MAIN down.  Renders never include CUE.
+        never turns MAIN down.  Renders never include CUE.  `play x` goes
+        to the phones too once CUE has channels of its own (it never splits
+        a 2-channel output by itself).
       TEXT
       commands :cue, :launch, :uncue, :cues, :cue_output, :cue_mix
       note :cue
@@ -2646,7 +2693,8 @@ module MB
         + upper the bank's scenes, SHIFT + page keys the banks.  Every
         focus: PLAY (user bottom-left) starts, pauses, unpauses (SHIFT: panic), SHIFT +
         FOCUS keys undo and redo; in PERFORM and MIX fader 8 is the listening
-        level and upper row 8 watches (faders show what is heard;
+        level, encoder 8 the phones (MIX page 2: the cue mix, 3:
+        `preview_gain`, 4: `master_gain`), and upper row 8 watches (faders show what is heard;
         moving one by hand takes it out of watch), SHIFT + lower row 8 motors on or
         off, SHIFT + encoder 8 the tempo (its push: `tap_tempo`).  The
         surface comes back by itself when its port does.
@@ -3201,7 +3249,8 @@ module MB
         `L.inst.init.with(filter: { drive: 6.db })` (a node its code
         names), `L.kit.tr909.with(tune: -2, kick: { decay: 0.4 })`; a set
         saves a track whose sound you wrote with `update!` the same way.  Effects
-        go after a sound: `sig.then(&L.fx.hall)`, or on a bus; `play
+        go after a sound: `sig.then(&L.fx.hall)`, or on a bus (a reverb
+        there without its dry sound: `L.fx.hall.with(mix: 1)`); `play
         L.fx.hall` plays a demo phrase through one.  Node methods on an
         effect make a new effect, saved as written: `fx :drums,
         L.fx.room_smash.limit`, `master L.fx.hall.lp4(3000)`.  `audition L.inst.x`
@@ -3691,7 +3740,11 @@ module MB
         step from box to box, Enter opens one large).  Small screens get fewer
         panes: the voice, its preview, and the console at 80x24.
 
-        `ui.waves :live` (a prototype, off by default; `ui.waves :off`
+        A cutoff that an envelope moves (`cutoff  300 Hz  <- env  base
+        lead/cutoff`) turns where it starts: the arrows, a typed value, and
+        its encoder.
+
+        `ui.waves :on` (a prototype, off by default; `ui.waves :off`
         goes back, `ui.waves` says which) draws the preview every frame
         from what the playing voice used in its latest buffer, the way a
         wavetable synth's display moves: an oscillator's cycle with its
