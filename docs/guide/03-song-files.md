@@ -177,8 +177,8 @@ that moment:
 
 - `at_bar(9) { ... }` runs the commands inside at the start of bar 9.
 - `after(2) { ... }` two bars from now; `after(in: 1.beat) { ... }` a beat.
-- `every(4) { ... }` every four bars (it gives back a handle with
-  `.cancel`).
+- `every(4) { ... }` every four bars.  It prints how to stop it (`cancel 2`),
+  and `undo` right after it takes it back.
 - `tempo 140, over: 8.bars` speeds up gradually.
 
 ```ruby

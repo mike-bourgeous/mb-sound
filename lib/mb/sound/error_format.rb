@@ -174,7 +174,12 @@ module MB
       }
       # (his take of 2026-12-23: `cables`, with two links on)
       CABLES = ->(*) { 'wires (what `wire` made: streams into tracks, cables on parameters), or links (knobs that follow one another)' }
-      WORD_GUESSES = { devices: DEVICES, audio_devices: DEVICES, clips: CLIPS, cables: CABLES }.freeze
+      # (his take of 2026-12-27: `master_level 0.db`, then `level 0.db`)
+      MASTER_GAIN = ->(value = nil, *) { "master_gain#{" #{RubyValue.text(value) || value.inspect}" if value}" }
+      WORD_GUESSES = {
+        devices: DEVICES, audio_devices: DEVICES, clips: CLIPS, cables: CABLES,
+        master_level: MASTER_GAIN, master_volume: MASTER_GAIN,
+      }.freeze
 
       # The word guess for console word +name+ (WORD_GUESSES, then
       # Help::Opposites' un- words), or nil.

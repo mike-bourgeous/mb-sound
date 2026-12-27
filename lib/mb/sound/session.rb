@@ -602,6 +602,7 @@ module MB
         @stems = nil
         @master_block = nil
         @master_preset = nil
+        @old_blocks = false
         @mastering_override = nil
         @mastering_trim = nil
         @mastering_tilt = nil
@@ -1354,13 +1355,17 @@ module MB
       # scheduled it (:user, :form, :take, :script; see Scheduler::Entry)
       # and +label+ the command to show.  See Scheduler for how and when
       # blocks run (and Scheduler::Entry for +:exact+).
-      def schedule(time, period: nil, description: nil, epoch: nil, owner: :user, label: nil, exact: false, held: nil, &block)
-        @scheduler.schedule(time, period: period, description: description, epoch: epoch, owner: owner, label: label, exact: exact, held: held, &block)
+      def schedule(time, period: nil, description: nil, epoch: nil, owner: :user, label: nil, exact: false, held: nil, seq: nil, &block)
+        @scheduler.schedule(time, period: period, description: description, epoch: epoch, owner: owner, label: label, exact: exact, held: held, seq: seq, &block)
       end
 
       # Starts the background rendering thread of a realtime session (and
       # opens its output) if it isn't running, so scheduled blocks run even
       # before anything plays (e.g. a song form's first section).
+      # A place among what was typed, for a block scheduled now; nil where nobody
+      # typed it (in a scheduled block), and in an older take (#old_blocks).
+      def typed_seq = old_blocks || Session.context&.source == :schedule ? nil : @journal.next_seq
+
       def ensure_running
         return unless @realtime && !@closed
         output
@@ -1654,6 +1659,10 @@ module MB
       # Stops calling a block given to #add_tap.
       def remove_tap(block)
         @mutex.synchronize {
+      # True while a take from before 2026-12-27 replays: `undo` steps over a
+      # scheduled block typed last, and a repeating one that raises goes on.
+      attr_accessor :old_blocks
+
           @taps.delete(block)
           @heard_taps&.delete(block)
         }

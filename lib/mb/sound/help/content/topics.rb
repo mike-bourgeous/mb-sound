@@ -1862,10 +1862,12 @@ module MB
 
         Blocks on the timeline are for several changes at one bar, repeats,
         and code that looks at that moment.  `at_bar`, `after`, `every`, and
-        `at_marker` return a handle: `.cancel` takes the block back
-        (`ticks = every(1) { ... }; ticks.cancel`), `cancel` alone cancels
-        every scheduled block (`undo` puts back what is still to come),
-        `scheduled` lists them, and
+        `at_marker` print how to stop them: `cancel 2`, by number
+        (`scheduled` lists them), or `undo` right after you typed one.
+        `cancel` alone cancels every scheduled block (`undo` puts back what
+        is still to come), and in code a handle does it (`ticks = every(1)
+        { ... }; ticks.cancel`).  A repeating block that raises three times
+        in a row stops.
         `reset_scheduler` (or `panic`, which also stops the players)
         cancels everything, stops a song form, and replaces a stuck
         scheduler.  `cancel queued: :bass, kind: :stop` takes back a change
