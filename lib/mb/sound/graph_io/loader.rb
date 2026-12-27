@@ -772,6 +772,7 @@ module MB
                 name, value = Loader.legato_line(name, value)
                 if name.nil?
                   $stdout.puts("#{@label}: knob #{was.inspect} is left out: #{args[1].inspect} isn't one of its values any more")
+                  i += 1
                   next
                 end
                 amount = Session::Name.cut(name)[1] == 'retrigger'

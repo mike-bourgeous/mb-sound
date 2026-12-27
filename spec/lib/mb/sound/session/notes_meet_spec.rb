@@ -334,7 +334,10 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
       run(s, "track(:x, #{line}) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.env(0.001, 0.05, 0.5, 0.01) } }")
       was = io.dump(s.arrangement, name: 'set').sub(/^graph .*\n/, "graph #{first - 1}, name: \"s\", kind: :set\nknob :\"x/env/retrigger\", :add, range: [:restart, :add, :zero]\n")
       b = session
-      expect { io.load(was, session: b) }.to output(/env\/retrigger.*left out.*:add/).to_stdout
+      said = StringIO.new
+      # (once: it was read again and again, saying so each time)
+      expect { Timeout.timeout(20) { io.load(was, session: b) } }.to output(satisfy { |t| said << t; t.scan(/env\/retrigger.*left out.*:add/).length == 1 }).to_stdout
+      expect(io.dump(b.arrangement, name: 'set')).to include('track(:x'), said.string
     end
 
     it 'load in the knob lines, snapshots, scenes, and library settings of a set' do
