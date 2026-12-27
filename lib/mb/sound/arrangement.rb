@@ -1636,10 +1636,12 @@ module MB
       # plays it again (`bg`, a scene, a flow's section), over what still rings
       # of it, unless a launch that waits plays there.  It has ended where the
       # launch is asked for (Session#now: a flow's section asks for its start,
-      # a line typed while the notes play changes nothing).
+      # a line typed while the notes play changes nothing).  Never where a jump
+      # lands: what rings goes along and may play its clip again by itself
+      # (Session#jump_unread?).
       def rings_out?(name, time)
         tr = tracks[name]
-        !tr.nil? && tr.patch? && !tr.clip.nil? && clip_playing?(name) && !@session.keys_on?(name) &&
+        !tr.nil? && tr.patch? && !tr.clip.nil? && clip_playing?(name) && !@session.keys_on?(name) && !@session.jump_unread?(name) &&
           @session.clips_over_by?(name, @session.now) && @session.clips_over_by?(name, time)
       end
 
