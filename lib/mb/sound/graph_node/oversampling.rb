@@ -16,6 +16,7 @@ module MB
           @outer_rate = resamples[0].sample_rate.to_f
           @multiplier = resamples[0].oversample_multiplier
           @together = {}.compare_by_identity
+          @leaving = {}.compare_by_identity
         end
 
         # The rate in it.
@@ -32,20 +33,24 @@ module MB
           @resamples.each { |r| r.sample_rate = @outer_rate }
         end
 
-        # +resample+ gives another rate now (it is in an `.oversample` itself,
-        # which took it): what is in this one goes on at its multiple.
+        # +resample+ gives another rate now: an `.oversample` around this one took
+        # it.  Once all its channels do, what is in this one goes on at its multiple
+        # of that; while one is heard elsewhere it stays as it is.
         def rate_changed(resample)
-          return if resample.sample_rate == @outer_rate
+          rate = resample.sample_rate
+          return if rate == @outer_rate || @resamples.any? { |r| r.sample_rate != rate }
 
-          @outer_rate = resample.sample_rate
-          Internal.with_local(:mb_sound_port_bring, true) { @resamples.each { |r| r.upstream_branch.sample_rate = rate } }
+          @outer_rate = rate
+          Internal.with_local(:mb_sound_port_bring, true) { @resamples.each { |r| r.upstream_branch.sample_rate = self.rate } }
+          @resamples.each(&:ratio_changed)
         end
 
         # What reads the channels of the sound whose one output Tee +tee+ is on,
         # for +port+.
-        def together(tee, port)
+        # +out+: for a port that leads out.
+        def together(tee, port, out: false)
           outputs = Tee.channels(tee.sources[:input])
-          @together[outputs[0]] ||= Port::Together.new(outputs, port)
+          (out ? @leaving : @together)[outputs[0]] ||= Port::Together.new(outputs, port)
         end
       end
     end

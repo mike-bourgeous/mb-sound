@@ -449,10 +449,14 @@ module MB
           def sample_rate=(new_rate)
             return if new_rate.to_f == sample_rate.to_f && (@ear || @tee.keeps_rate?)
             return @tee.port([self], new_rate) if @ear || @tee.keeps_rate?
-            return @tee.come_in(self) if @tee.way_out? && @tee.sources[:input].branch.sample_rate.to_f == new_rate.to_f
+            return @tee.sources[:input].branch.owner_tee.come_in(self) if @tee.way_out? && @tee.sources[:input].branch.sample_rate.to_f == new_rate.to_f
 
             @tee.sample_rate = new_rate
           end
+
+          # True if #sample_rate= can work: the source takes another rate, or keeps
+          # its own and this branch gets a Port.
+          def rate_settable? = !@ear.nil? || @tee.keeps_rate? || @tee.sources[:input].respond_to?(:sample_rate=)
 
           # Sets the rate (see #sample_rate=), returning self.
           def at_rate(new_rate)
@@ -575,9 +579,9 @@ module MB
           port
         end
 
-        # For internal use by Branch#sample_rate=: +branch+, made on a way out, is
-        # for a node of the container after all.
-        def come_in(branch) = branch.move_to(@source.branch.owner_tee)
+        # For internal use: +branch+, made on the way out of the source, reads that
+        # itself after all, at the rate it has.
+        def come_in(branch) = branch.move_to(self)
 
         # For internal use by #port: has +new+ read from where +old+ was to.
         def swap(old, new)
@@ -713,6 +717,8 @@ module MB
 
           mine = Internal.with_local(:mb_sound_port_bring, true) { add_branch }
           @way_out = Port.new(mine, @container.outer_rate)
+          @way_out.join(@container.together(self, @way_out, out: true)) if Tee.channels(@source)
+          @way_out
         end
 
         # A branch for a reader that joins later (Tee.parked).

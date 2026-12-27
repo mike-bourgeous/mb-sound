@@ -168,10 +168,80 @@ RSpec.describe(MB::Sound::GraphNode::Port) do
     keep.sample(800)
   end
 
+  it 'keeps a complex sound complex' do
+    c = 200.hz.complex_sine.at(0.3)
+    keep = c * 1
+    out = (c * 1).oversample(2)
+    port = nil
+    2.times { read(out, 800); keep.sample(800) }
+    port = tee(c).branches.filter_map(&:port).first
+    d = port.sample(1600)
+    expect(d).to be_a(Numo::SComplex)
+    expect((d.abs[200..] - 0.3).abs.max).to be < 1e-3
+  end
+
+  it 'gives channels typed with different multipliers rates of their own' do
+    a, b = 110.hz.saw, 110.hz.sine
+    out = MB::Sound.channels(a, b).oversample(MB::Sound.per_channel(2, 3))
+    out.outputs.each { |o| read(o, 800) }
+    expect([a, b].map(&:sample_rate)).to eq([96_000, 144_000])
+  end
+
+  it 'leaves the other channel as it is where one of two is oversampled again' do
+    x = MB::Sound.channels(100.hz.sine, 300.hz.sine).oversample(2)
+    left = x.outputs[0]
+    plain = 100.hz.sine
+    expect(off(read(left, 800, 800), read(plain, 800, 800))).to be < 1e-3
+    again = x.outputs[1].softclip(1.5, 2).oversample(2)
+    a = 2.times.map { [read(left, 800), read(again, 800)] }
+    expect(off(a[1][0], read(plain, 800, 800)[800..])).to be < 1e-3
+    expect(off(a[1][1], read(300.hz.sine, 800, 800)[800..])).to be < 1e-2
+  end
+
   describe 'in a Session' do
     def session = @session ||= MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256, raise_errors: true)
     def run(&) = MB::Sound::Session.with_context(session: session) { MB::Sound.instance_eval(&) }
     after { session.close }
+
+    # (each typed after the part that took `$m`, or reads `$l`; as the second operand
+    # the node itself was given the new rate, past its Tee, and the players that
+    # read it changed pitch and stopped)
+    {
+      'a product, second' => '330.hz.saw * $m * 1e-6', 'a sum' => '($m + 1.hz.sine) * 1e-6', 'FM' => '330.hz.fm($m) * 1e-6', 'PM' => '330.hz.sine.pm($m) * 1e-6',
+      'a level' => '330.hz.saw.at($m) * 1e-6', 'a cutoff' => '330.hz.saw.lp4($m * 50 + 900) * 1e-6', 'itself' => '$m', 'a pan' => '($m * 1e-6).pan($l).oversample(2)',
+      'one channel' => '$r.right * 1e-6', 'a knob beside it' => '$m * knob(:k) * 1e-6', 'oversampled, with the LFO' => '($m * $l * 1e-6).oversample(2)',
+      'a bounce' => '($m.bounce(0.1); 1e-9.constant)',
+    }.each do |what, code|
+      it "plays on as another reads what it reads: #{what}" do
+        ev = ->(l) { MB::Sound::Session.with_context(session: session) { MB::Sound::Take.console_binding.eval(l) } }
+        ev.('$m = 220.hz.sine; $l = 4.hz.lfo; $r = 110.hz.sine.pan(0.3); knob :k, 0.5')
+        a, b = [nil, code].map { |c|
+          ev.("$m = 220.hz.sine; $r = 110.hz.sine.pan(0.3); $l = 4.hz.lfo; bg :a, ($m * 0.1 + $r * 0.1).oversample(2), on: :now; bg :c, $l * 0.1, on: :now")
+          20.times { session.process_buffer }
+          c == '$m' ? ev.('bg :b, $m, on: :now; level :b, -120.db') : ev.("bg :b, #{c}, on: :now") if c
+          out = Numo::DFloat.cast(SpecBuffers.join(Array.new(250) { session.process_buffer[0].dup }))
+          expect(session.players.keys).to include(:a, :c)
+          out
+        }
+        # (each run has nodes of its own, from their start)
+        expect((a - b).abs.max).to be < 1e-3
+      end
+    end
+
+    # (each line typed again read the last one's way out, through one more port)
+    it 'reads a sound of the set as directly after its line is typed many times' do
+      ev = ->(l) { MB::Sound::Session.with_context(session: session) { MB::Sound::Take.console_binding.eval(l) } }
+      ev.('$m = 220.hz.sine')
+      ports = [2, 2, 2, 3, 2, 3].map { |x|
+        ev.("bg :a, ($m * 0.3).oversample(#{x}), on: :now")
+        40.times { session.process_buffer }
+        out = Numo::DFloat.cast(SpecBuffers.join(Array.new(100) { session.process_buffer[0].dup }))
+        expect(((out[0...-1] <= 0) & (out[1..] > 0)).count * 48_000.0 / out.length).to be_within(2).of(220)
+        n = session.instance_variable_get(:@players).each_value.find { |pl| pl.name == :a && pl.current? }.input.nodes[0]
+        n.graph(include_tees: true).grep(described_class).length
+      }
+      expect(ports.max).to be <= 1
+    end
 
     it 'keeps a shared LFO at its rate as voices join a synth in `.oversample`' do
       l = 2.hz.lfo

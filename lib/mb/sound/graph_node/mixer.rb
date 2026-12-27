@@ -112,8 +112,6 @@ module MB
           summands.each_with_index do |(s, gain), idx|
             gain ||= 1.0
 
-            check_rate(s)
-
             case
             when s.is_a?(Numeric)
               @constant += s * gain
@@ -465,7 +463,7 @@ module MB
             raise 'Summand must respond to :sample' unless summand.respond_to?(:sample)
 
             if create
-              @orig_to_samp[summand] ||= summand.get_sampler
+              @orig_to_samp[summand] ||= summand.get_sampler.tap { |samp| check_rate(samp) }
             else
               @orig_to_samp.fetch(summand)
             end

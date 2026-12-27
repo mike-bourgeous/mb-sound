@@ -33,6 +33,10 @@ module MB
           Tee.new(get_sampler, n).branches
         end
 
+        # The rate a reader of this node has: its own, or where a container took it
+        # (`.oversample`) the rate outside that, where a line typed later plays.
+        private def reader_rate = @internal_tee&.container&.outer_rate || sample_rate
+
         # Creates and returns a tee branch from this node.  This is used by
         # consumers of upstream graph nodes like Tone, SampleWrapper, etc. to
         # allow implicit branching of node outputs.
@@ -74,7 +78,7 @@ module MB
         # a Numo::NArray containing samples to be modified.  Note that this can
         # be very slow compared to the built-in algorithms implemented in C.
         def proc(sources = {}, type_name: nil, &block)
-          ProcNode.new(self, extra_sources: sources, sample_rate: self.sample_rate, type_name: type_name, &block)
+          ProcNode.new(self, extra_sources: sources, sample_rate: reader_rate, type_name: type_name, &block)
         end
 
         # Marks this node's output as a length in samples (Length::Samples).
@@ -208,7 +212,7 @@ module MB
         # output buffer size, for example.  Plain numbers are samples; other
         # lengths (e.g. `5.ms`) are rounded to samples at this node's rate.
         def with_buffer(length)
-          length = MB::Sound::Length.samples(length, sample_rate: sample_rate).round if length.is_a?(MB::Sound::Length)
+          length = MB::Sound::Length.samples(length, sample_rate: reader_rate).round if length.is_a?(MB::Sound::Length)
           MB::Sound::GraphNode::BufferAdapter.new(upstream: self, upstream_count: length)
         end
       end

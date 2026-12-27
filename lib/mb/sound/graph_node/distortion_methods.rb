@@ -205,8 +205,8 @@ module MB
         # `8.hz.lfo.square.sample_hold` is a stepped random LFO at 8 steps per
         # second.  Alias #sah.
         def sample_hold(trigger = nil, range: -1.0..1.0, seed: nil)
-          return SampleHold.new(nil, self, range: range, seed: seed, sample_rate: sample_rate) if trigger.nil?
-          SampleHold.new(self, trigger, sample_rate: sample_rate)
+          return SampleHold.new(nil, self, range: range, seed: seed, sample_rate: reader_rate) if trigger.nil?
+          SampleHold.new(self, trigger, sample_rate: reader_rate)
         end
         alias sah sample_hold
 
@@ -230,7 +230,7 @@ module MB
         # (a first-order hold, one hold period late) instead of steps:
         # the same folding with much weaker high images.
         def decimate(rate, jitter: 0, seed: nil, mix: 1, interpolation: :hold)
-          Decimator.new(self, rate: rate, jitter: jitter, seed: seed, mix: mix, interpolation: interpolation, sample_rate: sample_rate)
+          Decimator.new(self, rate: rate, jitter: jitter, seed: seed, mix: mix, interpolation: interpolation, sample_rate: reader_rate)
         end
         alias crush_rate decimate
         alias srr decimate
@@ -257,7 +257,7 @@ module MB
         #     fx :drums, L.fx.room_smash.crush(bits: 6)
         #     play drums.crush(bits: 8, dither: 0.5)
         def crush(bits: 8, rate: 8000, jitter: 0, seed: nil, mix: 1, interpolation: :hold, dither: 0)
-          Crusher.new(self, bits: bits, rate: rate, jitter: jitter, seed: seed, mix: mix, interpolation: interpolation, dither: dither, sample_rate: sample_rate)
+          Crusher.new(self, bits: bits, rate: rate, jitter: jitter, seed: seed, mix: mix, interpolation: interpolation, dither: dither, sample_rate: reader_rate)
         end
         alias bitcrush crush
       end

@@ -102,8 +102,9 @@ module MB
           KEEP = 48_000
 
           def initialize(outputs, port)
-            @branches = outputs.map { |o|
-              o.get_sampler.tap { |b| Tee.read_at(port, b) }
+            # (of the sound itself, also where a container took it)
+            @branches = Internal.with_local(:mb_sound_port_bring, true) {
+              outputs.map { |o| o.get_sampler.tap { |b| Tee.read_at(port, b) } }
             }
             @outputs = outputs
             @waiting = @branches.map { [] } # (each channel's buffers not asked for yet)
@@ -158,9 +159,20 @@ module MB
         # The source side of a :sound port's resampler.
         class Feed
           def initialize(port) = @port = port
-          def sample(count) = @port.read(count)
+          def sample(count) = @port.read_real(count)
           def sample_rate = @port.branch.sample_rate
           def get_sampler = self
+        end
+
+        # And of the one for the imaginary part of a complex sound: what the first
+        # left in +list+.
+        class Imaginary < Feed
+          def initialize(port, list)
+            super(port)
+            @list = list
+          end
+
+          def sample(_count) = @list.shift
         end
 
         class << self
@@ -206,6 +218,16 @@ module MB
           # took is noted as its own (Tee#container).
           def bring(nodes, rate, container: nil, mode: Resample::EDGE_MODE)
             inside, reached = reach(nodes)
+            # (what another container has, read on its way out: from there, not
+            # through one more port for each line typed again)
+            inside.keys.select(&:way_out?).each { |tee|
+              inside.delete(tee)
+              source = tee.sources[:input].branch.owner_tee
+              mine = tee.branches.dup
+              mine.each { |b| reached.delete(b) }
+              mine.each { |b| source.come_in(b) }
+              source.port(mine, rate, mode: mode, container: container) unless source.sample_rate.to_f == rate.to_f
+            }
             reached.each_key.group_by(&:owner_tee).each { |tee, branches|
               tee.port(branches, rate, mode: mode, container: container) unless inside[tee] || tee.sample_rate.to_f == rate.to_f
             }
@@ -242,7 +264,7 @@ module MB
                 end
                 next if node.is_a?(Resample) || !node.respond_to?(:sources) || !node.sources.respond_to?(:each_value)
 
-                node.sources.each_value { |v| (v.is_a?(Array) ? v : [v]).each { |n| stack << n if n.respond_to?(:sample) || n.is_a?(Tee) } }
+                node.sources.each_value { |v| (v.is_a?(Array) ? v : [v]).each { |n| stack << n if n.respond_to?(:sample) || n.respond_to?(:outputs) } }
               end
 
               all = ->(tee) { tee.branches.all? { |b| reached[b] } }
@@ -279,6 +301,7 @@ module MB
           @steps = @resampler = @resampler_from = nil
           @together = @channel = @container = nil
           @fed = @given = 0
+          @imaginary = @other = nil # (of a complex sound)
           @held = nil
           @was = @was_generation = @steady = nil # (the source's buffer that held one value, and what was made of it)
           @node_type_name = 'Port'
@@ -382,6 +405,15 @@ module MB
           data
         end
 
+        # For Feed: the real part of the source's next +count+ frames, the other kept.
+        def read_real(count)
+          data = read(count)
+          return data unless data.is_a?(Numo::SComplex) || data.is_a?(Numo::DComplex)
+
+          (@imaginary ||= []) << data.imag
+          data.real
+        end
+
         def to_s = "Port (#{@kind}, #{@branch.sample_rate} to #{@sample_rate} Hz)"
 
         # (as a Tee branch: a node asked for something of its own)
@@ -390,9 +422,15 @@ module MB
         private
 
         def sound(count, from)
-          data = resampler(from).sample(count)
-          @given += data.length if data
-          data
+          data = from == @sample_rate ? read(count) : resampler(from).sample(count)
+          return data if data.nil?
+
+          @given += data.length
+          return data if @imaginary.nil?
+
+          # (a resampler is real: its other half has one of its own)
+          @other ||= Resample.new(upstream: Imaginary.new(self, @imaginary), sample_rate: @sample_rate, mode: @mode)
+          data + @other.sample(count) * 1i
         end
 
         # The resampler from the source's rate +from+ (made again as that changes).
@@ -401,6 +439,7 @@ module MB
 
           @resampler_from = from
           @fed = @given = 0
+          @imaginary = @other = nil
           @resampler = Resample.new(upstream: Feed.new(self), sample_rate: @sample_rate, mode: @mode)
         end
 

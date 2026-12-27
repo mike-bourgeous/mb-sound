@@ -3853,8 +3853,8 @@ module MB
         end
 
         src = src.or_at(1) if src.is_a?(Tone)
-        src = src.at_rate(@sample_rate) if src.respond_to?(:at_rate) && src.sample_rate != @sample_rate
         src = src.get_sampler if src.respond_to?(:get_sampler)
+        src = src.at_rate(@sample_rate) if src.respond_to?(:at_rate) && src.sample_rate != @sample_rate
         src
       end
 

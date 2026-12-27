@@ -449,7 +449,7 @@ module MB
           raise ArgumentError, 'No delay taps were provided; give delay times (seconds, lengths, Durations, or graph nodes)' if delays.empty?
 
           cells = EffectSection.new(MultitapSettings, :multitap, self)
-          room = [MB::Sound::Length.seconds(initial_buffer, sample_rate: sample_rate).to_f, DelayMethods.room(delays, 0)].max if cells.live?
+          room = [MB::Sound::Length.seconds(initial_buffer, sample_rate: reader_rate).to_f, DelayMethods.room(delays, 0)].max if cells.live?
           keys = cells.members(:tap, :time, delays.length) { |i| i }
           delays = delays.zip(keys).map { |d, k| cells.live_time(k, d) } if cells.live?
           if loops

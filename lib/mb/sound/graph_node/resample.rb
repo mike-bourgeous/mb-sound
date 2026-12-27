@@ -120,8 +120,7 @@ module MB
 
           @sample_rate = sample_rate.to_f
           @oversampling&.rate_changed(self)
-          @inv_ratio = @upstream.sample_rate.to_f / @sample_rate
-          @ratio = @sample_rate / @upstream.sample_rate.to_f
+          ratio_changed
 
           # TODO: identify a better fix or workaround for unfortunate integer
           # alignment than just adding a "random" starting offset.  The
@@ -133,6 +132,12 @@ module MB
           self
         end
         alias at_rate sample_rate=
+
+        # Follows its upstream's rate or its own (before it starts).
+        def ratio_changed
+          @inv_ratio = @upstream.sample_rate.to_f / @sample_rate
+          @ratio = @sample_rate / @upstream.sample_rate.to_f
+        end
 
         # The pending oversampling multiplier (see #oversampling), or nil.
         attr_reader :oversample_pending

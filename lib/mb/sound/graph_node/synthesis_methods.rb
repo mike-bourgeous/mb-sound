@@ -47,7 +47,7 @@ module MB
         # Example:
         #     play 220.hz.saw.adsr(0.005, 0.3, 0.4, 1, curve: :snappy)
         def adsr(attack = nil, decay = nil, sustain = nil, release = nil, **options)
-          self * MB::Sound::Envelope.from_preset(:adsr, attack, decay, sustain, release, sample_rate: sample_rate, **options)
+          self * MB::Sound::Envelope.from_preset(:adsr, attack, decay, sustain, release, sample_rate: reader_rate, **options)
         end
 
         # Pings a struck resonator (a GraphNode::Resonator): impulses ring as
@@ -62,7 +62,7 @@ module MB
         #     play grid(16, 'x...x...').loop.trigger.ping(52, decay: 0.8)
         #     play midi.trigger.ping(midi.freq, decay: 1.5)
         def ping(freq, decay: 0.5, phase: 0)
-          Resonator.new(self, freq: freq, decay: decay, phase: phase, sample_rate: sample_rate)
+          Resonator.new(self, freq: freq, decay: decay, phase: phase, sample_rate: reader_rate)
         end
         alias resonator ping
 
@@ -129,7 +129,7 @@ module MB
           increment = self.increment if increment.nil? && is_a?(MB::Sound::Tone) && phasor?
           Wavetable.new(
             table: table, phase: self, scan: scan, increment: increment, interpolation: interpolation,
-            wrap: wrap, scan_wrap: scan_wrap, sample_rate: sample_rate
+            wrap: wrap, scan_wrap: scan_wrap, sample_rate: reader_rate
           )
         end
 

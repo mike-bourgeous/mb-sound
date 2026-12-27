@@ -14,7 +14,7 @@ module MB
           # (two signals where operands are knobs: a Strip, a level per wire; live knobs M3b)
           if !n && other.respond_to?(:sample) && (m = MapNode.sum(self, :+, other)) then return m end
           # FIXME: this fails to set up the tee correctly when adding a node on the left; see bin/songs/stereo_drone.rb
-          Mixer.new([self, other], sample_rate: self.sample_rate)
+          Mixer.new([self, other], sample_rate: reader_rate)
         end
 
         # Subtracts +other+ (a number or a node) from this node (a Mixer).
@@ -24,7 +24,7 @@ module MB
           if (m = MapNode.operator(self, :-, other)) then return m end
           if (n = @coerced_number) && (m = MapNode.left_operator(n, :-, other)) then return m end
           if !n && other.respond_to?(:sample) && (m = MapNode.sum(self, :-, other)) then return m end
-          Mixer.new([self, [other, -1]], sample_rate: self.sample_rate)
+          Mixer.new([self, [other, -1]], sample_rate: reader_rate)
         end
 
         # Sets how a sum ends: with its last input (+mode+ :all or true, the
@@ -59,7 +59,7 @@ module MB
           return MIDI::Param::Expr.new(:*, self, other) if other.is_a?(MIDI::Param::Base) # (a knob combined with cc(1): a param)
           if (m = MapNode.operator(self, :*, other)) then return m end
           if (n = @coerced_number) && (m = MapNode.left_operator(n, :*, other)) then return m end
-          Multiplier.new([self, other], sample_rate: self.sample_rate)
+          Multiplier.new([self, other], sample_rate: reader_rate)
         end
 
         # Moves +base+ by this node times +amount+, the units picking the curve.
@@ -319,7 +319,7 @@ module MB
         # Lets numbers come first in signal arithmetic (`0.5 * node`; a
         # Constant).
         def coerce(numeric)
-          k = numeric.constant(sample_rate: self.sample_rate)
+          k = numeric.constant(sample_rate: reader_rate)
           # (a number on the left: the Constant's operator makes a map node
           # in a designed sound; MapNode.left_operator, live knobs M3)
           k.instance_variable_set(:@coerced_number, numeric) if MapNode.plain_number?(numeric) && MapNode.operands_here?

@@ -339,7 +339,7 @@ module MB
           f = MB::Sound::Filter::FourPole.new(
             mode: mode, drive: drive, self_oscillate: self_oscillate, compensation: compensation,
             resonance_curve: resonance_curve, drive_mode: drive_mode, clip: clip, normalize: normalize,
-            tuning: tuning, drive_makeup: drive_makeup, sample_rate: sample_rate
+            tuning: tuning, drive_makeup: drive_makeup, sample_rate: reader_rate
           )
           # Musical tuning: each filter's own gain q at the cutoff.  Hardware
           # tuning: the normalized diode ladder takes lp4's knob for a Q (same
@@ -395,7 +395,7 @@ module MB
         #     v.hz.saw.formant(:o, :a, morph: v.mod_wheel, shift: (v.number - 60) * 0.3)
         def formant(*vowels, voice: Formant::DEFAULT_VOICE, morph: 0, shift: 0, width: 1, normalize: true)
           vowels = [:a] if vowels.empty?
-          Formant.new(self, vowels: vowels, voice: voice, morph: morph, shift: shift, width: width, normalize: normalize, sample_rate: sample_rate)
+          Formant.new(self, vowels: vowels, voice: voice, morph: morph, shift: shift, width: width, normalize: normalize, sample_rate: reader_rate)
         end
         alias vowel formant
 
@@ -434,7 +434,7 @@ module MB
           bands = Array.new(count) { |i|
             band_settings(count, i, type: type, frequency: freqs[i], width: width, gain: gain, pan: pan, response: response)
           }
-          FilterBank.new(self, bands: bands, channels: channels, serial: serial, normalize: normalize, pan_law: pan_law, sample_rate: sample_rate).output
+          FilterBank.new(self, bands: bands, channels: channels, serial: serial, normalize: normalize, pan_law: pan_law, sample_rate: reader_rate).output
         end
 
         # Parametric peaking EQ (a serial FilterBank).  Its bands are :peak; the +pairs+ parameter
@@ -479,7 +479,7 @@ module MB
             { type: :peak, frequency: freq.to_f, width: peq_width(bandwidth.nil? ? 1.0 / 3.0 : bandwidth), gain: peq_gain(gain) }
           }
 
-          FilterBank.new(self, bands: bands, serial: true, sample_rate: sample_rate)
+          FilterBank.new(self, bands: bands, serial: true, sample_rate: reader_rate)
         end
 
         # Serial peaks at harmonics of +fundamental_hz+ (a serial
@@ -506,7 +506,7 @@ module MB
               width: peq_width(FilterBank.per_band(width, i, count)), gain: g.respond_to?(:sample) ? g : peq_gain(g),
             }
           }
-          FilterBank.new(self, bands: bands, serial: true, sample_rate: sample_rate)
+          FilterBank.new(self, bands: bands, serial: true, sample_rate: reader_rate)
         end
 
         # Parallel bandpasses at harmonics of +fundamental_hz+ (a
@@ -550,7 +550,7 @@ module MB
           bands = Array.new(count) { |i|
             band_settings(count, i, type: :bandpass, frequency: fundamental_hz, ratio: ratio, harmonic: i, width: width, gain: gain, pan: pan)
           }
-          FilterBank.new(self, bands: bands, channels: channels, normalize: normalize, pan_law: pan_law, sample_rate: sample_rate).output
+          FilterBank.new(self, bands: bands, channels: channels, normalize: normalize, pan_law: pan_law, sample_rate: reader_rate).output
         end
 
         # The width of a bank method from +width+ or +quality+ (not both),
@@ -596,7 +596,7 @@ module MB
         # (Hilbert).  It removes negative frequencies.
         #
         # See MB::Sound::Filter::HilbertIIR.
-        def hilbert_iir(sample_rate: self.sample_rate)
+        def hilbert_iir(sample_rate: reader_rate)
           filter(MB::Sound::Filter::HilbertIIR.new(sample_rate: sample_rate))
         end
 
@@ -636,7 +636,7 @@ module MB
         #     4.hz.lfo.square.sample_hold.smooth(0.25, from: 0)   # a smooth walk from 0
         #     clip.number.smooth(0.08, keep_up: false)             # a glide that lags on fast notes
         def smooth(length, reset: nil, curve: nil, from: nil, keep_up: true)
-          f = MB::Sound::Filter::Smooth.new(length, sample_rate: sample_rate, curve: curve, from: from, keep_up: keep_up)
+          f = MB::Sound::Filter::Smooth.new(length, sample_rate: reader_rate, curve: curve, from: from, keep_up: keep_up)
 
           return filter(f) if reset.nil?
 
@@ -659,7 +659,7 @@ module MB
         # also #smooth and #filter).
         #
         # Uses MB::Sound::Filter::LinearFollower.
-        def clip_rate(max_rise, max_fall = nil, reset: nil, sample_rate: self.sample_rate)
+        def clip_rate(max_rise, max_fall = nil, reset: nil, sample_rate: reader_rate)
           max_fall ||= -max_rise
           max_rise ||= -max_fall
           f = MB::Sound::Filter::LinearFollower.new(sample_rate: sample_rate, max_rise: max_rise, max_fall: max_fall)

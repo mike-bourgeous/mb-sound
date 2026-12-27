@@ -2708,6 +2708,9 @@ module MB
         rate = sample_rate
         nodes.map { |n|
           next n if n.sample_rate == rate
+          # (a node that a container took: `bg :a, $m.oversample(2)`, `bg :b, $m`)
+          n = n.get_sampler if n.instance_variable_get(:@internal_tee)&.keeps_rate?
+          next n if n.sample_rate == rate
           next n.resample(rate) unless n.respond_to?(:sample_rate=)
 
           begin

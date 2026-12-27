@@ -75,8 +75,8 @@ module MB
         def wire!(node, level, branch: nil)
           raise ArgumentError, 'a strip wires each node once' if @orig_to_samp.include?(node)
 
-          check_rate(node)
           samp = branch || node.get_sampler
+          check_rate(samp)
           @orig_to_samp[node] = samp
           lv = level.is_a?(Numeric) ? level.to_f : level.get_sampler
           @gains[samp] = level.is_a?(Numeric) ? lv : 1.0

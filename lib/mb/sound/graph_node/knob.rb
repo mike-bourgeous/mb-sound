@@ -469,7 +469,7 @@ module MB
             @steps = Port::Steps.new(@knob.sample_rate, @rate) unless @steps&.between?(@knob.sample_rate, @rate)
             n = @steps.need(count)
             next_frame_for(n) if n > 0
-            @steps.pass(count, n, nil)
+            @steps.pass(count, n, @knob.latest_value)
             self
           end
 

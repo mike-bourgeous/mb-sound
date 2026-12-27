@@ -14,7 +14,7 @@ module MB
         # and in renders, where it is :min_phase, which reads nothing ahead,
         # so the chain isn't late (see Resample::MinPhase,
         # GraphNode::ReadAhead.prepare; fix-bus-resample-1).
-        def resample(sample_rate = self.sample_rate, mode: nil)
+        def resample(sample_rate = reader_rate, mode: nil)
           MB::Sound::GraphNode::Resample.new(upstream: self, sample_rate: sample_rate, mode: mode)
         end
 
@@ -41,7 +41,7 @@ module MB
         def oversample(multiplier, mode: nil)
           raise ArgumentError, "Oversampling multiplier must be a positive number (got #{multiplier.inspect})" unless multiplier.is_a?(Numeric) && multiplier.positive? && multiplier.finite?
 
-          MB::Sound::GraphNode::Resample.new(upstream: self, sample_rate: self.sample_rate, mode: mode).oversampling(multiplier)
+          MB::Sound::GraphNode::Resample.new(upstream: self, sample_rate: reader_rate, mode: mode).oversampling(multiplier)
         end
       end
     end

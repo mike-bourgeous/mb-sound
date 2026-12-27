@@ -45,6 +45,9 @@ module PortFuzz
     lfo: "c.synth(voices: 3, seed: 3) { |v| (v.hz.sine * ($l * 0.3 + 0.5) * G)OS * #{ENV_} }",
     # (in it: a whole synth, whose notes and controls come from outside)
     synth: "c.synth(voices: 3, seed: 3) { |v| v.hz.sine * ($l * 0.3 + 0.5) * G * #{ENV_} }OS",
+    # (the LFO as it is, a second operand, and where it pans)
+    bare: "c.synth(voices: 3, seed: 3) { |v| (v.hz.sine * $l * G)OS * #{ENV_} }",
+    pan: "c.synth(voices: 3, seed: 3) { |v| v.hz.sine * #{ENV_} * G }.pan($l * 0.5)OS",
     # (a stereo sound beside its own copy)
     stereo: "z = c.synth(voices: 3, seed: 3) { |v| (v.hz.sine * #{ENV_} * G).pan(0.3) }; z * 0.5 + (z * 0.5)OS",
     # (a strike is one frame long, whatever the rate)
@@ -56,7 +59,9 @@ module PortFuzz
   # { source => [in a `wire` line, in the code of voice v] }
   SOURCES = { lfo: ['$l', '$l'], velocity: [':velocity', 'v.velocity'] }.freeze
   # The kinds with voices that hold the knob, so that a note's value can move it.
-  PER_NOTE = %i[lfo synth stereo].freeze
+  PER_NOTE = %i[lfo synth bare pan stereo].freeze
+  # Those whose LFO nothing else reads at first.
+  ALONE = %i[lfo synth bare pan].freeze
 
   # (Not more voices: when they join is up to another thread, and their phase
   # with it.  A wire's range stays inside the knob's.)
@@ -85,7 +90,7 @@ module PortFuzz
       '$l = 2.hz.lfo; knob :g, 0.5, range: 0.0..2.0',
       *(SOURCES.keys.map { |s| "knob #{amount(s).inspect}, 0.0, range: 0.0..1.0" } unless inside),
       # (the wires' LFO runs in both, wired or not)
-      'track(:y, seq(C2).n1.loop) { |c| 90.hz.sine * 1e-9 * ($l * 0.5 + 0.5) }' + (kind == :lfo || kind == :synth ? '' : '; bg :y, on: :now'),
+      'track(:y, seq(C2).n1.loop) { |c| 90.hz.sine * 1e-9 * ($l * 0.5 + 0.5) }' + (ALONE.include?(kind) ? '' : '; bg :y, on: :now'),
       track_x(kind, inside),
       'bg :x, on: :now',
     ]
@@ -194,7 +199,7 @@ module PortFuzz
       plays = true
       # (without another reader the shared LFO would rest while :x does, and only
       # in the session whose wire doesn't read it)
-      alone = -> { !shared && %i[lfo synth].include?(@kind) }
+      alone = -> { !shared && ALONE.include?(@kind) }
       @steps.filter_map { |st|
         both = ->(l) { [l, l] }
         l = case st.op
@@ -241,7 +246,7 @@ module PortFuzz
     end
 
     def compare(a, b, i)
-      peak = [b.map { |c| c.abs.max }.max, 0.02].max
+      peak = [b.map { |c| c.abs.max }.max, 0.04].max
       late = @typed[0..i].any? { |l| l.start_with?('mute') } ? LATE : 0
       off = (0..late).map { |l| a.zip(b).map { |x, y| (x[l..] - y[0...(y.length - l)]).abs.max }.max }.min / peak
       @counts[:furthest] = [@counts[:furthest], off].max

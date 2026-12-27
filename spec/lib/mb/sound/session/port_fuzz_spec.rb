@@ -11,6 +11,8 @@ RSpec.describe('what an .oversample reads') do
     'an LFO that another reads, while its track is muted' => [:lfo, %i[share mute unmute], 367],
     'an LFO that another reads, while its track is stopped' => [:lfo, %i[share stop bg], 800],
     'an LFO, as its track is typed again' => [:synth, %i[again], 367],
+    'an LFO given as it is, as its track is typed again' => [:bare, %i[again again], 800],
+    'an LFO that pans, which another reads' => [:pan, %i[share again], 128],
     'a knob with a wire' => [:lfo, %i[wire], 128],
     'a stereo sound that is read outside too' => [:stereo, [], 800],
     'a strike that is read outside too' => [:strikes, [], 128],

@@ -79,10 +79,6 @@ module MB
             end
           end
 
-          multiplicands.each_with_index do |m, idx|
-            check_rate(m, idx) if m.respond_to?(:sample_rate)
-          end
-
           raise 'No sample rate given via constructor or multiplicands' unless @sample_rate
 
           @zero_site = @constant == 0 ? Internal.location_outside(caller_locations(1)) : nil
@@ -140,9 +136,9 @@ module MB
         def add(multiplicand)
           raise "Multiplicand #{multiplicand} must respond to :sample" unless multiplicand.respond_to?(:sample)
           raise "Multiplicand must not be an Array" if multiplicand.is_a?(Array)
-          check_rate(multiplicand)
 
           samp = multiplicand.get_sampler
+          check_rate(samp)
           @multiplicands[samp] = multiplicand
           @multmap[multiplicand] ||= Set.new()
           @multmap[multiplicand] << samp
