@@ -77,7 +77,7 @@ RSpec.describe("A playing track's line typed again", :aggregate_failures) do
     "a delay's time and feedback" => [after_voice.() { |x| x.delay(0.2, feedback: 0.3) }, after_voice.() { |x| x.delay(0.1, feedback: 0.1) }],
     "a reverb's mix" => [after_voice.() { |x| x.reverb(:room, mix: 0.5, decay: 0.2) }, after_voice.() { |x| x.reverb(:room, mix: 0.2, decay: 0.2) }],
     'an envelope' => [in_voice.() { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.6, 0.1) }, in_voice.() { |v| v.hz.saw * v.amp_env(0.05, 0.1, 0.3, 0.2) }],
-    'legato: of a glide' => [in_voice.() { |v| v.hz.glide(100.ms).saw * v.amp_env }, in_voice.() { |v| v.hz.glide(100.ms, legato: true).saw * v.amp_env }],
+    'retrigger: of a glide' => [in_voice.() { |v| v.hz.glide(100.ms, retrigger: 0).saw * v.amp_env }, in_voice.() { |v| v.hz.glide(100.ms).saw * v.amp_env }],
     "a controller's range" => [mod.(cc.(1), 1, range: 200..800), mod.(cc.(1), 1, range: 200..4000)],
     'the controller' => [mod.(cc.(1), 1, range: 200..800), mod.(cc.(1), 74, range: 200..800)],
     'an adaptive smooth' => [after_voice.() { |x| x.smooth(1.ms..5.ms) }, after_voice.() { |x| x.smooth(3.ms..9.ms) }],

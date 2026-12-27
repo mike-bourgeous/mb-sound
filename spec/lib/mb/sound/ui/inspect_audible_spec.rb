@@ -127,7 +127,13 @@ RSpec.describe('UI inspector: every turn is heard or says why not', :aggregate_f
         # accent's amount on it, a cell, isn't on the row yet: OPEN for the
         # inspector's chains, `turn :"bass/acid_env/decay/accent.amount"`
         # reaches it)
-        expect(marked.uniq).to contain_exactly('glide time', 'acid_env release', 'diode accent.level', 'diode accent_sweep.level')
+        expect(marked.uniq).to contain_exactly(
+          'glide time', 'diode accent.level', 'diode accent_sweep.level',
+          # (his staccato line has no joined notes, nor one struck while the
+          # last still sounds; and its filter env falls before each note, so
+          # its release is heard; legato-1)
+          'glide legato', 'env legato', 'acid_env legato', 'env retrigger', 'acid_env retrigger', 'saw retrigger'
+        )
       end
     ensure
       s&.close
@@ -157,7 +163,8 @@ RSpec.describe('UI inspector: every turn is heard or says why not', :aggregate_f
   it 'unmarks the glide when the clip slides, and the filter env release when the amp env releases slowly' do
     clip = MB::Sound.seq(MB::Sound::E1, MB::Sound::G1).n8.loop
     expect(ui::Inspect.legato_notes?(clip.legato(0.5))).to eq(false)
-    expect([ui::Inspect.legato_notes?(clip.legato(1)), ui::Inspect.legato_notes?(clip.legato(1), touch: false)]).to eq([true, false])
+    # (each plain note is struck; the track's legato knob at 1 joins them)
+    expect([ui::Inspect.legato_notes?(clip), ui::Inspect.legato_notes?(clip.legato(1)), ui::Inspect.legato_notes?(clip, joined: true)]).to eq([false, true, true])
     expect(ui::Inspect.legato_notes?(clip.legato(1.2))).to eq(true)
     expect(ui::Inspect.legato_notes?(Object.new)).to eq(true) # (can't tell: not marked)
     s = fresh('L.inst.acid')
@@ -165,7 +172,7 @@ RSpec.describe('UI inspector: every turn is heard or says why not', :aggregate_f
     info = g.call(s, { track: :bass })
     env = info.nodes.index { |n| n.what == 'filter env' }
     amp = info.nodes.index { |n| n.what == 'amp env' }
-    expect(g.call(s, { track: :bass, node: env }).selected.masked).to include(:release)
+    expect(g.call(s, { track: :bass, node: env }).selected.masked).not_to include(:release) # (it falls before each note)
     # Turning the amp env's release (Left/Right's lines) up past the mask: the filter env's release counts again,
     # and the amp env's preview draws the new release
     amp_info = g.call(s, { track: :bass, node: amp })

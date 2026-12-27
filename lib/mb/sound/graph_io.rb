@@ -275,13 +275,17 @@ module MB
       # `reverb(:shimmer)` loads with the settings it had then, and saves
       # again with them (Loader#old_shimmer_arguments).
       #
-      # Format 49 (his answer, 2026-12-24: "Touching notes each get their
-      # attack; only overlapping notes or ties (~) slide without one"): an
-      # envelope's `.legato` strikes on a note that only touches the last,
-      # and `.legato(:touching)` holds through it, as `.legato` did before.
-      # Older documents' `.legato` and `acid_env` load as that
-      # (Loader#old_legato_arguments), so they play as saved and save again in the new
-      # form.
+      # Format 49 (his answer, 2026-12-24) was a rule for notes that touch
+      # which format 54 replaced; nothing asks for it.
+      #
+      # Format 54 (the maintainer, 2026-12-26: "legato 1.0 (touching) and
+      # above, and overlapping midi notes, would be considered legato"): notes
+      # that touch are legato, a written note sounds for 0.99 of its length
+      # and says it (events rows' `legato:`), and what a part does with a
+      # legato and a struck note is `legato: true` or false and `retrigger:`
+      # from 0 to 1.  Older documents play by the new rule ("Breaking old
+      # files is fine"); the words they had for it load as those that mean
+      # it now (Loader.legato_word).
       #
       # Format 50 (2026-12-25; the maintainer: "I do think it's worth
       # normalizing the wet level across reverb presets"): a reverb's
@@ -358,6 +362,7 @@ module MB
         50 => :even_reverbs,
         51 => :echoes_keep_dry,
         53 => :point_curves, # (52 is unused)
+        54 => :legato_notes,
       }.freeze
       FORMAT = FORMATS.keys.max
 

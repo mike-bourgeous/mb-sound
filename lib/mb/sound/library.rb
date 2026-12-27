@@ -63,11 +63,6 @@ module MB
       # the settings it had, and statements copied out of them gain them
       # (FileLoader.upgrade).
       #
-      # Format 9 (GraphIO::FORMATS :touching_strikes): an envelope's
-      # `.legato` strikes on a note that only touches the last; older files'
-      # `.legato` and `acid_env` load as `.legato(:touching)`, and
-      # statements copied out of them gain it (FileLoader.upgrade).
-      #
       # Format 10 (GraphIO::FORMATS :even_reverbs): a reverb's `mix:` and
       # `wet:` count from the dry sound's loudness; older files' reverbs and
       # reverb presets keep the levels they had, and statements copied out
@@ -76,7 +71,12 @@ module MB
       # Format 11 (GraphIO::FORMATS :echoes_keep_dry): a `delay` with
       # `feedback:` plays the dry sound too; older files' load with `dry: 0`,
       # and statements copied out of them gain it (FileLoader.upgrade).
-      FORMAT = 11
+      #
+      # Format 12 (GraphIO::FORMATS :legato_notes) replaced format 9, a rule
+      # for notes that touch: they are legato, and the words for it are
+      # others; older files' load as those (GraphIO::Loader.legato_word),
+      # and statements copied out of them have them (FileLoader.upgrade).
+      FORMAT = 12
 
       # Words of graph document names that become tags (the genre prefix of
       # the persona panel's presets: dnb_reese is tagged dnb).

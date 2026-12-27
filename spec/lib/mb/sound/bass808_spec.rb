@@ -57,7 +57,7 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
     end
     expect(s.find('808').first(4).map(&:name)).to match_array(names)
     expect { s.bass808(s::E1, :trap808) }.to raise_error(ArgumentError, /Unknown melodic 808 preset :trap808.*Did you mean\?.*:trap_808/m)
-    expect { s.bass808(s::E1, retrigger: :sometimes) }.to raise_error(ArgumentError, /retrigger :sometimes.*:legato, :always/)
+    expect { s.bass808(s::E1, legato: :sometimes) }.to raise_error(ArgumentError, /legato.*true.*false.*:sometimes/i)
     expect { s.bass808(s::E1, shaper: :tape) }.to raise_error(ArgumentError, /shaper :tape.*:soft, :triode, :fold, :fuzz/)
   end
 
@@ -108,10 +108,10 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
     expect(released).to be_within(20).of(-200) # (60 dB in 0.3 s)
   end
 
-  it 'glides into slides without a new strike, or strikes them with retrigger: :always' do
+  it 'glides into slides without a new strike, or strikes them with legato: false' do
     clip = s.seq((~s::E1).n4, s::A1.n2) # (E1 slides into A1 at 0.5 s)
     legato = samples(s.bass808(clip, **plain, glide: 0.1), 60)
-    always = samples(s.bass808(clip, **plain, glide: 0.1, retrigger: :always), 60)
+    always = samples(s.bass808(clip, **plain, glide: 0.1, legato: false), 60)
     before = level(legato, 0.47, 0.49)
     expect(level(legato, 0.51, 0.53)).to be_within(1).of(before) # (rings on)
     expect(level(always, 0.51, 0.53)).to be > before + 3 # (struck again)

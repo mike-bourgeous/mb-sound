@@ -55,10 +55,19 @@ module MB
     #   Without +:lift+ the release time is unchanged.
     #
     # Retriggers (+:retrigger+, or #retrigger): a note that starts while the
-    # envelope is still sounding attacks from the current level.  With
-    # :restart (the default) it attacks to its own velocity's peak, even if
+    # envelope is still sounding attacks to its own velocity's peak, even if
     # that is lower than the current level (a ringing note struck softly
-    # drops to the softer note's peak).  With :add it attacks to the energy
+    # drops to the softer note's peak).  The number says how far down it
+    # starts: 0 from the current level, 1 from zero (like the SQ-80's ENV
+    # restart mode), 0.5 half way.  An envelope of a mono voice's notes
+    # (Notes#env) falls there first, along the choke (3 ms to zero), so it
+    # doesn't click; and unless it is given, the attack decides: at 10 ms or
+    # less from where it is, the slower it is the lower, near zero at 200 ms,
+    # so a slow attack is heard on every struck note (NoteEnvelope#
+    # strike_depth).  An envelope with a trigger of its own takes 0 or 1, and
+    # drops at once.
+    #
+    # With :add a note attacks to the energy
     # sum sqrt(level² + peak²) (strikes adding with unrelated phases), but
     # no higher than sqrt(2) × its own peak (ADD_LIMIT, +3 dB) or the
     # loudest velocity's peak, and never lower than the current level; the
@@ -67,9 +76,7 @@ module MB
     # a trill, a file hammering one key) the level stays within +3 dB of
     # one strike: a roll of equal strikes levels off at the second strike,
     # as a struck string or bar can't ring much harder than one blow of
-    # the same force drives it.  With :zero every note starts from 0, like
-    # the SQ-80's ENV restart mode (an audible restart, by design, if the
-    # envelope was sounding).  From silence all modes are the same.  (Synth voices reused for a repeated
+    # the same force drives it.  From silence all are the same.  (Synth voices reused for a repeated
     # note also reset key-synced oscillators' phases; ringing patches that
     # use :add usually want `.free` oscillators.)
     #
@@ -172,6 +179,9 @@ module MB
         role: :shape, place: ->(i) { [0, i, 3] }, description: 'Its shape: a curve, or an S with no corners',
         read: ->(i) { @shapes[@names[i]] }, write: ->(shape, i) { switch_shape(i, shape) }
 
+      # (A setting nobody said keeps to its rule while its knob is where that
+      # rule had it as it was made: a retrigger the attack decides.)
+      #
       # How notes play it: read as one starts (a note that sounds goes on as
       # it is).  A segment's place in the list, and which one ends the note
       # or loops, are its structure.
@@ -185,10 +195,11 @@ module MB
         read: -> { @octaves.is_a?(Numeric) || @octaves.respond_to?(:sample) ? @octaves : nil }, write: ->(v) { take_setting { @octaves = v.is_a?(Numeric) ? v.to_f : v.get_sampler } }
       param :hold, -> { (0.001.seconds..30.0.seconds).at(0.3.seconds) }, role: :time, clamp: false, description: 'Time from the strike to the release, without a gate',
         read: -> { fixed_hold }, write: ->(n) { self.hold = n }
-      option :retrigger, -> { RETRIGGER_MODES }, role: :shape, tier: :note, place: NO_PLACE, description: 'What a strike does to a note that still rings',
-        read: -> { @trigger.nil? ? nil : @retrigger }, write: ->(m) { take_setting { @retrigger = m } }
-      option :legato, [false, true, :touching], role: :shape, tier: :note, place: NO_PLACE, description: "Which notes go on with the last one's level instead of striking: false none, true those that overlap it, :touching those that touch it too",
-        read: -> { @trigger.nil? || @gate.nil? ? nil : @legato }, write: ->(v) { take_setting { self.legato = v } }
+      param :retrigger, -> { (0.0..1.0).at(0.0) }, role: :shape, tier: :note, place: NO_PLACE, deliver: true,
+        description: 'How far down a note struck while the last still sounds starts: 0 from where it is, 1 from zero',
+        read: -> { @trigger.nil? ? nil : shown_retrigger }, write: ->(v) { take_setting { @retrigger = v.to_f unless @retrigger.nil? && v == shown_retrigger } }
+      option :legato, [false, true], role: :shape, tier: :note, place: NO_PLACE, description: 'A legato note (one that touches or overlaps the last, or is slid to) goes on from it; false: it strikes',
+        read: -> { @trigger.nil? || @gate.nil? ? nil : shown_legato }, write: ->(v) { take_setting { @legato = v unless @legato.nil? && v == shown_legato } }
       option :hold_last, [false, true], role: :shape, tier: :note, place: NO_PLACE, description: 'It stays at its last level', write: ->(v) { take_setting { @hold_last = v } }
       option :loop, [false, true], role: :shape, tier: :swap, place: NO_PLACE, description: 'Its first segments repeat while the note is held', read: -> { !@loop_node.nil? }
       option :release_at, -> { (1...MAX_SEGMENTS).to_a }, role: :shape, tier: :swap, place: NO_PLACE, description: 'The segment that ends the note', read: -> { @release_node }
@@ -461,12 +472,6 @@ module MB
       FLAG_ZERO = 128
       FLAG_HOLD_LAST = 256
 
-      # Retrigger modes (see #retrigger): :restart attacks from the current
-      # level to the new note's velocity peak; :add attacks to the energy
-      # sum of the current level and that peak; :zero drops to 0 and
-      # attacks from there (the SQ-80's ENV restart; clicks if sounding).
-      RETRIGGER_MODES = [:restart, :add, :zero].freeze
-
       # How far an :add retrigger may rise above its own velocity peak
       # (sqrt(2): two equal strikes summed in energy, +3 dB; the C
       # ENV_ADD_LIMIT).
@@ -677,10 +682,10 @@ module MB
       # +:velocity_scale+ - :linear interpolates the sensitivity range in
       #                     amplitude, :db in decibels (give the range as
       #                     gains, e.g. -18.db..0.db).
-      # +:legato+ - Which notes keep the current stage instead of striking
-      #             (see #legato): false, true, or :touching.
-      # +:retrigger+ - :restart (default), :add, or :zero (see the class
-      #                description and #retrigger).
+      # +:legato+ - Whether legato notes keep the current stage instead of
+      #             striking (see #legato).
+      # +:retrigger+ - How far down a struck note starts, 0 to 1, or :add
+      #                (see the class description and #retrigger).
       # +:hold_last+ - If true, the envelope holds its last level after the
       #                last segment (or a choke) lands, instead of returning
       #                to 0 (see the class description and #hold_last).
@@ -702,8 +707,8 @@ module MB
         segments: nil, release_at: nil, loop: nil,
         curve: :analog, shape: nil, hold: nil,
         gate: nil, trigger: nil, velocity: nil, choke: nil, lift: nil,
-        sensitivity: 0..1, velocity_range: nil, velocity_scale: :linear, legato: false, octaves: nil,
-        retrigger: :restart, hold_last: false, sample_rate: 48000
+        sensitivity: 0..1, velocity_range: nil, velocity_scale: :linear, legato: nil, octaves: nil,
+        retrigger: nil, hold_last: false, sample_rate: 48000
       )
         @sample_rate = sample_rate.to_f
         raise ArgumentError, "Sample rate must be positive (got #{sample_rate.inspect})" unless @sample_rate > 0
@@ -724,7 +729,6 @@ module MB
         @idle_buf = nil
         @preset_name = nil
         @plan_ended = nil
-        @old_strikes = nil
 
         @times = {}
         @levels = {}
@@ -771,8 +775,6 @@ module MB
         end
         set_sensitivity(sensitivity, velocity_scale)
 
-        # (asked here: a knob writes with no Session around it)
-        @old_strikes = MIDI::Touching.old?
         self.legato = legato
         @hold_last = !!hold_last
         self.retrigger = retrigger
@@ -966,34 +968,35 @@ module MB
         shape(spec)
       end
 
-      # Has a note that overlaps the last one, or is tied to it (`~`), go on
-      # from where the envelope is instead of striking.  A note that only
-      # touches the last strikes (the maintainer, 2026-12-24: "Touching
-      # notes each get their attack; only overlapping notes or ties (~)
-      # slide without one"), unless +legato+ is :touching: then notes written
-      # end to end go on too.  false strikes on every note again.  The same
-      # words as `v.hz.glide(t, legato:)` (MIDI::Touching).  Returns self.
+      # What a legato note does: one that touches or overlaps the last, or is
+      # slid to (`~`; MIDI::Touching), in a mono voice.  With true it goes on
+      # from where the envelope is, one gesture; with false it strikes, as a
+      # note after a gap always does (#retrigger says from how far down).
+      # Unless it is said, it goes on, but for an envelope that decays to
+      # zero (a sustain of 0): that one strikes, or a joined line would die
+      # away, and goes on only through slides and notes that a hand plays
+      # so.  The same word as `v.hz.glide(t, legato:)` and a wave's.  Returns
+      # self.
       #
       # An envelope with a +gate:+ and +trigger:+ of its own (not made from
-      # Notes) can't tell the two: triggers while the gate is held keep the
-      # stage.
+      # Notes) strikes at every trigger, or with true at none while the gate
+      # is held.
       #
       # Example:
-      #     v.amp_env(0.003, 0.4, 0, 0.05).legato              # slides hold, all other notes strike
-      #     v.amp_env(0.003, 0.4, 0.8, 0.05).legato(:touching) # one long note, end to end
+      #     v.amp_env(0.003, 0.4, 0.8, 0.05).legato(false)     # every note strikes, joined or not
+      #     v.amp_env(0.003, 0.4, 0, 0.05).legato              # joined notes are one, dying away
       def legato(legato = true)
         self.legato = legato
         changed!
         self
       end
 
-      # True if some notes don't strike (see #legato).
+      # True if legato notes go on (see #legato).
       def legato?
-        !!@legato
+        !!shown_legato
       end
 
-      # Which notes don't strike: false, true (those that overlap the last),
-      # or :touching (see #legato).
+      # What #legato was set to (true or false), or nil where it wasn't.
       def legato_mode
         @legato
       end
@@ -1016,30 +1019,31 @@ module MB
         @hold_last
       end
 
-      # Sets the retrigger mode (:restart, :add, or :zero; see the class description)
-      # and returns self, or returns the mode without an argument.
+      # Sets how a note struck while the envelope still sounds starts (0..1,
+      # how far down; :add; nil for the default: see the class description),
+      # and returns self; without an argument, from zero.
       #
       # Example:
       #     v.amp_env(0.001, 6, 0, 5).retrigger(:add)
-      def retrigger(mode = nil)
-        return @retrigger if mode.nil?
-        self.retrigger = mode
+      #     v.amp_env(0.05, 0.4, 0.8, 0.05).retrigger(0.5)
+      def retrigger(from = 1)
+        self.retrigger = from
         self
       end
 
-      # The retrigger mode (see #retrigger), for the library's checks while
+      # What #retrigger was set to, for the library's checks while
       # sampling (not recorded by graph recipes, unlike #retrigger).
       def retrigger_mode
         @retrigger
       end
 
-      # Sets the retrigger mode (:restart, :add, or :zero; see the class
-      # description).
-      def retrigger=(mode)
-        unless RETRIGGER_MODES.include?(mode)
-          raise ArgumentError, "Retrigger mode must be one of #{RETRIGGER_MODES} (got #{mode.inspect})"
+      # See #retrigger.
+      def retrigger=(from)
+        unless from.nil? || from == :add || (from.is_a?(Numeric) && from.real? && from.between?(0, 1))
+          old = { zero: 1, restart: 0 }[from]
+          raise ArgumentError, "Envelope retrigger: is how far down a struck note starts, 0 (from where it is) to 1 (from zero), or :add (got #{from.inspect}#{"; that is #{old} now" if old})"
         end
-        @retrigger = mode
+        @retrigger = from.is_a?(Numeric) ? from.to_f : from
         changed!
       end
 
@@ -1285,7 +1289,7 @@ module MB
         flags |= FLAG_OCTAVES if @octaves
         flags |= FLAG_LIFT if @lift
         flags |= FLAG_ADD if @retrigger == :add
-        flags |= FLAG_ZERO if @retrigger == :zero
+        flags |= FLAG_ZERO if from_zero?
         flags |= FLAG_HOLD_LAST if @hold_last
 
         [
@@ -1772,10 +1776,9 @@ module MB
         @idle_buf
       end
 
-      # Sets #legato's mode (without its #changed!).
-      def legato=(mode)
-        @legato = MIDI::Touching.legato(mode, 'Envelope legato: is false (every note strikes), true (notes that overlap the last go on from it), or :touching (those that touch it too)')
-        @legato = :touching if @legato == true && @old_strikes
+      # Sets #legato (without its #changed!).
+      def legato=(on)
+        @legato = MIDI::Touching.legato(on, 'Envelope')
       end
 
       # Whether triggers while the gate is held keep the stage (the kernel's
@@ -1783,6 +1786,13 @@ module MB
       def held_by_gate?
         !!@legato
       end
+
+      # Whether the kernel drops to zero at every strike (its FLAG_ZERO).
+      def from_zero? = @retrigger == 1
+
+      # #retrigger and #legato as they play, for their knobs (nil: none).
+      def shown_retrigger = @retrigger == :add ? nil : @retrigger.to_f
+      def shown_legato = !!@legato
 
       # Forgets the cached kernel arguments after a parameter change.
       def changed!

@@ -138,12 +138,14 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
     # parts, [the sound, its slope (the brighter the higher)], recorded from
     # master-ai 90c57a108 (format 37), before the drive moved, acid's
     # resonance opened with the note, and the wave voices were tuned again:
-    # every track line (and the knob line with it) plays them for good.
+    # every track line (and the knob line with it) plays them for good.  (Its
+    # notes joined, as they were then; acid's levels are legato-1's, whose
+    # every note starts from zero.)
     def self.old_levels = {
       ['L.inst.acid', nil] =>
-        [[-13.16, -45.29], [-12.3, -44.9], [-11.8, -45.22], [-26.39, -63.26], [-15.32, -44.28], [-13.19, -43.88]],
+        [[-13.16, -45.29], [-11.25, -41.72], [-9.88, -39.36], [-24.71, -54.79], [-15.17, -43.08], [-13.12, -43.53]],
       ['L.inst.acid', 'knob :"lead/diode/resonance", (0.0..1.0).at(0.85), written: 0.6'] =>
-        [[-13.34, -42.86], [-12.4, -42.28], [-11.88, -42.44], [-26.49, -61.42], [-15.51, -41.96], [-13.32, -41.21]],
+        [[-13.34, -42.86], [-11.41, -39.85], [-10.05, -37.79], [-24.89, -53.59], [-15.36, -40.86], [-13.27, -40.88]],
       ['L.inst.square_bass', nil] =>
         [[-9.45, -42.6], [-7.81, -40.93], [-8.57, -45.3], [-15.0, -54.28], [-12.25, -41.28], [-9.61, -45.34]],
       ['L.inst.square_bass', 'knob :"lead/lp4/drive", (0.0..16.0).at(6.0), written: 2.5'] =>
@@ -413,33 +415,6 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
       expect(drives.(drive_mode: :output)).to eq([[:diode, :output, 1.5], [:lp4, :output, 1.25]])
     end
 
-    it 'plays touching notes as one long one, at acid\'s level then, in a take that doesn\'t say they strike' do
-      heard = ->(line, **opts) {
-        r = MB::Sound::Take::Replay.new(bpm: 120, bar_length: 1r, master_gain: 1, fade_in: nil, fade_out: nil, rng: nil, ends: 2r, midi_one_based: true, drive_mode: :output, **opts) { |rp| rp.line(0r, [0r], line) }
-        out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
-        r.render(out, tail: 0)
-        x = Numo::DFloat.cast(out.captured[0])
-        Array.new(8) { |i| p = (x[(i * 24_000)...((i + 1) * 24_000)]**2).mean; 10 * Math.log10(p + 1e-12) }
-      }
-      clip = 'seq(C2, C2, E2, G2).n8.legato(1).loop'
-      ["track :a, L.inst.acid; bg :a, #{clip}", "bg :a, L.inst.acid.(#{clip})"].each do |line|
-        was, now = heard.(line), heard.(line, touching_strikes: true)
-        expect(was[6]).to be < was[0] - 15
-        expect(now[6]).to be > now[0] - 3
-        expect(was[0] - now[0]).to be_between(-4, 1.2)
-      end
-      env = "bg :a, #{clip}.synth(voices: 1) { |v| v.hz.saw * v.env(0.001, 0.1, 0, 0.01).legato }"
-      expect(heard.(env)[3]).to be < -100
-      # (turned off and on again as it plays, by a knob that writes outside
-      # the Session's context)
-      turned = "track(:a, #{clip}) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.env(0.001, 0.1, 0, 0.01).legato } }; bg :a; " \
-               "at_bar(1, beat: 3) { turn :'a/env/legato', false }; at_bar(2) { turn :'a/env/legato', true }"
-      l = heard.(turned)
-      expect(l[3]).to be > -40
-      expect(l[6]).to be < -100
-      expect(heard.(env, touching_strikes: true)[3]).to be > -40
-    end
-
     it 'leaves the Session as it was after playing one' do
       s = session
       allow(MB::Sound::Session).to receive(:default).and_return(s)
@@ -451,11 +426,11 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
       r = MB::Sound::Take::Replay.new(bpm: 120, bar_length: 1r, master_gain: 0.5, fade_in: nil, fade_out: nil, rng: nil, ends: 1/8r, midi_one_based: true)
       r.play
       expect(during).to eq(:input)
-      expect([s.drive_mode, s.exact_lanes, s.old_strikes]).to eq([nil, nil, false])
+      expect([s.drive_mode, s.exact_lanes]).to eq([nil, nil])
     end
 
     it 'says where the drive sits in a new take' do
-      expect(MB::Sound::Take.new.send(:start_state)).to include(drive_mode: :output, touching_strikes: true)
+      expect(MB::Sound::Take.new.send(:start_state)).to include(drive_mode: :output)
     end
   end
 

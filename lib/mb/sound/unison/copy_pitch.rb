@@ -141,8 +141,8 @@ module MB
         end
 
         # On a copy of a Notes pitch, Notes::NotePitch#glide for this copy.
-        def glide(time, legato: false, from: nil, overshoot: nil, shape: nil, cycles: nil)
-          notes_pitch!(:glide).glide(time, legato: legato, from: from, overshoot: overshoot, shape: shape, cycles: cycles)
+        def glide(time, legato: nil, retrigger: nil, from: nil, overshoot: nil, shape: nil, cycles: nil)
+          notes_pitch!(:glide).glide(time, legato: legato, retrigger: retrigger, from: from, overshoot: overshoot, shape: shape, cycles: cycles)
         end
 
         # The copy's detune offset in semitones now (its fraction times the

@@ -147,9 +147,8 @@ module MB
           # the take was recorded (Session#drive_mode); takes saved before
           # 2026-12-23 don't give it, and had it before the filter
           @drive_mode = drive_mode
-          # Whether a note that touches the last strikes a legato envelope;
-          # takes saved before 2026-12-25 don't say, and it didn't
-          @touching_strikes = touching_strikes
+          # (+touching_strikes+: takes of 2026-12-25 to 27 say it; every take
+          # plays by the rule of today, MIDI::Touching)
           # Whether reverbs that don't say get the make-up gain
           # (Session#reverb_makeup); takes saved before set format 50 don't
           # say, and had none
@@ -268,7 +267,6 @@ module MB
           session.fade_out = @start[:fade_out]
           session.replace_declick = @start[:replace_declick]
           session.drive_mode = @drive_mode
-          session.old_strikes = !@touching_strikes
           session.reverb_makeup = @reverb_makeup
           session.echo_dry = @echo_dry == 1 ? nil : @echo_dry
           session.old_points = !@exact_points
@@ -390,7 +388,7 @@ module MB
           MB::Sound.live = true
           keys = session.arrangement.keys_design
           named = session.questions_names?
-          before = [session.exact_lanes, session.drive_mode, session.old_strikes, session.reverb_makeup, session.echo_dry, session.old_points, session.old_blocks]
+          before = [session.exact_lanes, session.drive_mode, session.reverb_makeup, session.echo_dry, session.old_points, session.old_blocks]
           session.exact_lanes = true # as #render (Synth#exact_lanes?)
           schedule(session)
           session.add(0.constant, name: :take_clock, on: :now) # keeps the timeline moving between lines
@@ -410,7 +408,7 @@ module MB
           SAVES.delete(session) if session
           session.arrangement.keys_design = keys if keys
           session.questions_names = named unless named.nil?
-          session.exact_lanes, session.drive_mode, session.old_strikes, session.reverb_makeup, session.echo_dry, session.old_points, session.old_blocks = before if before
+          session.exact_lanes, session.drive_mode, session.reverb_makeup, session.echo_dry, session.old_points, session.old_blocks = before if before
           MB::Sound.live = live unless live.nil?
         end
 

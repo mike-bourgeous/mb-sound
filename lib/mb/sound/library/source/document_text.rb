@@ -6,7 +6,7 @@ module MB
         # inside of a track's block or an fx: documents are Ruby already, so
         # its text prints as written, comments too, with the header's
         # `param` lines as variables.  An older document's calls say what they
-        # meant then (`.legato` was `.legato(:touching)`), since the printed
+        # meant then, since the printed
         # line has no format to say so.
         module DocumentText
           module_function
@@ -38,7 +38,7 @@ module MB
 
           # The document format that made each change that FileLoader.upgrade
           # makes from a library format on ({ change => library format }).
-          CHANGES = { tween_one_shot: 2, voice_ends: 3, sf2_dc: 4, drive_after_filter: 7, spectral_shimmer: 8, touching_strikes: 9, even_reverbs: 10, echoes_keep_dry: 11 }.freeze
+          CHANGES = { tween_one_shot: 2, voice_ends: 3, sf2_dc: 4, drive_after_filter: 7, spectral_shimmer: 8, even_reverbs: 10, echoes_keep_dry: 11, legato_notes: 12 }.freeze
 
           # Document text +text+ with what later formats changed written out.
           def current(text)

@@ -182,7 +182,7 @@ RSpec.describe('Plan: Notes nodes and envelopes') do
     it 'matches :add retrigger, legato, lift, and restart' do
       compare { |v|
         v.amp_env(0.01, 0.1, 0.5, 0.2, retrigger: :add) + v.env(0.01, 0.1, 0.5, 0.2, lift: true).legato +
-          v.env(0.02, 0.1, 0.5, 0.2, retrigger: :zero)
+          v.env(0.02, 0.1, 0.5, 0.2, retrigger: 1) + v.hz.saw.retrigger * v.env(0.05, 0.1, 0, 0.05)
       }
     end
 

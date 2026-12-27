@@ -29,6 +29,10 @@ module MB
                 phase_mod scan pivot warp_pivot sync_switch param_info curve_handles per_band_copy
               ],
             },
+            'MB::Sound::Notes::KeyedTone' => {
+              reason: 'plumbing, and what Tone records (theirs call it); #retrigger and #legato are its own',
+              names: %i[key_sync key_sync? own_trigger free lfo reset sync softsync],
+            },
             'MB::Sound::Pitch' => {
               reason: 'value readers (a Pitch prints as a value)',
               names: %i[frequency period period_samples wavelength oscillator_frequency to_midi to_note signal hz unison_copy unison_phase],
@@ -48,7 +52,7 @@ module MB
               reason: 'readers, state, and plumbing (the setters that chain are recorded)',
               names: %i[
                 at_rate attack attack_time choke decay decay_time gate hold kernel_config level level_of lift loop_node
-                names octaves preset_name release release_node release_time reset restore_state retrigger_mode retrigger_peak
+                legato_mode names octaves preset_name release release_node release_time reset restore_state retrigger_mode retrigger_peak
                 segment_names segments stage sustain sustain_level time trigger velocity velocity_high velocity_low velocity_peak
                 velocity_scale
               ],
@@ -189,7 +193,7 @@ module MB
           # Classes with their own recorded surfaces.
           def self.classes
             [
-              MB::Sound::Tone, MB::Sound::Pitch, MB::Sound::Notes::NotePitch, MB::Sound::Notes,
+              MB::Sound::Tone, MB::Sound::Notes::KeyedTone, MB::Sound::Pitch, MB::Sound::Notes::NotePitch, MB::Sound::Notes,
               MB::Sound::GraphNode::Channels, MB::Sound::Sequence::Clip, MB::Sound::Sequence::Seq,
               MB::Sound::Envelope, MB::Sound::Notes::NoteEnvelope,
               MB::Sound::Sequence::Kit, MB::Sound::Sequence::Rhythm, MB::Sound::Sequence::Groove, MB::Sound::Sample, MB::Sound::Sample::Slices, MB::Sound::Sampler::Instrument,

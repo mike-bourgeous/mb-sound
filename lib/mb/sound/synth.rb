@@ -18,15 +18,20 @@ module MB
     # overrides it; 2 semitones otherwise).
     #
     # Voices: +:voices+, +:spares+, +:steal+, +:protect+, +:mono+,
-    # +:priority+, +:glide_mode+, and +:legato+ go to MIDI::Allocator (see
-    # there for stealing with chokes, spare lanes, mono mode, glide modes,
-    # and +legato: :touching+: notes written end to end play legato in mono
-    # mode).  The block is called once per lane (voices + spares lanes, or one in mono
+    # +:priority+, and +:glide_mode+ go to MIDI::Allocator (see
+    # there for stealing with chokes, spare lanes, mono mode, and glide
+    # modes).  The block is called once per lane (voices + spares lanes, or one in mono
     # mode) with the lane's Notes and the lane index.  Each lane's Notes
     # tells the allocator when a released lane has gone quiet (Notes#idle?:
     # no held note, every envelope made through +v+ idle, and the lane's
     # output quiet; see #quiet_lanes), and its level (Notes#level) for the
     # :quietest steal policy.
+    #
+    # How notes meet in one voice (MIDI::Touching): +:legato+ (true or false)
+    # and +:retrigger+ as a number (0..1) are what every envelope, wave, and
+    # glide of the voice does that doesn't say itself (their own +legato:+
+    # and +retrigger:+): `synth(voices: 1, legato: false, retrigger: 1)`
+    # strikes every note from zero.
     #
     # Same-note retriggers (+:retrigger+, one word): :reuse (the default),
     # :louder, and :new_voice go to MIDI::Allocator (see there); with
@@ -39,7 +44,7 @@ module MB
     # re-struck while their :add envelopes still sound keep the phases of
     # key-synced oscillators (Notes#key_trigger leaves those note-ons out),
     # so a re-strike adds energy without a click; a lane whose envelopes
-    # have ended resets as a new note.  With :reuse (:restart envelopes)
+    # have ended resets as a new note.  With :reuse
     # re-strikes reset key-synced oscillators, as before.
     #
     # Presets for ringing sounds (RETRIGGER_PRESETS):
@@ -128,15 +133,18 @@ module MB
       include GraphNode::Declared
       option :priority, -> { MIDI::Allocator::PRIORITIES }, role: :pitch, tier: :note, description: 'Which held note one voice plays',
         read: -> { @allocator.mono? ? @allocator.priority : nil }, write: ->(m) { @allocator.priority = m }
-      option :legato, -> { MIDI::Allocator::LEGATO_MODES }, role: :time, tier: :note, description: 'Which notes one voice ties',
-        read: -> { @allocator.mono? ? @allocator.legato : nil }, write: ->(m) { @allocator.legato = m }
+      option :legato, [false, true], role: :time, tier: :note, description: "Legato notes go on through every part that doesn't say itself; false: they strike",
+        read: -> { @allocator.mono? ? @part_legato != false : nil }, write: ->(v) { set_parts(legato: v) unless @part_legato.nil? && v }
       option :glide_mode, %i[last voice off], role: :pitch, tier: :note, description: 'Where a note glides from',
         read: -> { @allocator.mono? ? nil : (@allocator.glide_mode || :off) }, write: ->(m) { @allocator.glide_mode = m }
       option :same_key, -> { MIDI::Allocator::SAME_KEY_MODES }, role: :time, tier: :note, description: 'What a key played again while it is down does',
         read: -> { @allocator.same_key }, write: ->(m) { @allocator.same_key = m }
       param :highpass, -> { (5.0.hz..1000.0.hz).at(20.0.hz) }, role: :tone, deliver: true, description: 'Cut under the voices together',
         read: -> { @highpass&.first&.cutoff }, write: ->(v) { @highpass.each { |f| f.cutoff = v } }
-      option :retrigger, -> { RETRIGGER_MODES }, role: :shape, tier: :swap, description: 'What a note does to one that still rings'
+      # (a list of ways to share out voices, RETRIGGER_MODES, is structure: this
+      # is the number)
+      param :retrigger, -> { (0.0..1.0).at(0.0) }, role: :shape, tier: :note, deliver: true, description: "How far down a struck note starts, for every part that doesn't say itself",
+        read: -> { @part_retrigger }, write: ->(v) { set_parts(retrigger: v.to_f) }
       param :voices, -> { (1..Growth::MOST).at(8) }, role: :shape, deliver: true, description: 'Notes that ring at once',
         read: -> { fixed_voices_reason ? nil : wanted_voices }, write: ->(n) { ask_voices(n) }
       option :mono, [false, true], role: :pitch, tier: :swap, description: 'One voice for all notes', read: -> { @allocator.mono? }
@@ -289,13 +297,19 @@ module MB
       # See the class description.
       def initialize(
         source, voices: 8, spares: 2, steal: nil, protect: nil, mono: nil,
-        priority: :last, glide_mode: :last, retrigger: :reuse, same_key: nil, legato: :overlap, controls: [], bend_range: nil, sustain: true,
+        priority: :last, glide_mode: :last, retrigger: :reuse, same_key: nil, legato: nil, controls: [], bend_range: nil, sustain: true,
         seed: nil, tail: TAIL_SECONDS, skip_idle: true, exact_lanes: false, highpass: nil, reserve: 0, sample_rate: 48000, &block
       )
         raise ArgumentError, 'Pass a block that builds the graph of one voice from |v, index|' unless block
 
+        @part_legato = MIDI::Touching.legato(legato, 'Synth')
+        @part_retrigger = nil
+        if retrigger.is_a?(Numeric) && retrigger.real? && retrigger.between?(0, 1)
+          @part_retrigger = retrigger.to_f
+          retrigger = :reuse
+        end
         unless RETRIGGER_MODES.include?(retrigger)
-          raise ArgumentError, "Unknown retrigger mode #{retrigger.inspect} (use #{RETRIGGER_MODES})"
+          raise ArgumentError, "Unknown retrigger mode #{retrigger.inspect} (use #{RETRIGGER_MODES}, or a number from 0 to 1: how far down a struck note starts)"
         end
         # Set below in some configurations, or later (here first so every
         # Synth has one instance variable layout; see GraphNode::IvarPreset)
@@ -379,7 +393,7 @@ module MB
         @allocator = MIDI::Allocator.new(
           stream, voices: voices, spares: spares, steal: steal, protect: protect, mono: mono,
           priority: priority, glide_mode: glide_mode, retrigger: ALLOCATOR_RETRIGGER.fetch(retrigger, retrigger),
-          same_key: same_key, legato: legato, reserve: reserve
+          same_key: same_key, reserve: reserve
         )
         @asked = @allocator.voices
         @time_start = @allocator.position
@@ -970,6 +984,8 @@ module MB
         lane = voice.lane
         idx = voice.index
         v = voice.notes = Notes.new(lane, sustain: false, sample_rate: @sample_rate)
+        v.part_legato = @part_legato
+        v.part_retrigger = @part_retrigger
         v.quiet_check = -> { voice.quiet && (!cells? || voice.cell_quiet?) }
         v.level_check = -> { voice.peak }
         graph = Synth.with_lane(idx, count) {
@@ -1004,6 +1020,17 @@ module MB
         ensure
           @piece = nil
         end
+      end
+
+      # What the voices' parts do with notes that don't say themselves, from
+      # the next note on.
+      def set_parts(legato: @part_legato, retrigger: @part_retrigger)
+        @part_legato = legato
+        @part_retrigger = retrigger
+        @voice_list.each { |v|
+          v.notes.part_legato = legato
+          v.notes.part_retrigger = retrigger
+        }
       end
 
       # True if a note at +velocity+ would take each envelope of lane Notes

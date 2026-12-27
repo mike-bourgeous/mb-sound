@@ -1,6 +1,6 @@
-# Which notes play on from the last one, one rule for strikes and slides (the
-# maintainer, 2026-12-24: "Touching notes each get their attack; only
-# overlapping notes or ties (~) slide without one, as on a 303").
+# Which notes are legato, one rule for what goes on and what slides (the
+# maintainer, 2026-12-26: "legato 1.0 (touching) and above, and overlapping
+# midi notes, would be considered legato").
 RSpec.describe(MB::Sound::MIDI::Touching, :aggregate_failures) do
   let(:ev) { MB::Sound::MIDI::Event }
 
@@ -55,18 +55,18 @@ RSpec.describe(MB::Sound::MIDI::Touching, :aggregate_failures) do
     end
   end
 
-  # What strikes with `legato` false, true, and :touching
+  # What strikes with `legato` false, unsaid (a decay to 0), and true
   strikes = {
-    touch: [true, true, false], touch_on_first: [true, true, false], overlap: [true, false, false],
-    gap: [true, true, true], marked: [true, false, false],
+    touch: [true, true, false], touch_on_first: [true, true, false], overlap: [true, true, false],
+    gap: [true, true, true], marked: [true, true, false],
   }.freeze
   let(:strikes) { strikes }
 
   [true, false].each do |fast|
-    it "strikes notes that touch, not those that overlap or are marked, #{fast ? 'planned inputs' : 'separate inputs'}" do
+    it "goes on through notes that touch, overlap, or are marked, where it says so, #{fast ? 'planned inputs' : 'separate inputs'}" do
       MB::Sound::Kernels.set(notes_fast: fast ? :c : :ruby)
       strikes.each do |name, wanted|
-        [false, true, :touching].zip(wanted) do |mode, strike|
+        [false, nil, true].zip(wanted) do |mode, strike|
           [480, 800, 97].each do |size|
             got = strikes?(notes_for(*lines[name]), size: size) { |v| v.env(0, 0.02, 0, 0.001, gm: false).legato(mode) }
             expect(got).to eq(strike), "#{name}, legato #{mode}, buffers of #{size}: #{got}"
@@ -80,11 +80,9 @@ RSpec.describe(MB::Sound::MIDI::Touching, :aggregate_failures) do
 
   it 'is the same rule for triggers and glides' do
     strikes.each do |name, wanted|
-      [false, true, :touching].zip(wanted) do |mode, strike|
+      [false, true].zip(wanted.values_at(0, 2)) do |mode, strike|
         t = SpecBuffers.join((v = notes_for(*lines[name])).trigger(legato: mode).then { |n| 12.times.map { n.sample(480).dup } })
         expect(t[4800] > 0).to eq(strike), "trigger #{name} #{mode}"
-        next unless mode
-
         v = notes_for(*lines[name])
         g = v.hz.glide(0.05, legato: mode).freq
         x = SpecBuffers.join(12.times.map { g.sample(480).dup })
@@ -97,12 +95,15 @@ RSpec.describe(MB::Sound::MIDI::Touching, :aggregate_failures) do
   it 'holds for a one-voice synth, whose own ties count, and for lanes of a chord' do
     strikes.each_key do |name|
       next if name == :marked
-      strike = strikes[name][1]
+      strike = strikes[name][2]
       env = ->(v) { v.env(0, 0.02, 0, 0.001, gm: false).legato }
       lane = ->(**o) { MB::Sound.synth(notes_for(*lines[name]), **o) { |v| env.(v) } }
       hit = ->(node) { SpecBuffers.join(13.times.map { node.sample(480).dup })[4900] > 0.4 }
       expect(hit.(lane.(voices: 1))).to eq(strike), name.to_s
-      expect(hit.(lane.(voices: 1, legato: :touching))).to eq(name == :gap), "#{name}, tied"
+      # (the voice's own word, for the parts that say nothing)
+      plain = ->(**o) { MB::Sound.synth(notes_for(*lines[name]), voices: 1, **o) { |v| v.env(0, 0.02, 0, 0.001, gm: false) } }
+      expect(hit.(plain.())).to eq(true), "#{name}, unsaid"
+      expect(hit.(plain.(legato: true))).to eq(strike), "#{name}, by the voice"
       expect(hit.(lane.(voices: 4))).to eq(true), "#{name}, chord"
     end
   end
@@ -113,6 +114,7 @@ RSpec.describe(MB::Sound::MIDI::Touching, :aggregate_failures) do
     # (which of the four eighths have an attack)
     {
       m.seq(d, d, m::F2, m::A1).n8 => [true, true, true, true],
+      m.seq(d, d, m::F2, m::A1).n8.legato(1) => [true, false, false, false],
       m.seq(d, ~d, m::F2, m::A1).n8 => [true, true, false, true],
       m.seq(d, m::T, m::F2, m::A1).n8 => [true, false, true, true],
       m.seq(d, d, m::F2, m::A1).n8.legato(0.5) => [true, true, true, true],
@@ -166,9 +168,10 @@ RSpec.describe(MB::Sound::MIDI::Touching, :aggregate_failures) do
 
   it 'refuses another word by name' do
     v = notes_for(ev.note_on(60))
-    expect { v.env.legato(:touch) }.to raise_error(ArgumentError, /Envelope legato.*:touching/)
-    expect { v.trigger(legato: :touch) }.to raise_error(ArgumentError, /:touching/)
-    expect(v.env.legato(:overlap).legato_mode).to eq(true)
+    expect { v.env.legato(:touching) }.to raise_error(ArgumentError, /Envelope legato.*true.*false.*is true now/)
+    expect { v.env.legato(:touch) }.to raise_error(ArgumentError, /Envelope legato.*true.*false/)
+    expect { v.trigger(legato: :touch) }.to raise_error(ArgumentError, /true.*false/)
+    expect { v.hz.saw.legato(:touch) }.to raise_error(ArgumentError, /Wave legato/)
   end
 
   it "leaves an envelope with a gate and trigger of its own to its gate" do

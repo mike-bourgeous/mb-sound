@@ -607,6 +607,7 @@ module MB
             own = n.sample_rate
             n.carry_restore(snap)
             keep.each { |iv, v| n.instance_variable_set(iv, v) }
+            n.moved_in_time(cursor - reader.cursor, from: n.sample_rate, to: own) if n.respond_to?(:moved_in_time)
             reader.cursor = cursor
             n.state_moved!
             # (its own rate again, as any node's rate changes: the graphs may

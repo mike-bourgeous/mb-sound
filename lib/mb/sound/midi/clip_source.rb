@@ -155,6 +155,7 @@ module MB
           @ring_choke = false
           @ring_keys = false
           @legato_session = @legato_name = @legato_seen = @legato_outer = nil # (see Legato)
+          @slide_to = nil # (see #slid_to?)
           @legato_knob = @legato_left = @legato_now = @open = @chain = @ending = nil
         end
 
@@ -998,7 +999,17 @@ module MB
           @clip_position = pos
           @lazy_from = nil
           @quiet_frame = nil
+          @slide_to = nil
           legato_restart
+        end
+
+        # True if the note that starts at clip position +time+ is slid to from
+        # one before it (Seq::Step#slide), and notes where +event+'s own slide
+        # reaches.
+        def slid_to?(event, time)
+          to = @slide_to
+          @slide_to = event.slid ? time + event.length : nil unless to && time <= to && !event.slid
+          !to.nil? && time <= to
         end
 
         def read_events(from, to)
@@ -1482,12 +1493,13 @@ module MB
           out = found.empty? && turned.nil? ? Stream::NO_EVENTS : found.filter_map { |time, type, event, cycle|
             t = from + Sequence::TempoMap.seconds_for(time - wn_from, wnps)
             if type == :on
+              slid = slid_to?(event, time)
               next if start && event.flam && time >= start
               # The note's length from here (its note-on may have moved to
               # a read start), in whole notes so it follows the tempo
               hint = Sequence::Duration.new(MB::M.max(cycle * @clip.length + event.start + (knob ? event.sounds(@legato_now) : event.sounds) - time, 0r))
               note = keyed ? key_note_on(event.value, @clock ? clock_timeline(t) : time + @origin) : event.value
-              Event.note_on(note, event.velocity, channel: @channel, time: t, pitch: event.pitch, flam: event.flam, length_hint: hint, reverse: event.reverse)
+              Event.note_on(note, event.velocity, channel: @channel, time: t, pitch: event.pitch, flam: event.flam, length_hint: hint, reverse: event.reverse, slid: slid)
             else
               Event.note_off(keyed || @key_chains ? key_note_off(event.value) : event.value, channel: @channel, time: t)
             end

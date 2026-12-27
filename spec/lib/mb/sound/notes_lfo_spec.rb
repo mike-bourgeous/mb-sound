@@ -44,12 +44,24 @@ RSpec.describe(MB::Sound::Notes, '#lfo') do
     expect(noise.min).to be >= 0
   end
 
-  it 'restarts at each note-on with sync: :key, and runs free with :free' do
-    events = [ev.note_on(60, 1.0), ev.note_on(64, 1.0).at(Rational(4321, 48000))]
+  it 'restarts at each struck note with sync: :key, and runs free with :free' do
+    events = [ev.note_on(60, 1.0), ev.note_off(60).at(Rational(4300, 48000)), ev.note_on(64, 1.0).at(Rational(4321, 48000))]
     key = run(notes_for(*events).lfo(3.1, shape: :saw), 0.3)
     free = run(notes_for(*events).lfo(3.1, shape: :saw, sync: :free), 0.3)
     expect(key[4321...(4321 + 4000)].to_a).to eq(key[0...4000].to_a)
     expect(free[4321...(4321 + 4000)].to_a).not_to eq(free[0...4000].to_a)
+
+    # (a legato note leaves it running, unless it says otherwise)
+    joined = [events[0], events[2]]
+    through = run(notes_for(*joined).lfo(3.1, shape: :saw), 0.3)
+    expect(through.to_a).to eq(run(notes_for(*joined).lfo(3.1, shape: :saw, sync: :free), 0.3).to_a)
+    again = run(notes_for(*joined).lfo(3.1, shape: :saw, legato: false), 0.3)
+    expect(again[4321...(4321 + 4000)].to_a).to eq(again[0...4000].to_a)
+
+    # (and one that starts over only from silence)
+    v = notes_for(*events)
+    v.amp_env(0.001, 0.1, 0.5, 0.2)
+    expect(run(v.lfo(3.1, shape: :saw, retrigger: false), 0.3).to_a).to eq(through.to_a)
   end
 
   it 'starts at random phases with sync: :random' do
@@ -135,8 +147,8 @@ RSpec.describe(MB::Sound::Notes, '#lfo') do
       expect(out[9600]).to be_within(1e-6).of(1) # 0.8 of a 4 Hz cycle
     end
 
-    it 'restarts at the phase: on each note-on' do
-      events = [ev.note_on(60, 1.0), ev.note_on(64, 1.0).at(Rational(4321, 48000))]
+    it 'restarts at the phase: on each struck note' do
+      events = [ev.note_on(60, 1.0), ev.note_off(60).at(Rational(4300, 48000)), ev.note_on(64, 1.0).at(Rational(4321, 48000))]
       out = run(notes_for(*events).lfo(3, skew: 0.9, phase: 0.55, unipolar: true), 0.3)
       expect(out[4321...(4321 + 4000)].to_a).to eq(out[0...4000].to_a)
       expect(out[4321]).to be_within(1e-6).of(0)

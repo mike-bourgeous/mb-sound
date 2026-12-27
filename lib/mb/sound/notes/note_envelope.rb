@@ -19,11 +19,12 @@ module MB
       # time, the rest before the release by the decay time, and the
       # release segments by the release time.
       #
-      # With #legato (true), notes that overlap the last one don't strike,
-      # and one that only touches it does (MIDI::Touching): the envelope's
-      # own trigger (+:strikes+) leaves them out, since the gate stays up
-      # through touching notes as through overlapping ones.
+      # In a mono voice it says itself how a note meets the last (#legato,
+      # #retrigger; MIDI::Touching), and its own inputs (+:strikes+, an
+      # EnvelopeInputs) do it (Strikes).
       class NoteEnvelope < MB::Sound::Envelope
+        include MeetSettings
+
         # The Notes method for each segment role's GM2 time controller.
         GM_TIMES = { attack: :attack_time, decay: :decay_time, release: :release_time }.freeze
 
@@ -32,9 +33,8 @@ module MB
 
         # Takes the Envelope options, plus the +:notes+ it belongs to and
         # whether +:gm+ scaling is on (see the class description).
-        # +:strikes+ is the node that makes its trigger (an EnvelopeInputs or
-        # a LegatoTrigger of its own); without one, #legato goes by the gate,
-        # as a plain Envelope's does.
+        # +:strikes+ is the EnvelopeInputs that makes its trigger; without
+        # one, it strikes at every note, as a plain Envelope does.
         def initialize(notes:, gm: true, strikes: nil, **options)
           @notes = notes
           @strikes = strikes
@@ -49,8 +49,56 @@ module MB
           @idle_at_start = nil
           @grid_buf = nil
           @plan_note_stream = nil
+          @amp = false
           super(**options)
+          strikes&.envelope = self
           gm(gm)
+        end
+
+        # True if its own inputs say how notes meet (see the class
+        # description).
+        def strikes? = !@strikes.nil?
+
+        # Marks it as made by Notes#amp_env, which makes a voice's volume.
+        def amp! = @amp = true
+        def amp? = @amp
+
+        # True for one that moves a pitch or a cutoff, not a level.
+        def bends? = !@octaves.nil? || @hold_last
+
+        # The attack (seconds) up to which a struck note starts from where the
+        # envelope is, if nothing says from how far down.
+        QUICK_ATTACK = 0.010
+
+        # How far down a note struck while the last still sounds starts, 0 to
+        # 1: as #retrigger says, else the voice (Synth's +retrigger:+), else in
+        # a mono voice by the attack: 1 - QUICK_ATTACK / attack.
+        def strike_depth
+          r = @retrigger.nil? ? @notes.part_retrigger : @retrigger
+          return r == :add ? 0.0 : r unless r.nil?
+          return 0.0 unless @notes.mono_voice?
+          a = seconds_now(@names[0])
+          a && a > QUICK_ATTACK ? 1.0 - QUICK_ATTACK / a : 0.0
+        end
+
+        # True if a legato note, +event+, goes on from the last (see #legato).
+        def goes_on?(event)
+          on = legato_said
+          return on unless on.nil?
+          !dies_away? || event.slid? || !!event.live || MIDI::Touching.live?(@notes.note_stream)
+        end
+
+        # The seconds from a strike to silence while the key stays down.
+        def struck_seconds
+          dies_away? ? seconds_of(@names[0...@release_node]) : Float::INFINITY
+        end
+
+        # The seconds from the key's release to silence, at release velocity
+        # +lift+.
+        def release_seconds(lift = nil)
+          return Float::INFINITY if @hold_last
+          s = seconds_of(@names[@release_node..])
+          @lift && lift ? s * self.class.lift_scale(lift.to_f) : s
         end
 
         # Each segment's time as given, before GM2 time scaling (x1 without
@@ -222,13 +270,49 @@ module MB
 
         private
 
-        def legato=(mode)
-          super
-          @strikes&.legato = @legato == true
+        def held_by_gate? = @strikes.nil? && super
+
+        def from_zero? = @strikes.nil? && super
+
+        # What is said about legato notes: here, or by the voice.
+        def legato_said = @legato.nil? ? @notes.part_legato : @legato
+
+        # True if a held note falls silent by itself.
+        def dies_away?
+          return false if @loop_node || @hold_last
+          level = @levels[@names[@release_node - 1]]
+          level = GraphNode::Declared.knob_of(level)&.latest_value if level.respond_to?(:sample)
+          level == 0
         end
 
-        def held_by_gate?
-          @legato == :touching || (@legato && @strikes.nil?)
+        # Segment +name+'s time as it is now, in seconds, or nil where that
+        # can't be told (a time worked out from an LFO).
+        def seconds_now(name)
+          t = @times[name]
+          return t.constant_samples(@sample_rate) / @sample_rate unless t.node?
+
+          given = @base_times.fetch(name, t.length)
+          k = GraphNode::Declared.knob_of(given) || GraphNode::Declared.knob_of(t.node)
+          return Length.seconds(given, sample_rate: @sample_rate).to_f if k.nil? && (given.is_a?(Numeric) || (given.is_a?(Length) && given.fixed?))
+          return nil unless k && k.latest_value.is_a?(Numeric)
+          k.spec.param&.type == :duration ? Sequence.current_transport.seconds_of(k.latest_value).to_f : k.latest_value.to_f
+        end
+
+        # The seconds segments +names+ take in all (for good, where one can't
+        # be told: a wave then doesn't take the voice for silent).
+        def seconds_of(names) = names.sum { |n| seconds_now(n) || Float::INFINITY }
+
+        # (their knobs are a mono voice's, and those of what the code said)
+        def shown_retrigger
+          return super if @strikes.nil?
+          @retrigger == :add || (@retrigger.nil? && !@notes.mono_voice?) ? nil : strike_depth.to_f
+        end
+
+        def shown_legato
+          return super if @strikes.nil?
+          return @legato unless @notes.mono_voice?
+          on = legato_said
+          on.nil? ? !dies_away? : on
         end
 
         # The time as the patch gave it, before GM2 scaling (see

@@ -282,7 +282,7 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
     def ringing(planned, blocks: 60, **turns)
       was = MB::Sound::Plan.enabled
       MB::Sound::Plan.enabled = planned
-      clip = MB::Sound.seq(MB::Sound::A3, MB::Sound::C4).n4.legato(1).loop.named(:riff)
+      clip = MB::Sound.seq(MB::Sound::A3, MB::Sound::C4).n4.loop.named(:riff)
       s = session
       run(s) { track(:x, clip) { |c| synth(c, voices: 1) { |v| v.hz.saw * v.env(0.05, 0.2, 0.5, 0.4) } }; bg :x, clip }
       play(s, 10) # (a third of the way into the first note)
@@ -293,7 +293,7 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
       MB::Sound::Plan.enabled = was
     end
 
-    [[:retrigger, :zero, true], [:retrigger, :add, true], [:velocity_high, 0.3, true], [:velocity_scale, :db, true], [:legato, :touching, true], [:hold_last, true, false]].each do |name, value, heard|
+    [[:retrigger, 1, true], [:retrigger, 0.5, true], [:velocity_high, 0.3, true], [:velocity_scale, :db, true], [:legato, false, false], [:hold_last, true, false]].each do |name, value, heard|
       it "#{name} #{value.inspect} waits for the next note, planned and unplanned" do
         still = ringing(true)
         a, b = [true, false].map { |planned| ringing(planned, name => value) }

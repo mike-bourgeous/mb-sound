@@ -1251,6 +1251,7 @@ module MB
           when GraphNode::MapNode then 'around'
           when GraphNode::PitchShifter then 'pitch_shift'
           when MB::Sound::Envelope then 'env'
+          when Notes::KeyedLfo then 'tone' # (as any LFO's oscillator)
           # (an anonymous class, a spec's or a script's own node: no name to
           # make a word of; every track's sums have wires named so since
           # live knobs M3b)

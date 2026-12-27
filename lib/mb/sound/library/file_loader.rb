@@ -62,13 +62,12 @@ module MB
         # GraphIO::Loader#old_dc_arguments), driven lp4 and diode calls
         # without `drive_mode:` gain `drive_mode: :input` before format 7
         # (see GraphIO::Loader#old_drive_arguments), `reverb(:shimmer)` its
-        # settings before format 8 (GraphIO::Loader#old_shimmer_arguments), legato
-        # envelopes hold through touching notes before format 9
-        # (GraphIO::Loader#old_legato_arguments), reverbs and reverb presets
-        # the `level:` they had before format 10
+        # settings before format 8 (GraphIO::Loader#old_shimmer_arguments), reverbs
+        # and reverb presets the `level:` they had before format 10
         # (GraphNode::Reverb::OldLevels), delays with `feedback:` and
         # neither `dry:` nor `mix:` gain `dry: 0` before format 11
-        # (GraphIO::Loader#old_delay_arguments), and a
+        # (GraphIO::Loader#old_delay_arguments), the words for how notes
+        # meet are those of format 12 (GraphIO::Loader.legato_word), and a
         # `library N` line names the current format.  Text without changes to make
         # comes back as it was.  +old_reverbs+: whether its reverbs are from
         # before format 10, which a newer document's `graph` line can say.
@@ -106,9 +105,9 @@ module MB
                   inserts << [n.closing_loc ? n.closing_loc.start_offset : n.arguments.location.end_offset, ", #{k}: #{v.inspect}"] unless keyword?(kw, k.to_s)
                 end
               end
-              inserts.concat(old_legato_calls(n, args, kw)) if version < 9
               inserts.concat(old_reverb_calls(n, args, kw, with_done, text)) if old_reverbs
               inserts.concat(old_delay_calls(n, kw)) if version < 11
+              inserts.concat(old_legato_words(n, args, kw)) if version < 12
             end
             stack.concat(n.compact_child_nodes)
           end
@@ -150,41 +149,20 @@ module MB
           n.receiver.nil? && %i[sf2 soundfont].include?(n.name) && (args.length > 1 || !kw.nil?)
         end
 
-        # What keeps Prism call +n+'s envelopes legato by the rule before
-        # format 9 (GraphIO::Loader#old_legato_arguments): [the offset, the
-        # text to put there, how many bytes it takes the place of, whether it
-        # goes right after the call, before what else goes there] each.  (A
-        # clip's `legato` takes a number.)
-        def self.old_legato_calls(n, args, kw)
-          if n.name == :legato && n.receiver
-            return [n.closing_loc ? [n.closing_loc.start_offset, ':touching'] : [n.message_loc.end_offset, '(:touching)', 0, true]] if args.empty?
-            return args.length == 1 && args[0].is_a?(Prism::TrueNode) ? [in_place(args[0])] : []
-          end
-          if n.name == :acid_env
-            return [[n.location.end_offset, '.legato(:touching)', 0, true]] if n.closing_loc || args.empty?
-            open = n.message_loc.end_offset
-            return [[open, '(', n.arguments.location.start_offset - open], [n.location.end_offset, ').legato(:touching)', 0, true]]
-          end
-          return old_legato_settings(kw, nil) if n.name == :with
-          return [] unless GraphIO::Loader::ENV_CALLS.include?(n.name) && kw
-
-          kw.elements.filter_map { |e| in_place(e.value) if e.respond_to?(:key) && e.key.is_a?(Prism::SymbolNode) && e.key.unescaped == 'legato' && e.value.is_a?(Prism::TrueNode) }
-        end
-
-        # The same for a library sound's `with` settings (+hash+, at knob path
-        # +at+).
-        def self.old_legato_settings(hash, at)
-          return [] unless hash
-          hash.elements.flat_map { |e|
-            next [] unless e.respond_to?(:key) && e.key.respond_to?(:unescaped)
-            path = [at, e.key.unescaped].compact.join('/')
-            next old_legato_settings(e.value, path) if e.value.is_a?(Prism::HashNode)
-            e.value.is_a?(Prism::TrueNode) && GraphIO::Loader.old_legato_path?(path) ? [in_place(e.value)] : []
+        # What gives Prism call +n+ of a file before format 12 today's words for
+        # how notes meet (GraphIO::Loader.legato_word): [the offset, the text
+        # to put there, how many bytes it takes the place of] each.
+        def self.old_legato_words(n, args, kw)
+          at = args.map { |a| [n.name, a] } + (kw&.elements || []).flat_map { |e| legato_pairs(e) }
+          at.filter_map { |name, v|
+            next unless v.is_a?(Prism::SymbolNode)
+            now = GraphIO::Loader.legato_word(name, v.unescaped.to_sym)
+            [v.location.start_offset, now.to_s, v.location.length] unless now.is_a?(Symbol)
           }
         end
 
         # What keeps Prism call +n+ at the level reverbs had before format 10,
-        # as .old_legato_calls gives it: the `level:` in numbers for a reverb or
+        # as .old_legato_words gives it: the `level:` in numbers for a reverb or
         # a library file's own reverb preset, in the `with` of a shipped one
         # (`L.fx.hall`).  A comment on its line says so where the decay, the mix,
         # or the room isn't a plain number.  +done+ holds the calls a `with` spoke for.
@@ -257,7 +235,7 @@ module MB
 
         # What keeps Prism call +n+ an echo without its dry sound, as before
         # format 11 (GraphIO::Loader#old_delay_arguments), as
-        # .old_legato_calls gives it.
+        # .old_legato_words gives it.
         def self.old_delay_calls(n, kw)
           return [] unless n.receiver && GraphNode::DelayMethods::ECHO_CALLS.include?(n.name) && kw
           said = kw.elements.select { |e| e.respond_to?(:key) && e.key.is_a?(Prism::SymbolNode) }.to_h { |e| [e.key.unescaped, e.value] }
@@ -267,8 +245,12 @@ module MB
           [[kw.location.end_offset, ', dry: 0']]
         end
 
-        def self.in_place(node) = [node.location.start_offset, ':touching', node.location.length]
-        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_calls, :old_legato_settings, :old_reverb_calls, :plain_settings, :old_delay_calls, :in_place
+        def self.legato_pairs(e)
+          return [] unless e.respond_to?(:key) && e.key.respond_to?(:unescaped)
+          e.value.is_a?(Prism::HashNode) ? e.value.elements.flat_map { |x| legato_pairs(x) } : [[e.key.unescaped, e.value]]
+        end
+
+        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_words, :legato_pairs, :old_reverb_calls, :plain_settings, :old_delay_calls
 
         # Library entry +entry+'s statement with its meaning in the current
         # format: what anything but this loader reads of it (printing, copying),
@@ -318,12 +300,12 @@ module MB
               @old_drive = version < 7
               # (format 7's :shimmer reverb shifted in its loops)
               @old_shimmer = version < 8
-              # (format 8 legato envelopes held through touching notes)
-              @old_legato = version < 9
               # (format 9 reverbs played at their networks' own levels)
               @old_reverb = version < 10
               # (format 10 delays with feedback: left the dry sound out)
               @old_delay = version < 11
+              # (format 9's words for how notes meet)
+              @old_legato = version < 12
               next
             end
             if st.is_a?(Prism::LocalVariableWriteNode)

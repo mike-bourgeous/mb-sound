@@ -313,7 +313,6 @@ RSpec.describe(MB::Sound::Take::Output) do
         replace_declick: true,
         midi_one_based: true,
         drive_mode: :output,
-        touching_strikes: true,
         reverb_makeup: true,
         echo_dry: 1,
         exact_points: true,

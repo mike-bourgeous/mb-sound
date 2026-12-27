@@ -8,20 +8,17 @@ module MB
       # NotePitch#glide.
       #
       # When it glides:
-      # - Notes that start while another is held (legato), and the return to
-      #   an older held note when the newest is released, always glide.
-      # Which notes count is the rule strikes go by too (MIDI::Touching).
-      # - With +legato: false+ (default, "always" portamento), every note
-      #   after the first glides from the previous pitch, even after a gap.
-      #   With +legato: true+ (or +:overlap+) only legato notes glide: one
-      #   that overlaps the last, or is marked MIDI::Event#legato?, as an
-      #   allocator's mono lane sends it.
-      #   With +legato: :touching+ so does a note that starts on the sample
-      #   the last one ended, whichever event comes first, as notes written
-      #   end to end do (the maintainer, 2026-12-24: "I'd make it an option
-      #   per patch, or maybe even per oscillator").  Its envelopes start
-      #   again as before.  On a polyphonic Synth's lane touching notes don't
-      #   count: the last note there was another voice of the chord.
+      # - In a mono voice, legato notes do: those that touch or overlap the
+      #   last, or are marked MIDI::Event#legato? (MIDI::Touching, the rule
+      #   that strikes go by too), and the return to
+      #   an older held note when the newest is released.
+      # - A struck note, after a gap, jumps +retrigger+ of the way there (1
+      #   unless given, all of it) and glides the rest: 0 slides from the last
+      #   note, however long ago ("always" portamento).
+      # - With +legato: false+ legato notes do as struck ones.
+      # - On a polyphonic Synth's lane every note is struck, for the last one
+      #   there was another voice of the chord, and slides from the last
+      #   note played unless +retrigger+ is given.
       # - A :glide event (MIDI::Event.glide, sent by an allocator to idle
       #   lanes for polyphonic glide) or CC 84 (portamento control) makes
       #   the next note-on glide from its note, legato or not.  It never
@@ -66,20 +63,24 @@ module MB
       # 2 ms..5 s) with CC 65 (portamento on/off, off by default as in GM2)
       # deciding whether notes glide; CC 84 glides regardless of CC 65.
       class Glide < Number
-        include Touches
+        include Joins
+        include MeetSettings
 
         # The glide time as given (seconds, a node, or :gm).
         attr_reader :time
 
-        # Which notes glide: false every one, :touching those that overlap or
-        # touch the last, true those that overlap it (see the class
-        # description).
-        attr_reader :legato
+        # Whether legato notes glide, and how much of the way a struck one
+        # jumps, as given (nil: the default; see the class description).
+        attr_reader :legato, :retrigger
 
-        # +value+ of +legato:+ as #legato has it (:overlap is true).  Raises
-        # ArgumentError for another.
-        def self.legato(value)
-          MIDI::Touching.legato(value, 'Glide legato: is false (every note glides), :touching, or true (only overlapping notes)')
+        # +value+ of a glide's +legato:+.  Raises ArgumentError for another
+        # than true, false, or nil.
+        def self.legato(value) = MIDI::Touching.legato(value, 'Glide')
+
+        # +value+ of a glide's +retrigger:+, a number from 0 to 1 or nil.
+        def self.retrigger(value)
+          return value&.to_f if value.nil? || (value.is_a?(Numeric) && value.real? && value.between?(0, 1))
+          raise ArgumentError, "Glide retrigger: is how much of the way a struck note jumps, 0 (it slides from the last one) to 1 (got #{value.inspect})"
         end
 
         # The start pitch as given (see the class description), or nil.
@@ -119,15 +120,18 @@ module MB
           }
         param :overshoot, -> { (0.0..1.0).at(0.0) }, role: :shape, off: 0.0, deliver: true, description: 'How far past the note a glide goes before it settles',
           read: -> { @curve.nil? ? @overshoot : nil }, write: ->(v) { @overshoot = v.to_f; @overshoot_k = Glide.overshoot_k(@overshoot) }
-        option :legato, [false, true, :touching], role: :time, tier: :note, description: 'Which notes glide: false every one, :touching those that touch or overlap the last, true only those that overlap it', write: ->(v) { @legato = v }
+        param :retrigger, -> { (0.0..1.0).at(1.0) }, role: :time, tier: :note, deliver: true, description: 'How much of the way a struck note jumps: 1 all of it, 0 none (it slides from the last note)',
+          read: -> { jump }, write: ->(v) { @retrigger = v.to_f unless @retrigger.nil? && v == jump }
+        option :legato, [false, true], role: :time, tier: :note, description: 'Legato notes glide; false: they do as struck ones',
+          read: -> { !mono_voice? ? nil : glides_legato? }, write: ->(v) { @legato = v unless @legato.nil? && v == glides_legato? }
         # (a curve's tables are built for its size and wiggles)
         option :shape, -> { MB::Sound::Curve::NAMES.keys }, role: :shape, tier: :swap, description: 'The curve a glide follows', read: -> { nil }
         exempt :cycles, "goes with the shape's tables: a swap once shape is"
         exempt :from, 'where the first note comes from: used up by it'
         exempt :marks, 'how the library wires it, not a setting'
-        settings :@time, :@seconds, :@gm, :@lengths, :@overshoot, :@overshoot_k, :@from
+        settings :@retrigger, :@time, :@seconds, :@gm, :@lengths, :@overshoot, :@overshoot_k, :@from
 
-        def initialize(stream, time:, legato: false, from: nil, overshoot: nil, shape: nil, cycles: nil, notes: nil, sample_rate: 48000, marks: false)
+        def initialize(stream, time:, legato: nil, retrigger: nil, from: nil, overshoot: nil, shape: nil, cycles: nil, notes: nil, sample_rate: 48000, marks: false)
           super(stream, notes: notes, sample_rate: sample_rate, marks: marks)
 
           @glide_bufs = nil # (reused by #fill; dropouts-2)
@@ -158,6 +162,7 @@ module MB
 
           @time = time
           @legato = Glide.legato(legato)
+          @retrigger = Glide.retrigger(retrigger)
           @ended_at = nil # (when the last note ended with none held)
           @gm = time == :gm
           @lengths = time == :length
@@ -201,7 +206,7 @@ module MB
           @position = nil
           @start = nil
           @length = nil
-          @node_type_name = "Notes Glide#{' (legato)' if @legato}#{" #{@curves ? @curves.join(', ') : @curve}" if @curve}"
+          @node_type_name = "Notes Glide#{" #{@curves ? @curves.join(', ') : @curve}" if @curve}"
         end
 
         # The current output note number.
@@ -328,7 +333,7 @@ module MB
 
         def note_on(event)
           target = marked_number(event)
-          legato = @stack.length > 1 || event.legato? || (@legato == :touching && touches?(event))
+          legato = mono_voice? && (@stack.length > 1 || event.legato? || touches?(event)) && glides_legato?
           from = @from_note
           @from_note = nil
           if @from_offset
@@ -336,10 +341,11 @@ module MB
             @from_offset = nil
           end
 
-          glide = from || (@had_note && enabled? && (legato || !@legato))
+          jumps = legato || from ? 0.0 : jump
+          glide = from || (@had_note && enabled? && jumps < 1)
           @had_note = true
           @hint_seconds = hint_seconds(event) if @lengths
-          return glide_to(target, from || current, glide) unless @curves
+          return glide_to(target, landed(from || current, target, jumps), glide) unless @curves
 
           # (where the glide in progress is, along its own curve, before
           # the next curve takes over: SessionFuzz seed 293, a note-on
@@ -347,8 +353,18 @@ module MB
           # ended, and read it along the next step's :hold, its start)
           start = from || current
           next_curve
-          glide_to(target, start, glide)
+          glide_to(target, landed(start, target, jumps), glide)
         end
+
+        # Where a glide from +start+ to +target+ begins that jumps +jumps+ of
+        # the way first.
+        def landed(start, target, jumps) = jumps.zero? ? start : start + (target - start) * jumps
+
+        # How much of the way a struck note jumps (#retrigger).
+        public def jump = @retrigger || @notes&.part_retrigger.then { |r| r if r.is_a?(Numeric) } || (mono_voice? ? 1.0 : 0.0)
+
+        # Whether legato notes glide (#legato).
+        def glides_legato? = @legato.nil? ? @notes&.part_legato != false : @legato
 
         def note_off(event)
           note_ended(event)

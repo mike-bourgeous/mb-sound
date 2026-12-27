@@ -352,7 +352,7 @@ module MB
         def body(h, k, freq, env)
           ring = h.t.ping(freq, decay: k[:decay]) * (1 - k[:jump]) + h.t.ping(freq, decay: k[:decay], phase: 0.25) * k[:jump]
           open = (h.env(k[:length], curve: 0, velocity: false) * 1000).aclip(0, 1)
-          swell = h.env(30, attack: k[:swell], velocity: false).retrigger(:zero) * open * env
+          swell = h.env(30, attack: k[:swell], velocity: false).retrigger * open * env
           ring * swell.clip_rate(1e9, -1 / BODY_FADE) * k[:body_level]
         end
 

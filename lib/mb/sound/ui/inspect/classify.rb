@@ -139,7 +139,7 @@ module MB
           # thousand nodes asks for it about thirty thousand times).
           def short_class(n)
             c = n.class
-            SHORT[c] || (c.name ? SHORT[c] = c.name.delete_prefix('MB::Sound::').freeze : '')
+            SHORT[c] || (c == Notes::KeyedLfo ? SHORT[c] = 'Tone' : c.name ? SHORT[c] = c.name.delete_prefix('MB::Sound::').freeze : '')
           end
           SHORT = {}.compare_by_identity
           private_constant :SHORT

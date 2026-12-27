@@ -78,7 +78,7 @@ module MB
         private
 
         def items(events, chase, from, rate, count)
-          return super if events.length < 2 || @stream.realtime_input?
+          return super if events.length < 2 || MIDI::Touching.live?(@stream)
           super(MIDI::Touching.ends_first(events, @stack.method(:count)) { |e| offset(e.time, from, rate, count) }, chase, from, rate, count)
         end
 
@@ -91,8 +91,44 @@ module MB
         # ended.  Not on a lane of a polyphonic Synth, where the last note
         # was another voice of the chord.
         def touches?(event)
-          !@ended_at.nil? && ((event.time - @ended_at) * @sample_rate).abs < 1 && !(@stream.respond_to?(:allocator) && !@stream.allocator.mono?)
+          !@ended_at.nil? && !MIDI::Touching.live?(@stream) && ((event.time - @ended_at) * @sample_rate).abs < 1 && !(@stream.respond_to?(:allocator) && !@stream.allocator.mono?)
         end
+      end
+
+      # For a node that asks which notes are legato (MIDI::Touching) by its
+      # NoteStack (@stack): those that overlap or touch the last one, or are
+      # marked so.  Not on a lane of a polyphonic Synth, where each note has
+      # a voice of its own: the last note there was another of the chord.
+      module Joins
+        include Touches
+
+        # Moves the times this node keeps by +by+ seconds of its stream's time,
+        # and those it keeps in samples to rate +to+ from +from+: it has the
+        # state of a node of another graph, whose stream has a zero of its own
+        # (Session::Carry), or starts later than it was made to (Node#arrive).
+        def moved_in_time(by, from: @sample_rate, to: @sample_rate)
+          @ended_at += by if @ended_at
+          at = ->(v) { v.nil? || v.infinite? ? v : ((v / from.to_r + by) * to.to_r).to_f.round(3) }
+          @strike_times = @strike_times.transform_values(&at) if @strike_times
+          @due = at.(@due)&.round if @due
+          @later = at.(@later)&.round if @later
+          self
+        end
+
+        private
+
+        # Before note-on +event+ is put on the stack.
+        def joined?(event)
+          mono_voice? && (@stack.held? || event.legato? || touches?(event))
+        end
+
+        def mono_voice?
+          !(@stream.respond_to?(:allocator) && !@stream.allocator.mono?)
+        end
+
+        # The sample of the stream's time at offset +off+ of the block that
+        # starts at stream time +from+ (nil: outside a block, Node#take_in).
+        def sample_at(from, off) = ((from || @reader.cursor) * step_rate).round + off
       end
 
       # 1 while any note is held, else 0 (see Notes#gate).
@@ -386,28 +422,22 @@ module MB
       end
 
       # A Trigger without legato note-ons (see Notes#trigger's +legato:+):
-      # a note-on that starts while another note is held, or is marked
-      # legato (MIDI::Event#legato?, as a mono Synth lane gets when a note
-      # takes over), gives no impulse, nor does one that touches the last
-      # with +legato: :touching+: the rule of Notes::Glide's +legato:+ and
-      # Envelope#legato (MIDI::Touching).  So slides and other
-      # overlapping notes glide on without a new strike.  Nothing is held after a content jump (a launch, a
+      # one that overlaps or touches the last note, or is marked legato
+      # (MIDI::Event#legato?, as a mono Synth lane gets when a note takes
+      # over), gives no impulse: the rule of Notes::Glide and the envelopes
+      # (MIDI::Touching).  So such notes glide on without a new strike.
+      # Nothing is held after a content jump (a launch, a
       # seek) until a note starts, as for Glide: the chased note gives
       # values, not a key that is down.  It may be long over (a loop that
       # starts with a rest chases its last note), and its note-off never
       # comes (sources drop those of notes they didn't start), so counting
       # it as held kept every later note from striking: silent 808s.
       class LegatoTrigger < Trigger
-        include Touches
+        include Joins
 
-        # Which notes give no impulse (one of MIDI::Touching::MODES); an
-        # envelope sets it on its own trigger (NoteEnvelope).
-        attr_accessor :legato
-
-        def initialize(stream, legato: true, notes: nil, sample_rate: 48000)
-          super(stream, notes: notes, sample_rate: sample_rate)
+        def initialize(stream, notes: nil, sample_rate: 48000)
+          super
           @stack = NoteStack.new
-          @legato = MIDI::Touching.legato(legato)
           @ended_at = nil
           @node_type_name = 'Notes Legato Trigger'
         end
@@ -437,7 +467,7 @@ module MB
         def impulse(event)
           case event.type
           when :note_on
-            legato = @legato && (@stack.held? || event.legato? || (@legato == :touching && touches?(event)))
+            legato = joined?(event)
             @stack.note_on(event)
             legato ? nil : event.velocity
           when :note_off
@@ -450,43 +480,6 @@ module MB
             @stack.clear if event.all_sound_off? || event.all_notes_off?
             nil
           end
-        end
-      end
-
-      # The key sync trigger (see Notes#key_trigger): a Trigger without the
-      # note-ons that add energy to a voice that is still sounding, that
-      # is, note-ons while an envelope of the Notes with +retrigger: :add+
-      # is sounding (Notes#adding_at?).  Whether one is sounding is asked
-      # once per buffer, as of the buffer's start (so it doesn't depend on
-      # whether the envelopes have rendered the buffer yet; see
-      # NoteEnvelope#sounding_at?); after a note-on in the buffer, the :add
-      # envelopes count as sounding for the rest of it.
-      class KeyTrigger < Trigger
-        def initialize(stream, notes:, sample_rate: 48000)
-          super
-          @from = nil
-          @adding = nil
-          @node_type_name = 'Notes Key Trigger'
-        end
-
-        def sample(count)
-          @from = @reader.cursor
-          super
-        end
-
-        private
-
-        def render(buf, items)
-          @adding = @notes.adding_at?(@from)
-          super
-        end
-
-        def impulse(event)
-          return nil unless event.type == :note_on
-          return nil if @adding
-
-          @adding = @notes.add_envelopes?
-          event.velocity
         end
       end
 

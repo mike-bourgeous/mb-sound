@@ -118,18 +118,14 @@ RSpec.describe MB::Sound::Library::Source do
     expect(compare(MB::Sound::L.inst.keysy)).to match([be > 0.005, 0.0])
   end
 
-  # (`.legato` in a shipped document from before format 49 held through
-  # touching notes; printed as it stood, the line struck them)
   it 'writes an older document\'s words as they were meant, fast and slow' do
     entry = MB::Sound::L.inst.fretless_bass
     code = described_class.text(entry)
-    expect(code).to include('.legato(:touching)')
-    expect(code).not_to match(/\.legato\b(?!\()/)
     expect(compare(entry, code)).to match([be > 0.005, 0.0])
 
-    old = "graph 44, name: \"x\"\ninputs :midi\nsynth(midi) { |v| v.hz.saw.lp4(900, drive: 2) * v.env(0, 1, 0, 1).legato }.reverb(:shimmer)\n"
+    old = "graph 44, name: \"x\"\ninputs :midi\nsynth(midi) { |v| v.hz.saw.lp4(900, drive: 2) * v.env(0, 1, 0, 1).legato(:touching) }.reverb(:shimmer)\n"
     now = described_class::DocumentText.current(old)
-    expect(now).to include('drive: 2, drive_mode: :input)', '.legato(:touching)', 'shimmer_mode: :grains')
+    expect(now).to include('drive: 2, drive_mode: :input)', '.legato(true)', 'shimmer_mode: :grains')
     expect(described_class::DocumentText.current(old.sub('44', MB::Sound::GraphIO::FORMAT.to_s))).to eq(old.sub('44', MB::Sound::GraphIO::FORMAT.to_s))
   end
 
@@ -143,25 +139,24 @@ RSpec.describe MB::Sound::Library::Source do
   it "writes an older library file's words as they were meant" do
     FileUtils.mkdir_p(user)
     voices = {
-      held: 'v.hz.saw * v.env(0.001, 0.1, 0, 0.01).legato', kw: 'v.hz.saw * v.env(0.001, 0.1, 0, 0.01, legato: true)',
-      meg: 'v.hz.saw * v.acid_env(decay: 0.2)', driven: 'v.hz.saw.lp4(900, drive: 4) * v.amp_env',
+      held: 'v.hz.saw * v.env(0.001, 0.1, 0, 0.01).legato(:touching)', kw: 'v.hz.saw * v.env(0.001, 0.1, 0, 0.01, legato: :touching)',
+      zero: 'v.hz.saw * v.env(0.001, 0.1, 0, 0.01, retrigger: :zero)', driven: 'v.hz.saw.lp4(900, drive: 4) * v.amp_env',
     }
     File.write(File.join(user, 'old.rb'), "library 6\n" + voices.map { |n, c| "instrument :old_#{n} do |midi|\n  synth(midi, voices: 1) { |v| #{c} }\nend\n" }.join)
     lib.reload!
     voices.each_key do |n|
       entry = MB::Sound::L.inst.public_send(:"old_#{n}")
       code = described_class.text(entry)
-      expect(code).to include(n == :driven ? 'drive_mode: :input' : ':touching'), code
+      expect(code).to include({ driven: 'drive_mode: :input', held: 'legato(true)', kw: 'legato: true', zero: 'retrigger: 1' }.fetch(n)), code
       expect(compare(entry, code)).to match([be > 0.005, 0.0]), n.to_s
     end
-    paren = "graph(44, name: \"x\")\ninputs :midi\nsynth(midi) { |v| v.env.legato }\n"
-    expect(described_class::DocumentText.current(paren)).to include('v.env.legato(:touching)')
+    paren = "graph(44, name: \"x\")\ninputs :midi\nsynth(midi) { |v| v.env.legato(:touching) }\n"
+    expect(described_class::DocumentText.current(paren)).to include('v.env.legato(true)')
   end
 
   it "writes acid in the tuning its `with` says, at that tuning's level" do
     acid = MB::Sound::L.inst.acid
-    held = { env: { legato: :touching }, diode: { cutoff: { acid_env: { legato: :touching } } } }
-    { acid => ['-6.4.db', 'old = false'], acid.with(**held) => ['-5.3.db', 'old = false'], acid.with(diode: { drive_mode: :input }) => ['-4.6.db', 'old = true'] }.each do |entry, texts|
+    { acid => ['-6.4.db', 'old = false'], acid.with(diode: { drive_mode: :input }) => ['-4.6.db', 'old = true'] }.each do |entry, texts|
       code = described_class.text(entry)
       expect(code).to include(*texts)
       expect(compare(entry, code)).to match([be > 0.005, be < 1e-6]), texts.to_s

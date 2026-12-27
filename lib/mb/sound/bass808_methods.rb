@@ -12,7 +12,7 @@ module MB
       # :clean_808).  +source+ is a Clip, Notes, MIDI file or stream (nil
       # for live MIDI), or a pitch (a Note or MIDI number) for one half
       # note.  Settings override the preset's (see Bass808's params: decay,
-      # release, glide, punch, sweep, drive, tone, click, retrigger, level;
+      # release, glide, punch, sweep, drive, tone, click, legato, level;
       # numbers or nodes such as knobs).  +seed+ seeds the Synth's lane
       # (drawn when nil, as graph documents record; the voice itself has no
       # randomness).  Alias #melodic808.

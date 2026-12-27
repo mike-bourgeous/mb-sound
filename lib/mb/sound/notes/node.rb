@@ -277,7 +277,10 @@ module MB
           else
             if behind > 0
               @reader.cursor = @start_cursor = now
-              return if @carried # (it has another's notes and values: Session::Carry)
+              if @carried # (it has another's notes and values: Session::Carry)
+                moved_in_time(behind) if respond_to?(:moved_in_time)
+                return
+              end
               @generation = @reader.generation
               @pending_chase = nil
               first_value
