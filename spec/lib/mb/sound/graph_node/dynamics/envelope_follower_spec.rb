@@ -35,7 +35,7 @@ RSpec.describe(MB::Sound::GraphNode::Dynamics::EnvelopeFollower, :aggregate_fail
       n = ins.find { |x| x.is_a?(Numo::NArray) }.length
       count = link ? 1 : ins.length
       params = Numo::DFloat[klass::DETECTORS.index(detector), link ? 1 : 0, in_db ? 1 : 0]
-      size = count * 3 + ins.length * 2 * coeffs.length + 1
+      size = count * 3 + ins.length * 2 * coeffs.length + 2
       st_c = Numo::DFloat.zeros(size)
       st_r = Numo::DFloat.zeros(size)
       cut = ->(v, r) { v.is_a?(Numo::NArray) ? v[r].dup : v }
@@ -71,17 +71,17 @@ RSpec.describe(MB::Sound::GraphNode::Dynamics::EnvelopeFollower, :aggregate_fail
     end
 
     it 'refuses arguments of the wrong shape' do
-      ok = [[Numo::SFloat.zeros(8)], [0.5], Numo::DFloat[0, 1, 0], [0, 0, 0], Numo::DFloat[0, 0], Numo::DFloat.zeros(8)]
+      ok = [[Numo::SFloat.zeros(8)], [0.5], Numo::DFloat[0, 1, 0], [0, 0, 0], Numo::DFloat[0, 0], Numo::DFloat.zeros(9)]
       expect(MB::Sound::FastDynamics.follower(*ok)[0].to_a).to eq([0.5] * 8)
       {
         0 => [Numo::SFloat.zeros(8), Numo::SFloat.zeros(8)], 1 => [], 2 => Numo::DFloat[0], 3 => [0],
-        4 => Numo::DFloat[0, 0, 0], 5 => Numo::DFloat.zeros(7),
+        4 => Numo::DFloat[0, 0, 0], 5 => Numo::DFloat.zeros(8),
       }.each do |i, bad|
         args = ok.dup
         args[i] = bad
         expect { MB::Sound::FastDynamics.follower(*args) }.to raise_error(ArgumentError), "argument #{i}"
       end
-      expect { MB::Sound::FastDynamics.follower(*ok[0..3], Numo::DFloat.zeros(34), Numo::DFloat.zeros(72)) }.to raise_error(ArgumentError, /two chains/)
+      expect { MB::Sound::FastDynamics.follower(*ok[0..3], Numo::DFloat.zeros(34), Numo::DFloat.zeros(73)) }.to raise_error(ArgumentError, /two chains/)
     end
   end
 
@@ -141,8 +141,12 @@ RSpec.describe(MB::Sound::GraphNode::Dynamics::EnvelopeFollower, :aggregate_fail
   end
 
   it 'reads a complex signal by its magnitude' do
-    out = render(440.hz.sine.at(1).until(0.5).hilbert.envelope(attack: 0, release: 0))[0][12_000..]
-    expect(out.minmax).to all(be_within(0.002).of(1))
+    %i[peak hilbert].each do |d|
+      out = render(440.hz.sine.at(1).until(0.5).hilbert.envelope(attack: 0, release: 0, detector: d))[0][12_000..]
+      expect(out.minmax).to all(be_within(0.002).of(1))
+    end
+    imaginary = (440.hz.sine.at(1).until(0.5) * 1i).envelope(detector: :hilbert)
+    expect(render(imaginary)[0][-1]).to be > 0.9
   end
 
   it 'gives the same output at any buffer size' do
@@ -155,6 +159,26 @@ RSpec.describe(MB::Sound::GraphNode::Dynamics::EnvelopeFollower, :aggregate_fail
     expect(render(make.(0.003.constant, 0.07.constant))).to eq(render(make.(0.003, 0.07)))
     fast = render(make.(0.001, Numo::SFloat.linspace(0.001, 0.2, 9600).then { |t| arr(t) }))[0]
     expect(fast[0..2000].stddev).to be > fast[-2000..-1].stddev
+  end
+
+  it 'goes on from its level when the detector turns, not from where that one was left' do
+    { rms: :peak, hilbert: :peak, peak: :rms }.each do |first, other|
+      node = arr(noise(4000).concatenate(noise(40_000, seed: 2, level: 0.001))).envelope(detector: first, release: 0.01)
+      follower = node.original_source
+      5.times { node.sample(800) }
+      follower.detector = other
+      30.times { node.sample(800) }
+      follower.detector = first
+      expect(node.sample(800).max).to be < 0.003, "#{first} after #{other}"
+    end
+  end
+
+  it 'steadies a rich low note best by power' do
+    ripple = %i[peak rms hilbert].to_h { |d|
+      out = render(55.hz.saw.at(1).until(1).envelope(attack: 0, release: 5.ms, detector: d))[0][24_000..]
+      [d, db(out.max / out.min)]
+    }
+    expect(ripple.min_by(&:last)[0]).to eq(:rms)
   end
 
   it 'refuses a detector it does not know' do

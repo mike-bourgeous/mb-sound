@@ -38,8 +38,8 @@ module MB
             @sample_rate = rate.to_f
             @decay_per_sample = @decay_db.db ** (1.0 / (@decay_s * @sample_rate))
             # (attack, release, and rms in samples: the kernel's factor is
-            # exp(-1 / release))
-            @times = [0.0, -1.0 / Math.log(@decay_per_sample), 0.0]
+            # exp(-1 / release), 1 for a peak that never falls)
+            @times = [0.0, @decay_per_sample < 1 ? -1.0 / Math.log(@decay_per_sample) : Float::INFINITY, 0.0]
           end
 
           # Session::Carry's adoption (NodeTraits' +carry+ :adopt): true if
@@ -58,7 +58,7 @@ module MB
 
           # Resets the envelope to 0, or to the given value.
           def reset(initial_value = 0)
-            @state = Numo::DFloat.zeros(EnvelopeFollower::STATES + 2 * NO_NETWORK.length + 1)
+            @state = Numo::DFloat.zeros(EnvelopeFollower::STATES + 2 * NO_NETWORK.length + 2)
             @state[0] = initial_value
           end
 
@@ -67,15 +67,19 @@ module MB
           def process(samples)
             return samples if samples.empty?
 
-            in_place = samples.is_a?(Numo::NArray) && samples.inplace?
-            direct = in_place && samples.is_a?(Numo::SFloat) && samples.contiguous?
-            out = direct ? samples : Numo::SFloat.zeros(samples.length)
-            Kernels.follower([out], [samples.is_a?(Numo::NArray) ? samples : Numo::SFloat.cast(samples)], PARAMS, @times, NO_NETWORK, @state)
-            return out if direct || (!in_place && samples.is_a?(Numo::SFloat))
-            return samples.class.cast(out) unless in_place
+            return process(Numo::SFloat.cast(samples)).to_a unless samples.is_a?(Numo::NArray)
 
-            samples[true] = out
-            samples
+            flat = samples.is_a?(Numo::SFloat) && samples.ndim == 1
+            if flat && !samples.inplace?
+              return Kernels.follower([Numo::SFloat.zeros(samples.length)], [samples], PARAMS, @times, NO_NETWORK, @state)[0]
+            elsif flat && samples.contiguous?
+              return Kernels.follower([samples], [samples], PARAMS, @times, NO_NETWORK, @state)[0]
+            end
+
+            inplace = samples.inplace?
+            x = samples.is_a?(Numo::SComplex) || samples.is_a?(Numo::DComplex) ? samples.abs : samples
+            out = Kernels.follower([Numo::SFloat.zeros(samples.size)], [Numo::SFloat.cast(x).flatten], PARAMS, @times, NO_NETWORK, @state)[0]
+            (inplace ? samples : samples.class.new(*samples.shape)).store(out.reshape(*samples.shape))
           end
         end
       end

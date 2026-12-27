@@ -586,7 +586,9 @@ enum ef_time {
  * coefficients (Filter::HilbertIIR#allpass_coefficients).  +state+ is a
  * DFloat of EF_STATE values per detector, then the network's 2 *
  * coeffs.length per channel, then the samples since the last flush grid
- * point.  The exact Ruby mirror is
+ * point and the detector the state is from: another detector goes on from
+ * the level, not from what its own state held when it last ran.  The exact
+ * Ruby mirror is
  * Dynamics::EnvelopeFollower.process_ruby.
  */
 static VALUE ruby_follower(VALUE self, VALUE outs, VALUE ins, VALUE params, VALUE times, VALUE coeffs, VALUE state)
@@ -617,9 +619,19 @@ static VALUE ruby_follower(VALUE self, VALUE outs, VALUE ins, VALUE params, VALU
 	}
 	long sections = ncoef / 2;
 	long nstate = ndet * EF_STATE + nch * 4 * sections;
-	double *st = dyn_dfloat_ptr(state, nstate + 1, "State");
-	mb_finite_state(st, (size_t)(nstate + 1));
+	double *st = dyn_dfloat_ptr(state, nstate + 2, "State");
+	mb_finite_state(st, (size_t)(nstate + 2));
 	double *net = st + ndet * EF_STATE;
+	if (st[nstate + 1] != detector) {
+		st[nstate + 1] = detector;
+		for (long d = 0; d < ndet; d++) {
+			double *ds = st + d * EF_STATE;
+			ds[2] = ds[1] * ds[1];
+		}
+		for (long j = 0; j < nch * 4 * sections; j++) {
+			net[j] = 0.0;
+		}
+	}
 	long fk = st[nstate] >= 0 && st[nstate] < MB_FLUSH_GRID ? (long)st[nstate] : 0;
 
 	VALUE *in_v = ALLOCA_N(VALUE, nch);

@@ -8,9 +8,10 @@ module MB
         # Each sample:
         # 1. The detector reads the sound: :peak (|x|), :rms (the root of a
         #    one-pole mean square over +rms+), or :hilbert (the magnitude of
-        #    the analytic signal, Filter::HilbertIIR's network: a steady
-        #    tone reads as one steady number, with no ripple at its
-        #    frequency).  Linked (default), the loudest channel's.
+        #    the analytic signal, Filter::HilbertIIR's network: one sine
+        #    reads as one steady number; harmonics beat with each other, so
+        #    a saw ripples, and may read above 1).  Linked (default), the
+        #    loudest channel's.
         # 2. A held peak rises to it at once and falls over +release+.
         # 3. The level rises to the held peak over +attack+ and falls with
         #    it, so each time moves its own direction only.
@@ -140,7 +141,7 @@ module MB
 
           # Back to silence.
           def reset_state
-            @state = Numo::DFloat.zeros(frame_channels * STATES + @inputs.length * 2 * @coeffs.length + 1)
+            @state = Numo::DFloat.zeros(frame_channels * STATES + @inputs.length * 2 * @coeffs.length + 2)
             self
           end
 
@@ -160,11 +161,15 @@ module MB
           end
 
           def process(outs, data, n)
-            # (:hilbert makes its own analytic signal of the real part)
-            data.map! { |d| d.is_a?(Numo::SComplex) || d.is_a?(Numo::DComplex) ? d.abs : d } unless @detector == :hilbert
+            params = @params
+            if data.any? { |d| d.is_a?(Numo::SComplex) || d.is_a?(Numo::DComplex) }
+              data.map! { |d| d.is_a?(Numo::SComplex) || d.is_a?(Numo::DComplex) ? d.abs : d }
+              # (it is analytic already: its magnitude is what :hilbert is after)
+              params = Numo::DFloat[0, @link ? 1 : 0, @db ? 1 : 0] if @detector == :hilbert
+            end
             @times_list.clear
             @times.each_value { |s| @times_list << time_signal(s, n) }
-            Kernels.follower(outs, data, @params, @times_list, @coeffs, @state)
+            Kernels.follower(outs, data, params, @times_list, @coeffs, @state)
           end
 
           public
@@ -185,9 +190,14 @@ module MB
 
             net = coeffs.length * 2
             count = ndet * STATES + nch * net
-            raise ArgumentError, "State must have at least #{count + 1} elements" if state.length < count + 1
+            raise ArgumentError, "State must have at least #{count + 2} elements" if state.length < count + 2
 
             Finite.state!(state)
+            if state[count + 1] != params[0].to_i
+              state[count + 1] = params[0].to_i
+              ndet.times { |d| state[d * STATES + 2] = state[d * STATES + 1] * state[d * STATES + 1] }
+              state[(ndet * STATES)...count] = 0
+            end
             levels = Array.new(ndet) { |d| state[(d * STATES)...((d + 1) * STATES)].to_a }
             nets = Array.new(nch) { |c| state[(ndet * STATES + c * net)...(ndet * STATES + (c + 1) * net)].to_a }
             grid = Filter::SVF::FLUSH_GRID

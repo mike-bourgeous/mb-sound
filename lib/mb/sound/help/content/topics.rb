@@ -643,8 +643,8 @@ module MB
         `envelope` gives the level itself, as a signal for anything to
         follow: `noise * keys.envelope(release: 0.3)` is noise as loud as
         the keys.  It rises over `attack:` and falls over `release:`, and
-        measures peaks, `detector: :rms` (power), or `detector: :hilbert`
-        (steady on a held note even with a fast release).  Stereo gives one
+        measures peaks, `detector: :rms` (power: steadier on low notes), or
+        `detector: :hilbert` (a pure tone's exact level).  Stereo gives one
         level unless `link: false`; `db: true` gives dB.
 
         `auto_makeup: true` on compress, compand, or squeeze gives back
