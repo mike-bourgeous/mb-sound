@@ -721,7 +721,7 @@ module MB
         # back.
         def restore_player(name, state, time, spill: false, graph: true)
           raise "Nothing to restore for #{name.inspect}" unless state.is_a?(PlayerState)
-          declick = declick_bars
+          declick = Fades::DECLICK
 
           @mutex.synchronize {
             current = @players.values.select { |p| p.name == name && p.current? }.last

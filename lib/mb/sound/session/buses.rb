@@ -1310,8 +1310,8 @@ module MB
 
           # A mute ramp ending in this span: the bus stops on its last frame
           if b.strip_ramp && b.strip_ramp.to <= 0 && !read
-            silent_from = b.strip_ramp.start + b.strip_ramp.length - frame
-            e = MB::M.clamp(silent_from, s, count)
+            silent_from = b.strip_ramp.arrival(frame + s, frame + count)
+            e = silent_from - frame if silent_from
           end
 
           # Keep clips in the chains on the timeline, which pauses while idle

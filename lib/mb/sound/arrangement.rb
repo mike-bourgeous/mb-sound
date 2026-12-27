@@ -425,7 +425,7 @@ module MB
             @session.cancel_starts(name) if @session.questions_names?
             if @session.playing_after_queue?(name) || @session.playing_now?(name)
               result = MB::Sound.send(:session_command, name, kind: :stop) { |s, _|
-                s.remove(name, time: s.send(:launch_time, LaunchPoint.on(:beat), [], default: nil), fade: s.declick_bars)
+                s.remove(name, time: s.send(:launch_time, LaunchPoint.on(:beat), [], default: nil), fade: Session::Fades::DECLICK)
               }
             end
             # (so `resume` doesn't bring back a player without its track)
@@ -2536,7 +2536,7 @@ module MB
             return last_change(tr.name) if rest_clip(tr.name, musical)
           end
           if fade || value == :cut || stop == :cut
-            @session.remove(tr.name, fade: fade || @session.declick_bars, time: time)
+            @session.remove(tr.name, fade: fade || Session::Fades::DECLICK, time: time)
           else
             @session.remove(tr.name, ring: true, time: time)
           end

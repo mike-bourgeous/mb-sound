@@ -83,17 +83,18 @@ module MB
 
           value = knob.spec.clamp(data[:value])
           frames = if data[:over]
-                     knob_frames(data[:over])
+                     knob_length(data[:over])
                    else
                      smooth = data.key?(:smooth) ? data[:smooth] : knob.spec.smooth
                      (smooth.to_f * knob.sample_rate).round
                    end
-          return k::Hold.new(frame, value) if frames <= 1
+          return k::Hold.new(frame, value) if frames.is_a?(Integer) && frames <= 1
 
           curve = data[:curve]
           curve = MB::Sound::Curve.from(curve)
           curve = nil if curve.respond_to?(:name) && curve.name == :linear
           from = data[:from] && knob.spec.clamp(data[:from])
+          frames = frames.from(frame) unless frames.is_a?(Integer)
           k::Ramp.new(frame, frames, value, curve, from)
         end
       end

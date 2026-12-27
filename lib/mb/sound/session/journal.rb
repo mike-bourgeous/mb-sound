@@ -103,11 +103,12 @@ module MB
           end
 
           # ", fading over 4 bars to 13:1" for a stop with a fade (data
-          # :fade, in bars), else "" (the maintainer's take, 2026-11-21:
+          # :fade), else "" (the maintainer's take, 2026-11-21:
           # fadeout "does not show fade length").  The end is counted in the
-          # meter of the stop's bar.
+          # meter of the stop's bar; a fade in seconds or beats is said alone.
           def fade_text
-            return '' unless kind == :stop && data.is_a?(Hash) && (f = data[:fade]).is_a?(Numeric) && f > 0 && lands&.pos
+            return '' unless kind == :stop && data.is_a?(Hash) && (f = data[:fade]) && !f.zero? && lands&.pos
+            return ", fading over #{f}" unless f.is_a?(Numeric)
             n = f.to_r.denominator == 1 ? f.to_i : f.to_f.round(3)
             ends = lands.with(pos: lands.pos + f.to_r * lands.bar_length, frame: nil)
             ", fading over #{n} bar#{'s' unless n == 1} to #{ends}"

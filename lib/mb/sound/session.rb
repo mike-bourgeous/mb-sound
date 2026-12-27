@@ -945,7 +945,7 @@ module MB
         point = LaunchPoint.of(binding) or return nil
         raise ArgumentError, "Player names must be Symbols or Integers (got #{name.inspect})" unless name.nil? || name.is_a?(Symbol) || name.is_a?(Integer)
         explicit_fade = !fade.nil?
-        fade = bars_or_nil(fade)
+        fade = fade_or_nil(fade)
 
         # A trigger track plays signals as they are (an envelope key isn't made
         # audible: nobody hears a trigger track; see Buses#route)
@@ -1142,7 +1142,7 @@ module MB
       # over Tails::RING_DRONE_FADE bars).
       # (+keys+ with +ring+: keys down on a track's synth play on until let go.)
       def remove(*names, fade: nil, time: nil, ring: false, keys: false)
-        fade = ring ? nil : (fade.nil? ? @fade_out : bars_or_nil(fade))
+        fade = ring ? nil : (fade.nil? ? @fade_out : fade_or_nil(fade))
         time = time&.to_r
         # (a stop for a time the timeline has reached, e.g. a scheduled
         # block's or a scene launch's landing now, cancels only the starts
@@ -1206,7 +1206,7 @@ module MB
       # stopped (see Strip#read_kept_graphs).
       def resume(name = nil, at: nil, on: nil, in: nil, fade: nil, start_time: nil)
         point = LaunchPoint.of(binding) or return nil
-        fade = fade.nil? ? @fade_in : bars_or_nil(fade)
+        fade = fade.nil? ? @fade_in : fade_or_nil(fade)
 
         # A disarmed track's monitor stays stopped (see Arrangement::Arm:
         # it plays exactly while its track is armed); `arm` starts it
@@ -2224,7 +2224,7 @@ module MB
           # A replacement crossfades over the declick time (5 ms, exact
           # frames, like undo's restores; ux-r3 item 5: a hard cut between
           # two unrelated graphs clicked), unless given a fade (0: cut)
-          fade = replacing ? (replace_declick ? declick_bars : nil) : @fade_in unless explicit_fade
+          fade = replacing ? (replace_declick ? Fades::DECLICK : nil) : @fade_in unless explicit_fade
 
           # Carried state (see Carry): the old graph has played up to this
           # frame (the change split the buffer here); when every stateful
@@ -2256,14 +2256,14 @@ module MB
               broke = carry_apply(name, carry, give_back: voices, at: start)
               # (the old voices choke over Envelope::CHOKE_TIME while the new
               # ones fade in as long)
-              fade = voices && !broke ? nil : choke_bars
+              fade = voices && !broke ? nil : Envelope::CHOKE_TIME.seconds
             else
               broke = carry_apply(name, carry, at: start)
               carried_from.handed = true
               alone = carry.voices_alone? && !broke # (one reader of the old Synths)
               Carry.hand_over(carry, Fades::DECLICK_SECONDS) if alone
               # (else the declick crossfade: the nodes that start fresh)
-              fade = (carry.full? || alone) && !broke ? nil : declick_bars
+              fade = (carry.full? || alone) && !broke ? nil : Fades::DECLICK
             end
             @last_carry = carry
           elsif carry
@@ -2272,7 +2272,7 @@ module MB
             carry.adopts.each { |o, n| n.play_clip_of(o) if n.is_a?(MIDI::ClipSource) }
           elsif spill
             spiller = @players.each_value.find { |p| p.name == name && p.current? && p.heard? && spillable?(p) }
-            fade = declick_bars if spiller.nil? && replacing && (fade.nil? || fade.zero?)
+            fade = Fades::DECLICK if spiller.nil? && replacing && fade.nil?
           end
 
           # Hand over from the graph being replaced at the new start time
@@ -2323,12 +2323,6 @@ module MB
           v = from[f]
           to[f] = v.nil? || v.frozen? ? v : v.dup
         end
-      end
-
-      # Envelope::CHOKE_TIME in bars at the current tempo (a spill-over's
-      # crossfade, see #add_now).
-      def choke_bars
-        Rational(@transport.whole_notes_of(Envelope::CHOKE_TIME.to_r), @transport.bar_length)
       end
 
       # Every node of the graphs of +nodes+ (a graph's outputs): each
@@ -2487,7 +2481,7 @@ module MB
         p.keep = false
         if p.fading_out || p.ramp
           frame = @landing_frame || @frame
-          p.ramp = Fades::Ramp.after(p.ramp, p.gain, 1.0, frame, fade_frames(fade || declick_bars, output.sample_rate.to_f))
+          p.ramp = Fades::Ramp.after(p.ramp, p.gain, 1.0, frame, fade_length(fade, output.sample_rate.to_f))
           p.fading_out = false
         end
         @order.delete(name)
@@ -2711,7 +2705,7 @@ module MB
             p.start = start
           end
           p.started = true
-          p.ramp = Fades::Ramp.new(0.0, 1.0, base + offset, fade_frames(p.fade_in, rate)) if p.fade_in
+          p.ramp = Fades::Ramp.new(0.0, 1.0, base + offset, fade_length(p.fade_in, rate)) if p.fade_in
           align_grids(p, base + offset)
           catch_up_kept(p, base + offset) # a graph kept since it stopped
           catch_up_started(p, offset) # a graph that waited to start
@@ -2768,9 +2762,8 @@ module MB
         # inside it wrote are the same at any buffer size (batch-fixes-1030:
         # a scene's faded-out kit fed its kick's tail to `duck(:t1, only:
         # :kick)` up to a buffer longer; SessionFuzz seed 766044)
-        if p.fading_out && p.ramp && p.ramp.to <= 0
-          fade_left = p.ramp.start + p.ramp.length - (base + offset)
-          frames = fade_left if fade_left < frames
+        if p.fading_out && p.ramp && p.ramp.to <= 0 && (at = p.ramp.arrival(base + offset, base + offset + MB::M.max(frames, 1)))
+          frames = MB::M.min(frames, at - base - offset)
           if frames <= 0
             p.gain = 0.0
             p.ramp = nil
@@ -2844,8 +2837,8 @@ module MB
         # oscillators sleep at the same point whatever the buffer size
         asleep_after = 0
         if p.strip_ramp && p.strip_ramp.to <= 0 && !sidechained
-          silent_from = p.strip_ramp.start + p.strip_ramp.length
-          if silent_from <= base + offset
+          silent_from = p.strip_ramp.arrival(base + offset, base + offset + frames)
+          if silent_from && silent_from <= base + offset
             p.strip_level = 0.0
             p.strip_ramp = nil
             p.asleep = true
@@ -2854,7 +2847,7 @@ module MB
             p.read_to = base + offset + frames
             return finish_player(p, false, base + offset + frames)
           end
-          if silent_from < base + offset + frames
+          if silent_from
             asleep_after = base + offset + frames - silent_from
             frames -= asleep_after
           end

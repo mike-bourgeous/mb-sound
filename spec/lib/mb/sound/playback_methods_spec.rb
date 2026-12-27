@@ -488,7 +488,7 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
           %i[fa fb fc fd].each { |n| MB::Sound.bg(n, 220.hz.sine) }
           4.times { s.process_buffer }
           expect(MB::Sound.fadeout(:fa, over: 8.bars).to_s).to match(/\Astop :fa landed 1:([\d.]+), fading over 8 bars to 9:\1\z/)
-          expect(MB::Sound.fadeout(:fb, over: 2.seconds).to_s).to match(/fading over 1 bar to 2:/) # (120 bpm)
+          expect(MB::Sound.fadeout(:fb, over: 2.seconds).to_s).to match(/fading over 2.0 s\z/)
           expect(MB::Sound.fadeout(:fc, in: 2.bars).to_s).to match(/\Astop :fc lands 3:[\d.]+ \(queued\), fading over 4 bars to 7:/)
           expect(MB::Sound.stop(:fd, fade: 0).to_s).to match(/\Astop :fd landed 1:[\d.]+\z/)
           expect { MB::Sound.fadeout(:fc, fade: 2, over: 2.bars) }.to raise_error(ArgumentError, /fadeout: give the fade once, fade: \(bars\) or over:/)

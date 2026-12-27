@@ -119,10 +119,11 @@ module MB
         end
 
         # True if player +p+ is left alone by a pause: it is ending (ringing
-        # out, fading out, or stopping) or it plays live input (a track's
+        # out, fading out in seconds, or stopping; a fade in bars waits with the
+        # song, silent) or it plays live input (a track's
         # monitor: the keyboard plays on).
         def pause_exempt?(p)
-          p.ring&.active || p.fading_out || !p.stop_at.nil? || Name[p.name].monitor?
+          p.ring&.active || ((p.fading_out || !p.stop_at.nil?) && !fade_in_bars?(p.fade_out)) || Name[p.name].monitor?
         end
 
         # True if player +p+ plays on a paused transport standing at +from+

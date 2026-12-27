@@ -1592,7 +1592,7 @@ module MB
 
           if value.is_a?(Numeric)
             if over
-              k.ramp_to(value, frames: knob_frames(over), frame: frame, curve: curve, from: from)
+              k.ramp_to(value, frames: knob_length(over), frame: frame, curve: curve, from: from)
             else
               # (a level nobody has heard yet lands without its glide; see
               # Faders#unheard_level?)
@@ -1609,25 +1609,23 @@ module MB
         # turn, and at once where nobody hears the knob yet.
         def going_over(k, over, curve, smooth, from = nil)
           return {} if k.spec.choices? # (a switch never passes through the choices between)
-          return { glide: knob_frames(over), curve: curve, from: from } if over
+          return { glide: knob_length(over), curve: curve, from: from } if over
 
           smooth = knob_heard?(k) && !unheard_level?(k) ? k.spec.smooth : 0 if smooth.nil?
           { glide: (smooth.to_f * k.sample_rate).round }
         end
 
-        # The number of frames in +over+ (bars, a Duration, or a Length) at
-        # the current tempo.
-        def knob_frames(over)
-          rate = output_open? ? sample_rate : 48000
+        # What +over+ (bars, a Duration, or a Length) takes: see
+        # Fades#move_length.
+        def knob_length(over)
           case over
-          when Length
-            Length.samples(over, sample_rate: rate, transport: @transport).round
+          when Length then nil
           when Numeric
             raise ArgumentError, "over: must be a positive number of bars (got #{over.inspect})" unless over.real? && over.finite? && over >= 0
-            (@transport.seconds(over.to_r * @transport.bar_length) * rate).round
           else
             raise ArgumentError, "over: must be bars, a Duration, or a Length (got #{over.inspect})"
           end
+          over.zero? ? 0 : move_length(over, output_open? ? sample_rate : 48000)
         end
 
         # The names of the knobs in snapshot +name+ (every knob if it

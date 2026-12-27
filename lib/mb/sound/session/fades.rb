@@ -3,20 +3,21 @@ module MB
     class Session
       # Fade handling for Session players: default fade lengths in bars, and
       # per-frame gain ramps for fading in, out, and across replacements.
-      # Fade lengths follow the Session's transport tempo when the fade
-      # starts.
+      # A fade given in bars or beats arrives on its bar whatever the tempo
+      # does on the way (Sequence::BarMove); one in seconds takes its seconds.
       #
-      # Ramps are counted in session frames from their first sample (see
-      # Ramp), so a fade starts on the exact sample of its time and has the
+      # Ramps are counted from their first sample (see Ramp), so a fade starts on the exact sample of its time and has the
       # same values whatever the buffer size (a take replays bit for bit at
       # any buffer size; see MB::Sound::Take).
       module Fades
-        # A linear gain ramp from +from+ to +to+ over +length+ frames,
-        # starting at session frame +start+ (where the level is still
+        # A linear gain ramp from +from+ to +to+ over +length+ (a number of
+        # frames, or a Sequence::BarMove that says how far it is), starting at session frame +start+ (where the level is still
         # +from+; it reaches +to+ at +start+ + +length+).  +prev+ is the
         # ramp it replaced (see Ramp.after), whose levels it keeps for the
-        # frames before +start+.
-        Ramp = Struct.new(:from, :to, :start, :length, :prev) do
+        # frames before +start+; +from+ is nil until the ramp is first read
+        # then (what else lands in the buffer may move that level).  +paced+:
+        # +length+ is that of a whole fade, so one from half way takes half.
+        Ramp = Struct.new(:from, :to, :start, :length, :prev, :paced) do
           # A ramp to +to+ over +length+ frames from session frame +frame+,
           # replacing +old+ (a Ramp or nil; +level+ is the level without
           # one): it starts from +old+'s level at +frame+, and frames
@@ -26,17 +27,25 @@ module MB
           # buffer: a track fading in from a scene's fade: and stopped with
           # a fade where the fade-in ended differed by buffer size, up to
           # 0.003; the Session fuzzer's find.)
-          def self.after(old, level, to, frame, length)
-            return new(level, to, frame, length) if old.nil?
-
-            new(old.at(frame), to, frame, length, old)
+          def self.after(old, level, to, frame, length, paced: false)
+            new(old ? nil : level, to, frame, length, old, paced)
           end
+
+          def initialize(*)
+            super
+            self.length = length.from(start) if bars?
+          end
+
+          # True if it counts bars (and waits while the timeline is paused).
+          def bars? = length.is_a?(Sequence::BarMove)
 
           # The level at session frame +frame+.
           def at(frame)
             k = frame - start
             return prev.at(frame) if k < 0 && prev
+            begin!
             return from if k <= 0
+            return length.at(frame) * (to - from) + from if bars?
             return to if k >= length
             k * slope + from
           end
@@ -46,21 +55,35 @@ module MB
             (to - from) / length.to_f
           end
 
-          # True if the ramp has reached +to+ by session frame +frame+.
-          def done?(frame)
-            frame - start >= length
+          # The frame it reaches +to+ on if that is before +limit+ (+frame+ if
+          # it had by then), else nil.
+          def arrival(frame, limit)
+            begin!
+            return length.arrival_in(frame, limit) if bars?
+            at = MB::M.max(start + length, frame)
+            at if at < limit
           end
+
+          # True if the ramp has reached +to+ by session frame +frame+.
+          def done?(frame) = !arrival(frame, frame + 1).nil?
 
           # A Numo::SFloat of the levels for +count+ frames from session
           # frame +frame+ (the same values as #at: each depends only on its
           # frame, so any buffer size gives the same levels).
           def levels(frame, count)
+            begin!
             k0 = frame - start
-            k = Numo::DFloat.new(count).seq(k0)
-            k = k.clip(0, length) if k0 < 0 || k0 + count > length
+            if bars?
+              k = length.progress(frame, count)
+              by = to - from
+            else
+              k = Numo::DFloat.new(count).seq(k0)
+              k = k.clip(0, length) if k0 < 0 || k0 + count > length
+              by = slope
+            end
             # SFloat, since multiplying SFloat audio by a DFloat is ~20x
             # slower in Numo than casting first
-            out = Numo::SFloat.cast(k.inplace * slope + from)
+            out = Numo::SFloat.cast(k.inplace * by + from)
             if k0 < 0 && prev
               n = MB::M.min(count, -k0)
               out[0...n] = prev.levels(frame, n)
@@ -70,6 +93,21 @@ module MB
               self.prev = nil
             end
             out
+          end
+
+          private
+
+          # Reads where it starts from, once.
+          def begin!
+            return unless from.nil? || paced
+            self.from ||= prev.at(start)
+            return unless paced
+            part = (to - from).abs
+            self.length = if part == 0 then 1
+                          elsif bars? then length.scaled(part)
+                          else MB::M.max((part * length).round, 1)
+                          end
+            self.paced = false
           end
         end
 
@@ -102,42 +140,55 @@ module MB
 
         # Sets the default fade-in length in bars (nil, 0, or false for none).
         def fade_in=(bars)
-          @fade_in = bars_or_nil(bars)
+          @fade_in = fade_or_nil(bars)
         end
 
         # Sets the default fade-out length in bars (nil, 0, or false for none).
         def fade_out=(bars)
-          @fade_out = bars_or_nil(bars)
+          @fade_out = fade_or_nil(bars)
         end
 
-        # A declick length (DECLICK_SECONDS) in bars at the current tempo,
-        # for fades that should be as short as possible without clicking.
-        def declick_bars
-          Rational(@transport.whole_notes_of(DECLICK_SECONDS.to_r), @transport.bar_length)
-        end
+        # DECLICK_SECONDS as a length, for fades that should be as short as
+        # possible without clicking.
+        DECLICK = Length::Seconds.new(DECLICK_SECONDS)
 
         private
 
-        # Converts a fade length (a number of bars or a Duration like
-        # 2.beats) to a positive Rational number of bars, or nil for no fade
-        # (nil, false, or 0).
-        def bars_or_nil(bars)
-          bars = Sequence::Duration.bars(bars, @transport.bar_length, transport: @transport)
-          return nil if bars.nil? || bars == false || bars == 0
-          raise ArgumentError, "Fade must be a positive number of bars (got #{bars.inspect})" unless bars.is_a?(Numeric) && bars.finite? && bars > 0
-          Sequence::Duration.rational(bars)
+        # A fade's length as it is kept: a positive Rational number of bars, a
+        # Duration (2.beats), a length in seconds or samples, or nil for no
+        # fade (nil, false, or 0).
+        def fade_or_nil(fade)
+          return nil if !fade || (fade.respond_to?(:zero?) && fade.zero?)
+          fade = fade.in_bars || fade if fade.is_a?(Sequence::Duration)
+          size = fade.is_a?(Length) && fade.fixed? ? fade.to_r : fade
+          raise ArgumentError, "Fade must be a positive number of bars (got #{fade.inspect})" unless size.is_a?(Numeric) && size.finite? && size > 0
+          fade.is_a?(Length) ? fade : Sequence::Duration.rational(fade)
         end
 
-        # The gain change per frame for a fade lasting +bars+ at the current
+        # True if +fade+ (#fade_or_nil) is in bars or beats.
+        def fade_in_bars?(fade) = fade.is_a?(Numeric) || fade.is_a?(Sequence::Duration)
+
+        # The gain change per frame for a fade lasting +fade+ at the current
         # tempo (used by master chain crossfades).
-        def fade_step(bars, rate)
-          1.0 / (@transport.seconds(bars * @transport.bar_length) * rate)
+        def fade_step(fade, rate)
+          1.0 / (fade.is_a?(Length) ? fade.to_samples(sample_rate: rate, transport: @transport) : @transport.seconds(fade * @transport.bar_length) * rate)
         end
 
-        # The number of frames (at least 1) in a fade lasting +bars+ at the
-        # current tempo.
-        def fade_frames(bars, rate)
-          MB::M.max((@transport.seconds(bars * @transport.bar_length) * rate).round, 1)
+        # What a move or fade lasting +length+ takes: a Sequence::BarMove for
+        # bars (a number) and beats, a number of frames for seconds and samples.
+        # The one place that says so.
+        def move_length(length, rate)
+          case length
+          when Sequence::Duration then Sequence::BarMove.new(@transport, length.in_bars || length.whole_notes, unit: length.in_bars ? :bars_run : :notes_run)
+          when Length then length.to_samples(sample_rate: rate, transport: @transport).round
+          else Sequence::BarMove.new(@transport, Sequence::Duration.rational(length))
+          end
+        end
+
+        # #move_length for a fade (the declick for nil): at least a frame.
+        def fade_length(fade, rate)
+          l = move_length(fade || DECLICK, rate)
+          l.is_a?(Integer) ? MB::M.max(l, 1) : l
         end
 
         # A player's fade level at session frame +frame+.
@@ -149,8 +200,7 @@ module MB
         # level there, at the speed of a full fade over +bars+ (so a player
         # still fading in fades out sooner).
         def start_fade_out(p, frame, bars, rate)
-          level = fade_level(p, frame)
-          p.ramp = Ramp.after(p.ramp, p.gain, 0.0, frame, MB::M.max((level * fade_frames(bars, rate)).round, 1))
+          p.ramp = Ramp.after(p.ramp, p.gain, 0.0, frame, fade_length(bars, rate), paced: true)
           p.fading_out = true
         end
 

@@ -329,8 +329,9 @@ module MB
         # MB::Sound::Curve or nil for linear).  +from+ is the value on the
         # frame before +start+, filled in when the ramp begins (unless
         # given).
-        # +terms+ are the ramp's Param::Scale#ramp_terms, filled in when it
-        # first renders.
+        # +length+ is a Sequence::BarMove for a ramp in bars, which arrives on
+        # its bar.  +terms+ are the ramp's Param::Scale#ramp_terms, filled in
+        # when it first renders.
         Ramp = Struct.new(:start, :length, :to, :curve, :from, :terms)
 
         # Follows +source+ (a sampler) from frame +start+ on.  +map+ (a
@@ -343,7 +344,7 @@ module MB
         # and products: MIDI::Param::Graph), counted from +time+, so
         # #value_at can answer any position exactly (beats-timing-1).
         # +knobs+ are the knobs that the source reads (#follows_me?).
-        # +glide+ is how many frames it takes to go over to the source from
+        # +glide+ is how many frames (or a Sequence::BarMove) it takes to go over to the source from
         # +from+ (the knob's value as it starts, unless given), in the knob's
         # scale and along +curve+ (nil: evenly); +gate+ is how far it is,
         # and +last+ where it goes if the source ends on the way.
@@ -1674,7 +1675,7 @@ module MB
         end
 
         # True for a Ramp no longer than the knob's own smoothing: a plain turn.
-        private def glide?(ramp) = ramp.length <= (@spec.smooth.to_f * @sample_rate).round
+        private def glide?(ramp) = ramp.length.is_a?(Integer) && ramp.length <= (@spec.smooth.to_f * @sample_rate).round
 
         # The next frame anything can read: a knob at rest doesn't count
         # frames (#resting?), so its Session's where that is later (a turn
@@ -1745,15 +1746,17 @@ module MB
           add_segment(Hold.new(frame, @spec.clamp(value)))
         end
 
-        # Ramps to +value+ over +frames+ frames starting on frame +frame+,
+        # Ramps to +value+ over +frames+ frames (or a Sequence::BarMove: a
+        # length in bars) starting on frame +frame+,
         # shaped by +curve+ (an MB::Sound::Curve, a curve name like :smooth,
         # or nil for straight in the knob's scale), from where the knob is
         # (or from +from+: a jump there first).  Returns self.
         def ramp_to(value, frames:, frame:, curve: nil, from: nil)
-          frames = frames.round
-          return add_segment(Hold.new(frame, @spec.clamp(value))) if frames <= 1
+          bars = frames.is_a?(Sequence::BarMove)
+          frames = frames.round unless bars
+          return add_segment(Hold.new(frame, @spec.clamp(value))) if !bars && frames <= 1
           # (a switch over a length lands at its end)
-          return add_segment(Hold.new(frame + frames, @spec.clamp(value))) if @spec.choices?
+          return add_segment(bars ? Ramp.new(frame, frames, @spec.clamp(value)) : Hold.new(frame + frames, @spec.clamp(value))) if @spec.choices?
 
           curve = MB::Sound::Curve.from(curve)
           curve = nil if curve.respond_to?(:name) && curve.name == :linear
@@ -1786,7 +1789,7 @@ module MB
           end
           pure = transport && time && map.nil? && Knob.timeline_pure?(node) ? node : nil
           curve = curve.nil? || curve == :linear ? nil : MB::Sound::Curve[curve]
-          glide = nil if glide && glide <= 1
+          glide = nil if glide.is_a?(Integer) && glide <= 1
           add_segment(Follow.new(frame, source, map, nodes, label || Knob.label_of(node), time, pure, read, glide, (@spec.clamp(from) if from && glide), curve))
         end
 
@@ -1822,7 +1825,7 @@ module MB
             seg.timeline_nodes.each { |n| start_followed(n, time, transport) }
           end
           seg.start = frame
-          seg.glide = (glide if glide && glide > 1)
+          seg.glide = (glide unless glide.is_a?(Integer) && glide <= 1)
           seg.from = (@spec.clamp(from) if from && seg.glide)
           seg.curve = curve.nil? || curve == :linear ? nil : MB::Sound::Curve[curve]
           seg.gate = nil
@@ -2014,6 +2017,8 @@ module MB
         def add_segment(seg)
           @lock.synchronize {
             seg.start = @next_frame if seg.start < @next_frame
+            seg.length = seg.length.from(seg.start) if seg.is_a?(Ramp) && seg.length.is_a?(Sequence::BarMove)
+            seg.glide = seg.glide.from(seg.start) if seg.is_a?(Follow) && seg.glide.is_a?(Sequence::BarMove)
             @pending.reject! { |s| s.start == seg.start && !s.is_a?(Move) }
             idx = @pending.bsearch_index { |s| s.start > seg.start } || @pending.length
             @pending.insert(idx, seg)
@@ -2070,11 +2075,20 @@ module MB
               out[pos...stop] = seg.value unless MB::Sound::Kernels.fill_range(out, pos, stop, seg.value)
               @value = seg.value
             when Ramp
+              if seg.length.is_a?(Sequence::BarMove)
+                # (as far as its line goes straight, or it is there)
+                n = seg.length.line(f + 1, n)
+                ends = MB::M.max(seg.length.arrival, f + 1)
+                n = MB::M.min(n, ends - f)
+                stop = pos + n
+              else
+                ends = seg.start + seg.length
+              end
               out[pos...stop] = ramp_values(seg, f, n) unless ramp_into(out, pos, seg, f, n)
-              if f + n >= seg.start + seg.length
+              if f + n >= ends
                 # Done: hold the target from here on
-                @value = seg.to
-                @segment = Hold.new(seg.start + seg.length, seg.to)
+                @value = out[stop - 1] = seg.to
+                @segment = Hold.new(ends, seg.to)
               else
                 @value = out[stop - 1]
               end
@@ -2163,14 +2177,21 @@ module MB
 
         # A ramp's values for +n+ frames from frame +f+: the value on frame
         # start + j is from + (to - from) * curve((j + 1) / length), in the
-        # knob's scale, and exactly +to+ from the last frame on.
+        # knob's scale, and exactly +to+ from the last frame on.  A ramp in
+        # bars has its line (Sequence::BarMove#line) for (j + 1) / length.
         def ramp_values(seg, f, n)
           j0 = f - seg.start
           t = @ramp_t
           t = @ramp_t = Numo::DFloat.new(n) if t.nil? || t.length != n
           t.seq(j0 + 1)
-          t.inplace / seg.length
-          ends = j0 + n >= seg.length
+          if (bars = seg.length).is_a?(Sequence::BarMove)
+            t.inplace * bars.step + bars.first
+            ends = f + n >= bars.arrival
+            t[n - 1] = 1.0 if ends
+          else
+            t.inplace / seg.length
+            ends = j0 + n >= seg.length
+          end
           t.inplace.clip(0.0, 1.0) if ends
           # (in place but on the last frames, which read t again below)
           c = seg.curve ? (ends ? seg.curve.map(t) : seg.curve.map!(t, ramp_scratch(n))) : t
@@ -2195,19 +2216,31 @@ module MB
         # #ramp_values written into out[pos, n] in C (Kernels.knob_ramp and
         # .knob_ramp_fader, the fader taper's: the same values) for ramps
         # without a curve or with a linear or smoothstep one; false for
-        # others.
+        # others.  A ramp in bars goes there one line at a time, straight ones
+        # only: a line that never ends, by its slope and where it would start.
         def ramp_into(out, pos, seg, f, n)
+          return false if @spec.choices?
           cv = seg.curve
           kind = cv.nil? || cv.equal?(MB::Sound::Curve.linear) ? 0 : (cv.equal?(MB::Sound::Curve.smoothstep) ? 1 : nil)
           return false unless kind
 
           k, a, b = ramp_terms(seg)
+          length = seg.length
+          if length.is_a?(Sequence::BarMove)
+            return false unless kind == 0
+            a += k * length.first
+            k *= length.step * ENDLESS
+            length = ENDLESS
+          end
           if @spec.curve == :fader
             sc = @spec.scale
-            return !!MB::Sound::Kernels.knob_ramp_fader(out, pos, n, f - seg.start, seg.length, kind, k, a, sc.lo.to_f, (sc.hi - sc.lo).to_f, seg.to)
+            return !!MB::Sound::Kernels.knob_ramp_fader(out, pos, n, f - seg.start, length, kind, k, a, sc.lo.to_f, (sc.hi - sc.lo).to_f, seg.to)
           end
-          !!MB::Sound::Kernels.knob_ramp(out, pos, n, f - seg.start, seg.length, kind, @spec.curve == :exp, k, a, b, seg.to)
+          !!MB::Sound::Kernels.knob_ramp(out, pos, n, f - seg.start, length, kind, @spec.curve == :exp, k, a, b, seg.to)
         end
+
+        # More frames than any ramp has (a power of two divides exactly).
+        ENDLESS = 1 << 40
 
         # Ramp +seg+'s Param::Scale#ramp_terms (computed once per ramp).
         def ramp_terms(seg)
@@ -2225,9 +2258,16 @@ module MB
         # over to them (Follow#glide): between where the knob was and there, in
         # its scale, and exactly +v+ from the glide's last frame on.
         def go_over(seg, v, f, n)
-          levels = seg.gate.glide(n, @sample_rate)
-          seg.gate = nil unless seg.gate.moving?
-          return v if levels.nil?
+          if seg.glide.is_a?(Sequence::BarMove)
+            levels = seg.glide.progress(f + 1, n)
+            done = seg.glide.arrival_in(f + 1, f + 1 + n)&.-(f + 1)
+            seg.gate = nil if done
+          else
+            levels = seg.gate.glide(n, @sample_rate)
+            seg.gate = nil unless seg.gate.moving?
+            return v if levels.nil?
+            done = seg.start + seg.glide - f - 1
+          end
 
           to = v.is_a?(Numo::NArray) ? Numo::DFloat.cast(v) : Numo::DFloat.new(n).fill(v)
           levels = seg.curve.map(Numo::DFloat.cast(levels)) if seg.curve
@@ -2243,8 +2283,7 @@ module MB
             out = scale.value(out.not_inplace!)
           end
           out = out.not_inplace!
-          done = seg.start + seg.glide - f - 1
-          out[done..] = to[done..] if done < n
+          out[done..] = to[done..] if done && done < n
           out
         end
 

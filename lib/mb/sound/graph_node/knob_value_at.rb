@@ -56,7 +56,7 @@ module MB
 
             frame ||= frame_of_position(pos)
             snap = @lock.synchronize {
-              if pos && frame && (seg = @segment).is_a?(Follow) && seg.pure && frame >= pure_from(seg) && @pending.none? { |p| p.start <= frame }
+              if pos && frame && (seg = @segment).is_a?(Follow) && seg.pure && gone_over?(seg, frame) && @pending.none? { |p| p.start <= frame }
                 # (a timeline-pure follow: its value at the position, unless
                 # a turn queued in the Session lands before it)
                 return pure_value(seg, pos) if frame < @next_frame || queued_segments(pos, frame).empty?
@@ -101,11 +101,12 @@ module MB
 
           private
 
-          # The first frame from which a follow says what its source is alone:
-          # its start (a note there reads where a plain turn goes, not the 5 ms
-          # on the way), or the end of an `over:`.
-          def pure_from(seg)
-            seg.glide && seg.glide > (@spec.smooth.to_f * @sample_rate).round ? seg.start + seg.glide : seg.start
+          # True if on +frame+ a follow says what its source is alone: from its
+          # start (a note there reads where a plain turn goes, not the 5 ms on
+          # the way), or from the end of an `over:`.
+          def gone_over?(seg, frame)
+            return frame >= seg.start && seg.glide.at(frame) >= 1 if seg.glide.is_a?(Sequence::BarMove)
+            frame >= (seg.glide && seg.glide > (@spec.smooth.to_f * @sample_rate).round ? seg.start + seg.glide : seg.start)
           end
 
           # The value of timeline-pure follow +seg+ (see Follow) at timeline
@@ -183,10 +184,11 @@ module MB
             when Ramp
               from = seg.from || before
               j = f - seg.start
-              return seg.to if j + 1 >= seg.length
               return from if j < 0
+              t = seg.length.is_a?(Sequence::BarMove) ? seg.length.at(f + 1) : (j + 1).to_f / seg.length
+              return seg.to if t >= 1
+              return from if @spec.choices?
 
-              t = (j + 1).to_f / seg.length
               c = seg.curve ? seg.curve.map([t])[0] : t
               @spec.scale.between(from, seg.to, c) # (the ramp's formula: Param::Scale#ramp_terms)
             when Follow
