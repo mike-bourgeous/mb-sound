@@ -166,12 +166,20 @@ RSpec.describe(MB::Sound::Arrangement, :aggregate_failures) do
     expect((again[0...n] - out[0...n]).abs.max).to be < 1e-6
   end
 
-  it 'plays bg on the next bar where the clip is over by then, once however often it is typed, beside an fx that waits' do
+  it 'plays it with bg on the next bar, once however often it is typed, beside an fx that waits' do
     { 'bg' => ['bg :x'], 'bg, bg' => ['bg :x', 'bg :x'], 'bg clip' => ['bg :x, $c'], 'fx, bg' => ['fx :x, ->(s) { s * 1 }', 'bg :x'] }.each do |what, lines|
       out = perform({ 0 => [*pluck, 'bg :x, $c'], 0.7 => lines }, 1.5)
       p = peaks(out, [0, 1])
       expect(p[1]).to be_within(0.1 * p[0]).of(p[0]), "#{what}: #{p}"
+      expect(sessions.last.undo_steps.length).to eq(what == 'fx, bg' ? 3 : 2), what
     end
+  end
+
+  # (as bg, which says "already playing")
+  it 'changes nothing for a go typed while the notes play' do
+    head = [gates[0], '$c = seq(C3, D3).n2', 'scene :a, x: $c', 'go :a']
+    alone, typed = [{}, { 0.7 => ['go :a'] }].map { |more| perform({ 0 => head, **more }, 2) }
+    expect(typed).to eq(alone)
   end
 
   it 'leaves alone what still plays: a loop, a one-shot longer than the section, a track the scene gives no clip' do
