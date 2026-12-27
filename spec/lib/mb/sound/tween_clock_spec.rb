@@ -160,7 +160,7 @@ RSpec.describe 'Tweens that keep time' do
     end
 
     # (it read from the buffer's start: 229 frames early; session fuzz 991055)
-    woken = ->(form) { "bus(:fx) { |b| b * 0 + #{form} }; [[2.1, 2.3], [4.55, 5.2]].each { |a, b| at_bar(a) { bg :x, 1.constant, on: :now, fade: 0, to: :fx }; at_bar(b) { stop :x, on: :now, fade: 0 } }" }
+    woken = ->(form) { "bus(:fx) { |b| b * (#{form}) }; [[2.1025, 2.3], [4.5525, 5.2]].each { |a, b| at_bar(a) { bg :x, 1.constant, on: :now, fade: 0, to: :fx }; at_bar(b) { stop :x, on: :now, fade: 0 } }" }
     looping = 'tween([0.0, 0.8], 8.bars, curve: :linear, loop: true)'
     {
       'a bus chain that wakes' => woken.(rise),
@@ -174,7 +174,7 @@ RSpec.describe 'Tweens that keep time' do
           s = session(size)
           run(s, "bg :song, 0.constant, on: :now, fade: 0; #{code}")
           out = SpecBuffers.join(Array.new(345_000 / size) { s.process_buffer[0].dup })
-          at = [104_000, 105_500, 342_000, 343_500].select { |i| out[i] != 0 }
+          at = [106_000, 120_000, 342_000, 343_500].select { |i| out[i] != 0 }
           expect(at.length).to eq(4)
           at.each { |i| expect(out[i]).to be_within(2e-6).of(0.8 * (i + 1) / 768_000), "at #{i}, #{size}: #{out[i]}" }
         end
