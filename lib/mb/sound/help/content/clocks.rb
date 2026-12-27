@@ -86,8 +86,9 @@ module MB
         loop spans that long: `bowl.over(19.7.seconds)`, the same as
         `bowl.clocked(19.7.seconds)`).  Stretching a clip to fit bars is not a
         clock (scale its notes with `.stretch`).  Turns and the fades of
-        `bg`, `stop`, and `mute` in bars arrive on their bar whatever the tempo does on the way (`pause` holds
-        them); in seconds (`over: 10.seconds`) they take their seconds.  `clip % x` is the clock by
+        `bg`, `stop`, and `mute` in bars arrive on their bar whatever the
+        tempo does on the way (`pause` holds them); in seconds (`over:
+        10.seconds`) they take their seconds.  `clip % x` is the clock by
         type too.  The tables below are the code's own (ArgTypes).
       TEXT
       section(&Help.arg_type_section(:over))
