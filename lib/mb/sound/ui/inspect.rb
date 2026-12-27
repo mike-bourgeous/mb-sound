@@ -1026,8 +1026,10 @@ module MB
                                 section: r.section == :other ? :mod : r.section, what: r.section == :other ? 'unsorted'.freeze : r.what, dest: r.dest, voice: r.voice, part: r.part, rank: r.rank, channels: r.channels, param_knobs: pk,
                                 param_feeds: pf, notes: Inspect.notes_of(n))
             # (a node inside an effect with nothing of its own to show: its
-            # settings are the effect's)
-            info = info.with(section: :plumbing, what: 'effect internals') if shown_of[i] && shown_of[i].cells.nil? && snap.values.empty? && !info.preview
+            # settings are the effect's.  Not an effect in `fx` whose written
+            # numbers are all knobs now: the ones its call leaves out, a
+            # delay's wet, are entries of this row alone; surface-columns-1)
+            info = info.with(section: :plumbing, what: 'effect internals') if shown_of[i] && shown_of[i].cells.nil? && snap.values.empty? && !info.preview && !(insert.key?(n) && left_out?(n))
             [n, info, r.nodes, extras, shown_of[i], r.twin]
           }
 
@@ -1407,6 +1409,16 @@ module MB
 
         # The detail of a knob param joined to a row (see .snapshot).
         KNOB = 'knob'.freeze
+
+        # True if +node+'s recorded call leaves a setting at its default
+        # (Gatherer#entries_of offers those).
+        def left_out?(node)
+          lb = Arrangement::LiteralBinding
+          c = lb.call_of(node) or return false
+          (lb.dsl_defaults(c).keys - c.kwargs.keys - Gatherer::INTERNAL_SETTINGS).any?
+        rescue StandardError
+          false
+        end
 
         # The literal arguments of +node+'s recorded call missing from
         # +values+ (see .snapshot), as { name => ParamValue }.
