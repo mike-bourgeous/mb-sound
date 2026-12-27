@@ -15,7 +15,7 @@ module MB
           attr_reader :outputs, :frequency
 
           def initialize(job, pace, scopes)
-            @copy = PatchRender.build(job, PatchRender::RATES.last, pace, scopes, plan: false)
+            @copy = PatchRender.build(job, PatchRender::RATES.last, pace, scopes, plan: false, turned: true)
             raise Plot::Wiring::CopyError, @copy.error if @copy.error
 
             PatchRender.restore(@copy)

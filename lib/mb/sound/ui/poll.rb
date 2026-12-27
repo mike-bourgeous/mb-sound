@@ -256,10 +256,18 @@ module MB
                                   tuning: s.tuning, channels: s.instance_variable_get(:@channels) || 2, note: note&.freeze,
                                   words: "#{name} #{info.code}".freeze, live: walk[:live], frames: (walk[:frames] ||= -> { s.frames_rendered }),
                                   thread: (walk[:thread] ||= -> { s.render_thread }), drive_mode: s.container?(name)&.drive_mode || s.drive_mode,
-                                  echo_dry: s.container?(name)&.echo_dry || s.echo_dry)
+                                  echo_dry: s.container?(name)&.echo_dry || s.echo_dry, cells: !!s.container?(name)&.inner,
+                                  wired: wired_knobs(s, name))
         rescue StandardError => e
           warn_once(e)
           nil
+        end
+
+        # PatchRender::Source#wired for track +name+, or nil.
+        def wired_knobs(s, name)
+          own = "#{name}/"
+          found = s.knobs.filter_map { |n, k| [n, k.heard] if !k.cables.empty? && n.start_with?(own) }
+          found.to_h.freeze unless found.empty?
         end
 
         # The clocks (Session#clocks: its own mutex; positions read without

@@ -92,6 +92,80 @@ RSpec.describe('UI wiring pane', :aggregate_failures) do
     expect(@session.frames_rendered).to eq(before) # (the live graph wasn't played)
   end
 
+  # "wiring view did not seem to get updated for highpass change" (2026-12-26):
+  # the box said 35 Hz as the track played 229.  The panel's knobs moved the
+  # picture; a number in the code, a knob once it turns, did not.
+  describe 'a number the code wrote' do
+    before do
+      in_set do
+        MB::Sound.track(:saw) { |c| c.synth(voices: 2) { |v| (v.hz.saw.filter(:highpass, cutoff: 35) * v.amp_env(0, 0.2, 0.5, 0.1) * 0.5).softclip(0.5, 1) } }
+      end
+      130.times { @session.process_buffer } # (it lands at the next bar)
+      @now = 0.0
+      state[:driver] = pr::Driver.new(clock: -> { @now }, worker: pr::InlineWorker.new(ui::WiringRender))
+    end
+
+    def in_set(&) = MB::Sound::Session.with_context(session: @session, &)
+    def settle = 20.times { @session.process_buffer }
+
+    # The settings each box shows, once the picture has caught up.
+    def boxes
+      settle
+      2.times do
+        @now += 1
+        slow, knobs = @poll.call([:inspect, :render])
+        values = knobs.map { |n, k| ui::KnobValue.new(name: n, value: k.value, spec: k.spec, cc: nil, learning: false, bits: nil) }
+        draw(with: ui_fake_snapshot.with(slow: slow, knobs: values))
+      end
+      expect(state[:driver].shown.error).to be_nil
+      state[:driver].shown.snapshot
+    end
+
+    def row(name) = boxes.parts.flat_map(&:rows).to_h[name]
+
+    it 'shows as turned, put back by an undo, and with an LFO on it' do
+      cut = @session.knobs.keys.find { |n| n.end_with?('/cutoff') }
+      expect(row('cutoff')).to eq('35 Hz')
+      in_set { MB::Sound.turn(cut, 229) }
+      expect(row('cutoff')).to eq('229 Hz')
+      in_set { MB::Sound.undo }
+      expect(row('cutoff')).to eq('35 Hz')
+      in_set { MB::Sound.turn(cut, 0.5.hz.sine.at(300..900)) }
+      expect(row('cutoff').to_f).to be_between(290, 910)
+      in_set { MB::Sound.undo; MB::Sound.wire(cut, 0.5.hz.lfo, 1.oct) }
+      expect(row('cutoff').to_f).not_to eq(35)
+      in_set { MB::Sound.unwire(cut) }
+      expect(row('cutoff')).to eq('35 Hz')
+    end
+
+    it 'leaves the boxes as they were for what was not turned' do
+      before = boxes
+      expect(before.parts.map(&:name)).not_to include('around') # (`* 0.5` is a level on its cable)
+      env = @session.knobs.keys.find { |n| n.end_with?('/decay') }
+      expect(row('decay')).to eq('♪') # (no number yet: the code's)
+      in_set { MB::Sound.turn(env, 0.05) }
+      after = boxes
+      expect(after.parts.map(&:name)).to eq(before.parts.map(&:name))
+      expect(row('decay')).to start_with('0.05')
+    end
+  end
+
+  # "This broke the wiring view" (2026-12-26): the copy of a knob whose
+  # declaration lets it leave its range (an attack of 0 s) was limited to it,
+  # which raises where a copy is built.
+  it 'draws a sound with a time of 0, and one whose number is limited to its range' do
+    MB::Sound::Session.with_context(session: @session) do
+      MB::Sound.track(:saw) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.amp_env(0, 0.2, 0.5, 0.1) } }
+    end
+    40.times { @session.process_buffer }
+    expect(draw).to include('saw', 'env')
+    MB::Sound.live = true
+    expect(MB::Sound::Internal.strictly { MB::Sound::Param.new(name: :x, default: 0.0, range: 0.5..1.0).default }).to eq(0.5)
+    expect { MB::Sound::Param.new(name: :x, default: 0.0, range: 0.5..1.0) }.to output(/limited to 0.5/).to_stderr
+  ensure
+    MB::Sound.live = false
+  end
+
   it 'draws on workers, off the calling thread, when it is not inline' do
     pr.inline = false
     s = snap

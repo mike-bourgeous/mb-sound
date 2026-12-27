@@ -1190,6 +1190,16 @@ module MB
         Thread.current.thread_variable_set(:mb_sound_strict, old)
       end
 
+      # LiveMethods#live_error for +error+, which says that a value was limited to
+      # its range: what it was read for goes on with the limited one.  So a
+      # copy built for a picture at the console (.strictly) goes on too, and
+      # quietly, since the track it copies said it already.
+      def limited(error)
+        return nil if MB::Sound.instance_variable_get(:@live) && !MB::Sound.live?
+
+        MB::Sound.live_error(error)
+      end
+
       # Runs the block with a root generator of the calling thread's own,
       # started from +seed+: every draw from the root generator on this
       # thread (RandomMethods#seed, #with_seed, #next_seed, Synth lane
