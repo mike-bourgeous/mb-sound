@@ -174,7 +174,7 @@ module MB
         context = Session.context
         now = session.now
         typed = context&.take_line&.last&.issued&.pos
-        now = typed if typed && typed < now && context.now.nil? && context.time.nil?
+        now = typed if typed && typed < now && ArrangementMethods.console_line?
         return false unless @at.whole_notes(session.transport) < now
         unless context&.replaying?
           MB::Sound.live_error(ArgumentError.new("at: #{@at.inspect} has already passed (the timeline is at #{Session::Stamp.at(now.to_r, session.transport)}), so this line is left out"))
