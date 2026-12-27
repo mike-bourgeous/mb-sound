@@ -45,6 +45,7 @@ module MB
           @frames = 0
           @base_times = {}
           @gm_nodes = {}
+          @gm_factors = {} # (the controllers that scale them, by segment: #gm_factor)
           @start_time = nil
           @idle_at_start = nil
           @grid_buf = nil
@@ -310,9 +311,7 @@ module MB
 
         # What the GM2 controller of segment +name+ multiplies its time by now.
         def gm_factor(name)
-          return 1 unless @gm
-          node = @notes.public_send(GM_TIMES.fetch(self.class.segment_role(names.index(name), release_node)))
-          node = GraphNode.climb_tee_tree(node)
+          node = @gm_factors[name] if @gm
           node.respond_to?(:value) ? node.value : 1
         end
 
@@ -416,6 +415,7 @@ module MB
                    GraphNode::Tee.at_rate(time, rate) * factor
                  end
 
+          @gm_factors[segment] = GraphNode.climb_tee_tree(factor)
           @gm_nodes[segment] = GraphNode::Tee.at_rate(node, @sample_rate)
           node
         end
@@ -431,6 +431,7 @@ module MB
         # Destroys the Tee branches of a scaling node that is no longer used
         # (see #gm_time), so the shared controller's Tee stops feeding it.
         def drop_gm_node(segment)
+          @gm_factors.delete(segment)
           node = @gm_nodes.delete(segment)
           return unless node
 

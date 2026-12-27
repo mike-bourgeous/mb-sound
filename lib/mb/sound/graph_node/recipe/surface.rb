@@ -45,7 +45,7 @@ module MB
               reason: 'readers, stream plumbing, and checks the Synth calls while sampling',
               names: %i[
                 control_specs control_stream controls envelopes level level_check quiet_check note_stream stream
-                frequency_for to_midi_stream register keys grid_end_frame
+                frequency_for to_midi_stream register keys grid_end_frame own_key_trigger part_legato part_retrigger volume_envelopes
               ],
             },
             'MB::Sound::Envelope' => {
@@ -58,8 +58,8 @@ module MB
               ],
             },
             'MB::Sound::Notes::NoteEnvelope' => {
-              reason: 'readers, and where a Session moves it on as its graph starts',
-              names: %i[arrive base_times notes],
+              reason: 'readers (some asked while sampling), and where a Session moves it on as its graph starts',
+              names: %i[amp! arrive base_times notes release_seconds strike_depth struck_seconds],
             },
             'MB::Sound::GraphNode::Channels' => {
               reason: 'readers (channel access is recorded as element access, see ELEMENT_ACCESS)',
