@@ -234,7 +234,7 @@ module MB
             src = @variations.empty? && share != false ? with_events(whole) : self
             share = false if src.equal?(self)
             notes, = Clip.bake_notes(src, apply, transport)
-            events = notes.map { |start, length, value, velocity| Event.new(start: start, length: length, value: value, velocity: velocity, legato: share) }
+            events = notes.map { |start, length, value, velocity, slid| Event.new(start: start, length: length, value: value, velocity: velocity, slid: slid, legato: slid ? nil : share) }
             # (it ends where its last note's written length does)
             part = share == false && (l = @events.map(&:legato).uniq).length == 1 && l[0].is_a?(Rational) && l[0] < 1 ? l[0] : 1
             return Clip.new(events, length: [@length, *events.map { |e| e.start + e.length / part }].max, seed: @seed, performed: @performed)
@@ -256,8 +256,8 @@ module MB
           # copies that play the same cycles in loop order
           from = @length * warm
           to = from + @length * cycles
-          events = notes.select { |start, *| start >= from && start < to }.map { |start, length, value, velocity|
-            Event.new(start: start - from, length: length, value: value, velocity: velocity, legato: share)
+          events = notes.select { |start, *| start >= from && start < to }.map { |start, length, value, velocity, slid|
+            Event.new(start: start - from, length: length, value: value, velocity: velocity, slid: slid, legato: slid ? nil : share)
           }
           Clip.new(events, length: @length * cycles, loop: true, seed: @seed, align: @align, performed: @performed)
         end
@@ -505,7 +505,7 @@ module MB
           shift = lo < 0 ? -lo : 0r
           clip = Clip.new(events.map { |e| e.with(start: e.start + shift, probability: nil, condition: nil) }, length: length + shift)
           notes, _, after = bake_notes(clip, apply, Transport.new(bpm: bpm, bar_length: bar_length), start: start - shift, counters: counters)
-          [notes.map { |start, len, value, velocity| Event.new(start: start - shift, length: len, value: value, velocity: velocity, legato: legato) }, after]
+          [notes.map { |start, len, value, velocity, slid| Event.new(start: start - shift, length: len, value: value, velocity: velocity, slid: slid, legato: slid ? nil : legato) }, after]
         end
 
         # A non-looping clip of +total+ copies of this loop's cycles
@@ -529,7 +529,7 @@ module MB
 
         # Plays +clip+ (not looping) through +apply+ at +transport+'s tempo
         # and returns [notes, tail]: notes as [start, length, value,
-        # velocity] in whole notes, and how far (whole notes) the output
+        # velocity, slid] in whole notes, and how far (whole notes) the output
         # ran past the clip's end.  The transforms' timeline is at +start+
         # (whole notes) where the clip starts, so params and grids read the
         # positions the notes have in the clip being baked (the clip source
@@ -562,16 +562,28 @@ module MB
               when :note_on then open[[e.channel, e.note]] << e
               when :note_off
                 on = open[[e.channel, e.note]].shift
-                notes << [TempoMap.whole_notes_for(on.time, wnps), TempoMap.whole_notes_for(e.time - on.time, wnps), on.note, on.velocity] if on
+                notes << [TempoMap.whole_notes_for(on.time, wnps), TempoMap.whole_notes_for(e.time - on.time, wnps), on.note, on.velocity, on.slid] if on
               end
             end
             t += step
           end
-          open.each_value { |list| list.each { |on| notes << [TempoMap.whole_notes_for(on.time, wnps), TempoMap.whole_notes_for(last - on.time, wnps), on.note, on.velocity] } }
+          open.each_value { |list| list.each { |on| notes << [TempoMap.whole_notes_for(on.time, wnps), TempoMap.whole_notes_for(last - on.time, wnps), on.note, on.velocity, on.slid] } }
 
           after = transforms.map(&:counters)
-          [notes.sort_by.with_index { |n, i| [n[0], i] }, MB::M.max(TempoMap.whole_notes_for(last, wnps) - clip.length, 0r), (after.freeze if after.any?)]
+          [slides_back(notes.sort_by.with_index { |n, i| [n[0], i] }), MB::M.max(TempoMap.whole_notes_for(last, wnps) - clip.length, 0r), (after.freeze if after.any?)]
         end
+
+        # +notes+ of .bake_notes with the mark of a slide where a clip has it,
+        # on the note it leads from: the last that sounds as one that a slide
+        # led to (MIDI::Event#slid?) starts.
+        def self.slides_back(notes)
+          to = notes.each_index.select { |i| notes[i][4] }
+          return notes if to.empty?
+
+          from = to.filter_map { |i| (0...i).reverse_each.find { |j| notes[j][0] < notes[i][0] && notes[j][0] + notes[j][1] >= notes[i][0] } }
+          notes.each_with_index.map { |n, i| [*n[0, 4], from.include?(i) ? true : nil] }
+        end
+        private_class_method :slides_back
 
         DERIVATIONS_FEEL = [:humanize, :quantize, :swing, :chance, :maybe, :every, :bake].freeze
         track_derivations(*DERIVATIONS_FEEL)

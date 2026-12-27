@@ -131,10 +131,11 @@ module MB
       # the next note on.  The number of voices and what each one is are the
       # synth's structure.
       include GraphNode::Declared
+      include Unsaid
       option :priority, -> { MIDI::Allocator::PRIORITIES }, role: :pitch, tier: :note, description: 'Which held note one voice plays',
         read: -> { @allocator.mono? ? @allocator.priority : nil }, write: ->(m) { @allocator.priority = m }
       option :legato, [false, true], role: :time, tier: :note, description: "Legato notes go on through every part that doesn't say itself; false: they strike",
-        read: -> { @allocator.mono? ? @part_legato != false : nil }, write: ->(v) { set_parts(legato: v) unless @part_legato.nil? && v }
+        read: -> { @allocator.mono? ? unsaid(:legato, @part_legato, @part_legato != false) : nil }, write: ->(v) { set_parts(legato: said(:legato, v)) }
       option :glide_mode, %i[last voice off], role: :pitch, tier: :note, description: 'Where a note glides from',
         read: -> { @allocator.mono? ? nil : (@allocator.glide_mode || :off) }, write: ->(m) { @allocator.glide_mode = m }
       option :same_key, -> { MIDI::Allocator::SAME_KEY_MODES }, role: :time, tier: :note, description: 'What a key played again while it is down does',

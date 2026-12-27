@@ -65,6 +65,7 @@ module MB
       class Glide < Number
         include Joins
         include MeetSettings
+        include Unsaid
 
         # The glide time as given (seconds, a node, or :gm).
         attr_reader :time
@@ -121,9 +122,9 @@ module MB
         param :overshoot, -> { (0.0..1.0).at(0.0) }, role: :shape, off: 0.0, deliver: true, description: 'How far past the note a glide goes before it settles',
           read: -> { @curve.nil? ? @overshoot : nil }, write: ->(v) { @overshoot = v.to_f; @overshoot_k = Glide.overshoot_k(@overshoot) }
         param :retrigger, -> { (0.0..1.0).at(1.0) }, role: :time, tier: :note, deliver: true, description: 'How much of the way a struck note jumps: 1 all of it, 0 none (it slides from the last note)',
-          read: -> { jump }, write: ->(v) { @retrigger = v.to_f unless @retrigger.nil? && v == jump }
+          read: -> { unsaid(:retrigger, @retrigger, jump) }, write: ->(v) { @retrigger = said(:retrigger, v.to_f) }
         option :legato, [false, true], role: :time, tier: :note, description: 'Legato notes glide; false: they do as struck ones',
-          read: -> { !mono_voice? ? nil : glides_legato? }, write: ->(v) { @legato = v unless @legato.nil? && v == glides_legato? }
+          read: -> { !mono_voice? ? nil : unsaid(:legato, @legato, glides_legato?) }, write: ->(v) { @legato = said(:legato, v) }
         # (a curve's tables are built for its size and wiggles)
         option :shape, -> { MB::Sound::Curve::NAMES.keys }, role: :shape, tier: :swap, description: 'The curve a glide follows', read: -> { nil }
         exempt :cycles, "goes with the shape's tables: a swap once shape is"

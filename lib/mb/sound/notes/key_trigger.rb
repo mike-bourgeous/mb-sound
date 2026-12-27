@@ -99,7 +99,7 @@ module MB
           when :note_off
             if @stack.note_off(event)
               note_ended(event)
-              @due = nil if !@stack.held? && strikes.map { |s| s.let_go(at) }.any?
+              @due = nil if !@stack.held? && strikes.map { |s| s.let_go(at, event.velocity) }.any?
             end
             nil
           when :choke

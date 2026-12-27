@@ -12,11 +12,12 @@ module MB
       # note).
       class KeyedTone < MB::Sound::Tone
         include MeetSettings
+        include Unsaid
 
         option :retrigger, [false, true], role: :shape, tier: :note, place: { nil => nil }, description: 'The wave starts over at a struck note while the last still sounds, once the volume is at zero (an envelope with retrigger 1)',
           read: -> { own_trigger&.retrigger }, write: ->(v) { @key_trigger.retrigger = v }
         option :legato, [false, true], role: :shape, tier: :note, place: { nil => nil }, description: 'The wave runs on through a legato note; false: as at a struck one',
-          read: -> { own_trigger&.goes_on? }, write: ->(v) { @key_trigger.legato = v unless @key_trigger.legato.nil? && v == @key_trigger.goes_on? }
+          read: -> { (t = own_trigger) && unsaid(:legato, t.legato, t.goes_on?) }, write: ->(v) { @key_trigger.legato = said(:legato, v) }
 
         # Has the wave start over also at a note struck while the last still
         # sounds, on the sample where the volume is at zero: heard with a
@@ -124,11 +125,12 @@ module MB
       # +retrigger:+ and +legato:+ say otherwise.
       class KeyedLfo < MB::Sound::Tone
         include MeetSettings
+        include Unsaid
 
         option :retrigger, [false, true], role: :shape, tier: :note, place: { nil => nil }, description: 'It restarts at a struck note while the last still sounds; false: only from silence',
           read: -> { own_trigger&.retrigger }, write: ->(v) { @key_trigger.retrigger = v }
         option :legato, [false, true], role: :shape, tier: :note, place: { nil => nil }, description: 'It runs on through a legato note; false: it restarts',
-          read: -> { own_trigger&.goes_on? }, write: ->(v) { @key_trigger.legato = v unless @key_trigger.legato.nil? && v == @key_trigger.goes_on? }
+          read: -> { (t = own_trigger) && unsaid(:legato, t.legato, t.goes_on?) }, write: ->(v) { @key_trigger.legato = said(:legato, v) }
 
         def reset(trigger, **)
           @key_trigger = trigger

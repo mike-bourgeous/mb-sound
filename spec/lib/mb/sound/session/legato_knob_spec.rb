@@ -153,4 +153,18 @@ RSpec.describe('Session legato knob', :aggregate_failures) do
     expect(play(line.loop(align: :launch), 1.1, at: { 0 => turn(0.5) })).to eq(play(line, 1.1, at: { 0 => turn(0.5) }))
     expect(kit.rows[:kick].events.map(&:legato).uniq).to eq([99/100r])
   end
+
+  # (the last unheard note's end was counted, then asked about again)
+  it 'takes an echo over wherever it comes, without a hanging note' do
+    clip = s.seq(s::C3, s::G3).n4.loop.echo(s.module_eval('1.n16'), 3)
+    (1..8).each { |i| expect(ons(play(clip, 3, block: 800, at: { 0.3 + i * 0.05 => turn(1.5) })).length).to be > 8 }
+  end
+
+  it "leaves a loop whose length its arpeggio made as it is" do
+    line = s.seq(s::C3, s::G3, s::Eb3).n4.legato(3)
+    clip = line.arp(:up, 16).loop
+    expect(clip.length).to be > line.length
+    expect(clip.played_through).to eq(nil)
+    expect(ons(play(clip, 6, at: { 1 => turn(3) }))).to eq(ons(play(clip, 6)))
+  end
 end

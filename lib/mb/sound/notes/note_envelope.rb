@@ -73,11 +73,11 @@ module MB
         # How far down a note struck while the last still sounds starts, 0 to
         # 1: as #retrigger says, else the voice (Synth's +retrigger:+), else in
         # a mono voice by the attack: 1 - QUICK_ATTACK / attack.
-        def strike_depth
+        def strike_depth(as_code: false)
           r = @retrigger.nil? ? @notes.part_retrigger : @retrigger
           return r == :add ? 0.0 : r unless r.nil?
           return 0.0 unless @notes.mono_voice?
-          a = seconds_now(@names[0])
+          a = seconds_now(@names[0], as_code: as_code)
           a && a > QUICK_ATTACK ? 1.0 - QUICK_ATTACK / a : 0.0
         end
 
@@ -278,41 +278,58 @@ module MB
         def legato_said = @legato.nil? ? @notes.part_legato : @legato
 
         # True if a held note falls silent by itself.
-        def dies_away?
+        def dies_away?(as_code: false)
           return false if @loop_node || @hold_last
           level = @levels[@names[@release_node - 1]]
-          level = GraphNode::Declared.knob_of(level)&.latest_value if level.respond_to?(:sample)
+          level = knob_value(GraphNode::Declared.knob_of(level), as_code) if level.respond_to?(:sample)
           level == 0
         end
 
         # Segment +name+'s time as it is now, in seconds, or nil where that
         # can't be told (a time worked out from an LFO).
-        def seconds_now(name)
+        # +as_code+: as the code has it, before any turn of its knob.
+        def seconds_now(name, as_code: false)
           t = @times[name]
           return t.constant_samples(@sample_rate) / @sample_rate unless t.node?
 
           given = @base_times.fetch(name, t.length)
           k = GraphNode::Declared.knob_of(given) || GraphNode::Declared.knob_of(t.node)
           return Length.seconds(given, sample_rate: @sample_rate).to_f if k.nil? && (given.is_a?(Numeric) || (given.is_a?(Length) && given.fixed?))
-          return nil unless k && k.latest_value.is_a?(Numeric)
-          k.spec.param&.type == :duration ? Sequence.current_transport.seconds_of(k.latest_value).to_f : k.latest_value.to_f
+          v = knob_value(k, as_code)
+          return nil unless v.is_a?(Numeric)
+          k.spec.param&.type == :duration ? Sequence.current_transport.seconds_of(v).to_f : v.to_f
+        end
+
+        # Knob +k+'s value now, or the one the code gave it.
+        def knob_value(k, as_code)
+          return nil unless k
+          d = k.cell&.defined if as_code
+          d.is_a?(Numeric) ? d : k.latest_value
+        end
+
+        # What the GM2 controller of segment +name+ multiplies its time by now.
+        def gm_factor(name)
+          return 1 unless @gm
+          node = @notes.public_send(GM_TIMES.fetch(self.class.segment_role(names.index(name), release_node)))
+          node = GraphNode.climb_tee_tree(node)
+          node.respond_to?(:value) ? node.value : 1
         end
 
         # The seconds segments +names+ take in all (for good, where one can't
         # be told: a wave then doesn't take the voice for silent).
-        def seconds_of(names) = names.sum { |n| seconds_now(n) || Float::INFINITY }
+        def seconds_of(names) = names.sum { |n| (s = seconds_now(n)) ? s * gm_factor(n) : Float::INFINITY }
 
         # (their knobs are a mono voice's, and those of what the code said)
         def shown_retrigger
           return super if @strikes.nil?
-          @retrigger == :add || (@retrigger.nil? && !@notes.mono_voice?) ? nil : strike_depth.to_f
+          @retrigger == :add || (@retrigger.nil? && !@notes.mono_voice?) ? nil : strike_depth(as_code: true).to_f
         end
 
         def shown_legato
           return super if @strikes.nil?
           return @legato unless @notes.mono_voice?
           on = legato_said
-          on.nil? ? !dies_away? : on
+          on.nil? ? !dies_away?(as_code: true) : on
         end
 
         # The time as the patch gave it, before GM2 scaling (see

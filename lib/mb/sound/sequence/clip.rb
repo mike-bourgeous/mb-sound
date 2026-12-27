@@ -1554,7 +1554,8 @@ module MB
           return nil unless @source && @derivation && (from = @source.played_through)
 
           name, args, kwargs, block = @derivation
-          return [from[0].loop(*args, **kwargs), from[1]] if name == :loop && args.empty? && !@source.looping?
+          # (a loop as long as its transforms made it isn't its line's)
+          return (from[0].length == @length ? [from[0].loop(*args, **kwargs), from[1]] : nil) if name == :loop && args.empty? && !@source.looping?
           return [from[0], from[1] + args[0].steps] if name == :bake && args[0].is_a?(MIDI::Transform::Spec) && kwargs.empty?
           return nil unless STREAMED.include?(name)
           [from[0], from[1] + [[name, args, kwargs, block]]]

@@ -17,6 +17,7 @@ module MB
           :@step, :@step_count, :@step_rate, :@rate_r, :@outs, :@bufs,
           :@node_type_name, :@graph_node_name, :@named, :@graph_recipe, :@graph_io_document, :@channel_group,
           :@feedback_sources, :@internal_tee, :@handled_spies, :@curve, :@gm_time,
+          :@unsaid, # (what its knobs were made at: Unsaid)
           :@strikes, :@of_times, :@of_envelopes, :@envelope, # (made from the marks: Notes::Strikes)
           :@delay, :@delay_buf, :@time_node, :@time_buf, :@time_held, :@spec, :@first_fill, :@uniform, :@render_offset, :@segment_start, :@adding, :@from,
           :@glide_bufs, # (scratch, see Glide#fill)

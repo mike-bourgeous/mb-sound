@@ -239,6 +239,64 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
     end
   end
 
+  # (what nobody says goes by a rule; its knob, back where it was made, is
+  # unsaid again.  An undone turn had left the line silent for good, and a
+  # typed line had kept the depth of an attack that was gone.)
+  it 'goes by its rule again once a turn is undone, or the line is typed again' do
+    s = session
+    run(s, "track(:x, #{line.sub('.loop', '.legato(1).loop')}) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.env(0.002, 0.05, 0, 0.01) } }; bg :x")
+    levels(s, 2)
+    run(s, 'turn :"x/synth/legato", false')
+    levels(s, 1)
+    run(s, 'undo')
+    levels(s, 2)
+    expect(levels(s, 4).min).to be > -40
+
+    env = -> { s.instance_variable_get(:@players).values.flat_map { |pl| pl.input.nodes.flat_map(&:graph) }.grep(MB::Sound::Notes::NoteEnvelope).last }
+    run(s, 'turn :"x/env/retrigger", 0.8')
+    levels(s, 1)
+    expect(env.().retrigger_mode).to eq(0.8)
+    run(s, 'undo; turn :"x/env/attack", 0.1')
+    levels(s, 1)
+    expect([env.().retrigger_mode, env.().strike_depth]).to match([nil, be_within(1e-6).of(0.9)])
+    run(s, "track(:x, #{line}) { |c| c.synth(voices: 1) { |v| v.hz.square * v.env(0.002, 0.05, 0, 0.01) } }")
+    levels(s, 12)
+    expect([env.().retrigger_mode, env.().strike_depth, env.().legato_mode]).to eq([nil, 0, nil])
+    expect(io.dump(s.arrangement, name: 's')).not_to include('retrigger')
+  end
+
+  # (its end was reckoned by the time as written: a slow lift or the release
+  # knob, CC 72, makes it longer, and a wave restarted over it)
+  it 'waits for the end of a release that the key or a controller makes longer' do
+    ev = MB::Sound::MIDI::Event
+    { lift: [[], 0.0, { lift: true, gm: false }], cc72: [[ev.cc_raw(72, 127)], 0.5, { gm: true }] }.each do |name, (before, lift, opts)|
+      events = [*before, ev.note_on(60, 1.0), ev.note_off(60, lift, time: 3/10r), ev.note_on(67, 1.0, time: 45/100r), ev.cc(99, 0, time: 100r)]
+      g = MB::Sound.synth(MB::Sound::Notes.new(MIDIListSource.new(events)), voices: 1) { |v| v.hz.sine * v.amp_env(0.003, 0.3, 0.8, 0.1, **opts) }
+      x = SpecBuffers.join(Array.new(60) { g.sample(480).dup })
+      expect((x[21_590..21_620] - x[21_589..21_619]).abs.max).to be < 0.06, name.to_s
+    end
+  end
+
+  it 'keeps a slide through an echo or a strum' do
+    clip = MB::Sound.seq(MB::Sound::A1, ~MB::Sound::A1, MB::Sound::C2, MB::Sound::A1).n8
+    { plain: clip, echo: clip.echo(1.n16, 1), strum: clip.strum(5.ms) }.each do |name, c|
+      x = samples(c, seconds: 1) { |v| v.env(0.001, 0.05, 0, 0.01, sensitivity: 1.0..1.0, gm: false) }
+      at = ->(i) { x[i * 12_000..i * 12_000 + 600].max }
+      expect([at.(1), at.(2), at.(3)]).to match([be > 0.8, be < 0.1, be > 0.8]), name.to_s
+    end
+  end
+
+  it 'restarts an LFO at every note of a chord voice, whatever its envelopes do' do
+    ev = MB::Sound::MIDI::Event
+    events = [ev.note_on(60, 1.0), ev.note_off(60, time: 1/4r), ev.note_on(60, 1.0, time: 3/10r), ev.cc(99, 0, time: 100r)]
+    %i[string per_key reuse].each do |how|
+      next unless MB::Sound::Synth::RETRIGGER_MODES.include?(how)
+      g = MB::Sound.synth(MB::Sound::Notes.new(MIDIListSource.new(events)), voices: 1, mono: false, spares: 0, retrigger: how) { |v| v.lfo(2, shape: :saw) + v.amp_env(0.001, 2, 0.5, 2) * 0 }
+      x = SpecBuffers.join(Array.new(40) { g.sample(480).dup })
+      expect(x[14_400]).to be_within(0.01).of(x[0]), how.to_s
+    end
+  end
+
   # (his word, 2026-12-26: "breaking old files is fine if everything in-repo is
   # updated": an older one plays by today's rule, and its words are read)
   describe 'the words older files have' do
@@ -249,6 +307,21 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
       load = ->(version) { io.load("graph #{version}, name: \"s\"\ninputs :midi\n#{patch}", inputs: { midi: MB::Sound.module_eval(line).notes }) }
       expect(load.(first - 1).to_ruby).to include('glide(0.05, legato: true)', 'retrigger: 1', '.legato').and match(/\A(?!.*(touching|zero))/m)
       expect { load.(first) }.to raise_error(io::LoadError, /legato/)
+    end
+
+    it 'keep what a glide and a melodic 808 did by the words that mean another thing now' do
+      code = "a = bass808(midi, :clean_808, retrigger: :legato)\nb = bass808(midi, :clean_808, retrigger: :always)\nc = synth(midi, voices: 1) { |v| v.hz.glide(0.1, legato: false).saw }\na + b + c\n"
+      text = io.load("graph #{first - 1}, name: \"s\"\ninputs :midi\n#{code}", inputs: { midi: MB::Sound.module_eval(line).notes }).to_ruby
+      expect(text).to include('glide(0.1, retrigger: 0)', 'legato: false')
+      expect(text).not_to include('legato: true')
+    end
+
+    it "leaves out a set's knob line for :add, saying so" do
+      s = session
+      run(s, "track(:x, #{line}) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.env(0.001, 0.05, 0.5, 0.01) } }")
+      was = io.dump(s.arrangement, name: 'set').sub(/^graph .*\n/, "graph #{first - 1}, name: \"s\", kind: :set\nknob :\"x/env/retrigger\", :add, range: [:restart, :add, :zero]\n")
+      b = session
+      expect { io.load(was, session: b) }.to output(/env\/retrigger.*left out.*:add/).to_stdout
     end
 
     it 'load in the knob lines, snapshots, scenes, and library settings of a set' do
@@ -279,6 +352,9 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
       expect(up.('L.inst.sync_lead.with(glide: { legato: :overlap }, env: { legato: :touching })')).to eq('L.inst.sync_lead.with(glide: { legato: true }, env: { legato: true })')
       same = 'clip :a, seq(C3).n8.legato(0.5); v.hz.glide(1, legato: true); v.env.legato(false); synth(x, retrigger: :string)'
       expect(up.(same)).to eq(same)
+      expect(up.('synth(x, voices: 1, legato: :touching) { |v| v.hz.glide(1, legato: false) }')).to eq('synth(x, voices: 1) { |v| v.hz.glide(1, retrigger: 0) }')
+      expect(up.('bass808(x, :dirty_808, retrigger: :always, drive: 1)')).to eq('bass808(x, :dirty_808, legato: false, drive: 1)')
+      expect(up.('bass808(x, retrigger: :legato, drive: 1)')).to eq('bass808(x, drive: 1)')
     end
   end
 end

@@ -164,7 +164,7 @@ module MB
               map.() { |e| e.with(start: place(e.start + d, length, loop)) }
             when :lengthen
               d = offset(value, name)
-              map.() { |e| e.with(length: MB::M.max(e.length + d, MIN_LENGTH)) }
+              map.() { |e| e.sized(MB::M.max(e.length + d, MIN_LENGTH)) }
             when :transpose
               raise ArgumentError, "transpose: takes semitones (an Integer; got #{value.inspect})" unless value.is_a?(Integer)
               map.() { |e| one(e, length, loop).transpose(value).events.first }

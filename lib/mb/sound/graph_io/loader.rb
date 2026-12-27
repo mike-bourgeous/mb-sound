@@ -768,9 +768,16 @@ module MB
               raise error(node, 'knob needs a name and a value (knob :cut, (100.hz..8000.hz).at(800.hz))') unless name.is_a?(Symbol) && args.length == 2
               value, kwargs = unpack_ranged(node, name, value, kwargs)
               if @old_legato && kwargs[:range].is_a?(Array) && kwargs[:range].any? { |v| Loader::LEGATO_WORDS.key?(v) }
-                value = Loader.legato_word(name, value)
-                kwargs = kwargs.merge(range: kwargs[:range].include?(:zero) ? 0.0..1.0 : [false, true])
-                kwargs[:written] = Loader.legato_word(name, kwargs[:written]) if kwargs.key?(:written)
+                was = name
+                name, value = Loader.legato_line(name, value)
+                if name.nil?
+                  $stdout.puts("#{@label}: knob #{was.inspect} is left out: #{args[1].inspect} isn't one of its values any more")
+                  next
+                end
+                amount = Session::Name.cut(name)[1] == 'retrigger'
+                kwargs = kwargs.merge(range: amount ? 0.0..1.0 : [false, true])
+                # (what the code wrote, in today's words; another knob's now: unsaid)
+                kwargs = name == was && kwargs.key?(:written) ? kwargs.merge(written: Loader.legato_word(Session::Name.cut(was)[1], kwargs[:written])) : kwargs.except(:written)
               end
               raise error(node, "knob #{name} needs a number or a unit value like 2400.hz (got #{value.inspect})") unless header_number?(value) || (kwargs[:range].is_a?(Array) && kwargs[:range].include?(value))
               keys = Document::KNOB_KEYS + (@document.rack? ? Document::RACK_KNOB_KEYS : []) + (@document.kind == :set ? Document::SET_KNOB_KEYS : [])
@@ -1129,7 +1136,7 @@ module MB
               unless args.length == 1 && args[0].is_a?(Symbol) && kwargs.keys.all?(String)
                 raise error(node, 'snap in a set document takes a name and knobs with their values (snap :dark, "pad/cutoff" => 400.hz)')
               end
-              kwargs = kwargs.to_h { |k, v| [k, Loader.legato_word(k, v)] } if @old_legato
+              kwargs = kwargs.filter_map { |k, v| Loader.legato_line(k, v) }.to_h if @old_legato
               in_order {
                 gone = @session.load_snap(args[0], kwargs)
                 unless gone.empty?
@@ -1374,7 +1381,7 @@ module MB
             args, kwargs = call_args(st, scope)
             name = @old_tempo && st.name == :bpm ? :tempo : st.name # (format 9: a scene's tempo is a change)
             check_limits(st, MB::Sound, name, args, kwargs)
-            args = [args[0], Loader.legato_word(args[0], args[1])] if @old_legato && name == :turn && args.length == 2
+            args = Loader.legato_line(*args) || next if @old_legato && name == :turn && args.length == 2 && (args[0].is_a?(Symbol) || args[0].is_a?(String))
             # (a set before format 37: a scene block's paths by the old rule
             # too, against the build at its launch; review 2 of K40, finding 10)
             args, kwargs = old_line(name, args, kwargs) || next
@@ -1866,25 +1873,47 @@ module MB
           args = args.map { |v| Loader.legato_word(name, v) } if %i[legato retrigger].include?(name)
           return [args, kwargs] if kwargs.empty?
 
-          kwargs = kwargs.except(:legato) if name == :synth && Loader::LEGATO_WORDS.key?(kwargs[:legato]) # (each part by itself)
-          if %i[legato always].include?(kwargs[:retrigger])
-            kwargs = kwargs.except(:retrigger).merge(legato: kwargs[:retrigger] == :legato)
-          end
-          [args, name == :with ? old_legato_with(kwargs) : kwargs.to_h { |k, v| [k, Loader.legato_word(k, v)] }]
+          [args, old_legato_with(name, kwargs)]
         end
 
-        def old_legato_with(settings)
-          settings.to_h { |k, v| [k, v.is_a?(Hash) ? old_legato_with(v) : Loader.legato_word(k, v)] }
+        # +settings+ of call or setting +owner+ by .legato_option.
+        def old_legato_with(owner, settings)
+          settings.filter_map { |k, v| v.is_a?(Hash) ? [k, old_legato_with(k, v)] : Loader.legato_option(owner, k, v) }.to_h
         end
 
         # What words for how notes meet are since format 54.
         LEGATO_WORDS = { touching: true, overlap: true, zero: 1, restart: 0 }.freeze
 
-        # +value+ of setting or knob path +name+ of a document older than
-        # format 54 as it is said now.
+        # +value+ of setting +name+ of a document older than format 54 as it is
+        # said now.
         def self.legato_word(name, value)
-          return value unless value.is_a?(Symbol) && LEGATO_WORDS.key?(value) && name.to_s.match?(%r{(\A|/)(legato|retrigger)\z})
-          LEGATO_WORDS[value]
+          value.is_a?(Symbol) && %w[legato retrigger].include?(name.to_s) ? LEGATO_WORDS.fetch(value, value) : value
+        end
+
+        # Setting +key+ (a path, for a `with`) with +value+ of call or setting
+        # +owner+, of a document older than format 54, as [key, value] of today,
+        # or nil where it is what goes unsaid now: a synth's word for touching
+        # notes, whose parts say it themselves, and a melodic 808's default,
+        # that slides alone glide without a strike.  A glide's `legato: false`
+        # had every note glide, which `retrigger: 0` says.
+        def self.legato_option(owner, key, value)
+          at, word = Session::Name.cut(key)
+          owner = Session::Name.segments(at).last || owner
+          under = ->(k) { t = at.empty? ? k : "#{at}/#{k}"; key.is_a?(Symbol) ? t.to_sym : t }
+          case [word, value]
+          in ['legato', :touching | :overlap] if owner.to_s.match?(/\Asynth(\[\d+\])?\z/) then nil
+          in ['legato', false] if owner.to_s.match?(/\Aglide(\[\d+\])?\z/) then [under.('retrigger'), 0]
+          in ['retrigger', :legato] then nil
+          in ['retrigger', :always] then [under.('legato'), false]
+          else [key, legato_word(word, value)]
+          end
+        end
+
+        # The same for a line about knob +name+ (a knob line, a snapshot's, a
+        # scene's turn); nil also for an envelope's `:add`, which no knob has.
+        def self.legato_line(name, value)
+          return nil if value == :add && Session::Name.cut(name)[1] == 'retrigger'
+          legato_option(nil, name, value)
         end
 
         # Arguments for call +name+ of +receiver+ where a set saved before

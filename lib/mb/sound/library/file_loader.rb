@@ -153,11 +153,35 @@ module MB
         # how notes meet (GraphIO::Loader.legato_word): [the offset, the text
         # to put there, how many bytes it takes the place of] each.
         def self.old_legato_words(n, args, kw)
-          at = args.map { |a| [n.name, a] } + (kw&.elements || []).flat_map { |e| legato_pairs(e) }
-          at.filter_map { |name, v|
-            next unless v.is_a?(Prism::SymbolNode)
-            now = GraphIO::Loader.legato_word(name, v.unescaped.to_sym)
-            [v.location.start_offset, now.to_s, v.location.length] unless now.is_a?(Symbol)
+          words = args.filter_map { |a|
+            now = a.is_a?(Prism::SymbolNode) ? GraphIO::Loader.legato_word(n.name, a.unescaped.to_sym) : nil
+            [a.location.start_offset, now.to_s, a.location.length] unless now.nil? || now.is_a?(Symbol)
+          }
+          words + (kw ? legato_options(n.name, kw.elements, args.grep_v(Prism::KeywordHashNode).last) : [])
+        end
+
+        # The same for the options +elements+ of call or setting +owner+, which
+        # come after argument +before+ (or nil).
+        def self.legato_options(owner, elements, before)
+          elements.each_with_index.flat_map { |e, i|
+            next [] unless e.respond_to?(:key) && e.key.respond_to?(:unescaped)
+            key = e.key.unescaped
+            next legato_options(key, e.value.elements, nil) if e.value.is_a?(Prism::HashNode)
+            value = case e.value
+                    when Prism::SymbolNode then e.value.unescaped.to_sym
+                    when Prism::FalseNode then false
+                    else next []
+                    end
+            now = GraphIO::Loader.legato_option(owner, key.to_sym, value)
+            next [] if now == [key.to_sym, value]
+            next [[e.value.location.start_offset, now[1].inspect, e.value.location.length]] if now && now[0] == key.to_sym
+            next [[e.location.start_offset, "#{now[0].inspect.delete_prefix(':')}: #{now[1].inspect}", e.location.length]] if now
+
+            # (gone, with the comma before it, or after it where it is first)
+            from = (elements[i - 1] if i > 0) || before
+            next [[from.location.end_offset, '', e.location.end_offset - from.location.end_offset]] if from
+            to = elements[i + 1]
+            [[e.location.start_offset, '', (to ? to.location.start_offset : e.location.end_offset) - e.location.start_offset]]
           }
         end
 
@@ -245,12 +269,7 @@ module MB
           [[kw.location.end_offset, ', dry: 0']]
         end
 
-        def self.legato_pairs(e)
-          return [] unless e.respond_to?(:key) && e.key.respond_to?(:unescaped)
-          e.value.is_a?(Prism::HashNode) ? e.value.elements.flat_map { |x| legato_pairs(x) } : [[e.key.unescaped, e.value]]
-        end
-
-        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_words, :legato_pairs, :old_reverb_calls, :plain_settings, :old_delay_calls
+        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_words, :legato_options, :old_reverb_calls, :plain_settings, :old_delay_calls
 
         # Library entry +entry+'s statement with its meaning in the current
         # format: what anything but this loader reads of it (printing, copying),

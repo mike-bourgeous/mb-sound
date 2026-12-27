@@ -223,7 +223,7 @@ module MB
             private
 
             def unheard?(e)
-              return false unless e.note_off? && @unheard[k = [e.channel, e.note]] > 0
+              return false unless @unheard && e.note_off? && @unheard[k = [e.channel, e.note]] > 0
               @unheard[k] -= 1
               @unheard = nil if @unheard.none? { |_, n| n > 0 }
               true

@@ -603,6 +603,12 @@
   "velocity": live
   "choke": live
   "lift": live
+"Notes::KeyedTone":
+  "retrigger": note
+  "legato": note
+"Notes::KeyedLfo":
+  "retrigger": note
+  "legato": note
 "Notes::Glide":
   "time": live
   "from": note

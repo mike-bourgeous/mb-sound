@@ -1035,7 +1035,9 @@ module MB
         rate = lfo_human(rate, human, seed) if human && human != 0
 
         tone = tempo ? rate.lfo : KeyedLfo.new(frequency: rate, sample_rate: @sample_rate).lfo
-        restart = -> { own_key_trigger(retrigger: retrigger.nil? ? true : retrigger, legato: legato, wait: false) }
+        # (a voice of its own for each note: it starts at every one, also where
+        # the wave runs on, #key_trigger)
+        restart = -> { !mono_voice? ? trigger : own_key_trigger(retrigger: retrigger.nil? ? true : retrigger, legato: legato, wait: false) }
         tone = case wave
                when :sine then tone
                when :noise then tone.asquare

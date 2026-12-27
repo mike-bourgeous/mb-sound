@@ -147,6 +147,7 @@ module MB
       # segment, and `decay` `segment[1]/time` when that comes before the
       # release (an attack-release list has no decay; the maintainer's K62).
       include GraphNode::Declared
+      include Unsaid
       # The place of a setting whose call says it in words of its own
       # (`sensitivity: 0..1`, `.legato`): it prints as a `turn` line.
       NO_PLACE = { nil => nil }.freeze
@@ -179,8 +180,8 @@ module MB
         role: :shape, place: ->(i) { [0, i, 3] }, description: 'Its shape: a curve, or an S with no corners',
         read: ->(i) { @shapes[@names[i]] }, write: ->(shape, i) { switch_shape(i, shape) }
 
-      # (A setting nobody said keeps to its rule while its knob is where that
-      # rule had it as it was made: a retrigger the attack decides.)
+      # (One nobody said is unsaid again where its knob comes back to the value
+      # it was made at: Unsaid.)
       #
       # How notes play it: read as one starts (a note that sounds goes on as
       # it is).  A segment's place in the list, and which one ends the note
@@ -197,9 +198,9 @@ module MB
         read: -> { fixed_hold }, write: ->(n) { self.hold = n }
       param :retrigger, -> { (0.0..1.0).at(0.0) }, role: :shape, tier: :note, place: NO_PLACE, deliver: true,
         description: 'How far down a note struck while the last still sounds starts: 0 from where it is, 1 from zero',
-        read: -> { @trigger.nil? ? nil : shown_retrigger }, write: ->(v) { take_setting { @retrigger = v.to_f unless @retrigger.nil? && v == shown_retrigger } }
+        read: -> { @trigger.nil? ? nil : unsaid(:retrigger, @retrigger, shown_retrigger) }, write: ->(v) { take_setting { @retrigger = said(:retrigger, v.to_f) } }
       option :legato, [false, true], role: :shape, tier: :note, place: NO_PLACE, description: 'A legato note (one that touches or overlaps the last, or is slid to) goes on from it; false: it strikes',
-        read: -> { @trigger.nil? || @gate.nil? ? nil : shown_legato }, write: ->(v) { take_setting { @legato = v unless @legato.nil? && v == shown_legato } }
+        read: -> { @trigger.nil? || @gate.nil? ? nil : unsaid(:legato, @legato, shown_legato) }, write: ->(v) { take_setting { @legato = said(:legato, v) } }
       option :hold_last, [false, true], role: :shape, tier: :note, place: NO_PLACE, description: 'It stays at its last level', write: ->(v) { take_setting { @hold_last = v } }
       option :loop, [false, true], role: :shape, tier: :swap, place: NO_PLACE, description: 'Its first segments repeat while the note is held', read: -> { !@loop_node.nil? }
       option :release_at, -> { (1...MAX_SEGMENTS).to_a }, role: :shape, tier: :swap, place: NO_PLACE, description: 'The segment that ends the note', read: -> { @release_node }
