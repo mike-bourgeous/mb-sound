@@ -76,7 +76,7 @@ RSpec.describe(MB::Sound::GraphNode::MapNode, :aggregate_failures) do
       MB::Sound::Session.with_context(session: s) do
         MB::Sound.module_eval('track(:a, seq(C2, C6).n8.loop) { |c| c.synth(voices: 1) { |v| v.hz.saw.lp4(v.keytrack.around(800.hz, 2.oct, curve: Curve[-2 => -1, 0 => 0, 2 => 0.5])) } }; bg :a')
         s.process_buffer
-        expect(s.knobs.keys.grep(/cutoff/)).to contain_exactly(:'a/lp4/cutoff', :'a/lp4/cutoff/keytrack.amount')
+        expect(s.knobs.keys.grep(/cutoff/).grep_v(/curve/)).to contain_exactly(:'a/lp4/cutoff', :'a/lp4/cutoff/keytrack.amount')
         MB::Sound.turn(:'a/lp4/cutoff/keytrack.amount', 1, at: :now)
         s.process_buffer
         lp = s.arrangement && MB::Sound::GraphIO.dump(s.arrangement, name: 'k')

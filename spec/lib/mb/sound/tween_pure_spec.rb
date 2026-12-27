@@ -191,6 +191,46 @@ RSpec.describe 'A tween is a pure function of its clock' do
     end
   end
 
+  # (a joint under straight jumps at the end of its stretch: Curve.join)
+  it 'reads every joint of a drawn curve as the curve has it, in any order, at any buffer size, through a ramp and a seek' do
+    [0.2, 0.45, 0.8].each do |j|
+      [false, true].each do |round|
+        curve = MB::Sound::Curve[0.5 => 0.1, 1 => 1.0, 1.5 => 0.3, 2 => 0.8, curve: MB::Sound::Curve.join(j)]
+        lines = [[0, 'bpm 200'], [20_000, 'accel 240, over: 1'], [90_001, 'seek 2.3'], [110_000, 'pause'], [115_000, 'unpause']]
+        heard = [800, 211].map { |size|
+          s = session(size)
+          run(s, "$pure = tween(#{curve.to_ruby}, loop: #{round}); bg :a, $pure, on: :now, fade: 0")
+          [play(s, lines, 150_000, size), s]
+        }
+        expect(heard[0][0]).to eq(heard[1][0]), "joint #{j}, loop #{round}"
+        frames = (0...150_000).step(1009).to_a.shuffle(random: Random.new(1))
+        MB::Sound::Session.with_context(session: heard[1][1]) do
+          frames.each { |f| expect($pure.value_at(frame: f)).to be_within(1e-6).of(heard[0][0][f]), "joint #{j}, loop #{round}, frame #{f}" }
+        end
+        # (the curve itself, where the song stood still)
+        at = heard[1][1].transport.position(112_000) # whole notes; a bar is one
+        expect(heard[0][0][112_000]).to be_within(1e-5).of(curve.at(at.to_f, round: round))
+      end
+    end
+  end
+
+  # (its points aren't knobs yet: Curve::Handles)
+  it 'plays the curve as typed while the points of the same curve turn in a wave beside it' do
+    code = 'wob = Curve[0 => 0.1, 0.25 => 0.9, 0.5 => -0.6, 1 => 0.1, curve: Curve.join(0.7)]; '
+    plain = session
+    run(plain, "#{code}bg :a, tween(wob.fit, over: 1.bar, loop: true), on: :now, fade: 0")
+    s = session
+    MB::Sound.live = true
+    run(s, "#{code}bg :a, tween(wob.fit, over: 1.bar, loop: true), on: :now, fade: 0; bg :w, 110.hz.wavetable(wob).at(0.0), on: :now, fade: 0")
+    knobs = s.knobs.keys.map(&:to_s)
+    expect(knobs.grep(%r{\Aw/.*wave/2\z})).not_to be_empty
+    expect(knobs.grep(%r{\Aa/.*curve/})).to be_empty
+    name = knobs.grep(%r{\Aw/.*wave/2\z})[0]
+    expect(play(s, [[20_000, "turn :\"#{name}\", -0.8"], [40_000, "turn :\"#{name}/joint\", 0.1"]], 96_000, 800)).to eq(play(plain, [], 96_000, 800))
+  ensure
+    MB::Sound.live = false
+  end
+
   it 'has the same samples in and out of a plan, in a take, and in a render' do
     code = "#{KNOBS}$pure = tween([200.hz, 4000.hz, 300.hz], 0.75.bars, loop: true); bg :x, 55.hz.saw.lp4($pure, resonance: 0.4) * tween([0.1, 0.5], 2.bars), on: :now, fade: 0"
     old = MB::Sound::Plan.enabled

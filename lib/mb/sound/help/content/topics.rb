@@ -417,6 +417,19 @@ module MB
         shape).  Values may be frequencies (even in pitch between points),
         levels (`-6.db`, even in dB), or octaves.
 
+        `Curve.join(0.3)` is a joint as one number: 0 is held, 0.5 straight,
+        1 smooth through the points.  It goes where a shape goes.
+
+        While a curve plays, each of its points is a knob, counted from 1:
+        `turn :"bass/wave/3", -0.5` its height, `:"bass/wave/3/x"` its place,
+        `:"bass/wave/3/joint"` how it goes on to the next.  In an LFO, `ease`,
+        and `around` the word is `curve`: `:"bass/lfo/curve/2"`.  (Not yet in
+        `tween`: type the line again.)  They save, undo, and take an LFO
+        (`wire`) as any knob.  Points that would pass
+        each other meet halfway.  On a control surface each curve has a page:
+        its heights on the faders, the joints on the encoders above
+        (help :surface).
+
         What reads a curve says what its x are:
 
         `tween(way)` plays it once along the song: x are bars, or the
@@ -430,6 +443,8 @@ module MB
         `110.hz.wavetable(wave)` is an oscillator, x one cycle from 0 to 1.
         It takes out the DC and levels it; one that ends before 1 goes back
         to its first point, by the last point's shape.
+        `Wavetable[:saw].points(8)` is a wave of the library as a curve of
+        eight points.
 
         `sig.ease(fold)` puts a signal through one, `aease` where it is a
         control (an LFO, a knob): exact, not antialiased.  x are the
@@ -462,6 +477,13 @@ module MB
       example 'a wave drawn by its points, straight, then through them' do
         points = { 0 => 0, 0.1 => 1, 0.4 => -0.4, 0.6 => 0.7, 0.8 => -1 }
         bg :try, 55.hz.wavetable(Curve[points]).at(-16.db).until(1.bar).and_then(55.hz.wavetable(Curve[points, curve: :through]).at(-16.db).until(1.bar))
+      end
+      example 'eight points under a hand: design it, or turn them by name' do
+        wave = Curve[0 => 0.1, 0.125 => 0.9, 0.25 => 0.5, 0.375 => 0.7, 0.5 => -0.6, 0.625 => -0.2, 0.75 => -0.9, 0.875 => -0.4]
+        track(:try, seq(A1, A1, A2, A1).n8.loop) { |c| c.synth(voices: 2) { |v| v.hz.wavetable(wave).at(-16.db) * v.amp_env } }
+        bg :try, on: :now
+        turn :"try/wave/3", 0 => 0.5, 1.bar => -0.9
+        turn :"try/wave/2/joint", 0 => 0.5, 1.bar => 1
       end
       example 'key scaling: bass notes dark, the top only a little brighter' do
         keys = seq(A1, A2, A3, A4, A5, A4, A3, A2).n8.loop
@@ -2761,6 +2783,14 @@ module MB
         The front pages have the panel's knobs and the main settings of
         what is inside; every other number is on the pages after them (a
         drum's: hold page 1 and press its key again).
+        A drawn curve in the sound (help :curves) has pages of its own, after
+        its section's front page: WAVE on SOURCE, LFO CURVE on MOD.  The
+        faders are its points' heights; the encoder above one is the way
+        from it to the next point, one turn from held over a straight line
+        to smooth (the last one's goes back to the first).  SHIFT + an
+        encoder turns them all.  The next page (WAVE X) has the points'
+        places on the faders.  Eight points a page; fewer leave the rest
+        dark.
         Lower row: previous and next preset of the shelf, compare (held),
         audition, revert all, A/B, hold 1 s to save as a new preset
         (SHIFT: over the loaded one), DIM (SHIFT: motors on or off, in

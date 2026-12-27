@@ -203,9 +203,13 @@ module MB
       #     play 55.hz.saw.at(-16.db).lp4(wob.fit.lfo(1.bar))         # the same, a bar long
       #     play 55.hz.saw.at(-16.db).lp4(Curve[0 => 200.hz, 1.beat => 3000.hz, 1.bar => 200.hz].lfo)
       def lfo(rate = nil)
+        own = rate.nil?
+        given = rate
         curve, rate = Reading.round(self, rate)
         source = Reading.phase(rate)
-        GraphNode::CurveShaper.new(source, curve: curve, antialias: false, reading: Reading::Signal.new(curve: curve, input: 0.0..1.0, whole: true))
+        # (its points turn; where its last x says how long it takes, that one stays)
+        turns = points && [Handles.for(self, round: !own, still: own), ->(c) { Reading.round(c, own ? nil : given)[0] }]
+        GraphNode::CurveShaper.new(source, curve: curve, antialias: false, reading: Reading::Signal.new(curve: curve, input: 0.0..1.0, whole: true), points: turns || false)
       end
 
       # Returns the curve's value at +x+ (a Float).
@@ -496,12 +500,12 @@ module MB
       # The curve's #in form on the first half and its #out form on the
       # second, each at half size (Penner's in-out easing).
       def in_out
-        @kind == :in_out ? self : Curve.join(self.in, out, "#{@name}.in_out", :in_out)
+        @kind == :in_out ? self : Curve.halves(self.in, out, "#{@name}.in_out", :in_out)
       end
 
       # The #out form on the first half and the #in form on the second.
       def out_in
-        Curve.join(out, self.in, "#{@name}.out_in", :in_out)
+        Curve.halves(out, self.in, "#{@name}.out_in", :in_out)
       end
 
       # Feeds this curve's output into +other+ (anything Curve.from takes):
@@ -776,9 +780,9 @@ module MB
       end
 
       # Joins +first+ (on 0..0.5) and +second+ (on 0.5..1) at half size.
-      def self.join(first, second, name, kind)
+      def self.halves(first, second, name, kind)
         Curve.new(
-          name, kind: kind, monotonic: first.monotonic? && second.monotonic?, key: [:join, first.key, second.key],
+          name, kind: kind, monotonic: first.monotonic? && second.monotonic?, key: [:halves, first.key, second.key],
           scalar: ->(x) { x < 0.5 ? first.call(x * 2.0) * 0.5 : 0.5 + second.call(x * 2.0 - 1.0) * 0.5 },
           vector: ->(x) {
             y = Numo::DFloat.zeros(x.length)
@@ -814,5 +818,6 @@ end
 require_relative 'curve/library'
 require_relative 'curve/joiner'
 require_relative 'curve/points'
+require_relative 'curve/handles'
 require_relative 'curve/misread'
 require_relative 'curve/reading'

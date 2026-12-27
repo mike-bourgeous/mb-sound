@@ -53,37 +53,17 @@ module MB
           table
         end
 
-        # The most .from_curve raises a wave by: one that is nearly flat stays
-        # quiet, rather than turning into the noise of its last digits.
-        CURVE_RAISE = 10**(24 / 20.0)
-
         # The table whose one cycle is +curve+: a drawn one with plain x within
         # 0 to 1 and plain values, or one with Curve::Points#fit.  One that ends
         # before 1 goes on to its first point, and what joins the points sees
         # round the end.
         #
-        # What belongs to a sound and not to the curve is done here: its DC goes,
-        # and it is brought to the library saw's loudness (Loudness), raised by at
-        # most CURVE_RAISE.
+        # What belongs to a sound and not to the curve is done here (Cycle): its
+        # DC goes, and it is brought to the library saw's loudness (Loudness),
+        # raised by at most 24 dB.  A flat curve is silent.
         #
         #     110.hz.wavetable(Curve[0 => 0, 0.2 => 1, 0.6 => -0.8, 1 => 0, curve: :through])
-        def from_curve(curve, size: 2048)
-          key = [:from_curve, curve, size].freeze
-          if (made = @of_lock.synchronize { @of_made[key] })
-            return made.clone
-          end
-          row = curve_spectrum(curve, size)
-          row[0] = 0
-          db = Loudness.frame_db(row)
-          raise ArgumentError, "wavetable: this curve is flat (#{curve.inspect}), so it makes no sound" unless db > -200
-          row = row * [10**((Loudness.reference_db - db) / 20.0), CURVE_RAISE].min
-          table = new(spectra: Numo::DComplex.vstack([row]), size: size, name: 'curve')
-          @of_lock.synchronize {
-            @of_made[key] = table
-            @of_made.shift while @of_made.length > OF_KEPT
-          }
-          table.clone
-        end
+        def from_curve(curve) = Cycle.of(curve).table.clone
 
         # Samples of a curve for each of the table's, so that its corners and
         # jumps don't fold into the harmonics.
@@ -172,13 +152,82 @@ module MB
 
         # The spectrum of one cycle of +curve+ (see .from_curve), up to half of
         # +size+.
-        def curve_spectrum(curve, size, call: :wavetable, at: 0)
+        public def curve_spectrum(curve, size, call: :wavetable, at: 0)
+          # (a flat one is silent, with nothing to stretch)
+          return Numo::DComplex.zeros((size - 1) / 2 + 1) if curve.points && curve.fit? && curve.leveled(-1.0, 1.0).nil?
           c = Curve::Reading.cycle(curve, call: call, at: at, values: -1.0..1.0)
+          rows = c.respond_to?(:polynomials) && c.polynomials
+          return polynomial_spectrum(rows, (size - 1) / 2) if rows
+
           n = size * CURVE_FINER
           x = (Numo::DFloat.new(n).seq + 0.5) / n
           row = rows_of(Builder.spectra_from_frames(c.map(x)))[0][0..(size - 1) / 2]
           # (the samples are half a step late, so a jump falls between two)
           row * Numo::NMath.exp(Numo::DComplex.new(row.length).seq * Complex(0, -Math::PI / n))
+        end
+
+        # Stretches narrower than this are straight to .polynomial_spectrum: no
+        # harmonic a table keeps sees how such a one bends, and its bends would
+        # take the digits of the low ones.
+        NARROW = 5e-4
+
+        # The spectrum, up to harmonic +harmonics+, of the cycle made of
+        # polynomials +rows+ (Curve::Points#polynomials): exact, with nothing
+        # sampled.  By parts, the integral of a piece times e^(-iwx) is what its
+        # value and each of its derivatives jump by at its two ends, over iw, its
+        # square, its cube, ...
+        public def polynomial_spectrum(rows, harmonics)
+          order = rows.map { |_, _, c| c.length }.max
+          xs = rows.map(&:first)
+          n = rows.length
+          jumps = Numo::DFloat.zeros(order, n) # (each derivative's, where a piece starts and the one before ends)
+          dc = 0.0
+          rows.each_with_index do |(_, w, c), k|
+            c.each_with_index { |v, m| dc += v * w / (m + 1) }
+            c = [c[0], c.drop(1).sum] if w < NARROW
+            scale = 1.0 # (m! / w^m)
+            c.each_index do |m|
+              jumps[m, k] += c[m] * scale
+              choose = 1 # (j over m)
+              ends = (m...c.length).sum { |j| (c[j] * choose).tap { choose = choose * (j + 1) / (j + 1 - m) } }
+              jumps[m, (k + 1) % n] -= ends * scale
+              scale *= (m + 1) / w
+            end
+          end
+          row = Numo::DComplex.zeros(harmonics + 1)
+          re, im = curve_parts(xs, order, harmonics)
+          list = jumps.reshape(order * n)
+          row.real = Numo::DFloat[dc].concatenate(list.dot(re))
+          row.imag = Numo::DFloat[0.0].concatenate(list.dot(im))
+          row
+        end
+
+        # What one unit of a jump in each derivative (+order+ of them, from the
+        # value on) at each of +xs+ adds to every harmonic: [real, imaginary],
+        # each [order * xs, harmonics], times 2 (a harmonic's amplitude).  Kept for
+        # the last few: points under a hand mostly move up and down.
+        def curve_parts(xs, order, harmonics)
+          key = [xs, order, harmonics].freeze
+          kept = @of_lock.synchronize { @curve_parts[key] }
+          return kept if kept
+          w = Numo::DFloat.new(1, harmonics).seq(1) * (2 * Math::PI)
+          a = Numo::DFloat[*xs].reshape(xs.length, 1).dot(w)
+          cos = Numo::NMath.cos(a) * 2
+          sin = Numo::NMath.sin(a) * -2
+          over = w.reciprocal
+          rows = Array.new(order) {
+            # (times 1 / iw = -i / w)
+            was = cos
+            cos = sin * over
+            sin = was * -over
+            [cos, sin]
+          }
+          made = [Numo::DFloat.vstack(rows.map(&:first)).freeze, Numo::DFloat.vstack(rows.map(&:last)).freeze].freeze
+          @of_lock.synchronize {
+            @curve_parts[key] = made
+            @curve_parts.shift while @curve_parts.length > 8
+          }
+          made
         end
 
         def table_spectra(t, what)
@@ -190,6 +239,17 @@ module MB
         def rows_of(spectra)
           Array.new(spectra.shape[0]) { |r| spectra[r, true].dup }
         end
+      end
+
+      # A cycle of this table as a curve of +count+ points, evenly apart, joined
+      # by lines: a start for a wave drawn by hand.  +scan+ (0..1) is the place
+      # across its frames.
+      #
+      #     110.hz.wavetable(Wavetable[:saw].points(8))
+      def points(count = 8, scan: 0)
+        raise ArgumentError, 'points takes a cycle of a table (this one is a sound)' unless @mode == :cycle && !complex?
+        raise ArgumentError, "points takes how many, 2 to 64 (got #{count.inspect})" unless count.is_a?(Integer) && count.between?(2, 64)
+        Curve[(0...count).to_h { |i| [i.fdiv(count), value_at(i.fdiv(count), scan: scan).to_f.round(3)] }]
       end
 
       # Cycle mode: the harmonic spectra of the frames (see

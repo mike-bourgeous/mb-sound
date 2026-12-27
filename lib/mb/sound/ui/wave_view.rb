@@ -363,6 +363,9 @@ module MB
           return clear(feed) unless feed && info&.node && live?
           group = gatherer.group_of(info) or return clear(feed)
           first = group.first
+          # (a drawn curve's picture has its points, and turns with them; the
+          # live one would keep the table it began with)
+          return clear(feed) if Panes::Preview.drawn?(info.nodes[info.node])
           kind = first.is_a?(Tone) ? (first.lfo? ? :lfo : :tone) : filter_kind(first) || moving_kind(first)
           unless kind
             # (an LFO row: Notes#lfo's mixer over its oscillator, which the

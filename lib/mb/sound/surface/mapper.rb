@@ -448,6 +448,7 @@ module MB
           @taps = []
           @last_state = -Float::INFINITY
           @user_held = {}
+          @together = nil # (knobs that one hand moved together: #turn_joints)
           @message = nil
           @messages = []
           @out = out
@@ -565,8 +566,13 @@ module MB
               if (v = @pending.delete(k))
                 side_preview(k, v)
               end
-              enqueue { commit(k) }
             end
+            if @together && (all = @together & due).length > 1
+              @together = nil
+              due -= all
+              enqueue { commit_together(all) }
+            end
+            due.each { |k| enqueue { commit(k) } }
           end
           follow_faders(now)
           level_let_go(now) if @level_hand
@@ -928,7 +934,10 @@ module MB
               return unless move_place(was, [pi, sub], key = page_key(p, sub), lost)
 
               @subs[pi] = lost || key
-              list[sub]&.bindings&.each_with_index { |b, k| faders[k + 1] = encoders[k + 1] = b }
+              if (c = list[sub])
+                c.bindings.each_with_index { |b, k| faders[k + 1] = b }
+                (c.encoders || c.bindings).each_with_index { |b, k| encoders[k + 1] = b }
+              end
             else
               label = ->(k) { Session::Name[k].leaf.to_s }
               p.faders.each { |n, k| faders[n] = SessionSide::Binding.new(knob: k, label: label.(k), param: nil) }
@@ -1230,6 +1239,7 @@ module MB
         def move(e)
           c = e.control
           n = c.index
+          return turn_joints(e) if c.encoder? && e.shift && joints?
           # (a fader moved under SHIFT is where the hand left it: #shift_up)
           @shift_at[c.id] = e.value if n != 8 && @shift_at&.key?(c.id)
           if n == 8 && c.encoder? && e.shift
@@ -1265,13 +1275,34 @@ module MB
           end
           # (the column's other control on the same param follows: a ring at
           # once, a motor fader once the encoder is still: #follow_faders)
-          if !@focus.tracks? && !@mod # (a track focus's encoder is another param; MOD's a cable)
+          if !@focus.tracks? && !@mod && !joints? # (a track focus's encoder is another param; MOD's a cable, a curve's its joint)
             if c.fader?
               @model.set(ENCODER_IDS[n], e.value)
             else
               @lock.synchronize { @follow[n] = [t, e.value] }
             end
           end
+        end
+
+        # True where DESIGN shows a drawn curve's points: the encoders are the
+        # joints between them.
+        public def joints? = !@focus.tracks? && !@mod && !columns_page&.encoders.nil?
+
+        # SHIFT + an encoder on a curve's page: every joint of the page goes where
+        # this one does, in one gesture (one undo step).
+        def turn_joints(e)
+          list = @lock.synchronize { @bindings[:encoders].values }.filter_map(&:knob)
+          return if list.empty?
+          @lost = nil
+          t = e.time || @clock.call
+          list.each { |k| preview(k, e.value, t) }
+          @lock.synchronize do
+            list.each { |k| @gestures[k] = @touched[k] = t }
+            @together = list
+            @gesture_due = t + GAP if t + GAP < @gesture_due
+          end
+          b = @lock.synchronize { @bindings[:encoders] }
+          b.each_key { |n| @model.set(ENCODER_IDS[n], e.value) unless n == e.control.index }
         end
 
         # A move of a param no knob drives yet (SessionSide::Binding#bind):
@@ -2234,6 +2265,14 @@ module MB
           @side.commit(knob)
         rescue StandardError => e
           say_error(knob, e)
+          nil
+        end
+
+        # The end of one gesture of several knobs (#turn_joints).
+        def commit_together(knobs)
+          @side.commit_together(knobs)
+        rescue StandardError => e
+          say_error(knobs.first, e)
           nil
         end
 

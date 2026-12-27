@@ -7,11 +7,11 @@
 ## Quick reference
 
 - `Curve[:elastic, overshoot: 0.4]`, `Curve.db(d)`, `Curve.bezier`, Procs; `#lookup` is the C table (`FastClip.curve_lookup`).
-- Drawn by points: `Curve[0 => 0, 0.2 => [1, :fast], 0.6 => 0.3, 1 => 0]` (a shape in a point: the way from it); `curve: :smooth` or `:through` (alias `:spline`) for all; `0.5 => [1, -1]` a jump, `[1, -1, :hold]` with a shape; values in Hz, dB, or octaves; `#progress` is it over 0..1; `#at(x, round:)` its value.
-- What reads it (table below): `wob.lfo`, `wob.lfo(1.bar)`; `110.hz.wavetable(wave)`; `knob(:scrub).aease(open.fit)`; `v.keytrack.around(800.hz, 1.oct, curve: Curve[C2 => -1, C4 => 0, C6 => 0.5])`; `tremolo(1.n8, shape: Curve[...])`; `compand(Curve[-60.db => -60.db, 0.db => -12.db])`.  Code `curve/`; specs `curve_points_spec.rb`, `curve_readers_spec.rb`; `help :curves`.
-- Users: `v.hz.glide(t, shape:)` (`shape: [...]` one per note), `tween([300.hz, 3000.hz], 1.bar, curve:)` (the length is per step; `curve: [...]` one curve per step, `Curve.list`), `sig.smooth(t, curve:)`, `sig.ease(curve)` (`aease` exact), `sig.chebyshev(:drawbar)` (a polynomial curve by harmonics), `bounce_hits(2.bars, count:)`.
-- A tween is `curve(clock.position(frame) - start)` (`Sequence::Tween`; Where a tween is, below): `tween(Curve[0 => 200.hz, 8 => 4000.hz])` in bars, `tween(...).clocked(20.seconds)`.  It plays once and holds; `loop: true` repeats it (documents before format 17 and library files before 2 load as loops).
-- `bin/plot_curves.rb` plots or tabulates; demo `bin/songs/tween_song.rb`; specs `curve_spec.rb`, `tween_spec.rb`, `tween_clock_spec.rb` (what is heard), `tween_pure_spec.rb`.
+- By points: `Curve[0 => 0, 0.2 => [1, :fast], 0.6 => 0.3, 1 => 0]` (a shape in a point: the way from it); `curve: :through` (alias `:spline`) or `Curve.join(0.3)` (0 held, 0.5 straight, 1 through) for all; `0.5 => [1, -1]` a jump; values in Hz, dB, octaves; `#progress`, `#at(x, round:)`.
+- What reads it (table below): `wob.lfo(1.bar)`; `110.hz.wavetable(wave)`; `knob(:scrub).aease(open.fit)`; `v.keytrack.around(800.hz, 1.oct, curve: Curve[C2 => -1, C6 => 0.5])`; `tremolo(1.n8, shape:)`; `compand(Curve[-60.db => -60.db, 0.db => -12.db])`.  Code `curve/`; `help :curves`.
+- Points that turn: `turn :"bass/wave/3", -0.5`, `/x`, `/joint` (`curve/3` in an LFO, `ease`, `around`; not a tween's yet).  Code `curve/handles.rb`, `graph_node/curve_wave.rb`, `wavetable/cycle.rb`; `curve_handles_spec.rb`.
+- Users: `v.hz.glide(t, shape:)`, `tween([300.hz, 3000.hz], 1.bar, curve:)` (length per step; a list: a curve a step), `sig.smooth(t, curve:)`, `sig.ease(curve)` (`aease` exact), `sig.chebyshev(:drawbar)`, `bounce_hits(2.bars, count:)`.
+- A tween is `curve(clock.position(frame) - start)` (`Sequence::Tween`; Where a tween is, below): `tween(Curve[0 => 200.hz, 8 => 4000.hz])` in bars, `tween(...).clocked(20.seconds)`.  It plays once and holds; `loop: true` repeats it (documents before format 17 and library files before 2 load as loops).  Specs `tween_spec.rb`, `tween_clock_spec.rb` (what is heard), `tween_pure_spec.rb`, `curve_spec.rb`; `bin/plot_curves.rb`.
 
 ## Intent
 
@@ -59,6 +59,18 @@ His rule, 2026-12-26: "For curves without units, the context can determine if it
 - **The error** is a `Curve::Misread`, an ArgumentError with a `#hint`: the typed line with `.fit` after the curve (found with Prism; from the curve's own text where the line isn't known).  The console prints it dim under the error, `live_error` too, and a script's trace has it in brackets.
 - **A curve as a wave** (`Wavetable.from_curve`): the DC goes and it is leveled to the library saw's loudness, by 24 dB at most, in the oscillator and never in the curve; drawn 16 times finer than the table, so corners don't alias.  `Tone#lfo` refuses one: an LFO keeps its DC.
 - **An LFO in lengths** is on the tempo's own phase, as `1.bar.lfo` is.
+
+### Points that turn
+
+His words, 2026-12-26: "It might be fun to assign the eight faders on a surface to eight points in time on a curve-as-wavetable, with normalization and DC removal.", and the encoder above each fader "one turn from held, through straight, to smooth".
+
+- **A joint is one number** (`Curve.join`, `Joiner::Join`): 0 held, 0.5 straight, 1 `:through`, one sweep, never past a point nor back.  Up to straight a stretch goes along a part of its line and jumps the rest at its end (`Joiner.line`, tapered so the steps' harmonics fall by about as many dB in each part of the turn); from there its ends turn from its own line to the slope that both sides share (`Joiner.bend`).  What it finds at a point is what its neighbor's joint makes of it, so nothing jumps as either turns.  It goes where a shape goes, and prints `:hold`, `:linear`, and `:through` where those are what it is.  It can grow past 1 later (his: an inverted S after smooth) with 0 to 1 as they are.
+- **`Curve::Handles`** is the points of a curve in a node that plays it, as numbers: height, x, joint; the curve they make is worked out when the node asks (`#turns`).  The curve itself never changes (it is a value, shared by voices), and nothing of it knows about knobs.  Any numbers make a curve: points keep their order, and two that would pass each other stand together halfway, whichever moved (`#apart`), so the same numbers are always the same curve.  A point with a jump moves as one.
+- **A node that reads a curve** calls `Handles.declare(self, :curve)` in its class, keeps `Handles.for(curve, ...)`, says it with `#curve_handles`, and writes `#printed` into its call (`#print_setting_call`).  They are declared parameters (params.md) with names of their own: `wave/3`, `wave/3/x`, `wave/3/joint`, counted from 1 as the faders are.  Done: a tone's wave, `CurveShaper` (`ease`, `aease`, `.lfo`), and a cable's bend (`around(curve:)`; `Container::CablePoints` adopts those beside the cable's amount).  Not yet: `tremolo`, `compand`, `shape_db` (their tables are made by their builders), and a tween, which needs the same three calls and `Handles#curve.at(place)`.
+- **What has no number has no knob:** a stretch with a shape of another kind, the joint after a last point that nothing follows, and the last x of an LFO that takes its length from it.
+- **A wave under a hand** (`GraphNode::CurveWave`, a tone's scan input while its wave is a curve): every 512 samples at 48 kHz, if a point moved, it takes the cycle the points make now and fades to it, the tone reading a table of both (`Wavetable::Cycle.between`).  At rest it is the number 0 to a plan and the table is the very one that the numbers written in the code give.  The harmonics come in closed form from the stretches' polynomials (`Wavetable.polynomial_spectrum`, by parts: what each derivative jumps by at each point), with no curve drawn and no transform; while it fades only the levels around the pitch are made, the others one a block after.  Voices share cycles and tables.
+- **Another curve in a shaper** fades over 10 ms from the one before, each with an antialiasing state of its own.
+- **A unison's copies** have one set of points: the first copy's node has the knobs (`Handles.sharing`).
 
 ### ACID's six shapes
 
@@ -148,6 +160,7 @@ Dynamic cookbook cutoffs (`filter(:lowpass, cutoff: node)`) clamp to `Cookbook::
 - `keep_up: false` cost (Mac container, unplanned 800-sample buffers, thread CPU time): 8 Hz square source 25 ns/sample alone, FIR 35-37, damped 31-35; settled constants 4-5.  Listening: the private Bench set gen-midi-2 (sm1.legato's phrase and a faster run: the FIR, the old restart smoothstep, `keep_up: false`, a slew limit).
 - A Proc curve in plain `aease`: the ambient presets' `wear.aease(->(t) { ... })` sum to 373 us over the ambient song (plan_layer.md's measurements).
 - `ease` overshoot limit: `noise.at(5).ease(:smootherstep)` ran -3.85..5.00 before the output was limited to the curve's extent (oscillators.md).
+- A wave under a hand (Mac container, load average 5 to 6, thread CPU time of the whole block, 2026-12-26): one oscillator at 55 Hz 1.3% of real time held, 10.5% while a point moves (512-sample blocks), 3.7% and 19.6% at 128, where any knob moving costs 2%; eight voices over two octaves 12% held, 42% while it moves (512), 34% and 70% at 128.  A new cycle is about 0.5 ms, its fade's table 0.4 ms.  The joint: harmonics above the 8th of eight random points fall 2.6, 3.9, 4.3, 4.1 dB over the four parts of the held half.
 - Chebyshev: antialiased 1 kHz amounts within 1.2% (the shaper's high-frequency rolloff: h1-h3 measured 0.998 / 0.994 / 0.989 of their amounts), the 13th harmonic of 3 kHz folded to 9 kHz under half its plain level (spec'd; more needs `oversample`).  Cost (Mac container, YJIT): `:triode` 49 / 28 ns per sample at 128 / 800-sample buffers (0.24 / 0.13% of realtime), `:drawbar` (with its DC blocker) 61 / 39.
 
 - Drawn curves (Mac container, load average about 19, thread CPU time, YJIT; per 800 samples over the source alone): `aease` of a 3 Hz phasor 8-160 us in straight lines, 95-105 us with `curve: :smooth`, 76-98 us in Hz (`aease(:elastic)` about 175-335 in the same runs); `ease` 71-100 us (`:elastic` about 80-85); a held input under 5 us.  A new curve's tables for `ease` 5-10 ms (`:elastic` 10-11), none for `aease`.
@@ -155,7 +168,8 @@ Dynamic cookbook cutoffs (`filter(:lowpass, cutoff: node)`) clamp to `Cookbook::
 
 ## Open and deferred
 
-- Shapes in a tween's own times (`tween(0 => [200.hz, :fast], 8 => 4000.hz)`; `tween(Curve[...])` has them), `curve: :through` beside a tween's values, a curve's points as knobs, and its page on the control surface: later steps of the live knobs work.
+- A tween's points as knobs (`Handles`, and a rule for what is already played), shapes in a tween's own times (`tween(0 => [200.hz, :fast], 8 => 4000.hz)`; `tween(Curve[...])` has them), and `curve: :through` beside a tween's values: later steps of the live knobs work.
+- The points of a `tremolo`'s, `compand`'s, and `shape_db`'s curve as knobs: their builders make the tables.
 - A drawn curve in a tempo ramp that a take starts inside of comes back linear with a warning, as any curve with options does (`TempoMap.row_curve`).
 
 - Plain `aease` could send Proc (and other `#map`-only) curves through `#lookup`, accepting the table's error: kept exact until a profile shows a Proc curve's per-sample Ruby call mattering (the table lookup route is noted for any future curve that needs it).

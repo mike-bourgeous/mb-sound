@@ -74,6 +74,23 @@ RSpec.describe('MB::Sound::UI::WaveView, displays of every buffer', :aggregate_f
     expect(watch('tween', 4).lines.first).to eq(live.lines.first)
   end
 
+  # (its picture is the curve with the points that turn: Plot::Panels::CurveView)
+  it 'shows a wave that is a drawn curve, as its points turn, without a fault' do
+    wave = MB::Sound::Curve[0 => 0.1, 0.25 => 0.9, 0.5 => -0.6, 0.75 => 0.3]
+    s = play { |v| v.hz.wavetable(wave) }
+    label = @info.nodes.map(&:label).grep(/wavetable/).first
+    picture = -> { watch(label, 60).lines.drop(1).join } # (without the title, which has the note)
+    before = picture.call
+    expect(before).to match(/[⠁-⣿]/)
+    expect(wv.target).to be_nil
+    s.turn(s.knobs.keys.map(&:to_s).grep(%r{wave/2\z})[0], -0.9, smooth: 0)
+    s.process_buffer
+    @info = @gatherer.call(s, { track: :t })
+    after = picture.call
+    puts before, after if ENV['SHOW']
+    expect(after).not_to eq(before)
+  end
+
   it 'draws the last seconds of a glide, a drift, and a sample and hold' do
     play { |v| v.hz.glide(0.1).saw.lp4(1000 * 2**(MB::Sound.drift(2)), resonance: 0.1) * (8.hz.lfo.square.sample_hold * 0.1 + 0.8) }
     { 'glide' => /\Aglide \d\d\.\d\d (A2|E3|[A-G]#?[23]) live, last 3 s/, 'drift' => /\Adrift -?[01]\.\d\d live, last 10 s/,
