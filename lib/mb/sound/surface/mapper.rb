@@ -369,7 +369,7 @@ module MB
         end
 
         # What encoder 8 turns in a track focus, in words ("phones", "cue
-        # mix", "master gain").
+        # mix", "preview gain", "master gain").
         def master_encoder_name = master_encoder.to_s.tr('_', ' ')
 
         # The encoder bound now on column +n+ (a SessionSide::Binding), or
@@ -1175,10 +1175,11 @@ module MB
         end
 
         # What encoder 8 shows in a track focus: MIX page 2 the cue mix,
-        # page 4 the master gain, else the phones.
+        # page 3 the preview gain, page 4 the master gain, else the phones.
         def master_encoder_position
           case master_encoder
           when :cue_mix then @side.position(:cue_mix)
+          when :preview_gain then @side.preview_gain_position
           when :master_gain then @side.master_gain_position
           else @side.position(:phones)
           end
@@ -1187,7 +1188,7 @@ module MB
         def master_encoder
           return :phones unless @focus.name == :mix
 
-          { 1 => :cue_mix, 3 => :master_gain }.fetch(@page_index, :phones)
+          { 1 => :cue_mix, 2 => :preview_gain, 3 => :master_gain }.fetch(@page_index, :phones)
         end
 
         # The controller layer's hooks (live knobs M2; SurfaceMethods
@@ -1463,6 +1464,7 @@ module MB
             return
           end
           case @focus.tracks? ? master_encoder : :phones
+          when :preview_gain then @side.preview_gain_position = v
           when :master_gain then @side.master_gain_position = v
           when :cue_mix then @side.preview(:cue_mix, v) if @side.position(:cue_mix)
           else @side.preview(:phones, v) if @side.position(:phones)

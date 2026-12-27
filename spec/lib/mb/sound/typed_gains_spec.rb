@@ -16,6 +16,7 @@ RSpec.describe('gains typed without .db', :aggregate_failures) do
     ex.run
   ensure
     MB::Sound::Session.monitor_gain = old
+    MB::Sound::Session.preview_gain = 1
     MB::Sound.live = false
   end
 
@@ -40,6 +41,7 @@ RSpec.describe('gains typed without .db', :aggregate_failures) do
   words = {
     'master_gain' => [->(g) { MB::Sound.master_gain(g) }, -> { session.master_gain }],
     'monitor_gain' => [->(g) { MB::Sound.monitor_gain(g) }, -> { MB::Sound::Session.monitor_gain }],
+    'preview_gain' => [->(g) { MB::Sound.preview_gain(g) }, -> { MB::Sound::Session.preview_gain }],
     'level' => [->(g) { MB::Sound.level(:y, g) }, -> { knob(:"y/level") }],
     'track level:' => [->(g) { MB::Sound.track(:x, level: g) { |c| c.tone.saw.at(0.1) } }, -> { knob(:"x/level") }],
     'key_level' => [->(g) { MB::Sound.key_level(:y, g) }, -> { knob(:"y/key") }],

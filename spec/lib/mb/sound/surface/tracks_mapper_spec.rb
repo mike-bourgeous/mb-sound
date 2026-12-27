@@ -137,12 +137,16 @@ RSpec.describe(MB::Sound::Surface::Mapper, 'track focuses') do
     expect(side.lines.last).to eq('bpm 120.0')
   end
 
-  it 'puts the cue mix and the master gain on encoder 8 in MIX' do
+  it 'puts the cue mix, the preview gain, and the master gain on encoder 8 in MIX' do
     mapper.focus = :mix
     press(:page2)
     at(11.0)
     model.input(:encoder8, :value, 0.25)
     expect(side.calls.last).to eq([:preview, :cue_mix, 0.25])
+    press(:page3)
+    model.input(:encoder8, :value, 0.6)
+    expect(side.calls.last).to eq([:preview_gain, 0.6])
+    expect(mapper.master_encoder_name).to eq('preview gain')
     press(:page4)
     model.input(:encoder8, :value, 0.9)
     expect(side.calls.last).to eq([:master_gain, 0.9])

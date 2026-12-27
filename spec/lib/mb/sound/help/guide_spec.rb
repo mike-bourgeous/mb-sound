@@ -27,6 +27,7 @@ RSpec.describe MB::Sound::Help::Guide do
     ENV['MB_SOUND_HELP_DIR'] = old
     ENV['MB_SOUND_PRESETS'] = old_presets
     MB::Sound::Session.monitor_gain = old_trim
+    MB::Sound::Session.preview_gain = 1 # (chapter 2)
     MB::Sound::Library.reload!
   end
 

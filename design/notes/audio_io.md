@@ -272,10 +272,13 @@ The render thread gets the Mach time-constraint policy (the maintainer's pick: "
 
 What draws the mix sees it (`Session#drawn_with_aside`: the UI feed's scope and meters, `add_tap(heard: true)`); one on CUE is drawn only by `play`'s own plot.  Only a foreground `play` in the console or a realtime script is beside the mix: in a `render` or scheduled block, a take's replay, and for genre templates and tracker modules (they set up tracks) `play` is in the mix as before.  `bg x` plays in the mix.
 
-`Session.play_output=` (or `PLAY_OUTPUT` in the environment) is the switch:
-- `:level` (the default), two rules (`Aside#aside_gain`, read every span, so a fader moving while it plays counts).  A sound takes the whole master gain (not its effects or trim: a chain used as a volume isn't heard), so it is as loud as on a track, `play pad` and `play pad.bounce(4.bars)` match, and a later "keep this as a track" doesn't jump.  A recording read from a file (`PlaybackMethods.recording?`: a path, a Sample read from disk, a `rec_audio` file) plays as it is while the master gain is at its starting -10 dB or above, and goes down with it below that, dB for dB, to silence at 0.  What is cut or edited from a file's Sample (`.trim`, `.slices`, `.stretch`) follows the file; its `.node`, or an effect on it, is a graph, so any jump is down, and it matches `bg` of the same line.  A `breakbeat` is a library sound;
-- `:output`: everything by the monitor trim alone, his words to the letter.  At the default master gain that is 10 dB louder than before 2026-12-26 for everything typed: a full-scale tone goes from -10 dBFS to the ceiling;
-- `:main`: in the mix, as before 2026-12-26.
+How loud is the **preview gain** (console `preview_gain`, `Session.preview_gain`; his yes to "an independent preview gain instead of following the master gain", 2026-12-26), 0 to +10 dB (`Aside::MAX_PREVIEW_GAIN`: a full-scale tone at full scale), starting at 0 dB, gliding when it moves (`MonitorTrim#gain_glide`).  The master gain never touches a `play`, on the output or on CUE, so the mix can come down while something new is listened to; `monitor_gain` turns both down.  At 0 dB (`Aside#aside_gain`):
+- a recording read from a file (`PlaybackMethods.recording?`: a path, a Sample read from disk, a `rec_audio` file) plays as it is.  What is cut or edited from its Sample (`.trim`, `.slices`, `.stretch`) follows the file;
+- anything else plays as loud as on a track at the master gain's starting -10 dB, so `play pad` and `play pad.bounce(4.bars)` match.  A file's `.node`, or an effect on it, is such a graph (any jump is down), and a `breakbeat` is a library sound.
+
+It is kept as `monitor_gain` is: the process's, in no saved set and no undo step, and its line is in `Take::FOREGROUND` (a take has the line, a replay skips it).  `play`'s header, `now` (when it isn't 0 dB), and the surface (MIX page 3, encoder 8) show it.
+
+`Session.play_output=` (or `PLAY_OUTPUT` in the environment) is `:beside`, the default, or `:main`, in the mix as before 2026-12-26.
 
 ### Closing at exit
 

@@ -19,12 +19,13 @@ module MB
         player on a shared timeline; `play` is the foreground version
         (waits until the sound ends; Ctrl-C to stop).  `play` is a listen
         beside the mix: on CUE when the output has it (`help :cue`), else
-        straight to the output, past the master effects (a master chain used
-        as a volume isn't heard), and no recording hears it.  It is as
-        loud as on a track, so `master_gain` turns it down too.  A sound
-        file, or a Sample read from one, is as loud as it was recorded;
-        `master_gain` under its starting -10 dB turns it down as far.
-        `monitor_gain` turns everything down.  `bg x` plays in the mix.  Commands return
+        straight to the output, past the master gain and effects, and no
+        recording hears it.  `preview_gain -6.db` sets how loud it is, so
+        you can pull the mix down and still listen to something new.  At
+        0 dB a sound file, or a Sample read from one, is as loud as it was
+        recorded, and anything else as loud as on a track at the master
+        gain's starting -10 dB.  `monitor_gain` turns down what you play
+        and the mix together.  `bg x` plays in the mix.  Commands return
         journal entries that say where they land.  Sounds end through
         envelopes, clips, `until` (alias `for`: `.for(2.bars)`), or `stop`
         (`fadeout :pad` fades one track out over 4 bars and `fadein :pad`
@@ -42,7 +43,7 @@ module MB
         collections slow until `gc :normal`; `now` shows it), and `gc
         :lines` holds them off only while each console line runs.
       TEXT
-      commands :bg, :stop, :outro, :fadeout, :fadein, :panic, :players, :stopped, :resume, :forget, :play, :wait, :master_gain, :monitor_gain, :warm_up, :gc
+      commands :bg, :stop, :outro, :fadeout, :fadein, :panic, :players, :stopped, :resume, :forget, :play, :wait, :master_gain, :monitor_gain, :preview_gain, :warm_up, :gc
       dsl :at, :until, :for, :and_then
       note :method_modules, :scripts
       see :sets, :now, :files
@@ -2220,9 +2221,11 @@ module MB
         bus level (-10 dB of headroom, before or after the chain).  `master
         { it }` and `master_gain 0.db` play the mix as it is (no safety
         limiter, no -10 dB master gain); the monitor trim (`help.level`,
-        `monitor_gain`) only turns down.
+        `monitor_gain`) only turns down.  `preview_gain` is for what `play`
+        plays beside the mix, which the master gain never touches: pull the
+        mix down and still listen to something new.
       TEXT
-      commands :level, :pan, :key_level, :mute, :unmute, :solo, :unsolo, :mutes, :master, :master_gain, :monitor_gain
+      commands :level, :pan, :key_level, :mute, :unmute, :solo, :unsolo, :mutes, :master, :master_gain, :monitor_gain, :preview_gain
       note :arrangement, :master_effects
       see :buses, :dynamics, :mastering
       example 'a level down over a bar' do

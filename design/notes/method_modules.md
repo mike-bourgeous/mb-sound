@@ -53,7 +53,7 @@ When two modules extended into `MB::Sound` define one name, the later `extend` s
 - `bg` / `stop` / `outro` (alias `fadeout`) / `fadein` (brings back what a stop or fadeout ended or is still fading, over four bars, as `resume`, or plays a track's clip again as `bg :name`) / `panic` / `players` / `resume` / `stopped` / `forget`, each returning journal entries; `stop`/`outro` take launch points; `panic` also resets the scheduler.
 - `swap` changes the clips a player plays without rebuilding its graph; `master` (alias `master_fx`) sets master effects on the mix (master_effects.md).
 - Every change goes through the Session's change queue and journal (`design/notes/arrangement.md`): `bg`, `swap`, `resume`, `master` return the change's journal entry (`bg :b lands 2:1 (queued)`; `entry.name` is the player name, accepted by `stop`/`swap`/`resume`), `stop`/`panic` return names; each command is one undo step.
-- `monitor_gain` (alias `monitor`) sets the live-only monitor trim after the master chain (never in renders, recordings, or takes; set by `help.level`; `help.md`).
+- `monitor_gain` (alias `monitor`) sets the live-only monitor trim after the master chain (never in renders, recordings, or takes; set by `help.level`; `help.md`); `preview_gain` is how loud `play` is beside the mix (audio_io.md).
 - `visualize` (alias `vis`) plots the mix live (Plot text; `graphical: true` for inline images) until Ctrl-C, or until its `stop:` callable returns true (script `--plot` stops when `wait` returns).
 - `wait` blocks until everything has ended, including master effects tails (use it at the end of scripts); `use_output` sets the background session's output (audio_io.md).
 

@@ -20,15 +20,24 @@ module MB
       # bit-transparent below the ceiling, so the output is untouched
       # otherwise.
       #
-      # How loud it is there, and the way back into the mix, is one switch:
-      # .play_output (PLAY_OUTPUT=main).
+      # How loud it is there is its own: the preview gain (.preview_gain, the
+      # maintainer, 2026-12-26: "an independent preview gain instead of
+      # following the master gain"), never the master gain, so the mix can
+      # come down while something new is listened to.  At 0 dB a recording
+      # plays as it is, and anything else as loud as on a track at the
+      # master gain's starting level (#aside_gain).
+      #
+      # The way back into the mix is .play_output (PLAY_OUTPUT=main).
       module Aside
         # Where `play` goes (see .play_output=).
-        PLAY_OUTPUTS = %i[level output main].freeze
+        PLAY_OUTPUTS = %i[beside main].freeze
 
-        # How loud a player beside the mix is (Player#aside; see
-        # #aside_gain).
-        ASIDES = %i[level recording direct].freeze
+        # What a player beside the mix is (Player#aside; see #aside_gain).
+        ASIDES = %i[level recording].freeze
+
+        # The most the preview gain may be: +10 dB, where a tone at full
+        # scale plays at full scale (and meets the ceiling).
+        MAX_PREVIEW_GAIN = 10**(10 / 20.0)
 
         # After the last such player the sum's limiter glides out over this
         # (seconds; several of its releases), so MAIN over the ceiling (under
@@ -40,15 +49,31 @@ module MB
         end
 
         module ClassMethods
-          # Where a foreground `play` goes: :level (beside the mix, turned
-          # down by the master gain, so it is as loud as on a track without
-          # a master chain, and a recording as it is, or lower with a master
-          # gain under its starting level: #aside_gain; the default), :output (beside the mix,
-          # everything by the monitor trim alone: 10 dB louder at the
-          # default master gain), or :main (into the mix, as before
-          # 2026-12-26).  Starts from the environment's PLAY_OUTPUT.
+          # The preview gain (linear; 1.0 by default): how loud `play` plays
+          # beside the mix (PlaybackMethods#preview_gain).  Like the monitor
+          # trim it is the process's: not saved in a set, not undone.
+          def preview_gain
+            @preview_gain || 1.0
+          end
+
+          # Sets the preview gain (linear, 0 to MAX_PREVIEW_GAIN, e.g.
+          # `-6.db`; more sets the most, with a warning).
+          def preview_gain=(gain)
+            unless gain.is_a?(Numeric) && gain.real? && gain >= 0
+              raise ArgumentError, "The preview gain must be a gain from 0 to +10 dB, e.g. -6.db (got #{gain.inspect})"
+            end
+            if gain > MAX_PREVIEW_GAIN * (1 + 1e-9)
+              warn format("\e[33mpreview_gain %+.1f dB asked: +10 dB is the most (a full-scale tone is at full scale there)\e[0m", 20 * Math.log10(gain))
+              gain = MAX_PREVIEW_GAIN
+            end
+            @preview_gain = [gain.to_f, MAX_PREVIEW_GAIN].min
+          end
+
+          # Where a foreground `play` goes: :beside (the mix; the default) or
+          # :main (into it, as before 2026-12-26).  Starts from the
+          # environment's PLAY_OUTPUT.
           def play_output
-            @play_output ||= checked_play_output(ENV['PLAY_OUTPUT'].to_s.empty? ? :level : ENV['PLAY_OUTPUT'])
+            @play_output ||= checked_play_output(ENV['PLAY_OUTPUT'].to_s.empty? ? :beside : ENV['PLAY_OUTPUT'])
           end
 
           def play_output=(where)
@@ -83,6 +108,7 @@ module MB
           @aside_phones = nil # (whether this buffer's goes to the phones)
           @aside_left = 0 # (frames the limiter still glides out over)
           @plot_aside = false
+          @preview_applied = nil # (the preview gain the last buffer ended at)
         end
 
         def aside_unlocked?(name)
@@ -121,16 +147,10 @@ module MB
           end
         end
 
-        # What the master gain does to a player beside the mix: all of it
-        # (:level), only what is under its starting level (:recording, as it
-        # is from there up, and silent at 0), or nothing (:direct).
-        def aside_gain(kind)
-          case kind
-          when :level then @master_gain
-          when :recording then @master_gain < DEFAULT_MASTER_GAIN ? @master_gain / DEFAULT_MASTER_GAIN : 1
-          else 1
-          end
-        end
+        # A player beside the mix before the preview gain: a recording as it
+        # is, anything else at the master gain's starting level.  The master
+        # gain itself never reaches it.
+        def aside_gain(kind) = kind == :recording ? 1 : DEFAULT_MASTER_GAIN
 
         def aside_buffers
           Array.new(@channels) { Numo::SFloat.zeros(@aside_count) }
@@ -140,6 +160,23 @@ module MB
         def begin_aside(count)
           @aside_out = @aside_cue = @aside_phones = nil
           @aside_count = count
+        end
+
+        # What this buffer plays beside the mix times the preview gain, in
+        # place (the phones' spans are views of it: Cue#end_cue_span).  A
+        # changed gain glides, as the monitor trim does.
+        def preview_aside(count)
+          if @aside_out.nil? && @aside_cue.nil?
+            @preview_applied = nil
+            return
+          end
+
+          gain = Session.preview_gain
+          k, @preview_applied = gain_glide(@preview_applied || gain, gain, count)
+          return if k == 1.0
+
+          @aside_out&.each { |c| c.inplace * k }
+          @aside_cue&.each { |c| c.inplace * k }
         end
 
         # The buffer for the output: +out+ (MAIN, limited, and CUE's

@@ -11,10 +11,18 @@ prompt back right away, so you can keep building while it plays.
 
 `play` is for listening to one thing: it goes straight to your speakers
 (or your headphones, if your output has a CUE; chapter 7), and no
-recording of the mix has it.  It skips the effects on the mix, so a master
-chain you use as a volume doesn't turn it down; `master_gain` does.  A
-sound is as loud as it would be in the mix, and a sound file as loud as it
-was recorded, until you turn `master_gain` below the -10 dB it starts at.
+recording of the mix has it.  The master gain and effects don't touch it
+either, so you can pull the mix down and still listen to something new.  A
+sound file plays as loud as it was recorded, and any other sound as loud as
+it would be in the mix with the master gain where it starts.  To turn down
+only what you `play`:
+
+<!-- check: quiet -->
+```ruby
+preview_gain -6.db
+```
+
+`preview_gain 0.db` puts it back.
 
 `bg` sounds are the mix.  Give it a name first:
 
