@@ -337,6 +337,7 @@ module MB
         @jack_generation = nil
         @fallback = false
         @playback = nil
+        @dropout_log = DropoutLog.new
         @underruns_seen = 0
         @last_write = nil
         @last_exit = nil
@@ -371,6 +372,7 @@ module MB
         end
         follow_period if @jack && FastAudio.jack_period_changes != @period_changes
         adapt(entered, frames) if @adaptive
+        @dropout_log.wrote(entered, clock, @playback.underruns, @playback.queue_limit / @device_rate.to_f)
         warn_repeats if !Jack.audio_repeats_reported && @playback.repeated != 0
         frames
       end
@@ -765,6 +767,7 @@ module MB
           reopen ? open.call : self.class.opening(kind: :output, &open)
         end
         @playback = playback
+        @dropout_log.reset(0)
         @underruns_seen = 0
         @last_write = nil
         @last_exit = nil
