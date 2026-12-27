@@ -158,9 +158,10 @@ RSpec.describe(MB::Sound::Session::Opening, :aggregate_failures) do
 
     it 'waits for lines that build for longer than they may sleep' do
       MB::Sound::Session::Opening.asleep = 0.1
+      stub_const('MB::Sound::Session::Opening::LIBRARY', __dir__)
       heard = live(output: MB::Sound::NullOutput.new(channels: 2, sleep: true)) { |_p|
         a.call
-        Thread.new { sleep 0.3 }.join # (a warm-up's thread)
+        Thread.new { sleep 0.3 }.join # (as the library waits for a warm-up's thread)
         ends = MB::U.clock_now + 0.2
         nil until MB::U.clock_now > ends
         MB::Sound.bg :b, 0.5.constant.until(1.n4), fade: 0
@@ -182,6 +183,48 @@ RSpec.describe(MB::Sound::Session::Opening, :aggregate_failures) do
     it 'starts it after the limit for one that never returns and never sleeps' do
       MB::Sound::Session::Opening.limit = 0.3
       expect { expect(endless { |_p| a.call; loop { Thread.pass } }).to eq([0.25, 24000]) }.to output(/still run after 0.3 s, so the clock starts/).to_stderr
+    end
+
+    # (the render thread may not look while a line builds: all of that time
+    # counted as asleep if the next look found it in a sleep)
+    it 'counts what it sees as asleep, not what went by between two looks' do
+      MB::Sound::Session::Opening.asleep = 0.2
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, buffer_size: 800, realtime: true)
+      s.define_singleton_method(:start_thread) { nil }
+      sleeper = Thread.new { s.begin_opening; sleep }
+      sleep 0.01 until sleeper.status == 'sleep' && s.opening?
+      sleep 0.3
+      expect(3.times.map { s.send(:opening_silence?) }).to eq([true] * 3)
+      sleep 0.3
+      expect(s.send(:opening_silence?)).to eq(true)
+      expect(s.instance_variable_get(:@opening_watch).asleep).to be_between(0.0001, 0.12)
+    ensure
+      sleeper&.kill
+      s&.close
+    end
+
+    {
+      'a Queue' => -> { q = Queue.new; MB::Sound.at_bar(1, beat: 1.5) { q << 1 }; q.pop(timeout: 20) },
+      'a condition' => -> {
+        m = Monitor.new
+        c = m.new_cond
+        came = false
+        MB::Sound.at_bar(1, beat: 1.5) { m.synchronize { came = true; c.signal } }
+        m.synchronize { c.wait(20) until came }
+        came
+      },
+      'a thread' => -> { came = false; MB::Sound.at_bar(1, beat: 1.5) { came = true }; Thread.new { sleep 0.01 until came; 1 }.value },
+    }.each do |name, wait|
+      it "starts it for one that waits for its own block with #{name}" do
+        MB::Sound::Session::Opening.asleep = 0.2
+        got = nil
+        started = MB::U.clock_now
+        expect {
+          live(output: MB::Sound::NullOutput.new(channels: 2, sleep: true)) { |_p| a.call; got = wait.call }
+        }.to output(/the clock starts/).to_stderr
+        expect(got).to be_truthy
+        expect(MB::U.clock_now - started).to be < 15
+      end
     end
 
     it 'starts it for one that waits for its own block at a bar' do
@@ -244,6 +287,21 @@ RSpec.describe(MB::Sound::Session::Opening, :aggregate_failures) do
     expect(s.opening?).to eq(false)
     expect(s.idle?).to eq(true)
     expect(heard.map { |b| b.abs.max }.max.to_f).to eq(0)
+  ensure
+    s&.close
+  end
+
+  it 'leaves what waited before a song whose lines raise' do
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: true), realtime: true)
+    MB::Sound::Session.with_context(session: s) {
+      mine = [MB::Sound.at_bar(9) { nil }, MB::Sound.every(1) { nil }]
+      MB::Sound.outro at: MB::Sound.bar(9)
+      expect {
+        runner.run_song { |_p| MB::Sound.bg(:a, 1.constant); MB::Sound.at_bar(5) { nil }; MB::Sound.untrack(:a, at: MB::Sound.bar(5)); raise 'broken' }
+      }.to raise_error('broken')
+      expect(s.scheduled.map(&:id)).to match_array(mine.map(&:id))
+      expect(s.queued.map(&:to_s)).to eq(['outro lands 9:1 (queued)'])
+    }
   ensure
     s&.close
   end
