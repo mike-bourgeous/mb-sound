@@ -57,6 +57,13 @@ module MB
       # :hall]`; it stays through new instruments until given again (#fx
       # swaps it on a playing track).
       #
+      # +at:+, +on:+, and +in:+ say when it is heard (LaunchPoint): a playing
+      # track's new sound lands there, and a track with a clip or a graph that
+      # doesn't play starts there, in one undo step.  Returns the journal entry.
+      #
+      #     track :lead, L.inst.reese, riff, at: bar(9)
+      #     track :lead, L.inst.acid, at: bar(17)       # another instrument from bar 17
+      #
       # A track's name alone gives the track itself, which the console prints
       # as its line: `track(:bass).clip` is the clip it plays.
       #
@@ -64,7 +71,7 @@ module MB
       # for the voice in a `wire` line's source: `wire :"lead/cutoff",
       # track.hz.lfo, 1.oct` gives every voice an LFO of its own.)
       def track(name = nil, *values, q: Arrangement::KEEP, fade: Arrangement::KEEP, lead: Arrangement::KEEP, nudge: Arrangement::KEEP, lead_max: Arrangement::KEEP, to: nil, send: nil, pre_send: nil, pre_mute_send: nil,
-                clock: Arrangement::KEEP, trigger: false, fx: Arrangement::KEEP_FX, level: nil, pan: nil, **others, &patch)
+                clock: Arrangement::KEEP, trigger: false, fx: Arrangement::KEEP_FX, level: nil, pan: nil, at: nil, on: nil, in: nil, **others, &patch)
         if name.nil?
           return Session::Container::PerVoice.new if Session::Container::Run.enabled && patch.nil?
           raise ArgumentError, 'track takes a name (track :lead, ...)'
@@ -73,6 +80,7 @@ module MB
         # (track-strip-2: `track :pad, ..., gain: -6.db` and other guesses
         # say which keyword works)
         return MB::Sound.live_error(ArgumentError.new(Arrangement.track_keyword_message(name, others.keys))) unless others.empty?
+        point = LaunchPoint.of(binding) or return nil
         keep = Arrangement::KEEP
         bare = values.empty? && patch.nil? && [q, fade, lead, nudge, lead_max, clock].all? { |v| v.equal?(keep) } && [to, send, pre_send, pre_mute_send, level, pan].all?(&:nil?) && !trigger && fx.equal?(Arrangement::KEEP_FX)
         if bare && name.is_a?(Symbol) && session.arrangement.tracks.key?(name)
@@ -80,9 +88,12 @@ module MB
           # wanted to see it; and "How do I get the clip from the track to
           # mutate it?": the track itself, which prints as `ruby :piano`
           # does)
-          return session.arrangement.tracks[name]
+          return session.arrangement.tracks[name] unless point.given?
+          return MB::Sound.live_error(ArgumentError.new("track #{name.inspect} with only a time changes nothing: `bg #{name.inspect}, #{point}` starts it there"))
         end
-        result = session.arrangement.track(name, *values, q: q, fade: fade, lead: lead, nudge: nudge, lead_max: lead_max, to: to, send: send, pre_send: pre_send, pre_mute_send: pre_mute_send, clock: clock, trigger: trigger, fx: fx, level: level, pan: pan, &patch)
+        define = -> { session.arrangement.track(name, *values, q: q, fade: fade, lead: lead, nudge: nudge, lead_max: lead_max, to: to, send: send, pre_send: pre_send, pre_mute_send: pre_mute_send, clock: clock, trigger: trigger, fx: fx, level: level, pan: pan, at: point, &patch) }
+        return track_at(name, point, &define) if point.given?
+        result = define.call
         if result.is_a?(Symbol) && (patch || !values.empty?) && !Session.context&.time && MB::Sound.live? &&
            Internal.user_call?(caller_locations(1, 1).first) && !session.playing_after_queue?(name)
           # (ux-friction-1 round 2: his third take redefined a stopped
@@ -138,10 +149,16 @@ module MB
       # #unplay, and #unbus each take out whatever has the name.  d in the
       # tracks pane (twice) does it too.
       #
+      # +at:+, +on:+, and +in:+ (LaunchPoint) take it out there instead, on the
+      # exact sample: until then it plays, and its knobs, scenes, and name
+      # are looked at then (Session::LaterLines).
+      #
       #     untrack :clap_ref
       #     undo               # it's back
-      def untrack(name)
-        Session.current.arrangement.untrack(player_name(name), start_time: Session.context&.time)
+      #     untrack :clap_ref, at: bar(17)
+      def untrack(name, at: nil, on: nil, in: nil)
+        point = LaunchPoint.of(binding) or return nil
+        take_out('untrack', name, point)
       end
 
       # Takes out what #play or #bg started: a track, a player, or a bus,
@@ -149,8 +166,10 @@ module MB
       #
       #     unplay :pad
       #     undo               # it's back
-      def unplay(name)
-        Session.current.arrangement.untrack(player_name(name), word: 'unplay', start_time: Session.context&.time)
+      #     unplay :pad, on: :bar
+      def unplay(name, at: nil, on: nil, in: nil)
+        point = LaunchPoint.of(binding) or return nil
+        take_out('unplay', name, point)
       end
 
       # Clears the set (fixes-15): stops everything now and takes out the
@@ -648,11 +667,12 @@ module MB
 
       # Undoes the last change (a command, scene launch, mute, ...; or the
       # last +count+) by launching the state from before it, at the next bar
-      # by default (+on: :now+ for right away; +on:+, +in:+, and +at:+ as in
-      # LaunchPoint).  An undo of a turn (or of several knob changes, a
-      # recall, an xfade) lands at once unless given a point, so it never
-      # lands a bar later over what your hands did since.  Changes that haven't landed
-      # yet are cancelled instead.  Undo is itself undoable with #redo!.
+      # by default (+on: :now+ for right away).  An undo of a turn (or of
+      # several knob changes, a recall, an xfade) lands at once, so it never
+      # lands a bar later over what your hands did since.  Changes that haven't
+      # landed yet, and lines that wait for their bar, are cancelled instead.
+      # It takes no bar (`at_bar(9) { undo }` does).  Undo is itself undoable
+      # with #redo!.
       # Returns what was undone and where it lands.  Also available as
       # #undo_change.
       #
@@ -660,7 +680,7 @@ module MB
       # an undo right after them undoes nothing and says so (unlearn or
       # unassign takes one back); the next undo reaches the change before.
       def undo(count = 1, at: nil, on: nil, in: nil)
-        point = LaunchPoint.of(binding) or return nil
+        point = undo_point('undo', binding) or return nil
         skipped = Session.current.binding_changes_since_undo
         unless skipped.empty?
           before = Session.current.undo_steps.last
@@ -677,7 +697,7 @@ module MB
       # Redoes the last undone change (see #undo).  (`redo` is a Ruby
       # keyword.)  Also available as #redo_change.
       def redo!(count = 1, at: nil, on: nil, in: nil)
-        point = LaunchPoint.of(binding) or return nil
+        point = undo_point('redo!', binding) or return nil
         steps = Session.current.redo(count, at: point)
         steps && (steps.length == 1 ? steps.first : steps)
       end
@@ -686,7 +706,7 @@ module MB
       # Lists the changes that #undo can undo, oldest first, with where
       # each landed.  (`history` is a Pry command.)
       def changes
-        Session.current.undo_steps.each_with_index.map { |s, i| "#{i + 1}. #{s}" }
+        Session.current.undo_list.each_with_index.map { |s, i| "#{i + 1}. #{s}" }
       end
 
       # The console's take (see Take): an always-on log of what was typed
@@ -698,6 +718,76 @@ module MB
       end
 
       private
+
+      # The launch point of an `undo` or `redo!` (+word+): now, or none.  What one
+      # with a bar to come would undo, nobody can tell (his answer, 2026-12-26).
+      # A take from before replays the one it has.
+      def undo_point(word, b)
+        point = LaunchPoint.of(b) or return nil
+        return point if !point.given? || (point.on == :now && point.at.nil? && point.offset.nil?) || Session.current.old_points
+        MB::Sound.live_error(ArgumentError.new("#{word} takes no bar, only on: :now (at_bar(9) { #{word} } does it at bar 9)"))
+      end
+
+      # A `track` line with launch point +point+: the block defines the track,
+      # which starts there unless it plays (or waits to) by then.
+      def track_at(name, point)
+        session = Session.current
+        heard = session.playing_after_queue?(name)
+        entry = nil
+        session.command("track #{name.inspect}") {
+          return nil if yield.nil?
+          arr = session.arrangement
+          tr = arr.tracks[name]
+          if heard
+            entry = session.queued(name).last || session.journal.changes.reverse_each.find { |c| c.subject == name }
+          elsif tr.graph || tr.clip
+            entry = arr.play(name, :on, at: point)
+          else
+            warn "track #{name.inspect}: it has no clip yet, so nothing starts there (bg #{name.inspect}, clip, #{point})"
+          end
+        }
+        entry || name
+      end
+
+      # `untrack`, `unplay`, and `unbus` (+word+) of whatever has +name+, now or
+      # at launch point +point+ (Arrangement#untrack).
+      def take_out(word, name, point)
+        name = player_name(name)
+        session = Session.current
+        out = ->(exact) { session.arrangement.untrack(name, word: word, start_time: Session.context&.time, exact: exact) }
+        return out.(false) unless point.given?
+
+        time = session.send(:launch_time, point, session.timeline_nodes_of(name), default: nil)
+        return nil unless time.nil? || time <= session.now || later_name?(word, name)
+        waits = session.later(word.to_sym, name, time) { out.(true) }
+        return waits if waits
+        gone = Session.with_context_fields(session: session, time: time) { out.(true) }
+        gone.is_a?(Session::Changes::Change) ? session.journal[gone.seq] : gone
+      end
+
+      # False, after saying so, if +name+ in a line with a bar to come (+word+)
+      # is a typo: nothing has it, and something is spelled nearly so.  The bar
+      # would be the first to say it, in the middle of the song.  A name that
+      # nothing has yet, and an `untrack` that a scene refuses, are only told.
+      def later_name?(word, name)
+        session = Session.current
+        return true if session.old_points || Session.context&.source == :schedule || Session.context&.replaying?
+        arr = session.arrangement
+        waiting = session.queued.map(&:subject)
+        names = arr.tracks.keys | session.bus_names | session.players.keys | session.stopped.keys | waiting.grep(Symbol)
+        if names.include?(name) || session.player_named?(name) || session.bus_returning?(name)
+          scenes = word.start_with?('un') ? arr.scenes_with(name) : []
+          warn "#{word} #{name.inspect}: scene#{'s' unless scenes.length == 1} #{scenes.map(&:inspect).join(', ')} give#{'s' if scenes.length == 1} it a value; it stays unless that is taken out by then" unless scenes.empty?
+          return true
+        end
+        near = Arrangement.near_names(name, names)
+        if near.empty?
+          warn "#{word} #{name.inspect}: nothing is named #{name.inspect} yet; it is looked for at that bar"
+          return true
+        end
+        MB::Sound.live_error(ArgumentError.new("#{word}: nothing is named #{name.inspect} (did you mean #{near.map(&:inspect).join(' or ')}?)"))
+        false
+      end
 
       # Runs a mute/solo command through #session_command (so it lands at a
       # scheduled block's time inside one, and is one undo step).

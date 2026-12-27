@@ -192,7 +192,7 @@ RSpec.describe('mb/sound/dsl') do
     RUBY
     expect(status).to be_success, out
     expect(out).to include('song.rb: :hat, :bass play looping clips, so this plays until Ctrl-C')
-    expect(out).to include('at_bar(9) { stop :hat }')
+    expect(out).to include('stop :hat, at: bar(9)')
     expect(out).to include('waited')
     expect(out).not_to include(':lead')
     expect_script_warnings(/play looping clips, so this plays until Ctrl-C/)

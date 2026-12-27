@@ -27,6 +27,9 @@
 # - :replayed the take's lines, replayed, end the same
 # - :raised   a line that should work does
 #
+# Some stops are an `outro` with a bar to come (TIMED), and one line more is
+# typed before it lands: it does at its bar what the model says then.
+#
 # What is known not to hold is in KNOWN.
 #
 # A failure is shrunk (steps dropped while the same relation still fails)
@@ -415,8 +418,15 @@ module HistoryFuzz
     bad = []
     failed = ->(rel, what) { bad << [rel, what] unless what.empty? }
     blocks = false # (a block was typed since nothing waited)
+    timed = nil # (what the line that waits for its bar does to the model there)
+    settle = ->(s) { HistoryFuzz.settle(s); timed&.call; timed = nil }
 
     steps.each do |st|
+      if timed
+        # (one line in the bar it waits, and that no undo, which would take it back)
+        st = st.dup.tap { |x| x.gap = BAR }
+        settle.(s) if %i[undo redo stop start untrack].include?(st.op)
+      end
       m.note_graphs(s)
       blocks = false unless m.waiting? || !s.queued.empty?
       undoing = s.queued(:x).any? { |e| e.kind == :restore }
@@ -424,7 +434,7 @@ module HistoryFuzz
                     st.op == :undo && undoing && s.redo_steps.last&.label.to_s.include?('stop') ||
                     %i[update revert stop].include?(st.op) && m.heard && !m.heard.equal?(m.sound) && m.heard.kin?(m.sound))
         lines << '# (to the next bar)'
-        settle(s)
+        settle.(s)
         m.note_graphs(s)
       end
       if st.op == :hand && lands_soon?(s)
@@ -435,10 +445,16 @@ module HistoryFuzz
       end
       line, act = line_for(st, m, s)
       next if line.nil?
+      if TIMED.key?(line) && st.arg[2] < 0.4
+        line = TIMED[line]
+        counts[:timed] += 1
+        timed = act
+        act = nil
+      end
       next if !gaps && line == 'bg :x' && (s.queued(:x).any? { |e| e.kind == :bg } || !players(s).empty?)
       if !gaps && known_lost?(line, s)
         lines << '# (to the next bar)'
-        settle(s)
+        settle.(s)
         m.note_graphs(s)
         line, act = line_for(st, m, s) # (a hand's: what it is on may have gone)
         next if line.nil?
@@ -494,7 +510,7 @@ module HistoryFuzz
         failed.(:reach, lost) if relations.include?(:reach)
       end
       if st.gap >= BAR
-        settle(s)
+        settle.(s)
         settled(s, m, relations, counts, failed)
       else
         play(s, st.gap)
@@ -502,7 +518,7 @@ module HistoryFuzz
       break if until_ && bad.any? { |r, _| r == until_ }
     end
 
-    settle(s)
+    settle.(s)
     settled(s, m, relations, counts, failed)
     saved(s, m, counts, failed) if relations.include?(:saved) && m.sound
     replayed(s, take, counts, failed) if relations.include?(:replayed)
@@ -519,6 +535,9 @@ module HistoryFuzz
   RELATIONS = %i[state refused voices heard reach saved replayed raised].freeze
 
   LOST = 'out of reach while it plays'.freeze
+
+  # Lines and the same with a bar to come (Session::LaterLines).
+  TIMED = { 'stop :x, at: :now' => 'outro in: 1, fade: 0' }.freeze
 
   # Knobs of a voice that a switch read as it builds has on one side only: the
   # track keeps both sides' (turning it back finds them), a fresh one has the

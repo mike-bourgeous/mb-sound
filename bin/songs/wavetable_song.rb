@@ -96,13 +96,13 @@ module MB::Sound
     master :streaming # (mastering-2: the maintainer's Bench pick, 2026-10-17; the render reaches -14 LUFS)
 
     bg :pad, pad, fade: 1
-    at_bar(3) { bg :keys, keys, fade: 0 }
+    bg :keys, keys, fade: 0, at: bar(3)
     at_bar(5) do
       bg :bass, bass_synth, fade: 0
       bg :arp, arp_synth, fade: 0
     end
-    at_bar(9) { bg :lead, lead_synth, fade: 0 }
-    at_bar(15) { outro fade: 2 }
+    bg :lead, lead_synth, fade: 0, at: bar(9)
+    outro fade: 2, at: bar(15)
   end
 
   song_script(bars: WAVETABLE_SONG_BARS) { wavetable_song } if main_script?(__FILE__)

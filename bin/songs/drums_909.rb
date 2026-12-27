@@ -94,16 +94,19 @@ module MB::Sound
     master { |mix| mix.softclip(0.75, 0.98) }
 
     bg :house, house.()
-    at_bar(5) { bg :ride, ride.(), fade: 0 }
-    at_bar(7) { bg :roll, roll, fade: 0 }
+    bg :ride, ride.(), fade: 0, at: bar(5)
+    bg :roll, roll, fade: 0, at: bar(7)
+    # (built here, before the house beat of bar 13: kits draw their noise from
+    # one seed, in the order they are built)
+    drop = techno.()
     at_bar(9) do
       stop :house, fade: 0
       stop :ride, fade: 0
       bg :crash, crash, fade: 0
-      bg :techno, techno.(), fade: 0
+      bg :techno, drop, fade: 0
     end
-    at_bar(13) { bg :house, house.(), fade: 0 }
-    at_bar(15) { outro fade: 2 }
+    bg :house, house.(), fade: 0, at: bar(13)
+    outro fade: 2, at: bar(15)
   end
 
   if main_script?(__FILE__)

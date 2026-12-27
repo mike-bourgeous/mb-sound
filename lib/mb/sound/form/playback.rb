@@ -502,10 +502,12 @@ module MB
         # stop :all, and a manual go while the flow plays (ui-api-1; the
         # maintainer's `outro in: 2.bars` faded out, then the next section's
         # scene came in).  A time now or earlier stops the form right away.
-        # Returns the Stamp where it ends.
-        def end_at(time)
+        # Returns the Stamp where it ends.  With +ahead+ (an `outro at: bar(9)`
+        # reaching its bar: Session::LaterLines) nothing of +time+ has landed
+        # yet, so a section that begins there never plays.
+        def end_at(time, ahead: false)
           time = time.to_r
-          return @session.stamp(time).tap { stop } if time <= @session.now
+          return @session.stamp(time).tap { stop } if time <= @session.now && !ahead
           @lock.synchronize {
             @end_at = @end_at ? [@end_at, time].min : time
             if @pass_start && @pass_start >= @end_at

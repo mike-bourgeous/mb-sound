@@ -124,14 +124,16 @@ module MB
         # cancelled (a step that undid queued changes, a `cancel queued:`,
         # or a command that superseded or dropped queued changes of earlier
         # commands), which reverting the step issues again.  +audition+ is true
-        # for the steps a foreground `play` makes (see #note_audition).
-        Step = Struct.new(:label, :changes, :extras, :cancelled, :line, :audition, keyword_init: true) do
+        # for the steps a foreground `play` makes (see #note_audition).  +waited+
+        # is true for one that puts back a line `undo` took back, which was no
+        # step (LaterLines); +order+ is its place among what was typed.
+        Step = Struct.new(:label, :changes, :extras, :cancelled, :line, :audition, :waited, :order, keyword_init: true) do
           # The label and where the step's changes land, e.g. "go :drop
           # lands 9:1".
           def to_s
             stamps = changes.map { |c| c.lands || c.entry&.lands }.compact
             where = stamps.empty? ? '' : " lands #{stamps.min_by { |st| st.pos || 0 }}"
-            where = ' (cancelled)' if stamps.empty? && cancelled
+            where = ' (cancelled)' if stamps.empty? && (cancelled || waited)
             "#{label}#{where}"
           end
 
@@ -147,6 +149,12 @@ module MB
         # The undo steps, oldest first.
         def undo_steps
           @undo_lock.synchronize { @undo_stack.dup }
+        end
+
+        # What `changes` lists: the undo steps, and after them the lines that
+        # wait for their bar, which `undo` takes back too.
+        def undo_list
+          undo_steps + later_lines.sort_by(&:seq).map { |l| Step.new(label: "#{l.label} lands #{l.lands}", changes: [], extras: []) }
         end
 
         # The redo steps, most recently undone last.
@@ -287,22 +295,25 @@ module MB
           return if source == :undo
 
           @undo_lock.synchronize {
-            @undo_stack << Step.new(label: label, changes: changes, extras: extras, cancelled: cancelled, line: changes.first&.entry&.line, audition: Session.context&.audition)
-            @redo_stack.clear
+            @undo_stack << Step.new(label: label, changes: changes, extras: extras, cancelled: cancelled, line: changes.first&.entry&.line, audition: Session.context&.audition,
+                                    order: @journal.last_seq)
+            @redo_stack.clear unless landing_line? # (nobody typed anything then)
           }
           prune_steps
         end
 
-        # Drops the oldest steps beyond UNDO_LIMIT or RETIRED_GRAPH_LIMIT.
+        # Drops the oldest steps beyond UNDO_LIMIT or RETIRED_GRAPH_LIMIT, never
+        # the newest, whatever it holds (an `outro` that canceled nine parts).
         def prune_steps
           live = live_inputs
           @undo_lock.synchronize {
             [@undo_stack, @redo_stack].each do |stack|
               stack.shift while stack.length > UNDO_LIMIT
             end
-            while retired_inputs(@undo_stack + @redo_stack, live).length > RETIRED_GRAPH_LIMIT
-              stack = @undo_stack.empty? ? @redo_stack : @undo_stack
-              break if stack.empty?
+            newest = [@redo_stack.last, @undo_stack.last].compact.max_by { |st| st.order || 0 }
+            limit = MB::M.max(RETIRED_GRAPH_LIMIT, retired_inputs([newest].compact, live).length)
+            while retired_inputs(@undo_stack + @redo_stack, live).length > limit
+              stack = [@undo_stack, @redo_stack].find { |l| !l.empty? && !l.first.equal?(newest) } or break
               stack.shift
             end
             @undo_inputs = held_inputs(@undo_stack + @redo_stack).freeze
@@ -339,20 +350,38 @@ module MB
 
         # Pops up to +count+ steps from +from+, launches the state from
         # before each one (cancelling changes that haven't landed), and
-        # pushes the steps that do the reverse onto +to+.
+        # pushes the steps that do the reverse onto +to+.  An `undo` first takes
+        # back a line that waits for its bar, if that was typed last (LaterLines).
         def shift_steps(from, to, verb, count, at, start_time)
           reverses = []
           count.times do
-            sink_left_turns if from.equal?(@undo_stack)
+            undoes = from.equal?(@undo_stack)
+            if undoes && (l = last_typed_line)
+              reverse = Step.new(label: "undo #{l.label}", changes: [], extras: [[Cancels::Step.new(self, [l].select(&:take_out)), true, false]], waited: true, line: Take.current_line_id)
+              @undo_lock.synchronize { to << reverse }
+              reverses << reverse
+              next
+            end
+            sink_left_turns if undoes
             step = @undo_lock.synchronize { from.pop }
             break if step.nil?
 
             reverse = revert_step(step, verb, at, start_time)
-            @undo_lock.synchronize { to << reverse }
+            reverse.order = @journal.last_seq
+            # (a line that waits again is no undo step)
+            @undo_lock.synchronize { to << reverse } unless step.waited
             reverses << reverse
           end
           prune_steps
           reverses.empty? ? nil : reverses
+        end
+
+        # The line that waits and was typed after everything the undo list has, or
+        # nil.  In a scheduled block, none is.
+        def last_typed_line
+          return nil if Session.context&.source == :schedule
+          l = @render_lock.synchronize { @later_lines.max_by(&:seq) } or return nil
+          l if @undo_lock.synchronize { @undo_stack.all? { |st| (st.order || 0) < l.seq } }
         end
 
         # Puts the turns and cable edits at the top of the undo list that were made
@@ -454,7 +483,7 @@ module MB
                  end
 
           restores = []
-          reissues = step.cancelled ? step.cancelled.dup : []
+          reissues = issued_again(step)
           Session.with_perform(source: :undo) do
             # The newest carrying rebuild (a redefinition) the step
             # superseded, for each player name

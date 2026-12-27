@@ -1744,10 +1744,23 @@ module MB
 
     Help.topic :schedule, 'Scheduling', group: :time do
       about <<~TEXT
-        Blocks on the Session timeline.  `at_bar`, `after`, `every`, and
+        Most commands take a time of their own: `bg :fill, roll, at:
+        bar(8, beat: 4)` is that beat exactly, `in: 2.bars` that long from
+        now, `on: :beat` the next beat.  Without one, a new part starts at
+        the next bar.  A line that acts on what plays (`resume`, `outro`,
+        `swap :x, old => new`, `untrack`) looks at it when it lands, not
+        when you type it; until then it waits in the queue.  A line whose
+        bar has passed is left out.  `undo` and `redo!` take no bar:
+        `at_bar(9) { undo }`.  An `outro` you type also cancels all that
+        waits (blocks, and lines with `at:` or `in:`) where it lands; one
+        in a song or a block doesn't.
+
+        Blocks on the timeline are for several changes at one bar, repeats,
+        and code that looks at that moment.  `at_bar`, `after`, `every`, and
         `at_marker` return a handle: `.cancel` takes the block back
         (`ticks = every(1) { ... }; ticks.cancel`), `cancel` alone cancels
-        every scheduled block, `scheduled` lists them, and
+        every scheduled block (`undo` puts back what is still to come),
+        `scheduled` lists them, and
         `reset_scheduler` (or `panic`, which also stops the players)
         cancels everything, stops a song form, and replaces a stuck
         scheduler.  `cancel queued: :bass, kind: :stop` takes back a change
@@ -1758,6 +1771,11 @@ module MB
       TEXT
       commands :at_bar, :after, :every, :scheduled, :cancel, :reset_scheduler, :marker, :at_marker
       note :method_modules
+      example 'parts that come and go at their bars' do
+        bg :try, 330.hz.triangle.at(-20.db)
+        bg :try2, 440.hz.triangle.at(-22.db), in: 1.bar
+        outro fade: 1, in: 2.bars
+      end
       example 'a note that answers itself' do
         bg :try, 330.hz.triangle.at(-20.db).until(1.bar)
         after(1) { bg :try2, 440.hz.triangle.at(-22.db).until(1.bar) }

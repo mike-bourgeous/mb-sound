@@ -176,6 +176,13 @@ module MB
           }
         end
 
+        # Raises unless +clips+ are old => new pairs of Clips (or Kits, or
+        # Hashes of Clips), whoever plays them.
+        def check_swap_pairs(clips)
+          swap_mapping(clips)
+          nil
+        end
+
         private
 
         # Where a swap for +name+ at launch point +point+ (or +start_time+)

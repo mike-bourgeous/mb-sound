@@ -80,11 +80,11 @@ module MB::Sound
     bg :bass, bass, fade: 0
     bg :drums, kick + snare + hats, fade: 0
 
-    at_bar(5) { swap :bass, bass_b }
-    at_bar(7) { swap :drums, beat_a => beat_b }
-    at_bar(9) { swap :pad, chords_b }
-    at_bar(11) { swap :bass, bass_a.reverse }
-    at_bar(13) { swap :bass, bass_a.permute(seed: 2) }
+    swap :bass, bass_b, at: bar(5)
+    swap :drums, beat_a => beat_b, at: bar(7)
+    swap :pad, chords_b, at: bar(9)
+    swap :bass, bass_a.reverse, at: bar(11)
+    swap :bass, bass_a.permute(seed: 2), at: bar(13)
 
     at_bar(15) do
       swap :bass, bass_a

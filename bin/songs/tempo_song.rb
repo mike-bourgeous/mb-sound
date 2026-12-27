@@ -70,18 +70,18 @@ module MB::Sound
     master { |mix| mix.softclip(0.6, 0.98) }
 
     bg :pad, pad, fade: 1
-    at_bar(3) { bg :pluck, pluck, fade: 0 }
+    bg :pluck, pluck, fade: 0, at: bar(3)
     at_bar(5) do
       bg :bass, bass_synth, fade: 0
       bg :hats, hat_synth, fade: 0
     end
-    at_bar(7) { bg :echo, echo, fade: 1 }
+    bg :echo, echo, fade: 1, at: bar(7)
 
     # Slow down: the LFO stretches to the new bar length and the delays glide
-    at_bar(9) { tempo 80 }
-    at_bar(13) { tempo 100 }
+    tempo 80, at: bar(9)
+    tempo 100, at: bar(13)
 
-    at_bar(15) { outro fade: 2 }
+    outro fade: 2, at: bar(15)
   end
 
   song_script(bars: TEMPO_SONG_BARS) { tempo_song } if main_script?(__FILE__)

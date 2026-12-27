@@ -94,6 +94,21 @@ RSpec.describe('a track whose clip was stopped', :aggregate_failures) do
     end
   end
 
+  # (lines with a bar to come decide where they land: Session::LaterLines)
+  it 'stops and comes back at the bars given, the keys playing between' do
+    ['resume :lead, at: bar(5)', 'bg :lead, at: bar(5)'].each do |back|
+      start(ARMED_LEAD, 'bg :lead, on: :now', ARM_LEAD, 'stop :lead, at: bar(2)', back, key: 5)
+      expect(notes(2)).to contain_exactly(48, 52)
+      notes(0.1)
+      expect(notes(1.5)).to eq([])
+      expect(@session.arrangement.clip_playing?(:lead)).to eq(back.start_with?('bg')) # (what waits in the queue counts; a line that decides at its bar doesn't yet)
+      expect(notes(2)).to eq([60]), back
+      notes(2.5)
+      expect(notes(1.5)).to contain_exactly(48, 52), back
+      expect_true_to_ear(back)
+    end
+  end
+
   it 'has a synth for its keys after stop :all where design moves another keyboard, or none' do
     ['design :lead', 'design :lead, keys: false'].each do |design|
       start(ARMED_LEAD, 'track(:pad, seq(R).n1.loop) { |c| c.synth(voices: 1) { |v| v.gate } }', "arm :pad, input: 'N'", 'bg :lead, on: :now', ARM_LEAD, key: 4)

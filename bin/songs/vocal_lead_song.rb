@@ -138,8 +138,8 @@ module MB::Sound
 
     # The natural-minor progression is the main one (maintainer's pick,
     # 2026-10-11); harmonic minor is a 4-bar variation
-    at_bar(5) { swap :lead, ghost }
-    at_bar(13) { swap :lead, harmonic }
+    swap :lead, ghost, at: bar(5)
+    swap :lead, harmonic, at: bar(13)
   end
 
   if main_script?(__FILE__)
