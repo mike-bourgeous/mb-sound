@@ -594,7 +594,7 @@ module MB
         names = names.map { |n| player_name(n) }
         return resume(at: point, fade: fade) if names.empty?
         waits = later_line(:fadein, names.first, point, default: :auto, label: "fadein #{names.map(&:inspect).join(', ')}",
-                           needs: -> { names.flat_map { |n| Session.current.arrangement.start_needs(n) } }) { fadein(*names, fade: fade) }
+                           needs: -> { names.flat_map { |n| Session.current.arrangement.start_needs(n) } }) { fadein(*names, fade: fade, on: :now) } # (:now: there, not at the next bar line)
         return waits || nil unless waits.nil?
 
         one = ->(name) {

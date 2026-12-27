@@ -384,6 +384,25 @@ RSpec.describe(MB::Sound::Session::LaterLines, :aggregate_failures) do
       expect(live.process_buffer(256)[0][-1]).to be_within(1e-3).of(0.75)
     end
 
+    # (the graph is built half a bar before; Sequence::Tween keeps when it began)
+    it 'begins a tween of the track it built ahead where the track lands, not where it was built' do
+      pad = -> {
+        bg :a, 0.5.constant, fade: 0
+        track(:pad, seq(MB::Sound::C4).n1.loop) { |c| c.gate * (tween([0.0, 0.25], 2.bars, curve: :linear) + tween([0.0, 0.25], 2.seconds, curve: :linear)) }
+        fadein :pad, fade: 0, at: bar(2, beat: 2.3)
+      }
+      by_hand(live)
+      line(live, &pad)
+      line(&pad)
+      built = builders(:prepare_graph, -> { @heard = SpecBuffers.join(Array.new(400) { live.process_buffer(256)[0].dup.tap { sleep 0.001 } }) })
+      expect(built).not_to be_empty
+      expect(built).not_to include(Thread.current)
+      expect(@heard.length).to eq(102_400)
+      launch = 48000 + 15_600
+      expect(@heard[96_100]).to be_within(1e-3).of(0.5 + 0.5 * (96_100 - launch) / 96_000.0)
+      expect((@heard - run(102_400 / 48_000r, size: 256)[0...102_400]).abs.max).to be < 1e-6
+    end
+
     it 'waits for a build that comes late, and says by how much' do
       fresh_pad(live)
       gate = Queue.new
