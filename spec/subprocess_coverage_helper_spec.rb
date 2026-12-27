@@ -19,7 +19,7 @@ RSpec.describe('spec/subprocess_coverage_helper.rb') do
   }.each do |how, (code, ended)|
     it "ends a script that #{how} as without coverage" do
       script = tmp_path('ends.rb')
-      File.write(script, "at_exit { puts \"at exit: \#{$!.inspect}\" }\n$stdout.sync = true\n#{code}\n")
+      File.write(script, "at_exit { puts \"at exit: \#{$!.inspect}\" }\nKernel.at_exit { puts \"Kernel's: \#{$!.inspect}\" }\n$stdout.sync = true\n#{code}\n")
       dir = tmp_path('coverage')
       FileUtils.mkdir_p(dir)
 

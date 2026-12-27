@@ -19,8 +19,12 @@ module SubprocessCoverageEnd
   # main program starts, and Ruby then runs its at_exit blocks with $! nil,
   # after printing the error itself: they can't tell a script that raised
   # from one that ended (MB::Sound::DSL::ExitWait waited for a forever tone
-  # after an error, 2026-12-26).  This gives every block the $! it has
-  # without coverage.
+  # after an error, 2026-12-26).  This gives a block the $! it has without
+  # coverage, once the script itself raised or exited.
+  #
+  # Still different under coverage (nothing in lib/ or bin/ does these): an
+  # exit or error inside an at_exit block of a script that ended well leaves the
+  # status 0, `END { }` sees $! nil, and there is no DATA.
   module AtExit
     private
 
@@ -39,6 +43,11 @@ module SubprocessCoverageEnd
         end
       end
     end
+  end
+
+  # The same for Kernel.at_exit { }.
+  module KernelAtExit
+    def at_exit(&) = Object.new.send(:at_exit, &)
   end
 end
 
@@ -68,6 +77,7 @@ at_exit do
 end
 
 Kernel.prepend(SubprocessCoverageEnd::AtExit)
+Kernel.singleton_class.prepend(SubprocessCoverageEnd::KernelAtExit)
 
 # Coverage only records files loaded after it starts, so the script ($0)
 # is loaded from here instead of by Ruby itself (with load, not require, so
