@@ -87,6 +87,59 @@ module MB
         )
       end
 
+      # When nothing more of a play will be heard (.end_quietly): +seconds+ of
+      # quiet, and nothing in +lines+ (delays, loops, convolvers) that will
+      # sound without a new input.
+      Quiet = Data.define(:seconds, :lines) do
+        # True if the lines hold nothing to come (NodeTraits' idle check).
+        def empty? = NodeTraits.all_idle?(lines)
+      end
+
+      # Seconds of quiet where the graph has a node that can't say what it
+      # holds (a reverb): a tail that a slow LFO or a gate behind it silences
+      # for a while comes back within it, but for the slowest.
+      UNSURE_SECONDS = 3
+
+      # What a graph may read and still be over with its synths: numbers,
+      # knobs, what only moves or multiplies them (an LFO, noise), and the
+      # silence that a reverb rings into.
+      # Anything else that starts a graph (a file, a sample) may have
+      # something to come after a silence.
+      PASSIVE = [GraphNode::Constant, GraphNode::Knob, GraphNode::Knob::Reader, GraphNode::Silence, Tone].freeze
+
+      # Ends player +name+ of +session+, playing +nodes+ (a node a channel),
+      # once nothing more of it will be heard: every synth's notes are over,
+      # and what comes out has been quiet for Quiet#seconds with nothing left
+      # in the effects.  A Synth gives ten seconds of silence after its last
+      # voice (Synth::TAIL_SECONDS), so that what follows it can ring, and a
+      # play waited them out: "Play waited a long time before returning" (his
+      # desk, 2026-12-26: 11 s after a bass line).  The graph's own end
+      # still ends it where that comes first.  Does nothing for a graph with
+      # another source, or without a synth.  Returns true if it will.
+      def self.end_quietly(session, name, nodes)
+        quiet = quiet_of(nodes) or return false
+        session.end_after(name, quiet[0], max_tail: Float::INFINITY, hush: quiet[1])
+        true
+      end
+
+      # [the Synths, Quiet] for .end_quietly, or nil.
+      def self.quiet_of(nodes)
+        all = nodes.flat_map { |n| [n, *n.graph(include_tees: true)] }.uniq(&:__id__).grep(GraphNode)
+        synths = all.grep(Synth)
+        return if synths.empty?
+
+        inside = synths.flat_map { |s| s.voice_list.flat_map { |v| v.graph.to_a } }
+        own = inside.to_h { |n| [n.__id__, true] }
+        synths.each { |s| s.graph.each { |n| own[n.__id__] = true unless n.equal?(s) } }
+        after = all.reject { |n| own[n.__id__] || n.is_a?(Synth) }
+        return unless after.all? { |n| !n.sources.empty? || PASSIVE.any? { |c| n.is_a?(c) } }
+
+        long = (inside + after).uniq(&:__id__).select { |n| NodeTraits.of(n).memory == :long }
+        lines, unsure = long.partition { |n| NodeTraits.of(n).idle_check }
+        [synths, Quiet.new(seconds: unsure.empty? ? QuietRun::QUIET_SECONDS : UNSURE_SECONDS, lines: lines.freeze)]
+      end
+      private_class_method :quiet_of
+
       attr_reader :state
 
       # True if the tail ran out with players still playing (the caller
