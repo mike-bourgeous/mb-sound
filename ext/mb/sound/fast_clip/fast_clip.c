@@ -56,8 +56,9 @@ static ID sym_softclip, sym_clip, sym_abs, sym_quantize;
  *   shape(buffer, mode, p1, p2, antialias, state)
  * +mode+ is :softclip (p1 threshold, p2 limit), :clip (p1 min, p2 max;
  * infinite for none), :abs, or :quantize (p1 step).  +state+ is [last
- * input, allpass last input, allpass last output, primed (0 or 1)].  The
- * shaper itself is in mb_clip_shape.h.
+ * input, allpass last input, allpass last output, primed (0 or 1)], and
+ * the lowest and highest input while a display watches them (mb_clip_watch).
+ * The shaper itself is in mb_clip_shape.h.
  */
 static VALUE ruby_shape(VALUE self, VALUE buffer, VALUE mode, VALUE p1v, VALUE p2v, VALUE antialias, VALUE state)
 {
@@ -82,10 +83,7 @@ static VALUE ruby_shape(VALUE self, VALUE buffer, VALUE mode, VALUE p1v, VALUE p
 		rb_raise(rb_eArgError, "%s", err);
 	}
 
-	Check_Type(state, T_ARRAY);
-	if (RARRAY_LEN(state) != 4) {
-		rb_raise(rb_eArgError, "Shaper state must have four elements");
-	}
+	mb_clip_check_state(state);
 	double x1 = mb_finite_entry(state, 0);
 	double ap_x1 = mb_finite_entry(state, 1);
 	double ap_y1 = mb_finite_entry(state, 2);
@@ -97,6 +95,7 @@ static VALUE ruby_shape(VALUE self, VALUE buffer, VALUE mode, VALUE p1v, VALUE p
 	size_t length = RNARRAY_SHAPE(buffer)[0];
 	float *data = mb_sfloat_ptr(buffer);
 
+	mb_clip_watch(state, data, length);
 	mb_clip_run(&cp, data, data, length, aa, &x1, &ap_x1, &ap_y1, &primed);
 
 	if (aa && length > 0) {
@@ -138,10 +137,7 @@ static VALUE ruby_shape_dither(VALUE self, VALUE buffer, VALUE step, VALUE amoun
 		rb_raise(rb_eArgError, "The sample rate must be positive");
 	}
 
-	Check_Type(state, T_ARRAY);
-	if (RARRAY_LEN(state) != 4) {
-		rb_raise(rb_eArgError, "Shaper state must have four elements");
-	}
+	mb_clip_check_state(state);
 	rb_check_frozen(state);
 	double x1 = mb_finite_entry(state, 0);
 	double ap_x1 = mb_finite_entry(state, 1);
@@ -172,6 +168,7 @@ static VALUE ruby_shape_dither(VALUE self, VALUE buffer, VALUE step, VALUE amoun
 	struct mb_dither dither;
 	mb_dither_open(&dither, ds, *dr, fs);
 
+	mb_clip_watch(state, data, length);
 	mb_clip_run_dithered(&cp, data, data, length, 1, &x1, &ap_x1, &ap_y1, &primed, &dither, &as);
 	mb_dither_close(&dither, ds, dr);
 

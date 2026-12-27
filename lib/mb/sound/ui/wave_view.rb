@@ -33,9 +33,11 @@ module MB
       #   cells through the :plot_wave kernel (Plot::Wave).  An oscillator
       #   with no cheap cycle (FM, sync, phase modulation, AM, noise,
       #   feedback) shows one period of its voice's output instead
-      #   (OutputTap on the Synth's lane, VoiceView).  Shapers keep the
-      #   chart preview (their curve has no moving input), and so does the
-      #   RENDER pane (UI::PatchRender: the patch's settled note).
+      #   (OutputTap on the Synth's lane, VoiceView).  A shaper's curve
+      #   gets a mark at how hard it is driven, and glides, drifts, and
+      #   samples and holds draw their last seconds (wave_view/moving.rb).
+      #   The RENDER pane keeps its chart (UI::PatchRender: the patch's
+      #   settled note).
       module WaveView
         MODES = %i[off live].freeze
 
@@ -44,6 +46,7 @@ module MB
         @feed = nil
         @output_tap = nil
         @tapped = nil
+        @driven = nil # (the shaper keeping its input's range: .attach_drive)
 
         class << self
           # :off (the rendered previews, as before) or :live.
@@ -64,9 +67,9 @@ module MB
         end
 
         # What the preview pane draws live: +label+ of the node's row,
-        # +kind+ (:tone or :four_pole), +watch+ (the frozen watch list the
+        # +kind+ (a key of KEYS), +watch+ (the frozen watch list the
         # tap publishes: [[node, key], ...]), +keys+ (the keys in order),
-        # +view+ (a ToneDisplay or FilterDisplay, kept per node).
+        # +view+ (its display, kept per node, or per row in moving.rb).
         Target = Data.define(:label, :kind, :watch, :keys, :view)
 
         # Keys published per node kind.
@@ -74,6 +77,7 @@ module MB
           tone: %i[frequency width scan].freeze, four_pole: %i[cutoff resonance].freeze, lfo: %i[frequency width scan phase].freeze,
           svf: %i[cutoff quality gain].freeze, biquad: %i[cutoff quality].freeze,
           voice: %i[value].freeze, # (one per Notes::Frequency of the lane, up to four)
+          shaper: %i[low high].freeze, history: %i[value].freeze, # (wave_view/moving.rb; a history's one per voice)
         }.freeze
 
         # Target kinds drawn by a FilterDisplay.
@@ -233,6 +237,11 @@ module MB
           when Notes::Frequency
             v = node.value
             v.is_a?(Float) ? v : (v.is_a?(Numeric) ? v.to_f : Float::NAN)
+          when GraphNode::Shaper
+            node.take_drive(key == :low ? 0 : 1)
+          when Notes::Glide, GraphNode::SampleHold, GraphNode::Drift
+            v = node.is_a?(Notes::Glide) ? node.value : node.value_now
+            v.is_a?(Float) ? v : (v.is_a?(Numeric) ? v.to_f : Float::NAN)
           when Filter::SampleWrapper
             # (SVF and Cookbook remember the last cutoff, quality, and gain
             # they read, planned or not)
@@ -259,7 +268,7 @@ module MB
         # The render thread's side: a ring of the watched values, written
         # after every buffer, read by the painter (Feed#wave_tap).
         class Tap
-          SLOTS = 8
+          SLOTS = 128 # (0.17 s of 64-frame buffers: #feed reads each since the last frame)
           MAX = 16
 
           # Buffers published so far.
@@ -271,6 +280,8 @@ module MB
           def initialize
             @values = Array.new(SLOTS * MAX, Float::NAN)
             @slot_watch = Array.new(SLOTS)
+            @slot_frames = Array.new(SLOTS, 0)
+            @frames = 0
             @watch = [].freeze
             @seq = 0
           end
@@ -281,8 +292,10 @@ module MB
           end
 
           # Render thread, after each buffer: copies the watched values into
-          # the next slot.  Allocates nothing (Floats in an Array).
-          def publish
+          # the next slot, with the frames played so far (+count+ in this
+          # buffer).  Allocates nothing (Floats in an Array).
+          def publish(count = 0)
+            @frames += count
             w = @watch
             n = w.length
             return if n == 0
@@ -295,6 +308,7 @@ module MB
               i += 1
             end
             @slot_watch[s] = w
+            @slot_frames[s] = @frames
             @seq += 1
           end
 
@@ -319,6 +333,26 @@ module MB
             end
             false
           end
+
+          # Painter: gives +view+ (a MovingDisplay) every buffer published for
+          # +watch+ since its #seq, oldest first (its #take: the values, where
+          # its own start, the frames played); true if there was one.
+          def feed(watch, view)
+            newest = @seq
+            s = view.seq + 1
+            s = newest - SLOTS + 2 if s < newest - SLOTS + 2 || s > newest + 1
+            got = false
+            while s <= newest
+              slot = s % SLOTS
+              if s > 0 && @slot_watch[slot].equal?(watch)
+                view.take(@values, slot * MAX, @slot_frames[slot])
+                got = true
+              end
+              s += 1
+            end
+            view.seq = newest
+            got
+          end
         end
 
         # Painter (Poll, 4/s): sets the tap's watch list and #target for the
@@ -329,7 +363,7 @@ module MB
           return clear(feed) unless feed && info&.node && live?
           group = gatherer.group_of(info) or return clear(feed)
           first = group.first
-          kind = first.is_a?(Tone) ? (first.lfo? ? :lfo : :tone) : filter_kind(first)
+          kind = first.is_a?(Tone) ? (first.lfo? ? :lfo : :tone) : filter_kind(first) || moving_kind(first)
           unless kind
             # (an LFO row: Notes#lfo's mixer over its oscillator, which the
             # sections list as LFO internals; only rows the sections call
@@ -337,9 +371,14 @@ module MB
             return clear(feed) unless info.nodes[info.node].what == 'lfo'
             group = group.map { |n| lfo_tone_of(n) }
             return clear(feed) if group.any?(&:nil?)
-            kind = :lfo
+            kind = moving_kind(group.first) || :lfo # (a :noise LFO holds random values)
           end
           lane = newest_lane(gatherer.amp_env_group(info), group.length)
+          if MOVING_KINDS.include?(kind)
+            t = watch_moving(session, feed, info, kind, group, lane)
+            return watch_tap(feed, t)
+          end
+          attach_drive(nil)
           node = group[lane] || group.first
           t = @target
           view = t && t.view.node.equal?(node) ? t.view : nil
@@ -374,6 +413,11 @@ module MB
                     end
             t = @target = Target.new(label: info.nodes[info.node].label, kind: kind, watch: watch, keys: keys, view: view)
           end
+          watch_tap(feed, t)
+        end
+
+        # Has +feed+'s tap publish what Target +t+ watches.  Returns +t+.
+        def self.watch_tap(feed, t)
           @feed = feed
           tap = (feed.wave_tap ||= Tap.new)
           tap.watch = t.watch unless tap.watch.equal?(t.watch)
@@ -404,11 +448,12 @@ module MB
           @tapped = synth
         end
 
-        # The LFO oscillator under +node+ (a Notes#lfo row), or nil.
+        # The LFO oscillator under +node+ (a Notes#lfo row), or what makes its
+        # random values (a :noise LFO's), or nil.
         def self.lfo_tone_of(node)
           return node if node.is_a?(Tone) && node.lfo?
           return nil unless node.respond_to?(:graph)
-          node.graph.find { |n| n.is_a?(Tone) && n.lfo? }
+          node.graph.find { |n| (n.is_a?(Tone) && n.lfo?) || n.is_a?(GraphNode::SampleHold) || n.is_a?(GraphNode::Drift) }
         rescue StandardError
           nil
         end
@@ -416,6 +461,7 @@ module MB
         def self.clear(feed)
           @target = nil
           attach_output(nil, 0)
+          attach_drive(nil)
           feed.wave_tap.watch = [].freeze if feed&.wave_tap && !feed.wave_tap.watch.empty?
           nil
         end
@@ -951,7 +997,7 @@ module MB
             return super unless n && t && t.label == n.label && t.view.supported?
             feed_tap = WaveView.feed&.wave_tap
             vals = (state[:wave_vals] ||= Array.new(Tap::MAX, Float::NAN))
-            got = feed_tap && feed_tap.read(t.watch, vals)
+            got = feed_tap && (MOVING_KINDS.include?(t.kind) ? feed_tap.feed(t.watch, t.view) : feed_tap.read(t.watch, vals))
             return super unless got || state[:wave_data]
             pic = WaveView.picture(t, vals, n, c.w)
             return super unless pic
@@ -1053,6 +1099,8 @@ module MB
             Label.hz(title, cut.finite? ? cut : 0.0) << (t.kind == :four_pole ? ' reso ' : ' Q ')
             second.finite? ? Label.fixed(title, second, 2) : title << '?'
             title << ' live'
+          when :shaper, :history
+            return v.draw(n.label, w)
           when :voice
             f = Float::NAN
             i = 0
@@ -1082,3 +1130,5 @@ module MB
     end
   end
 end
+
+require_relative 'wave_view/moving'

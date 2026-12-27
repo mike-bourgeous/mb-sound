@@ -1419,7 +1419,7 @@ module MB
           PLAYHEAD_STEP = 1 / 240.0
 
           def initialize
-            super(:preview, rate: 8, height: 10, width: 48, needs: [:inspect, :render], title: 'preview', min_height: 3,
+            super(:preview, rate: 8, height: 10, width: 48, needs: [:inspect, :render, :preview], title: 'preview', min_height: 3,
                             description: 'the inspected node\'s preview: a filter\'s response, a shaper\'s transfer curve, an envelope\'s note with a playhead, one cycle of an oscillator')
             @playhead = false
           end

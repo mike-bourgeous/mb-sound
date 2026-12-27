@@ -3132,8 +3132,9 @@ module MB
         replays it exactly; `take.save :tmp, 'a note'` keeps a note in it;
         `take.save_debug :tmp, 'a note'` also keeps what the console
         printed, when each line was typed (`# typed at 12.34 s` into the
-        take), how long it took (`# took 1.84 s`), and the error a line
-        raised (`# raised: ...`), as comments, for debugging;
+        take), how long it took (`# took 1.84 s`), the error a line
+        raised (`# raised: ...`), and each dropout's likely cause
+        (`# dropout at 139.21 s: gc ...`), as comments, for debugging;
         a replay never writes to your library: its `save` lines keep the
         graph in memory for later `preset` lines).  `take.replay(console:
         true)` types the take into a new console on a terminal of its own
@@ -3851,7 +3852,9 @@ module MB
         wavetable synth's display moves: an oscillator's cycle with its
         pulse width and wavetable scan, a filter's response at the cutoff
         an LFO or envelope moves it to, an LFO's shape with a marker at its
-        phase, an envelope's playhead; an oscillator with no cheap cycle
+        phase, an envelope's playhead, a clip's or softclip's curve with a
+        mark at how hard it is driven, the last seconds of a glide, a
+        drift, or a sample and hold; an oscillator with no cheap cycle
         (FM, sync, noise) shows one period of the voice's output.
 
         A track `design` opens is live all the way in: every number its

@@ -635,7 +635,7 @@ static void run_tone(const int32_t *op, const struct regs *R, const double *sc, 
 
 // OP_SHAPE: the shaper of FastClip.shape (mb_clip_shape.h) with the
 // node's state Array [last input, allpass last input, allpass last output,
-// primed].
+// primed], and its watched input range (mb_clip_watch).
 static void run_shape(const int32_t *op, const struct regs *R, const double *sc, VALUE objects, size_t n)
 {
 	VALUE state = rb_ary_entry(objects, op[3]);
@@ -648,13 +648,13 @@ static void run_shape(const int32_t *op, const struct regs *R, const double *sc,
 	if (err) rb_raise(rb_eArgError, "%s", err);
 	_Bool aa = s[3] != 0;
 
-	Check_Type(state, T_ARRAY);
-	if (RARRAY_LEN(state) != 4) rb_raise(rb_eArgError, "Shaper state must have four elements");
+	mb_clip_check_state(state);
 	double x1 = mb_finite_entry(state, 0);
 	double ap_x1 = mb_finite_entry(state, 1);
 	double ap_y1 = mb_finite_entry(state, 2);
 	_Bool primed = NUM2INT(rb_ary_entry(state, 3)) != 0;
 
+	mb_clip_watch(state, R->p[op[2]], n);
 	mb_clip_run(&cp, R->p[op[2]], R->p[op[1]], n, aa, &x1, &ap_x1, &ap_y1, &primed);
 
 	if (aa && n > 0) {

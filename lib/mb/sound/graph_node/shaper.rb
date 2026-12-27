@@ -180,14 +180,39 @@ module MB
           @state
         end
 
+        # Keeps the range of the input from now on, or stops (UI::WaveView,
+        # while a preview shows how hard this shaper is driven): a fifth
+        # element in the state Array, [lowest, highest], which the kernels
+        # widen where it is (mb_clip_watch).  Off, a kernel compares one
+        # length a block.  Any thread: this adds or removes that element in
+        # one call, and what the render thread reads and writes is inside it.
+        def watch_drive(on)
+          if on
+            @state[4] = [0.0, 0.0] unless @state[4]
+          elsif @state[4]
+            @state.pop
+          end
+        end
+
+        # The lowest (+i+ 0, at most 0) or highest (+i+ 1, at least 0) input
+        # since the last call for it, or NaN when not watched.  The render
+        # thread's (Tap#publish, after each buffer): it starts over from 0.
+        # Allocates nothing.
+        def take_drive(i)
+          drive = @state[4] or return Float::NAN
+          v = drive[i]
+          drive[i] = 0.0
+          v
+        end
+
         # (the dither's part follows the kernel's four numbers, so a rebuild
         # that adds or removes dither carries the rest)
         def plan_snapshot
-          @dither ? [*@state, @dither.snapshot] : @state.dup
+          @dither ? [*@state.first(4), @dither.snapshot] : @state.first(4)
         end
 
         def plan_restore(snapshot)
-          @state.replace(snapshot[0, 4])
+          @state[0, 4] = snapshot[0, 4]
           @dither&.restore(snapshot[4])
         end
 
@@ -212,12 +237,24 @@ module MB
           Dither.check_real(data)
           @buf = Numo::SFloat.zeros(data.length) if @buf.nil? || @buf.length != data.length
           @buf[0..] = data unless MB::Sound::Kernels.copy(@buf, data)
-          return Kernels.crush(@buf, data, nil, @p1, amount, nil, nil, @dither.state, @dither.rng, @sample_rate, 0.0, 0) unless @antialias
+          unless @antialias
+            watch_input(data)
+            return Kernels.crush(@buf, data, nil, @p1, amount, nil, nil, @dither.state, @dither.rng, @sample_rate, 0.0, 0)
+          end
 
           Kernels.shape_dither(@buf.inplace!, @p1, amount, @state, @dither.state, @dither.rng, @sample_rate).not_inplace!
         end
 
+        # The part of mb_clip_watch for the paths without its kernels.
+        def watch_input(data)
+          drive = @state[4]
+          return if drive.nil? || data.empty?
+          data = data.abs if data.is_a?(Numo::SComplex) || data.is_a?(Numo::DComplex)
+          drive[0, 2] = [*drive, data.min, data.max].minmax
+        end
+
         def complex_shape(data)
+          watch_input(data)
           case @mode
           when :softclip
             MB::Sound::SoftestClip.new(threshold: @p1, limit: @p2).process(data.dup)

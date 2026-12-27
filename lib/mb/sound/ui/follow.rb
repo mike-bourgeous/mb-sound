@@ -31,6 +31,7 @@ module MB
         end
 
         def detach
+          WaveView.clear(@feed) if WaveView.target && WaveView.feed.equal?(@feed)
           @attached.ui_feed = nil if @attached && @attached.ui_feed.equal?(@feed)
           @poll&.close
           @poll = nil

@@ -695,10 +695,13 @@ module MB
           out << "  # began, in wall-clock seconds since the take began; `# took 1.84 s` its wall time\n"
           out << "  # from its start until the console's next prompt; `# raised:` the error it raised.\n"
           out << "  # (the oldest #{dropped} printed line#{dropped == 1 ? ' was' : 's were'} dropped: a take keeps #{Output::LIMIT})\n" if dropped > 0
+          drops = DeviceOutput::DropoutLog.since(@started_at)
+          dropouts_header(out) unless drops.empty?
           levels = levels_rows
           levels_header(out, levels) if levels
         end
         lines.each do |l|
+          dropouts_before(out, drops, l.started) if drops && l.started
           levels_before(out, levels, l.issued&.frame) if levels
           printed_between(out, between, seqs[l.id]) if printed
           if l.skipped
@@ -727,6 +730,7 @@ module MB
           took_line(out, l) if printed
           printed_lines(out, by_line[l.id]) if printed
         end
+        dropouts_before(out, drops, nil) if drops
         levels_before(out, levels, nil) if levels
         printed_between(out, between, nil) if printed
         out << "end.main(ARGV, __FILE__)\n"
@@ -783,7 +787,8 @@ module MB
       # ...`).  With the session's per-second levels on (the console's:
       # Session::AudioStats), each second's RMS, peak, short-term LUFS, and
       # tilt for the master and each track go in as `# levels` comments
-      # before the line typed after it.  For debugging hand-offs: the code, and so the
+      # before the line typed after it, and each dropout's likely cause
+      # (DeviceOutput::DropoutLog) under the line it came after.  For debugging hand-offs: the code, and so the
       # replay, is the same as #save's; plain #save leaves the output out
       # (the maintainer, 2026-12-06: "others' takes ... don't have to
       # include all the output").  Returns the path.
@@ -1049,6 +1054,25 @@ module MB
             out << Session::AudioStats.comment(r, start: @start_frame, sample_rate: rate, epoch: r.epoch - @start_epoch)
           end
           @levels_heard = heard
+        end
+      end
+
+      # The comment explaining the `# dropout at` rows.
+      def dropouts_header(out)
+        out << "  # Dropouts (DeviceOutput::DropoutLog): `# dropout at <seconds since the take began, as typed\n"
+        out << "  # at>: <likely cause>` under the line it came after: gc (garbage collection), render\n"
+        out << "  # (computing the sound took too long), gvl (another thread computed meanwhile, probably\n"
+        out << "  # holding Ruby's lock), os_wake (the sound thread woke late), waiting (nothing computed: a\n"
+        out << "  # lock, the system, or a pause between sounds), unknown.  The times are since the queue was\n"
+        out << "  # last full.  `dropouts` watches closer.\n"
+      end
+
+      # Writes (and takes from +drops+) the dropouts before +upto+, when the
+      # next line began (all for nil).
+      def dropouts_before(out, drops, upto)
+        while (d = drops.first) && (upto.nil? || d.at < upto)
+          drops.shift
+          out << "  # #{d.text(@started_at)}\n"
         end
       end
 
