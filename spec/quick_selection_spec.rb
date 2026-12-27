@@ -21,6 +21,33 @@ RSpec.describe(QuickSelection) do
     expect(sel.specs.length).to be < specs.length / 2
   end
 
+  # (review of tests-combine-1: a save over an existing sound was reached by one
+  # spec file, which no name led to when library/saving.rb changed)
+  it 'runs what reaches a changed lib file, and says what the map has no coverage of' do
+    specs = QuickSelection.spec_files
+    other, slow = 'spec/lib/mb/sound/phase_spec.rb', 'spec/lib/mb/sound/decibels_spec.rb'
+    map = { 'generated' => '2026-01-02', 'sha' => 'abc', 'target' => 0.95, 'branches' => 1, 'cover' => [], 'specs_known' => specs - [slow], 'uncovered' => [slow],
+            'reach' => { 'lib/mb/sound/graph_node/tee.rb' => [other, 'spec/gone_spec.rb'], 'lib/mb/sound/tone.rb' => ['spec/lib/mb/sound/pitch_spec.rb'] } }
+    sel = QuickSelection.select(changed: ['lib/mb/sound/graph_node/tee.rb'], map: map)
+    expect(sel.reasons[other]).to eq([:'reach lib/mb/sound/graph_node/tee.rb'])
+    expect(sel.reasons[slow]).to eq([:uncovered])
+    expect(sel.specs).not_to include('spec/gone_spec.rb', 'spec/lib/mb/sound/pitch_spec.rb')
+    expect { QuickSelection.describe(sel) }.to output(/1 more that reach changed files, .* 0 newer than the map, 1 without coverage in it.*phase_spec\.rb  <- lib/m).to_stdout
+  end
+
+  it 'has what reaches the library files that no spec file is named for' do
+    skip 'rake spec:quick:map is recording the map' if ENV['MB_SOUND_COVERAGE_PER_FILE']
+
+    expect(QuickSelection.select(changed: ['lib/mb/sound/library/saving.rb']).specs).to include('spec/lib/mb/sound/library/track_sound_spec.rb')
+  end
+
+  it 'picks the cheapest spec files that reach the rest of a file, none needless' do
+    by = { 'cover' => Set[1, 2], 'dear' => Set[3, 4, 5], 'cheap' => Set[3, 4], 'last' => Set[4, 5], 'loads' => Set[9] }
+    times = { 'dear' => 60.0, 'cheap' => 1.0, 'last' => 1.0, 'loads' => 1.0 }
+    expect(QuickSelection.reach(by, Set[9], ['cover'], times)).to eq(%w[cheap last])
+    expect(QuickSelection.reach(by, Set[9], %w[cover dear], times)).to eq([])
+  end
+
   it 'lists only spec files that exist in ALWAYS' do
     expect(QuickSelection::ALWAYS - QuickSelection.spec_files).to eq([])
   end
@@ -52,11 +79,13 @@ RSpec.describe(QuickSelection) do
     expect(map['branches']).to eq(9) # (branch 1 runs while loading; bin/ isn't counted)
     expect(map['cover']).to eq(['spec/small_spec.rb', 'spec/tail_spec.rb'])
     expect(map['seconds']).to eq(2.0)
-    expect(map['specs_known']).to eq(QuickSelection.spec_files)
+    # (what has no coverage isn't known: its process may have died)
+    expect(map['specs_known'] + map['uncovered']).to match_array(QuickSelection.spec_files)
+    expect(map['reach']).to eq({}) # (small and tail reach all of a.rb)
 
     # Coverage kept from an earlier run: a spec file added since is still new
-    File.write(File.join(dir, QuickSelection::RUN_FILE), JSON.dump('generated' => '2026-01-02', 'sha' => 'abc1234', 'specs' => ['spec/big_spec.rb']))
+    File.write(File.join(dir, QuickSelection::RUN_FILE), JSON.dump('generated' => '2026-01-02', 'sha' => 'abc1234', 'specs' => ['spec/big_spec.rb', 'spec/dead_spec.rb']))
     kept = QuickSelection.build_map(dir, {})
-    expect(kept.values_at('generated', 'sha', 'specs_known')).to eq(['2026-01-02', 'abc1234', ['spec/big_spec.rb']])
+    expect(kept.values_at('generated', 'sha', 'specs_known', 'uncovered')).to eq(['2026-01-02', 'abc1234', ['spec/big_spec.rb'], ['spec/dead_spec.rb']])
   end
 end

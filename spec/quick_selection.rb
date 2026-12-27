@@ -6,6 +6,9 @@
 # - the covering set in spec/quick_map.json: the cheapest spec files (by
 #   their last measured times) that reach 95% of the lib/ branches the whole
 #   suite reaches, from per-file coverage (`rake spec:quick:map`);
+# - for each lib/ file that changed, the spec files that reach what the covering
+#   set doesn't of it (the map's `reach`: the cheapest ones that together do),
+#   so a change runs what covers it whatever its spec files are called;
 # - ALWAYS: whole-library guards and the property sweeps (buffer-size
 #   invariance, take replays, the graph sweep, the relation fuzzer), which no
 #   unit name points at;
@@ -55,6 +58,16 @@ module QuickSelection
     spec/lib/mb/sound/ui/overlay_guard_spec.rb
     spec/valgrind/memcheck_selection_spec.rb
     spec/docs_index_spec.rb
+    spec/data_member_names_spec.rb
+    spec/lib/mb/sound/audio_io_boundary_spec.rb
+    spec/lib/mb/sound/module_method_names_spec.rb
+    spec/lib/mb/sound/output_api_guard_spec.rb
+    spec/lib/mb/sound/render_path_guard_spec.rb
+    spec/lib/mb/sound/sandbox_sessions_guard_spec.rb
+    spec/lib/mb/sound/sequence/time_math_guard_spec.rb
+    spec/lib/mb/sound/session/ivar_layout_spec.rb
+    spec/lib/mb/sound/spawn_sites_spec.rb
+    spec/lib/mb/sound/weak_maps_spec.rb
   ].freeze
 
   Selection = Struct.new(:specs, :reasons, :changed, :map, keyword_init: true)
@@ -159,9 +172,11 @@ module QuickSelection
         reasons[f] << :changed
       else
         direct(f, specs).each { |s| reasons[s] << :"unit #{f}" }
+        (map && map.dig('reach', f) || []).each { |s| reasons[s] << :"reach #{f}" }
       end
     end
-    specs.each { |s| reasons[s] << :new unless map.nil? || known.include?(s) }
+    uncovered = (map && map['uncovered'] || []).to_set
+    specs.each { |s| reasons[s] << (uncovered.include?(s) ? :uncovered : :new) unless map.nil? || known.include?(s) }
     reasons.select! { |s, _| specs.include?(s) }
     Selection.new(specs: reasons.keys.sort, reasons: reasons, changed: changed, map: map)
   end
@@ -170,18 +185,19 @@ module QuickSelection
     total = times.values.sum
     t = sel.specs.sum { |s| times[s] || 0 }
     counts = Hash.new(0)
-    sel.reasons.each_value { |r| counts[r.first.to_s.start_with?('unit') ? :unit : r.first] += 1 }
+    sel.reasons.each_value { |r| counts[r.first[/\A\w+/].to_sym] += 1 }
     m = sel.map
     puts "spec:quick: #{sel.specs.length} of #{spec_files.length} spec files" \
          "#{total > 0 ? format(' (%.0f s of %.0f s of last measured example time, %.0f%%)', t, total, 100 * t / total) : ''}: " \
-         "#{counts[:cover]} covering set, #{counts[:always]} always, #{counts[:unit]} changed units, #{counts[:changed]} changed specs, #{counts[:new]} newer than the map"
+         "#{counts[:cover]} covering set, #{counts[:always]} always, #{counts[:unit]} changed units, #{counts[:reach]} more that reach changed files, #{counts[:changed]} changed specs, #{counts[:new]} newer than the map" \
+         "#{counts[:uncovered] > 0 ? ", #{counts[:uncovered]} without coverage in it" : ''}"
     if m
       puts "spec:quick: map from #{m['generated']} (#{m['sha']}): #{m['cover'].length} files reach #{(100 * m['target']).round}% of #{m['branches']} lib/ branches"
     else
       puts 'spec:quick: no spec/quick_map.json (rake spec:quick:map); running ALWAYS and the changed units only'
     end
-    sel.reasons.select { |_, r| r.any? { |x| x.to_s.start_with?('unit') || x == :changed } }.each do |s, r|
-      puts "  #{s}  <- #{r.map(&:to_s).map { |x| x.delete_prefix('unit ') }.uniq.join(', ')}"
+    sel.reasons.select { |_, r| r.any? { |x| x.match?(/\A(unit|reach) /) || x == :changed } }.each do |s, r|
+      puts "  #{s}  <- #{r.map { |x| x.to_s.sub(/\A(unit|reach) /, '') }.uniq.join(', ')}"
     end
   end
 
@@ -207,13 +223,25 @@ module QuickSelection
     run = File.exist?(run_path) ? JSON.parse(File.read(run_path)) : this_run
     branches = Hash.new { |h, k| h[k] = Set.new }
     free = Set.new
+    parts = Hash.new { |h, k| h[k] = {} } # (lib/ file => { spec file => its lines and branches it reaches })
+    loaded = Hash.new { |h, k| h[k] = Set.new } # (... => those that loading the library reaches)
     Dir[File.join(cov_dir, '*.json')].grep(%r{/\d+\.json\z}).each do |f|
       d = JSON.parse(File.read(f))
-      d['baseline'].each { |p, c| c['b'].each { |k| free << "#{p}\0#{k}" } if p.start_with?('lib/') }
+      d['baseline'].each do |p, c|
+        next unless p.start_with?('lib/')
+
+        c['b'].each { |k| free << "#{p}\0#{k}" }
+        loaded[p].merge(c['l'], c['b'])
+      end
       d['files'].each do |spec, h|
         next if spec.start_with?('/') # (a spec file a spec wrote and ran: parallel_specs_spec)
 
-        h.each { |p, c| c['b'].each { |k| branches[spec] << "#{p}\0#{k}" } if p.start_with?('lib/') }
+        h.each do |p, c|
+          next unless p.start_with?('lib/')
+
+          c['b'].each { |k| branches[spec] << "#{p}\0#{k}" }
+          (parts[p][spec] ||= Set.new).merge(c['l'], c['b'])
+        end
       end
     end
     ids = {}
@@ -242,6 +270,7 @@ module QuickSelection
         cand.insert(cand.bsearch_index { |c, _| c < sc } || cand.length, [sc, s])
       end
     end
+    covered_specs = branches.keys.to_set
     {
       'about' => 'Covering set for rake spec:quick: the cheapest spec files reaching `target` of the lib/ branches the suite reaches (per-file coverage, spec/support/per_file_coverage.rb); `rake spec:quick:map` regenerates it.  See spec/quick_selection.rb.',
       'generated' => run['generated'],
@@ -250,8 +279,29 @@ module QuickSelection
       'branches' => ids.size,
       'seconds' => order.sum { |s| times[s] || 0 }.round(1),
       'suite_seconds' => times.values.sum.round(1),
-      'specs_known' => run['specs'],
+      'specs_known' => run['specs'].select { |s| covered_specs.include?(s) },
+      # (nothing in the everyday tier, or the process that ran it died)
+      'uncovered' => run['specs'].reject { |s| covered_specs.include?(s) },
       'cover' => order.sort,
+      # lib/ file => what else to run when it changes (see .reach)
+      'reach' => parts.keys.sort.to_h { |p| [p, reach(parts[p], loaded[p], order | direct(p, run['specs']), times)] }.reject { |_, v| v.empty? },
     }
+  end
+  # The cheapest spec files that reach every line and branch of one lib/ file
+  # that the suite does and +chosen+ (what runs anyway) don't, from +by+ ({ spec
+  # file => what it reaches of it }) less +loaded+: most new ones per second
+  # first, then without those the others make needless.
+  def reach(by, loaded, chosen, times)
+    have = by.values_at(*(chosen & by.keys)).reduce(loaded, :|)
+    left = by.values.reduce(Set.new, :|) - have
+    picked = []
+    until left.empty?
+      best = by.keys.max_by { |s| [(by[s] & left).size / [times[s] || 0.5, 0.05].max, s] }
+      picked << best
+      left -= by[best]
+    end
+    all = by.values.reduce(Set.new, :|) - have
+    picked.dup.each { |s| picked -= [s] if (all - by.values_at(*(picked - [s])).reduce(Set.new, :|)).empty? }
+    picked.sort
   end
 end
