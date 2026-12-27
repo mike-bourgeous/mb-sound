@@ -294,7 +294,7 @@ RSpec.describe(MB::Sound::Sequence::Clip) do
     end
 
     it 'lets events that cross the end keep their length, ringing over the loop point' do
-      r = MB::Sound.seq(c4.n2, e4.n2).rotate(1/8r).loop
+      r = MB::Sound.seq(c4.n2, e4.n2).legato(1).rotate(1/8r).loop
       expect(times(r)).to eq([[64, 5/8r, 1/2r], [60, 1/8r, 1/2r]].sort_by { |e| e[1] })
       edges = r.edges(1, 2).map { |t, type, e, _| [t, type, e.value] }
       # The E4 started in the first cycle ends 1/8 into the second
@@ -404,7 +404,7 @@ RSpec.describe(MB::Sound::Sequence::Clip) do
 
   describe 'output methods' do
     let(:transport) { MB::Sound::Sequence::Transport.new(bpm: 120) } # an eighth note is 12000 samples
-    let(:clip) { MB::Sound.seq(MB::Sound::C3, nil).n8 | MB::Sound.seq(MB::Sound::E3).n8.vel(1.0) }
+    let(:clip) { (MB::Sound.seq(MB::Sound::C3, nil).n8 | MB::Sound.seq(MB::Sound::E3).n8.vel(1.0)).legato(1) }
 
     def render(node, frames)
       SpecBuffers.join(Array.new(frames / 800) { node.sample(800)&.dup }.compact)
@@ -474,7 +474,7 @@ RSpec.describe(MB::Sound::Sequence::Clip) do
 
   describe '#edges' do
     it 'returns note-ons and note-offs within a half-open window' do
-      c = c4.n8 | e4.n8
+      c = (c4.n8 | e4.n8).legato(1)
       edges = c.edges(0, 1/8r).map { |t, type, e, _| [t, type, e.value] }
       expect(edges).to eq([[0, :on, 60]])
 
@@ -502,7 +502,7 @@ RSpec.describe(MB::Sound::Sequence::Clip) do
             next unless plays?(e, cycle, idx)
 
             on = offset + e.start
-            off = on + e.length
+            off = on + e.sounds
             if on < offset
               if cycle == 0
                 next if off <= 0
@@ -588,7 +588,7 @@ RSpec.describe(MB::Sound::Sequence::Clip) do
       up = bass.transpose(12).legato(0.5)
       steps = up.lineage.take_while { |c| !c.equal?(bass) }.reverse
       result = steps.reduce(other) { |c, step| step.rederive(c) }
-      expect(times(result)).to eq([[MB::Sound::D3.number, 0, 1/8r]])
+      expect(result.events.map { |e| [e.value, e.start, e.sounds] }).to eq([[MB::Sound::D3.number, 0, 1/8r]])
       expect(result).to be_looping
     end
 

@@ -98,7 +98,7 @@ module MB
 
           k = @session.knob_named(name)
           nm = Name[name]
-          !(k&.sound || k&.cell || nm.send? || nm.level? || nm.auto? || nm.pan? || nm.key?)
+          !(k&.sound || k&.cell || nm.send? || nm.strip?)
         end
 
         # --- the song -------------------------------------------------------

@@ -108,8 +108,7 @@ module MB
           cycle_len = @loop ? @length : nil
           name = "humanize(#{MIDI::Param.label(time)}, velocity: #{MIDI::Param.label(velocity)}, seed: #{seed}#{vary ? '' : ', vary: false'})"
           loop = @loop
-          param_variation(name) { |e, pos, _offset, state|
-            rng = (state[:rng] ||= Random.new(vary && loop ? Clip.cycle_seed(seed, state[:cycle]) : seed))
+          move = ->(e, pos, rng) {
             amount = param_whole_notes(param_value(time, pos))
             vel = MB::M.clamp(param_value(velocity, pos).to_f, 0.0, 1.0)
             offset, v = Feel.humanize_draw(rng, e.velocity, vel, both_ways: true)
@@ -119,6 +118,14 @@ module MB
             changes[:velocity] = v if vel > 0 && e.velocity
             e.with(**changes)
           }
+          moved = ->(events, cycle) {
+            rng = Random.new(vary && loop ? Clip.cycle_seed(seed, cycle) : seed)
+            offset = loop ? cycle * cycle_len : 0r
+            events.map { |e| move.(e, offset + e.start, rng) }
+          }
+          with_events(@events, variations: @variations + [Variation.new(name: name, block: ->(events, cycle, _clip) {
+            Clip.rejoined(events, moved.(events, cycle), cycle_len) { moved.(events, cycle + 1) }
+          })])
         end
 
         def quantize_param(grid, amount, ends, window)
@@ -140,7 +147,7 @@ module MB
               len = e.length if len <= 0
             end
             start = loop ? start % length : MB::M.max(start, 0r)
-            e.with(start: start, length: len)
+            e.sized(len, at: start)
           }
         end
 
@@ -150,7 +157,7 @@ module MB
           param_variation("swing(#{MIDI::Param.label(amount)}, #{Duration.format(grid)})") { |e, pos|
             a = Duration.rational(MB::M.clamp(param_value(amount, pos).to_f, 0.01, 0.99))
             start = Feel.swing_warp(e.start, a, grid)
-            e.with(start: start, length: MB::M.max(Feel.swing_warp(e.end_time, a, grid) - start, 0r))
+            Feel.swung(e, start) { |t| Feel.swing_warp(t, a, grid) }
           }
         end
 
@@ -180,7 +187,7 @@ module MB
 
             f = param_value(fraction, pos).to_f
             f = f.finite? && f > MIDI::Transform::Legato::MIN_FRACTION ? Duration.rational(f) : MIDI::Transform::Legato::MIN_FRACTION
-            e.with(length: e.length * f)
+            e.with(legato: Clip.legato_mark(f))
           }
         end
 

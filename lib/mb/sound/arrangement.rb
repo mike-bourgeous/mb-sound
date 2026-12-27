@@ -499,7 +499,7 @@ module MB
         own = @session.knobs.keys.select { |kn|
           next false unless kn.is_a?(Symbol) && Session::Name.under?(kn, name)
           nm = Session::Name[kn]
-          !(nm.owner == name && (nm.level? || nm.auto? || nm.key? || nm.pan?))
+          !(nm.owner == name && nm.strip?)
         }
         return [[], []] if own.empty?
         read = knobs_used_outside(name)

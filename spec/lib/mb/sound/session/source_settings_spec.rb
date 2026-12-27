@@ -282,7 +282,7 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
     def ringing(planned, blocks: 60, **turns)
       was = MB::Sound::Plan.enabled
       MB::Sound::Plan.enabled = planned
-      clip = MB::Sound.seq(MB::Sound::A3, MB::Sound::C4).n4.loop.named(:riff)
+      clip = MB::Sound.seq(MB::Sound::A3, MB::Sound::C4).n4.legato(1).loop.named(:riff)
       s = session
       run(s) { track(:x, clip) { |c| synth(c, voices: 1) { |v| v.hz.saw * v.env(0.05, 0.2, 0.5, 0.4) } }; bg :x, clip }
       play(s, 10) # (a third of the way into the first note)

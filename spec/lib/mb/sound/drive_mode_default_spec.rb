@@ -166,7 +166,7 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
 
     old_levels.each do |(sound, knob), levels|
       it "plays #{sound}#{" with #{knob[/:"([^"]+)/, 1]} turned" if knob} of an older set as it was, also saved again; a new one plays the new tuning" do
-        text = ->(format) { "graph #{format}, name: \"s\", kind: :set\n#{knob}\nbpm 120\nline = seq(C2, !E2, R, G2, key: :c).n8.loop\ntrack :lead, #{sound}\nscene :a, lead: line\n" }
+        text = ->(format) { "graph #{format}, name: \"s\", kind: :set\n#{knob}\nbpm 120\nline = seq(C2, !E2, R, G2, key: :c).n8.legato(1).loop\ntrack :lead, #{sound}\nscene :a, lead: line\n" }
         near = ->(got) { got.flatten.zip(levels.flatten).map { |a, b| (a - b).abs }.max }
         [37, 44].each do |format| # (trunk's when the drive moved, and the last before it)
           got, s = second(text.(format))
@@ -421,7 +421,7 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
         x = Numo::DFloat.cast(out.captured[0])
         Array.new(8) { |i| p = (x[(i * 24_000)...((i + 1) * 24_000)]**2).mean; 10 * Math.log10(p + 1e-12) }
       }
-      clip = 'seq(C2, C2, E2, G2).n8.loop'
+      clip = 'seq(C2, C2, E2, G2).n8.legato(1).loop'
       ["track :a, L.inst.acid; bg :a, #{clip}", "bg :a, L.inst.acid.(#{clip})"].each do |line|
         was, now = heard.(line), heard.(line, touching_strikes: true)
         expect(was[6]).to be < was[0] - 15

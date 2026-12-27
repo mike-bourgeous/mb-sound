@@ -105,7 +105,8 @@ RSpec.describe('MB::Sound generator clips', :aggregate_failures) do
       expect(up.events_for(9).map(&:value)).to eq(c.events_for(9).map { |e| e.value + 12 })
       expect(up.values).to eq(notes.map { |n| n + 12 })
       short = c.legato(0.5)
-      expect(short.events_for(4).map(&:length)).to eq(c.events_for(4).map { |e| e.length / 2 })
+      expect(short.events_for(4).map(&:sounds)).to eq(c.events_for(4).map { |e| e.length / 2 })
+      expect(c.events_for(4).map(&:legato).uniq).to eq([99/100r]) # (written notes, as a seq's)
       slow = c.stretch(2)
       expect(slow.length).to eq(2)
       expect(slow.events_for(3).map(&:start)).to eq(c.events_for(3).map { |e| e.start * 2 })
@@ -168,7 +169,7 @@ RSpec.describe('MB::Sound generator clips', :aggregate_failures) do
       expect { bad.([:x]) }.to raise_error(ArgumentError, /rows/)
       expect { MB::Sound::Sequence::Clip.generate(2, seed: 1) { [] } }.to raise_error(ArgumentError, /2.bars/)
       expect { MB::Sound::Sequence::Clip.generate(1.bar, seed: 1) }.to raise_error(ArgumentError, /block/)
-      long = MB::Sound::Sequence::Clip.generate(1.bar, seed: 1, reach: 4.bars) { |c, _d| c.even? ? [[0r, 3r, 60, 0.5]] : [] }
+      long = MB::Sound::Sequence::Clip.generate(1.bar, seed: 1, reach: 4.bars) { |c, _d| c.even? ? [[0r, 3r, 60, 0.5, { legato: 1 }]] : [] }
       expect(long.edges(0, 4).map { |t, type, *| [t, type] }).to eq([[0, :on], [2, :on], [3, :off]])
       expect(long.edges(4, 6).map { |t, type, *| [t, type] }).to eq([[4, :on], [5, :off]])
     end

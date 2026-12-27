@@ -142,7 +142,7 @@ RSpec.describe(MB::Sound::MIDI::Transform::NoteMap, :midi_transforms) do
 
       a = note_stream(60, on: 0r, off: 1/2r)
       b = note_stream(67, on: 1/4r, off: 3/4r)
-      out = read_all(a.merge(b, MB::Sound.seq(MB::Sound::C5).n4))
+      out = read_all(a.merge(b, MB::Sound.seq(MB::Sound::C5).n4.legato(1)))
       expect(out.map { |e| e.first(3) }).to eq([
         [:note_on, 60, 0r], [:note_on, 72, 0r], [:note_on, 67, 1/4r], [:note_off, 60, 1/2r], [:note_off, 72, 1/2r], [:note_off, 67, 3/4r],
       ])

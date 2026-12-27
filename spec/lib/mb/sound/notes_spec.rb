@@ -408,7 +408,7 @@ RSpec.describe(MB::Sound::Notes) do
         break if o.nil? || b.nil?
         n += 1
       end
-      expect(n).to be_between(46, 48)
+      expect(n).to be_between(45, 47)
     end
   end
 

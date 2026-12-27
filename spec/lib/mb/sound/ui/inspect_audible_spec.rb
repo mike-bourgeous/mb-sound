@@ -157,7 +157,7 @@ RSpec.describe('UI inspector: every turn is heard or says why not', :aggregate_f
   it 'unmarks the glide when the clip slides, and the filter env release when the amp env releases slowly' do
     clip = MB::Sound.seq(MB::Sound::E1, MB::Sound::G1).n8.loop
     expect(ui::Inspect.legato_notes?(clip.legato(0.5))).to eq(false)
-    expect([ui::Inspect.legato_notes?(clip), ui::Inspect.legato_notes?(clip, touch: false)]).to eq([true, false])
+    expect([ui::Inspect.legato_notes?(clip.legato(1)), ui::Inspect.legato_notes?(clip.legato(1), touch: false)]).to eq([true, false])
     expect(ui::Inspect.legato_notes?(clip.legato(1.2))).to eq(true)
     expect(ui::Inspect.legato_notes?(Object.new)).to eq(true) # (can't tell: not marked)
     s = fresh('L.inst.acid')

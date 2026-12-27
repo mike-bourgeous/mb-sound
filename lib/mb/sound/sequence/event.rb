@@ -28,7 +28,18 @@ module MB
       # (Notes#reverse_mark), drum machines swell their synthesized voices
       # into the next step (MIDI::Transform::Swell), and MIDI 1.0 sends it
       # as MIDI::Event::REVERSE_CC around the note-on.
-      Event = Struct.new(:start, :length, :value, :velocity, :probability, :accented, :slid, :condition, :fill_mark, :pitch, :flam, :reverse, keyword_init: true) do
+      #
+      # +length+ is the length as written; +legato+ is the share of it the
+      # note sounds for (Clip#legato: 0.99 for notes a seq or generator
+      # writes, Clip::LEGATO; more than 1 overlaps the next note), or nil for
+      # all of it (a recorded, imported, or listed note's own length), or
+      # false for a note whose length something else decided from the notes
+      # before it (an arpeggiator's steps), which a track's legato knob
+      # leaves alone.  It is a setting beside the length, so the last one
+      # said wins and transforms see whole steps.  +last+ is the length it is
+      # a share of when that isn't the whole note: a tied note's last step
+      # (nil for the whole).  #sounds is the length that is heard.
+      Event = Struct.new(:start, :length, :value, :velocity, :probability, :accented, :slid, :condition, :fill_mark, :pitch, :flam, :reverse, :legato, :last, keyword_init: true) do
         # True if the event plays when the fills named +names+ (an Array,
         # empty outside fills) are playing (see +fill_mark+).
         def plays_in_fill?(names)
@@ -78,6 +89,10 @@ module MB
           unknown = marks.keys - Event::ROW_MARKS
           raise ArgumentError, "Unknown event marks #{unknown.map(&:inspect).join(', ')} (#{Event::ROW_MARKS.join(', ')})" unless unknown.empty?
           marks = marks.merge(reverse: reverse_mark(marks[:reverse])) if marks.key?(:reverse)
+          marks = marks.merge(legato: marks[:legato] && Clip.legato_mark(Clip.check_legato(marks[:legato]))) if marks.key?(:legato)
+          if (l = marks[:last]) && !(l.is_a?(Rational) && l > 0 && l <= len)
+            raise ArgumentError, "An event's last: is the length of its last step in whole notes, up to its length (got #{l.inspect})"
+          end
           Event.new(start: start.to_r, length: len.to_r, value: value, velocity: vel, **marks)
         end
 
@@ -86,6 +101,7 @@ module MB
         # #to_ruby prints for clips without a recipe).
         def to_row
           marks = Event::ROW_MARKS.to_h { |k| [k, self[k]] }.compact
+          marks.delete(:legato) if legato == false
           [start, length, value, velocity, *(marks.empty? ? [] : [marks])]
         end
 
@@ -102,9 +118,25 @@ module MB
           (@note_names ||= Array.new(128) { |n| MB::Sound::Note.new(n).name.freeze }.freeze)[number]
         end
 
-        # The time at which the event ends, in whole notes.
+        # The time at which the event ends as written, in whole notes (a
+        # gated note stops before it: #sounds).
         def end_time
           start + length
+        end
+
+        # How long the note is heard, in whole notes: +share+ (its #legato
+        # by default) of its length, or of its last step for a tied one.  A
+        # slid note's length is what it sounds for already.
+        def sounds(share = legato)
+          return length if share.nil? || slid || legato == false
+          return length * share if last.nil?
+          length - last + last * share
+        end
+
+        # A copy written +len+ whole notes long from +at+, sounding for the
+        # same share of it.
+        def sized(len, at: start)
+          with(start: at, length: len, last: last && MB::M.min(last, len))
         end
 
         # Returns a copy of this event with the given attributes changed.
@@ -135,6 +167,7 @@ module MB
           s << " #{fill_mark[0]}#{fill_mark[1] ? ":#{fill_mark[1]}" : ''}" if fill_mark
           s << ' !' if accented
           s << ' ~' if slid
+          s << " legato#{MB::M.sigfigs(legato.to_f, 4)}" if legato && legato != Clip::LEGATO
           s << " pitch#{pitch >= 0 ? '+' : ''}#{MB::M.sigfigs(pitch, 4)}" if pitch
           s << (flam == true ? ' flam' : " flam#{MB::M.sigfigs(flam * 1000, 3)}ms") if flam
           s << ' rev' if reverse
@@ -149,7 +182,7 @@ module MB
 
       # Note marks an events row (SequenceMethods#events, NoteEdit's add:)
       # may give in its trailing Hash (see Event.from_row).
-      Event::ROW_MARKS = [:probability, :accented, :slid, :condition, :fill_mark, :pitch, :flam, :reverse].freeze
+      Event::ROW_MARKS = [:probability, :accented, :slid, :condition, :fill_mark, :pitch, :flam, :reverse, :legato, :last].freeze
     end
   end
 end

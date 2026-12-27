@@ -21,7 +21,9 @@ module MB
         # grid (user, 2026-10-10: 1/64 was too much; 1/128 is 15.6 ms at
         # 120 BPM).  Random values come from +:seed+ (the clip's seed by
         # default, like #permute), so the same call gives the same feel.
-        # Notes of a non-looping clip don't move before 0.
+        # Notes of a non-looping clip don't move before 0.  A note that was
+        # written up to the next one's start still ends there, wherever that
+        # went, so a line's notes meet as they did (Clip.rejoined).
         #
         # A looping clip is humanized per cycle (a Variation, see
         # #variations and #events_for): a note moved across the loop
@@ -50,7 +52,7 @@ module MB
           if @loop
             name = "humanize(#{Duration.format(amount)}, seed: #{seed}#{vary ? '' : ', vary: false'})"
             with_events(@events, variations: @variations + [Variation.new(name: name, early: amount.abs, block: ->(events, cycle, clip) {
-              Clip.humanized(events, amount, velocity.to_f, vary ? Clip.cycle_seed(seed, cycle) : seed, clip.length)
+              Clip.humanized(events, amount, velocity.to_f, vary ? Clip.cycle_seed(seed, cycle) : seed, clip.length, vary ? Clip.cycle_seed(seed, cycle + 1) : seed)
             })])
           else
             with_events(Clip.humanized(@events, amount, velocity.to_f, seed, nil))
@@ -61,8 +63,14 @@ module MB
         # velocities changed by up to +velocity+ (see #humanize).  +cycle+
         # is the loop length, or nil: loop notes may move up to (not
         # including) a whole cycle outside it (see Clip::Variation), others
-        # don't move before 0.
-        def self.humanized(events, amount, velocity, seed, cycle)
+        # don't move before 0.  +next_seed+ is the next cycle's.
+        def self.humanized(events, amount, velocity, seed, cycle, next_seed = seed)
+          moved = moved_by(events, amount, velocity, seed, cycle)
+          rejoined(events, moved, cycle) { moved_by(events, amount, velocity, next_seed, cycle) }
+        end
+
+        # (.humanized's draws)
+        def self.moved_by(events, amount, velocity, seed, cycle)
           rng = Random.new(seed)
           events.map { |e|
             offset, vel = Feel.humanize_draw(rng, e.velocity, velocity, both_ways: true)
@@ -71,6 +79,41 @@ module MB
             changes = { start: start }
             changes[:velocity] = vel if velocity > 0 && e.velocity
             e.with(**changes)
+          }
+        end
+        private_class_method :moved_by
+
+        # +moved+ (+events+ with other starts, one for one) with every note
+        # that ended where the next began ending there still: at the first
+        # start of those that began there, moved, and a slid note as far past
+        # it as it was.  Else a note moved a few ms early overlaps the last
+        # one, and a line that strikes every note strikes half of them.
+        # +length+ is the loop's (nil: no loop), whose last notes meet the
+        # first ones of the next cycle, +events+ moved by the block.
+        def self.rejoined(events, moved, length)
+          starts = {}
+          add = ->(list, offset) {
+            events.each_with_index { |e, i|
+              at = e.start + offset
+              to = list[i].start + offset
+              starts[at] = to if starts[at].nil? || to < starts[at]
+            }
+          }
+          add.(moved, 0r)
+          if length && events.any? { |e| e.end_time >= length + events.first.start }
+            add.(yield, length)
+          end
+          order = nil
+          events.each_with_index.map { |e, i|
+            stop = e.end_time
+            if e.slid
+              order ||= starts.keys.sort
+              stop = order.reverse_each.find { |s| s <= e.end_time && s > e.start } || stop
+            end
+            to = stop > e.start && starts[stop] or next moved[i]
+            to += e.end_time - stop
+            # (one that the next now starts before keeps its length)
+            to > moved[i].start ? moved[i].sized(to - moved[i].start) : moved[i]
           }
         end
 
@@ -104,7 +147,7 @@ module MB
               length = e.length if length <= 0
             end
             start = @loop ? start % @length : MB::M.max(start, 0r)
-            e.with(start: start, length: length)
+            e.sized(length, at: start)
           }
         end
 
@@ -127,7 +170,7 @@ module MB
 
           map_clip { |e|
             start = warp.(e.start)
-            e.with(start: start, length: MB::M.max(warp.(e.end_time) - start, 0r))
+            Feel.swung(e, start, &warp)
           }
         end
 
@@ -187,9 +230,14 @@ module MB
           transport = Transport.new(bpm: current.bpm, bar_length: current.bar_length)
 
           unless @loop
-            notes, = Clip.bake_notes(self, apply, transport)
-            events = notes.map { |start, length, value, velocity| Event.new(start: start, length: length, value: value, velocity: velocity) }
-            return Clip.new(events, length: [@length, *events.map(&:end_time)].max, seed: @seed, performed: @performed)
+            whole, share = Clip.bare(@events, fx)
+            src = @variations.empty? && share != false ? with_events(whole) : self
+            share = false if src.equal?(self)
+            notes, = Clip.bake_notes(src, apply, transport)
+            events = notes.map { |start, length, value, velocity| Event.new(start: start, length: length, value: value, velocity: velocity, legato: share) }
+            # (it ends where its last note's written length does)
+            part = share == false && (l = @events.map(&:legato).uniq).length == 1 && l[0].is_a?(Rational) && l[0] < 1 ? l[0] : 1
+            return Clip.new(events, length: [@length, *events.map { |e| e.start + e.length / part }].max, seed: @seed, performed: @performed)
           end
 
           # Find how many cycles the transform's tail spans, then play enough
@@ -198,18 +246,45 @@ module MB
           # the clip positions of cycles 0...cycles, where params such as a
           # tempo LFO strum spread are read, as for live clips; see
           # ClipParams)
-          _, tail = Clip.bake_notes(unrolled(cycles, 0), apply, transport)
+          play, share = Clip.bare_clip(unrolled(cycles, 0), fx)
+          _, tail = Clip.bake_notes(play, apply, transport)
           warm = (tail / @length).ceil + 1
-          notes, = Clip.bake_notes(unrolled(cycles, warm, warm + cycles + 1), apply, transport, start: -warm * @length)
+          play, = Clip.bare_clip(unrolled(cycles, warm, warm + cycles + 1), fx)
+          notes, = Clip.bake_notes(play, apply, transport, start: -warm * @length)
 
           # Copies warm...warm + cycles hold cycles 0...cycles, after warm-up
           # copies that play the same cycles in loop order
           from = @length * warm
           to = from + @length * cycles
           events = notes.select { |start, *| start >= from && start < to }.map { |start, length, value, velocity|
-            Event.new(start: start - from, length: length, value: value, velocity: velocity)
+            Event.new(start: start - from, length: length, value: value, velocity: velocity, legato: share)
           }
           Clip.new(events, length: @length * cycles, loop: true, seed: @seed, align: @align, performed: @performed)
+        end
+
+        # Transforms that give each note of theirs the length of one they got,
+        # so what they make sounds for the same share of it.  (An
+        # arpeggiator decides by which notes overlap, and an echo ends a note
+        # of its key that still sounds.)
+        KEEPS_LEGATO = %i[strum chord].freeze
+
+        # +events+ as transform +fx+ (as for #bake) plays them, and the
+        # #legato of what it makes: whole notes, whose share goes on to the
+        # result, so a legato said after says it for all; else (an arp, an echo, a
+        # block, slid notes, notes of several shares) the notes as they
+        # sound, and false: what comes out has its own lengths.
+        def self.bare(events, fx)
+          keeps = fx.is_a?(MIDI::Transform::Spec) && fx.steps.all? { |name, *| KEEPS_LEGATO.include?(name) }
+          share = events[0]&.legato
+          return [events, false] unless keeps && share != false && events.all? { |e| e.legato == share && e.last.nil? && !e.slid }
+
+          [share.nil? ? events : events.map { |e| e.with(legato: nil) }, share]
+        end
+
+        # .bare for a whole +clip+ without variations.
+        def self.bare_clip(clip, fx)
+          events, share = bare(clip.events, fx)
+          [events.equal?(clip.events) ? clip : clip.send(:with_events, events), share]
         end
 
         # A generator clip (#generated?) played through +fx+ (as for #bake)
@@ -258,9 +333,10 @@ module MB
           length = @length
           bake = ->(events, cycle, counters) {
             played = events.each_with_index.select { |e, i| src.plays?(e, cycle, i) }.map(&:first)
-            Clip.bake_cycle(played, length, apply, bpm, bar_length, start: cycle * length, counters: counters)
+            played, share = Clip.bare(played, fx)
+            Clip.bake_cycle(played, length, apply, bpm, bar_length, start: cycle * length, counters: counters, legato: share)
           }
-          advance = Clip.cycle_advance(src, count, length, apply, bpm, bar_length)
+          advance = Clip.cycle_advance(src, fx, count, length, apply, bpm, bar_length)
           # (clips of the same Ruby share their counts; a clip with more
           # than one generator would need a table per generator)
           single = @variations.count { |v| v.block.is_a?(Generative::Producer) } == 1
@@ -308,9 +384,10 @@ module MB
           src = self
           bake = ->(events, cycle, counters) {
             played = events.each_with_index.select { |e, i| src.plays?(e, cycle, i) }.map(&:first)
-            Clip.bake_cycle(played, length, apply, bpm, bar_length, start: cycle * length, counters: counters)
+            played, share = Clip.bare(played, fx)
+            Clip.bake_cycle(played, length, apply, bpm, bar_length, start: cycle * length, counters: counters, legato: share)
           }
-          advance = Clip.cycle_advance(src, count, length, apply, bpm, bar_length)
+          advance = Clip.cycle_advance(src, fx, count, length, apply, bpm, bar_length)
           share = count ? CycleCounters.share_key(src, :varying, count.key, bar_length, length) : nil
           # (the events this variation gets in a cycle: the earlier
           # variations' result, unsorted, as #events_for passes it on)
@@ -369,9 +446,10 @@ module MB
         # decided), the cycle, and its counters, and returning the counters
         # at its end, counted by +count+ (a CycleCount, or nil) where it
         # can, else baked (see CycleCounters.advance).
-        def self.cycle_advance(src, count, length, apply, bpm, bar_length)
+        def self.cycle_advance(src, fx, count, length, apply, bpm, bar_length)
           ->(events, cycle, counters) {
             played = events.each_with_index.select { |e, i| src.plays?(e, cycle, i) }.map(&:first)
+            played, = bare(played, fx)
             start = cycle * length
             CycleCounters.advance(count, played, length, start, counters) {
               bake_cycle(played, length, apply, bpm, bar_length, start: start, counters: counters)[1]
@@ -418,15 +496,16 @@ module MB
         # the cycle, +length+ whole notes long) played through +apply+ at
         # +bpm+, the transforms' timeline at +start+ (the cycle's clip
         # position) where the cycle starts (see #bake_cycles), the
-        # transforms continuing from +counters+ (see .bake_notes).  Returns
+        # transforms continuing from +counters+ (see .bake_notes), the notes
+        # with the share +legato+ (.bare).  Returns
         # [events, counters at the cycle's end].
-        def self.bake_cycle(events, length, apply, bpm, bar_length, start: 0r, counters: nil)
+        def self.bake_cycle(events, length, apply, bpm, bar_length, start: 0r, counters: nil, legato: false)
           return [events, counters] if events.empty?
           lo = events.map(&:start).min
           shift = lo < 0 ? -lo : 0r
           clip = Clip.new(events.map { |e| e.with(start: e.start + shift, probability: nil, condition: nil) }, length: length + shift)
           notes, _, after = bake_notes(clip, apply, Transport.new(bpm: bpm, bar_length: bar_length), start: start - shift, counters: counters)
-          [notes.map { |start, len, value, velocity| Event.new(start: start - shift, length: len, value: value, velocity: velocity) }, after]
+          [notes.map { |start, len, value, velocity| Event.new(start: start - shift, length: len, value: value, velocity: velocity, legato: legato) }, after]
         end
 
         # A non-looping clip of +total+ copies of this loop's cycles

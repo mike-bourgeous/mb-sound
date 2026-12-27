@@ -14,7 +14,9 @@ RSpec.describe(MB::Sound::Sequence::Clip, :midi_transforms) do
       expect(offsets.any?(&:negative?) || h.events.first.start == 0).to eq(true)
       expect(riff.humanize(1.n64, seed: 2).events).to eq(h.events)
       expect(riff.humanize(1.n64, seed: 3).events).not_to eq(h.events)
-      expect(h.events.map(&:length)).to eq(riff.events.map(&:length))
+      # (each still ends where the next begins)
+      expect(h.events.each_cons(2).map { |a, b| b.start - a.end_time }.uniq).to eq([0])
+      expect(h.events.map(&:legato).uniq).to eq([99/100r])
     end
 
     it 'keeps non-looping notes from starting before 0' do
@@ -232,7 +234,7 @@ RSpec.describe(MB::Sound::Sequence::Clip, :midi_transforms) do
     it 'bakes echoes of a non-looping clip into a longer clip' do
       b = MB::Sound.seq(MB::Sound::C4).n8.bake(MB::Sound.echo(1.n8, 2, pitch: 12, velocity: 0.5))
       expect(b.events.map { |e| [e.value, e.start, e.length, e.velocity] }).to eq([
-        [60, 0r, 1/8r, 0.75], [72, 1/8r, 1/8r, 0.375], [84, 1/4r, 1/8r, 0.1875],
+        [60, 0r, 99/800r, 0.75], [72, 1/8r, 99/800r, 0.375], [84, 1/4r, 99/800r, 0.1875],
       ])
       expect(b.length).to eq(3/8r)
       expect(b.looping?).to eq(false)

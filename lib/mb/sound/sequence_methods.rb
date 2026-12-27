@@ -107,9 +107,10 @@ module MB
           }
           raise ArgumentError, "Hit velocities are numbers from 0 to 1 (got #{velocity.inspect})" unless velocity.is_a?(Numeric) && velocity.between?(0, 1)
           marks ||= {}
-          unknown = marks.keys - Sequence::Rhythm::MARKS
-          raise ArgumentError, "Unknown hit marks #{unknown.map(&:inspect).join(', ')} (#{Sequence::Rhythm::MARKS.join(', ')})" unless unknown.empty?
-          Sequence::Rhythm::Hit.new(start: start.to_r, length: len.to_r, velocity: velocity.to_f, accented: !!marks[:accented], slid: !!marks[:slid])
+          unknown = marks.keys - Sequence::Rhythm::MARKS - [:legato]
+          raise ArgumentError, "Unknown hit marks #{unknown.map(&:inspect).join(', ')} (#{[*Sequence::Rhythm::MARKS, :legato].join(', ')})" unless unknown.empty?
+          Sequence::Rhythm::Hit.new(start: start.to_r, length: len.to_r, velocity: velocity.to_f, accented: !!marks[:accented], slid: !!marks[:slid],
+                                     legato: marks[:legato] && Sequence::Clip.legato_mark(Sequence::Clip.check_legato(marks[:legato])))
         }
         Sequence::Rhythm.new(hits, length: length, loop: loop)
       end
@@ -247,7 +248,7 @@ module MB
                   Sequence::Clip.from(rhythm).events
                 else
                   len = Sequence::Duration.whole_notes(step)
-                  Array.new(count) { |i| Sequence::Event.new(start: len * i, length: len, value: 0, velocity: Sequence::Clip::DEFAULT_VELOCITY) }
+                  Array.new(count) { |i| Sequence::Event.new(start: len * i, length: len, value: 0, velocity: Sequence::Clip::DEFAULT_VELOCITY, legato: Sequence::Clip::LEGATO) }
                 end
         length = rhythm ? Sequence::Clip.from(rhythm).length : Sequence::Duration.whole_notes(step) * count
         reach = MB::M.max(length * 2, slots.map(&:end_time).max || 0)

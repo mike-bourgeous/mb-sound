@@ -110,6 +110,15 @@ module MB
             base + (p <= 1 ? p * amount * 2 : amount * 2 + (p - 1) * (2 - amount * 2)) * grid
           end
 
+          # Clip event +e+ moved to +start+ by a warp of time (the block:
+          # position => position): its end and a tied note's last step
+          # follow, so notes written end to end stay so.
+          def swung(e, start)
+            stop = yield(e.end_time)
+            last = e.last && MB::M.max(stop - yield(e.end_time - e.last), 0r)
+            e.with(start: start, length: MB::M.max(stop - start, 0r), last: last)
+          end
+
           # The position #swing_warp moved to +position+ (whole notes): its
           # inverse, so a swung note's place on the straight grid
           # (Clip#to_grid reads played notes against the grid this way).

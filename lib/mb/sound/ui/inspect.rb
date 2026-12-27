@@ -1375,7 +1375,8 @@ module MB
           notes.each_with_index.any? { |e, i|
             nxt = notes[i + 1]
             at = nxt ? nxt.start : len && len + notes.first.start
-            at && (e.start + e.length > at || (touch && e.start + e.length == at))
+            ends = e.start + (e.respond_to?(:sounds) ? e.sounds : e.length)
+            at && (ends > at || (touch && ends == at))
           }
         rescue StandardError
           true

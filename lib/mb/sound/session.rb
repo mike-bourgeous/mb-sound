@@ -982,6 +982,7 @@ module MB
         Plan.install(nodes) # fused plans (see MB::Sound::Plan), after the input's branches
         say_idle_oversampling(found, name) if Container::Run.enabled
         timeline_nodes = Notes::Arrivals.with(found.grep(Sequence::TimelineNode).uniq, found)
+        timeline_nodes.each { |n| n.legato_of(self, name) if n.is_a?(MIDI::ClipSource) } if name # (its :"bass/legato")
         found.each { |n| n.timeline_list = timeline_nodes if n.is_a?(Synth) } # (voices may join: Synth::Growth)
         # The graph's Synths (see #align_grids), first-buffer setups (e.g.
         # drum voices' skipping), and node set (see Strip#graph_node_set),

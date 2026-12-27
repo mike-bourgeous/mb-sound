@@ -26,7 +26,7 @@ RSpec.describe('which notes a patch glides between', :aggregate_failures) do
 
   it 'is overlapping notes for a library sound, and turns to touching ones or all; a set keeps it' do
     s = empty
-    run(s) { track :x, seq(MB::Sound::C2, MB::Sound::C3).n8.loop, MB::Sound::L.inst.acid; bg :x, on: :now }
+    run(s) { track :x, seq(MB::Sound::C2, MB::Sound::C3).n8.legato(1).loop, MB::Sound::L.inst.acid; bg :x, on: :now }
     2.times { s.process_buffer }
     expect(legato(s)).to eq(true)
     expect(pitches(s)).to be <= 2
@@ -47,7 +47,7 @@ RSpec.describe('which notes a patch glides between', :aggregate_failures) do
   it 'can be given with the sound, by each spelling' do
     { false => false, true => true, touching: :touching }.each do |given, has|
       s = empty
-      run(s) { track :x, seq(MB::Sound::C2, MB::Sound::C3).n8.loop, MB::Sound::L.inst.dnb_reese.with(glide: { legato: given }); bg :x, on: :now }
+      run(s) { track :x, seq(MB::Sound::C2, MB::Sound::C3).n8.legato(1).loop, MB::Sound::L.inst.dnb_reese.with(glide: { legato: given }); bg :x, on: :now }
       2.times { s.process_buffer }
       expect(legato(s)).to eq(has)
     end

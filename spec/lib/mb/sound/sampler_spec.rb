@@ -617,7 +617,7 @@ RSpec.describe(MB::Sound::Sampler, :aggregate_failures) do
   describe 'Sample#instrument releases at note-off' do
     let(:noise) { MB::Sound::Sample[Numo::SFloat.new(48000).rand(-0.5, 0.5)] }
     # (a quarter note at 120 BPM: the note-off at 24000)
-    let(:clip) { MB::Sound.seq(MB::Sound::C4).n4 }
+    let(:clip) { MB::Sound.seq(MB::Sound::C4).n4.legato(1) }
     let(:off) { 24000 }
 
     # +syn+'s first second, zero padded after it ends.

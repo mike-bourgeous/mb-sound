@@ -68,7 +68,7 @@ module MB
             'MB::Sound::Sequence::Clip' => {
               reason: 'event readers, lineage, and text views (clips print through their recipes; #show is a Sequence::View, #to_grid a Sequence::DrumGrid)',
               names: %i[show to_grid each edges edge_horizon pregenerate event_at event_index events events_for length lineage rederive source stream value variations seed values value_at
-                        controls control control_edges control_chase control_horizon param_nodes steered? steer_lead steer_units],
+                        controls control control_edges control_chase control_horizon param_nodes steered? steer_lead steer_units made_through played_through],
             },
             'MB::Sound::Sequence::Seq' => {
               reason: 'readers',

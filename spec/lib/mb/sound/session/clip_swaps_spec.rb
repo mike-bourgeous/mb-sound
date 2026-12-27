@@ -4,7 +4,7 @@ RSpec.describe(MB::Sound::Session::ClipSwaps) do
   let(:output) { MB::Sound::NullOutput.new(channels: 2, sleep: false) }
   let(:session) { MB::Sound::Session.new(master_gain: 1, output: output, transport: transport, buffer_size: 800, realtime: false, raise_errors: true) }
 
-  let(:bass) { MB::Sound.seq(MB::Sound::C2, MB::Sound::E2).n8.loop }
+  let(:bass) { MB::Sound.seq(MB::Sound::C2, MB::Sound::E2).n8.legato(1).loop }
   let(:bass2) { MB::Sound.seq(MB::Sound::D2).n4.loop }
 
   after { session.close }
@@ -155,7 +155,7 @@ RSpec.describe(MB::Sound::Session::ClipSwaps) do
   end
 
   it 'swaps the clip of a synth, whose voices play the new chords' do
-    chords = MB::Sound.seq(MB::Sound::A2, MB::Sound::F2, MB::Sound::C3).n1.loop
+    chords = MB::Sound.seq(MB::Sound::A2, MB::Sound::F2, MB::Sound::C3).n1.legato(1).loop
     session.add(chords.synth(voices: 2) { |v| v.number * v.gate }, name: :pad)
     run(4000)
     four = MB::Sound.seq(MB::Sound::A2, MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n1.loop

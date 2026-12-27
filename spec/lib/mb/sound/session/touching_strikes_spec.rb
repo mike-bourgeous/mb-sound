@@ -25,7 +25,7 @@ RSpec.describe('a sound without sustain and notes that touch', :aggregate_failur
 
   def mode(s, name) = s.knob_named(name).then { |k| k.spec.choice(k.target || k.value) }
 
-  def line = 'seq(D2, D2, F2, A1).n8.loop'
+  def line = 'seq(D2, D2, F2, A1).n8.legato(1).loop'
 
   it 'keeps his acid line going, and a slid one falling as one note' do
     s = session
@@ -34,7 +34,7 @@ RSpec.describe('a sound without sustain and notes that touch', :aggregate_failur
     expect(l.min).to be > l.max - 3 # (it was -94 dB after nine seconds)
 
     s = session
-    run(s, "track :acid, #{line.sub('.loop', '.legato(1.1).loop')}, L.inst.acid; bg :acid")
+    run(s, "track :acid, #{line.sub('legato(1)', 'legato(1.1)')}, L.inst.acid; bg :acid")
     l = levels(s, 16)
     expect(l.last).to be < l.first - 40
   end
@@ -70,7 +70,7 @@ RSpec.describe('a sound without sustain and notes that touch', :aggregate_failur
   # (the strike rule is a setting of the line, never carried from the old one:
   # `fm_env` for `env.legato` went silent for good)
   it 'goes by the new line when a playing one is typed again' do
-    over = line.sub('.loop', '.legato(1.1).loop')
+    over = line.sub('legato(1)', 'legato(1.1)')
     env = 'env(0.001, 0.05, 0, 0.01)'
     code = ->(voice) { "track(:x, #{over}) { |c| c.synth(voices: 1) { |v| v.hz.saw#{voice} } }" }
     {
@@ -113,7 +113,7 @@ RSpec.describe('a sound without sustain and notes that touch', :aggregate_failur
     # louder.
     it "keeps acid's touching notes and level in an older set, also saved again and updated" do
       was = [-14.45, -15.58, -13.01, -14.99, -19.35, -21.8, -21.93, -24.49]
-      set = ->(format) { "graph #{format}, name: \"s\", kind: :set\nbpm 120\nline = seq(C2, C2, !E2, G2, key: :c).n8.loop\ntrack :lead, L.inst.acid\nscene :a, lead: line\n" }
+      set = ->(format) { "graph #{format}, name: \"s\", kind: :set\nbpm 120\nline = seq(C2, C2, !E2, G2, key: :c).n8.legato(1).loop\ntrack :lead, L.inst.acid\nscene :a, lead: line\n" }
       heard = ->(text) {
         s = session(master_gain: 1)
         MB::Sound::Session.with_context(session: s) { io.load(text, session: s); MB::Sound.go(:a, at: :now) }

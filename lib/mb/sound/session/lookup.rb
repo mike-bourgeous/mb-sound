@@ -138,7 +138,9 @@ module MB
         def control_name(name)
           name = Name.typed(name) # (a path typed as a String: "lead/cutoff")
           return name unless name.is_a?(Symbol)
-          return name if knob_called(name)
+          # (a strip's, made yet or not: :"bass/legato" is the track's, not the
+          # end of a route to an envelope's)
+          return name if knob_called(name) || track_strip_knob?(name)
           full_knob_name(name) || primary_control(name) || name
         end
 
@@ -579,7 +581,7 @@ module MB
           return " (no knobs yet#{how})" if names.empty?
           # (a path, :"pad/sw2/frequency": the sound's own knobs, not the
           # session's, closest last segment first; ux-test of live knobs M1a)
-          return path_suggestion(name, names) if Name.path?(name) && !Name[name.to_sym].then { |x| x.level? || x.auto? || x.key? || x.pan? }
+          return path_suggestion(name, names) if Name.path?(name) && !Name[name.to_sym].strip?
           # (a track param's short name, `turn :cutoff, 900`: name its
           # track's knob; the console's spelling is `turn :bass, cutoff: 900`)
           owned = names.select { |n| x = Name[n] rescue nil; x && x.leaf.to_s == name.to_s && x.owner != x.leaf }
