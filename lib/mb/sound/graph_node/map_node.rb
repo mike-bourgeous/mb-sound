@@ -23,7 +23,8 @@ module MB
       # pick how it moves): `v.keytrack.around(800.hz, 1.oct, curve:
       # Curve[-2 => -1, 0 => 0, 2 => 0.5])` is key scaling with a bend at C4.
       # It is read exactly, as #aease does, with a drawn curve's x as typed
-      # and a named one over 0..1.
+      # (`Curve[C2 => -1, C4 => 0, C6 => 0.5]` over notes) and a named one over
+      # 0..1.
       #
       # The base and the amount are declared parameters (GraphNode::Declared),
       # so in a container each is a cell: the base is the parameter's knob
@@ -75,12 +76,25 @@ module MB
           return source if @shape.nil?
           return @bent if @bend.equal?(source)
           @bend = source
-          @bent = CurveShaper.new(source, curve: @shape, antialias: false, branch: source).get_sampler
+          @bent = CurveShaper.new(source, curve: @shape, antialias: false, branch: source, reading: @reading).get_sampler
         end
         private :moving
 
         # What #shape makes of source value +x+.
-        def bend(x) = @shape ? @shape.map_edges(Numo::DFloat[x.to_f])[0] : x
+        def bend(x)
+          return x if @shape.nil?
+          @bender ||= CurveShaper.new(@source_node, curve: @shape, antialias: false, branch: 0.constant, reading: @reading)
+          @bender.plain(Numo::DFloat[x.to_f])[0]
+        end
+
+        # The range this node moves in, from what the block says of its source's
+        # (nil: unknown), or nil where it isn't a plain number times that.
+        def linear_range
+          return nil unless @curve == :linear && @shape.nil? && @base.is_a?(Numeric) && @amount.is_a?(Numeric)
+          r = yield(@source_node) or return nil
+          a, b = [@base + @amount * r.begin, @base + @amount * r.end].minmax
+          a..b
+        end
 
         # True for a map node a container built as a slot between a cell and
         # the number it stands for (Container#slot_node): never adopted.
@@ -105,10 +119,13 @@ module MB
                                    "source.ease(#{curve.inspect}) goes there by itself"
             end
             @shape = curve
+            @reading = MB::Sound::Curve::Reading.signal(curve, source, call: :around, at: :curve)
             curve = nil
           else
             @shape = nil
+            @reading = nil
           end
+          @bender = nil # (#bend)
           @bend = @bent = nil # (the source branch that is bent, and what comes of it)
           @curve = MapNode.curve_of(amount, curve)
           @spelling = spelling

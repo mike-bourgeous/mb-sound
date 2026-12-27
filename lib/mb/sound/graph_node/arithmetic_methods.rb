@@ -69,7 +69,8 @@ module MB
         # ** (self * octaves)`), in dB in dB, and a plain or Hz amount
         # linearly (`base + self * amount`); +curve:+ (:linear, :pitch, :db)
         # overrides.  A Curve there bends this node first, read exactly: a
-        # drawn one (`Curve[-2 => -1, 0 => 0, 2 => 0.5]`) at its x as typed, a
+        # drawn one (`Curve[C2 => -1, C4 => 0, C6 => 0.5]` over v.keytrack's
+        # notes; plain x are this node's own numbers) at its x as typed, a
         # named one (`Curve[:smooth]`) over 0..1, holding its ends.  In a
         # designed track (`design :lead`) the base is the
         # parameter's knob and the amount a knob of its own
@@ -82,7 +83,7 @@ module MB
         #     110.hz.saw.lp4(0.3.hz.lfo.around(800.hz, 1.oct))          # 400..1600 Hz
         #     v.hz.saw.lp4(v.env(0.01, 0.4, 0, 0.3).around(600.hz, 3.oct))
         #     sig * 4.hz.lfo.around(-6.db, 3.db)                         # tremolo in dB
-        #     v.hz.saw.lp4(v.keytrack.around(800.hz, 1.oct, curve: Curve[-2 => -1, 0 => 0, 2 => 0.5]))   # key scaling, bent at C4
+        #     v.hz.saw.lp4(v.keytrack.around(800.hz, 1.oct, curve: Curve[C2 => -1, C4 => 0, C6 => 0.5]))   # key scaling, bent at C4
         def around(base, amount, curve: nil)
           MapNode.new(self, base: base, amount: amount, curve: curve)
         end

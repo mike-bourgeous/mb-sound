@@ -449,10 +449,15 @@ module GraphSweep
 
       # Shapers
       ['shapers', ->(c) { c.sig.softclip + c.sig.clip(-0.3, 0.3) + c.sig.quantize(0.1) + c.sig.asoftclip + c.sig.aclip(-0.5, 0.2) + c.sig.aquantize(0.2) }],
+      ['drawn curves (an LFO, a wave, a level)', ->(c) {
+        wob = MB::Sound::Curve[0 => 0.2, 0.05 => [1, 0.4, :fast], 0.1 => 0.3, curve: :through]
+        c.sig * wob.lfo + 110.hz.wavetable(MB::Sound::Curve[0 => 0, 0.2 => 1, 0.6 => -0.8, curve: :through]) +
+          c.sig.compand(MB::Sound::Curve[-60.db => -60.db, -20.db => [-16.db, :smooth], 0.db => -10.db])
+      }],
       ['ease (CurveShaper)', ->(c) { c.sig.ease(:elastic) + c.sig.aease(:smoothstep) + c.sig.ease(:bounce, edges: :mirror) }],
       ['ease and around through drawn curves (Curve::Points)', ->(c) {
         pts = MB::Sound::Curve
-        c.sig.ease(pts[-1 => -0.5, -0.2 => 0.3, 0 => [0.1, -0.1], 1 => 0.8]) + c.sig.ease(pts[0 => 0, 0.3 => 1, 1 => 0, curve: [:elastic, :hold]], in: -1..1, edges: :mirror) +
+        c.sig.ease(pts[-1 => -0.5, -0.2 => 0.3, 0 => [0.1, -0.1], 1 => 0.8]) + c.sig.ease(pts[0 => [0, :elastic], 0.3 => [1, :hold], 1 => 0], in: -1..1, edges: :mirror) +
           c.sig.lp4(c.mod(0, 1).ease(pts[0 => 300.hz, 0.4 => 4000.hz, 1 => 200.hz])) * c.mod(0, 1).aease(pts[0 => -30.db, 1 => 0.db, curve: :smooth]) +
           c.sig.lp4(c.mod(-1, 1).around(900.hz, 1.oct, curve: pts[-1 => -1, 0.4 => 0, 1 => 0.5]))
       }],

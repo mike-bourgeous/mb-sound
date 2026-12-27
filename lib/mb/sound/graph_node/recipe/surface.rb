@@ -346,6 +346,8 @@ module MB
             record(MB::Sound::Sequence::Seq::Step, MB::Sound::Sequence::NoteMethods.public_instance_methods(false), key: MB::Sound::Sequence::Seq::Step)
 
             record(MB::Sound.singleton_class, Surface.top_level, key: :sound)
+            # (a value that makes a node: `Curve[0 => 0, 1 => 1, 2 => 0].lfo`)
+            record(MB::Sound::Curve, [:lfo])
             record(MB::Sound::Wavetable::KeyMap.singleton_class, [:zones], key: MB::Sound::Wavetable::KeyMap.singleton_class)
           end
 

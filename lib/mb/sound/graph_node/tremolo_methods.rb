@@ -88,9 +88,8 @@ module MB
         #            => [1, -1], 1 => -1]`, Curve::Points): x the position in
         #            the cycle (0..1; a pair makes a jump) and the level
         #            there (-1 the trough, 1 unity), joined by straight lines
-        #            (in dB with `law: :db`) or the curve's own shapes, and
-        #            wrapping from the last point to the first in a straight
-        #            line (see .drawn_table).
+        #            (in dB with `law: :db`) or the curve's own shapes, from
+        #            the last point to the first too (see .drawn_table).
         # +:phase+ - Starting phase in cycles (or a Phase); a tempo LFO keeps
         #            that offset from the timeline.  Every shape is at its
         #            middle rising at phase 0, as in Notes#lfo, except drawn
@@ -409,9 +408,16 @@ module MB
           last[0] == 1 ? last[1] : wrapping(first, last, 1.0)
         end
 
+        # Drawn shape +curve+ as one cycle of plain numbers (a stretched one:
+        # Curve::Points#fit).
+        def self.drawn_cycle(curve)
+          whole = curve.fit? || curve.x_unit || curve.unit || curve.domain.begin < 0 || curve.domain.end > 1
+          return MB::Sound::Curve::Reading.cycle(curve, call: :tremolo, at: :shape, values: -1.0..1.0) if whole
+          curve.shaped? && curve.domain.begin == 0 ? curve.cycle : curve # (a straight way back is .drawn_value's)
+        end
+
         # Checks drawn shape +curve+.
         def self.check_points(curve)
-          raise ArgumentError, "A drawn tremolo shape is plain numbers, -1 (the trough) to 1 (unity), not #{MB::Sound::Curve::Points::UNITS[curve.unit]}" if curve.unit
           curve.rows.each do |x, *y|
             raise ArgumentError, "Drawn tremolo points have x from 0 to 1 (a position in the cycle; got #{x})" unless x >= 0 && x <= 1
             y.each { |v| raise ArgumentError, "Drawn tremolo points have y from -1 (the trough) to 1 (unity; got #{v})" unless v >= -1 && v <= 1 }
@@ -426,7 +432,7 @@ module MB
         # table step (1/16000 of a cycle).  Kept per shape, seam, and seam
         # +mode+ (SEAM_MODES).
         def self.drawn_table(curve, seam: nil, mode: :line)
-          check_points(curve)
+          curve = check_points(drawn_cycle(curve))
           seam = nil if seam == false || seam == 0
           unless seam.nil? || (seam.is_a?(Numeric) && seam.real? && seam > 0 && seam <= 1)
             raise ArgumentError, "tremolo seam: is a fraction of a cycle (0..1), true or :auto (about 3 ms), a Length, or nil (got #{seam.inspect})"

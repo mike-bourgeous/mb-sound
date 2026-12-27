@@ -226,7 +226,7 @@ module MB
           def controller?(n) = CONTROLLERS.include?(short_class(n))
           def arithmetic?(n) = ARITHMETIC.include?(short_class(n))
           def lfo?(n) = LFOS.include?(short_class(n)) && call_name(n) == :lfo
-          LFOS = %w[Tone GraphNode::Multiplier].freeze
+          LFOS = %w[Tone GraphNode::Multiplier GraphNode::CurveShaper].freeze
           private_constant :LFOS
 
           # Nodes that are control signals wherever they are.

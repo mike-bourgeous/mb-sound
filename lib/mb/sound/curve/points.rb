@@ -4,9 +4,10 @@ module MB
       # A curve drawn by its points, made with Curve[x => value]:
       #
       #     Curve[0 => 0, 0.2 => 1, 0.6 => 0.3, 1 => 0]               # straight lines between them
+      #     Curve[0 => 0, 0.2 => [1, :fast], 1 => 0]                  # a point's shape is for the way from it
       #     Curve[0 => 0, 0.2 => 1, 1 => 0, curve: :smooth]           # one shape for every stretch
-      #     Curve[0 => 0, 0.2 => 1, 1 => 0, curve: [:fast, :sharp]]   # one per stretch, in turn
       #     Curve[0 => 1, 0.25 => [1, -1], 1 => -1]                   # a jump: arrives at 1, leaves from -1
+      #     Curve[0 => 1, 0.25 => [1, -1, :hold], 1 => 1]             # and stays there until the next point
       #     Curve[0 => 200.hz, 1 => 4000.hz]                          # values in Hz, even in pitch
       #
       # Both numbers are read as typed: x from the first point to the last
@@ -19,13 +20,30 @@ module MB
       # evenly in pitch and give Hz, Decibels (:db) evenly in dB and give a
       # gain, and octaves (:oct) give octaves.
       #
-      # +curve:+ is Clip#tween's: anything Curve.from takes for every
-      # stretch, or a list with one for each, starting over when it is
-      # shorter.
+      # A shape is anything Curve.from takes, or :through (alias :spline),
+      # smoothly through the points and never past them (Joiner): in a point, for
+      # the way from it to the next, or as +curve:+, for every point without one.
+      # Beside one value a shape can't be a number (`[1, -30]` is a jump):
+      # `Curve.db(-30)`.  The last point's shape is for the way on from there, so
+      # it counts only where a reader goes round before the end of its cycle, back
+      # to the first point (#cycle).
+      #
+      # x may have units too, all of one kind (#x_unit), which say what reads
+      # it:
+      #
+      #     Curve[0 => 200.hz, 8.bars => 6000.hz]     # bars, note lengths, or seconds: the song (tween, #lfo)
+      #     Curve[C2 => -1, C4 => 0, C6 => 0.5]       # notes, Hz, or octaves from C4: a key (v.keytrack, v.freq)
+      #     Curve[-60.db => -60.db, 0.db => -12.db]   # dB: a level (compand, shape_db)
+      #
+      # (0 needs no unit where time or octaves start there.)  Notes and Hz are
+      # even in pitch.  Plain x are what the place reads: bars in a tween,
+      # seconds in an LFO, a cycle in a wavetable, the signal's own numbers in
+      # GraphNode#ease.  A place that can't read a curve refuses it (Misread),
+      # unless #fit says to stretch it over what the place takes.
       #
       # What takes a curve as the way from one value to another (a glide, a
-      # tween, a fade; Curve.from) has it over 0 to 1 (#progress), whatever
-      # its own x are; GraphNode#ease, GraphNode#around, and
+      # tween's +curve:+, a fade; Curve.from) has it over 0 to 1 (#progress),
+      # whatever its own plain x are; GraphNode#ease, GraphNode#around, and
       # GraphNode#tremolo read its x as typed.
       #
       #     220.hz.saw.lp4(1.bar.hz.phasor.aease(Curve[0 => 200.hz, 0.2 => 3000.hz, 1 => 200.hz]))   # a drawn LFO
@@ -33,6 +51,9 @@ module MB
       class Points < Curve
         # What the units are called in messages.
         UNITS = { hz: 'Hz', db: 'dB', oct: 'octaves' }.freeze
+
+        # What the units of x are called in messages (#x_unit).
+        X_UNITS = { bars: 'bars', seconds: 'seconds', key: 'notes', db: 'dB' }.freeze
 
         # Table cells over the curve for the antialiased shaper, the first
         # where every point falls on a cell's edge (quarters and eighths,
@@ -58,34 +79,47 @@ module MB
           end
         end
 
-        # The points as typed, left to right: [[x, value], ...] (a jump's
-        # value is a pair).
+        # The points as typed, left to right: [[x, value], ...] (a list where the
+        # value is a jump or has a shape).
         attr_reader :points
 
         # The points as numbers: [[x, the value arrived at, the value left
         # from], ...] (Hz for :hz, gains for :db).
         attr_reader :rows
 
-        # The x of the first point and the last (a Range of Floats).
+        # The x of the first point and the last (a Range of Floats), in what
+        # #x_unit counts.
         attr_reader :domain
+
+        # What its x are: :bars (musical lengths, in whole notes here), :seconds,
+        # :key (notes, Hz, or octaves; octaves from C4 here), or :db, or nil for
+        # plain numbers.
+        attr_reader :x_unit
 
         # :hz, :db, or :oct, or nil for plain numbers.
         attr_reader :unit
 
         # The curve through +points+ (a Hash of x to value, or [x, value]
-        # rows); see the class description.
-        def initialize(points, curve: nil)
+        # rows); see the class description.  With +fit+ it is #fit's, and with
+        # +closed+ #closed's.
+        def initialize(points, curve: nil, fit: false, closed: false)
           raise ArgumentError, 'A drawn curve needs at least one point (Curve[0 => 0, 1 => 1])' if points.empty?
 
-          read = points.map { |x, v| [Points.number(x), x, v] }
+          # (what is made once it is asked for)
+          @progress = @fitted = @closed = @cycle = @from_zero = @extents = @ends = @slopes = @value_tables = @integral_tables = nil
+          @x_unit, xs = Points.places(points.map(&:first))
+          @fit = fit
+          @is_closed = closed
+          read = points.zip(xs).map { |(x, v), n| [n, x, v] }
           read = read.each_with_index.sort_by { |(x, _, _), i| [x, i] }.map(&:first)
           read.each_cons(2) do |a, b|
             next unless a[0] == b[0]
             raise ArgumentError, "A drawn curve has x #{a[1].inspect} twice (a jump there is #{a[1].inspect} => [arriving, leaving])"
           end
 
-          @points = read.map { |_, x, v| [x, v.is_a?(Array) ? v.dup.freeze : v].freeze }.freeze
-          values = read.map { |x, _, v| [x, *Points.pair(v)] }
+          split = read.map { |_, _, v| Points.split(v) }
+          @points = read.map { |_, x, v| [x, v.is_a?(Array) ? v.map { |e| Joiner.named(e) }.freeze : v].freeze }.freeze
+          values = read.zip(split).map { |(x, _, _), (from, to, _)| [x, from, to] }
           units = values.flat_map { |_, a, b| [a[0], b[0]] }.uniq
           if units.length > 1
             raise ArgumentError, "A drawn curve's values are all plain numbers or all in one unit (got #{units.map { |u| UNITS.fetch(u, 'plain numbers') }.join(' and ')})"
@@ -93,12 +127,24 @@ module MB
           @unit = units[0]
           @rows = values.map { |x, a, b| [x, a[1], b[1]].freeze }.freeze
           @domain = (@rows[0][0]..@rows[-1][0]).freeze
-          @written_curve = curve.is_a?(Array) ? curve.dup.freeze : curve
-          curves = curve.nil? ? [nil] : (Curve.list?(curve) ? Curve.list(curve) : [Curve.from(curve)])
+          @written_curve = curve.is_a?(Array) ? curve.dup.freeze : Joiner.named(curve)
+          if Curve.list?(curve)
+            raise ArgumentError, "A drawn curve's curve: is one shape for every stretch; a shape of its own goes in the point it starts from: Curve[0 => [0, #{(curve[0].inspect if curve[0].is_a?(Symbol)) || ':fast'}], 1 => 1]"
+          end
+          default = Points.shape(curve)
+          # (what joins each point to the next, the last one's to what comes after it)
+          @kinds = split.map { |_, _, shape| shape.nil? ? default : Points.shape(shape) }.freeze
+          rise = ->(from, to) { @unit == :hz ? Math.log(to[1] / from[1]) : (@unit == :db ? to[2] - from[2] : to[1] - from[1]) }
+          jumps = values.map { |_, a, b| a[1] != b[1] }
+          # (a cycle whose ends don't meet jumps there)
+          jumps[0] = jumps[-1] = jumps[0] || jumps[-1] || values[0][2][1] != values[-1][1][1] if closed
+          joined = Joiner.curves(
+            values.map(&:first), values.each_cons(2).map { |a, b| rise.(a[2], b[1]) }, jumps,
+            @kinds[0...-1], looped: closed
+          )
 
           @stretches = values.each_cons(2).with_index.map { |((x0, _, from), (x1, to, _)), i|
-            c = curves[i % curves.length]
-            c = nil if c.equal?(Curve.linear)
+            c = joined[i]
             y0 = from[1]
             edge = Points.edge_of(x0)
             case @unit
@@ -117,8 +163,8 @@ module MB
             scalar: ->(x) { value(x) }, vector: ->(x) { values(x) }, cells: cells_for(@rows.map(&:first)), key: [:points, object_id]
           )
           if (text = to_ruby)
-            @name = text.delete_prefix('Curve[').delete_suffix(']').then { |t| "points(#{t})" }
-            @key = [:points, text, @rows].freeze # (a note's name is another frequency in another tuning)
+            @name = "points(#{text.delete_prefix('Curve[').sub(/\](\.fit)?\z/, '')})#{'.fit' if fit}"
+            @key = [:points, text, @rows, closed].freeze # (a note's name is another frequency in another tuning)
           end
         end
 
@@ -127,19 +173,95 @@ module MB
         # a jump at 0.7 has happened at a knob on 0.7).
         def self.edge_of(x) = [x, Numo::SFloat[x][0].to_f].min
 
+        # Shape +shape+ as what joins two points: a Curve, nil for a straight
+        # line, or a name of Joiner.
+        def self.shape(shape)
+          return shape if (shape = Joiner.named(shape)).nil? || Joiner::NAMES.include?(shape)
+          c = Curve.from(shape)
+          c unless c.equal?(Curve.linear)
+        end
+
+        # Point value +v+ as [value arrived at, value left from, shape or nil],
+        # the values as .reading has them.
+        def self.split(v)
+          return [reading(v)] * 2 << nil unless v.is_a?(Array)
+          shaped = v.length == 3 || (v.length == 2 && shape?(v[1]))
+          values = shaped ? v[0...-1] : v
+          unless values.length == 2 || (shaped && values.length == 1)
+            raise ArgumentError, "A point is a value, a value with the shape of the way from it (0.2 => [1, :fast]), or a jump of two values, [arriving, leaving] or [arriving, leaving, shape] (got #{v.inspect})"
+          end
+          [reading(values[0]), reading(values[-1]), (v[-1] if shaped)]
+        end
+
+        # True for what can only be a shape beside a value.
+        def self.shape?(v) = v.is_a?(Symbol) || v.is_a?(String) || v.is_a?(Curve) || v.is_a?(Proc) || v.is_a?(Array)
+
+        # The value +v+ of a point of +what+, which moves by plain values and
+        # can't jump (a turn), as [value, shape or nil].
+        def self.shaped(v, what)
+          return [v, nil] unless v.is_a?(Array)
+          return v if v.length == 2 && shape?(v[1])
+          raise ArgumentError, "A point of #{what} is a value, or a value with the shape of the way from it (0 => [200, :fast]; got #{v.inspect})"
+        end
+
+        # A point's value from values +a+ and +b+ (one, or a jump) and +shape+.
+        def self.joined(a, b, shape)
+          values = a == b ? [b] : [a, b]
+          return values.length == 1 ? b : values if shape.nil?
+          [*values, shape.is_a?(Numeric) ? Curve.db(shape) : shape]
+        end
+
+        # What x values +xs+ are (#x_unit) and each as a Float in it.
+        def self.places(xs)
+          read = xs.map { |x| [x, *place(x)] }
+          kinds = read.map { |_, kind, _| kind }.uniq
+          units = kinds.compact
+          if units.length > 1
+            raise ArgumentError, "A drawn curve's x are all of one kind (got #{units.map { |u| X_UNITS[u] }.join(' and ')}: #{xs.map { |x| said(x) }.join(', ')})"
+          end
+          return [nil, read.map(&:last)] if units.empty?
+
+          plain, typed = read.partition { |_, kind, _| kind.nil? }
+          # (0 is a place in time, and C4 in octaves; among notes, Hz, or dB it could be several)
+          zero = %i[bars seconds].include?(units[0]) || typed.all? { |x, _, _| x.is_a?(Interval) }
+          if (bad = plain.find { |_, _, n| n != 0 || !zero })
+            raise ArgumentError, "A drawn curve's x are all of one kind: #{said(bad[0])} needs a unit beside #{said(typed[0][0])}" +
+                                 (bad[2] == 0 && units[0] == :key ? ' (notes and Hz have no 0; start at the lowest note)' : '')
+          end
+          [units[0], read.map(&:last)]
+        end
+
+        # +x+ as it was typed.
+        def self.said(x) = RubyValue.text(x) || x.inspect
+
+        # The kind of x value +x+ (nil for a plain number) and its Float.
+        def self.place(x)
+          n = GraphNode.build_setting(x)
+          kind, at = case n
+                     when Sequence::Duration then [:bars, n.whole_notes.to_f]
+                     when Length::Seconds, Length::Samples then [:seconds, n.to_seconds(sample_rate: 48000).to_f]
+                     when Interval then [:key, n.to_octaves.to_f]
+                     when Decibels then [:db, n.db_value.to_f]
+                     when MB::Sound::Note then [:key, (n.number - 60) / 12.0]
+                     when MB::Sound::Pitch
+                       hz = n.constant? && !n.is_a?(MB::Sound::Tone) ? n.frequency.to_f : 0.0
+                       [:key, hz > 0 ? Math.log2(hz / middle_c) : Float::NAN]
+                     when LaunchPoint::Bar
+                       raise ArgumentError, "A drawn curve's x count from where it starts (0, 8.bars); for the song's own bar numbers: tween(#{x} => 0.2, bar(9) => 0.8)"
+                     else return [nil, number(x)]
+                     end
+          return [kind, at] if at.finite?
+          raise ArgumentError, "A drawn curve's x is a number, a length, a note, a frequency above 0, or a level (got #{x.inspect})"
+        end
+
+        # C4 in Hz, where x in octaves are 0.
+        def self.middle_c = MB::Sound::Note.new(60).frequency.to_f
+
         # +x+ as a Float (a graph document's param is its number).
         def self.number(x)
           n = GraphNode.build_setting(x)
           return n.to_f if n.is_a?(Numeric) && !n.is_a?(Decibels) && n.real? && n.to_f.finite?
           raise ArgumentError, "A drawn curve's x is a number (got #{x.inspect})"
-        end
-
-        # The [value arrived at, value left from] of point value +v+, each
-        # [unit, number, dB].
-        def self.pair(v)
-          return [reading(v)] * 2 unless v.is_a?(Array)
-          raise ArgumentError, "A jump in a drawn curve is two values, [arriving, leaving] (got #{v.inspect})" unless v.length == 2
-          v.map { |x| reading(x) }
         end
 
         # +v+ as [unit, number, dB for a Decibels].
@@ -186,17 +308,99 @@ module MB
           @progress ||= begin
             lo = @domain.begin
             width = @domain.end - lo
-            # (a note or a param as the number it was when this was drawn)
-            fixed = ->(v, n) { v.is_a?(GraphNode) ? (@unit == :hz ? n.hz : n) : v }
-            drawn = @points.zip(@rows).map { |(_, v), (x, a, b)|
-              [width == 0 ? 0.0 : (x - lo) / width, v.is_a?(Array) ? [fixed.(v[0], a), fixed.(v[1], b)] : fixed.(v, b)]
-            }
-            Points.new(drawn, curve: @written_curve)
+            Points.new(redrawn { |x| width == 0 ? 0.0 : (x - lo) / width }, curve: @written_curve, closed: @is_closed)
           end
         end
 
-        # True if its x go from 0 to 1.
-        def progress? = @domain.begin == 0 && (@domain.end == 1 || @domain.end == 0)
+        # True if its x go from 0 to 1 (plain numbers).
+        def progress? = @x_unit.nil? && @domain.begin == 0 && (@domain.end == 1 || @domain.end == 0)
+
+        # This curve, to be stretched over what the place that reads it takes:
+        # x over a cycle, a knob's range, or the length given beside it, and
+        # where only some values fit (a wave's -1 to 1) y too, in its own unit's
+        # way (Hz by octaves).
+        #
+        #     knob(:scrub).aease(Curve[0.bars => 200.hz, 8.bars => 6000.hz].fit)   # the sweep, by hand
+        def fit = @fit ? self : (@fitted ||= Points.new(@points, curve: @written_curve, fit: true))
+
+        # True for #fit's.
+        def fit? = @fit
+
+        # This curve for what goes round and round over all of it: what joins
+        # its points sees the first after the last.
+        def closed
+          return self if @is_closed || @domain.begin != 0 || @domain.end == 0
+          @closed ||= Points.new(@points, curve: @written_curve, fit: @fit, closed: true)
+        end
+
+        # This curve as one cycle, a phase from 0 to 1: one that ends before 1
+        # goes on from its last point (by that one's shape) to its first, at 1.
+        # Before a first point after 0 it has its value.  Its x are plain and
+        # within 0 to 1.
+        def cycle
+          return closed if @domain.end == 1 && @domain.begin == 0
+          @cycle ||= begin
+            drawn = redrawn { |x| x }
+            start = first_value
+            drawn.unshift([0.0, start]) if @domain.begin > 0
+            drawn << [1.0, start] if @domain.end < 1
+            Points.new(drawn, curve: @written_curve, closed: true)
+          end
+        end
+
+        # This curve from 0 to its last x, over 0 to 1, for what goes round and
+        # round over that: before its first point it has its value.
+        def from_zero
+          return progress.closed if @domain.begin == 0
+          @from_zero ||= Points.new([[0.0, first_value], *redrawn { |x| x / @domain.end }], curve: @written_curve, closed: true)
+        end
+
+        # This curve over 0 to 1 with plain values from +low+ (its lowest) to
+        # +high+ (its highest), or nil if it is flat.  Between them it runs as it
+        # does in its own unit: Hz by octaves, levels by dB.
+        def leveled(low, high)
+          own = ->(y) { @unit == :hz || @unit == :db ? Math.log(y) : y }
+          from, to = extent.map(&own)
+          return nil unless to - from > 1e-12 * [from.abs, to.abs, 1e-3].max
+          at = ->(y) { low + (own.(y) - from) / (to - from) * (high - low) }
+          p = progress
+          drawn = p.points.zip(p.rows).map { |(_, v), (x, a, b)| [x, Points.joined(at.(a), a == b ? at.(a) : at.(b), Points.split(v)[2])] }
+          Points.new(drawn, curve: @written_curve, closed: @is_closed)
+        end
+
+        # Curve#at: +x+ is a value like those of its points (`2.bars`, `C3`), or
+        # a number or array of them in what #x_unit counts (whole notes, seconds,
+        # octaves from C4, dB; plain x as they are).  With +round+ it goes from 0
+        # to its last x again and again.
+        def at(x, round: false)
+          x = place_of(x) unless x.is_a?(Numo::NArray) || (x.is_a?(Numeric) && !x.is_a?(Decibels))
+          return x.is_a?(Numo::NArray) ? map(x) : call(x) unless round
+
+          length = @domain.end
+          if length <= 0 || @domain.begin < 0
+            raise ArgumentError, "What goes round goes from 0 to a last x after it (this curve's go from #{@domain.begin} to #{length})"
+          end
+          return from_zero.map((x = Numo::DFloat.cast(x) / length) - x.floor) if x.is_a?(Numo::NArray)
+          from_zero.call((x % length).to_f / length)
+        end
+
+        # The rows of Dynamics::Transfer.points for a curve with levels both
+        # ways: [x in dB, y in dB, the stretch's curve], a jump as two rows.
+        def level_rows
+          db = ->(y) { 20 * Math.log10(y) }
+          @rows.each_with_index.flat_map { |(x, a, b), i|
+            shape = @stretches[i]&.curve || :linear
+            a == b ? [[x, db.(b), shape]] : [[x, db.(a), shape], [x, db.(b), shape]]
+          }
+        end
+
+        # True if something joins its points that sees the ones beside
+        # (Joiner).
+        def through? = @kinds.any?(Symbol)
+
+        # True if its points are joined by anything but straight lines, the
+        # last one's way on too.
+        def shaped? = @kinds.any?
 
         # Its lowest and highest values, the points' own among them.
         def extent(points = 2001)
@@ -277,7 +481,7 @@ module MB
           nested ||= ->(v) { RubyValue.to_ruby(v.is_a?(GraphNode) && !v.is_a?(MB::Sound::Pitch) ? GraphNode.build_setting(v) : v, &nested) }
           pairs = @points.map { |x, v| "#{nested.call(x)} => #{nested.call(v)}" }
           pairs << "curve: #{nested.call(@written_curve)}" unless @written_curve.nil?
-          "Curve[#{pairs.join(', ')}]"
+          "Curve[#{pairs.join(', ')}]#{'.fit' if @fit}"
         rescue RubyValue::Unprintable
           nil
         end
@@ -285,6 +489,35 @@ module MB
         def inspect = to_ruby || super
 
         private
+
+        # Its points with the block's x (from #rows), as numbers where they were
+        # notes or a graph document's params when it was drawn.
+        def redrawn
+          @points.zip(@rows).map { |(_, v), (x, a, b)|
+            given = v.is_a?(Array) ? v : [v]
+            leaves = given[1].nil? || Points.shape?(given[1]) ? given[0] : given[1]
+            [yield(x), Points.joined(fixed(given[0], a), fixed(leaves, b), Points.split(v)[2])]
+          }
+        end
+
+        def fixed(given, number)
+          return given unless given.is_a?(GraphNode)
+          @unit == :hz ? number.hz : number
+        end
+
+        # The value its first point leaves from.
+        def first_value
+          v = redrawn { |x| x }[0][1]
+          return v unless v.is_a?(Array)
+          Points.shape?(v[-1]) || v.length == 3 ? v[-2] : v[-1]
+        end
+
+        # x value +x+ (`2.bars`, `C3`) as a number of what #x_unit counts.
+        def place_of(x)
+          kind, n = Points.place(x)
+          return n if kind == @x_unit || kind.nil?
+          raise ArgumentError, "This curve's x are #{X_UNITS.fetch(@x_unit, 'plain numbers')} (got #{Points.said(x)})"
+        end
 
         # The values at every element of +x+ (a Numo::DFloat), as #value
         # gives them.

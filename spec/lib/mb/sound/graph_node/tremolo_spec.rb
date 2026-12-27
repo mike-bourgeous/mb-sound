@@ -350,7 +350,9 @@ RSpec.describe(MB::Sound::GraphNode::Tremolo, :aggregate_failures) do
     it 'bends its stretches by the curve given for them' do
       hold = methods.drawn_table(MB::Sound::Curve[0 => 1, 0.25 => -1, 0.5 => 0.5, curve: :hold])
       expect([0, 0.2, 0.25, 0.4, 0.5].map { |x| hold.frames[0, (x * methods::DRAWN_SIZE).round] }).to eq([1, 1, -1, -1, 0.5])
-      expect(hold.frames[0, methods::DRAWN_SIZE * 3 / 4]).to eq(0.75) # (back to the first point, straight)
+      expect(hold.frames[0, methods::DRAWN_SIZE * 3 / 4]).to eq(0.5) # (and back to the first point)
+      last = methods.drawn_table(MB::Sound::Curve[0 => 1, 0.25 => -1, 0.5 => [0.5, :linear], curve: :hold])
+      expect(last.frames[0, methods::DRAWN_SIZE * 3 / 4]).to eq(0.75) # (the last point's own way)
     end
 
     it 'keeps one table per shape and seam' do

@@ -267,9 +267,9 @@ begin
     # likely bugs keep a backtrace without Pry's frames (see
     # MB::Sound::ErrorFormat; `wtf?` shows the last full backtrace); the
     # take keeps the error for a debug take's `# raised:` line
-    exception_handler: ->(output, exception, _pry) {
+    exception_handler: ->(output, exception, pry) {
       MB::Sound::Take::Output.raised(exception)
-      output.puts(MB::Sound::ErrorFormat.console(exception, color: MB::Sound::ColorPolicy.color?(output)))
+      output.puts(MB::Sound::ErrorFormat.console(exception, color: MB::Sound::ColorPolicy.color?(output), code: pry.input_ring.to_a.last))
     },
     load_pry_byebug: false,
     driver: console_driver
