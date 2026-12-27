@@ -91,6 +91,22 @@ RSpec.describe('MB::Sound::UI::WaveView, displays of every buffer', :aggregate_f
     expect(after).not_to eq(before)
   end
 
+  # (it asked the session its rate, which opens the sound card at the default
+  # latency: a keyboard armed after that couldn't have :low)
+  it 'opens no output for a sound designed before anything plays' do
+    @session = s = MB::Sound::Session.new(realtime: false)
+    MB::Sound::Session.with_context(session: s) do
+      MB::Sound.track(:t, MB::Sound.seq(MB::Sound::A2).n8.loop) { |c| c.synth(voices: 2) { |v| v.hz.glide(0.1).saw.softclip(0.2, 0.8) * v.amp_env } }
+    end
+    s.ui_feed = MB::Sound::UI::Feed.new
+    wv.mode = :live
+    @gatherer = MB::Sound::UI::Inspect::Gatherer.new
+    @info = @gatherer.call(s, { track: :t })
+    %w[glide softclip].each { |label| wv.watch_for(s, @gatherer, @info.with(node: row(label))) }
+    expect(s.output_open?).to eq(false)
+    expect(wv.target).to be_nil
+  end
+
   it 'draws the last seconds of a glide, a drift, and a sample and hold' do
     play { |v| v.hz.glide(0.1).saw.lp4(1000 * 2**(MB::Sound.drift(2)), resonance: 0.1) * (8.hz.lfo.square.sample_hold * 0.1 + 0.8) }
     { 'glide' => /\Aglide \d\d\.\d\d (A2|E3|[A-G]#?[23]) live, last 3 s/, 'drift' => /\Adrift -?[01]\.\d\d live, last 10 s/,

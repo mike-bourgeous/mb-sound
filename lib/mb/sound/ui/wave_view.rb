@@ -378,6 +378,9 @@ module MB
           end
           lane = newest_lane(gatherer.amp_env_group(info), group.length)
           if MOVING_KINDS.include?(kind)
+            # (nothing has moved before the output opens, and asking its rate
+            # would open it, at a latency live MIDI couldn't choose any more)
+            return clear(feed) unless session.output_open?
             t = watch_moving(session, feed, info, kind, group, lane)
             return watch_tap(feed, t)
           end
