@@ -354,8 +354,8 @@ module UndoFuzz
       quiet do
         (BARS * BAR / BUFFER).times { @session.process_buffer }
         # (the timeline stands still while nothing plays)
-        (BAR / BUFFER).times {
-          break if (@session.now % 1 - AT).between?(0, Rational(BUFFER, BAR))
+        (2 * BAR / BUFFER).times {
+          break if (@session.now % 1 - AT).between?(0, @session.transport.whole_notes_per_frame(RATE) * BUFFER)
           @session.process_buffer
         }
       end
