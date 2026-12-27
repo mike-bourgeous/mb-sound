@@ -49,7 +49,8 @@ RSpec.describe(MB::Sound::DeviceOutput::DropoutLog, :aggregate_failures) do
   end
 
   describe 'of a real output' do
-    let(:out) { MB::Sound::DeviceOutput.new(backends: [:null], profile: :default) }
+    let(:grows) { false }
+    let(:out) { grows ? MB::Sound::DeviceOutput.new(backends: [:null], profile: :default) : MB::Sound::DeviceOutput.new(backends: [:null], profile: :default, adaptive: false) }
     let(:block) { [Numo::SFloat.zeros(480)] * 2 }
 
     after { out.close }
@@ -61,13 +62,17 @@ RSpec.describe(MB::Sound::DeviceOutput::DropoutLog, :aggregate_failures) do
 
     # (each buffer a little too slow, none late by itself: the review of
     # ui-waves-2 found them all unknown)
-    it 'blames rendering when every buffer takes too long, against the queue that ran dry' do
-      10.times { out.write(block) }
-      queue = out.queue_limit / out.sample_rate
-      expect { 60.times { (spin(0.014); out.write(block)) if entries.length < 3 } }.to output(/raising the output queue/).to_stderr
-      expect(entries.length).to be >= 1
-      expect(entries.map(&:cause).uniq).to eq([:render]), entries.map { |e| e.text(e.at) }.join("\n")
-      expect(entries[0].queue).to be_within(1e-3).of(queue)
+    context 'whose queue grows' do
+      let(:grows) { true } # (the cause goes by the queue as it was before that)
+
+      it 'blames rendering when every buffer takes too long, against the queue that ran dry' do
+        10.times { out.write(block) }
+        queue = out.queue_limit / out.sample_rate
+        expect { 60.times { (spin(0.014); out.write(block)) if entries.length < 3 } }.to output(/raising the output queue/).to_stderr
+        expect(entries.length).to be >= 1
+        expect(entries.map(&:cause).uniq).to eq([:render]), entries.map { |e| e.text(e.at) }.join("\n")
+        expect(entries[0].queue).to be_within(1e-3).of(queue)
+      end
     end
 
     it 'takes no marked end for a dropout' do
