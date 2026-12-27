@@ -89,10 +89,12 @@ module MB
 
       # When nothing more of a play will be heard (.end_quietly): +seconds+ of
       # quiet, and nothing in +lines+ (delays, loops, convolvers) that will
-      # sound without a new input.
-      Quiet = Data.define(:seconds, :lines) do
+      # sound without a new input.  +inside+: [[a Synth's voice, the lines in
+      # it], ...], which count until the voice has ended (nothing reads them
+      # then, whatever they hold).
+      Quiet = Data.define(:seconds, :lines, :inside) do
         # True if the lines hold nothing to come (NodeTraits' idle check).
-        def empty? = NodeTraits.all_idle?(lines)
+        def empty? = NodeTraits.all_idle?(lines) && inside.all? { |voice, list| voice.done || NodeTraits.all_idle?(list) }
       end
 
       # Seconds of quiet where the graph has a node that can't say what it
@@ -143,9 +145,15 @@ module MB
         return if synths.empty? && clips.empty?
         return unless after.all? { |n| !n.sources.empty? || PASSIVE.any? { |c| n.is_a?(c) } }
 
-        long = (inside + after).uniq(&:__id__).select { |n| NodeTraits.of(n).memory == :long }
-        lines, unsure = long.partition { |n| NodeTraits.of(n).idle_check }
-        [synths.map { |s| Voices.new(synth: s) } + clips, Quiet.new(seconds: unsure.empty? ? QuietRun::QUIET_SECONDS : UNSURE_SECONDS, lines: lines.freeze)]
+        long = ->(list) { list.uniq(&:__id__).select { |n| NodeTraits.of(n).memory == :long }.partition { |n| NodeTraits.of(n).idle_check } }
+        lines, unsure = long.(after)
+        voices = synths.flat_map(&:voice_list).filter_map { |v|
+          asked, not_asked = long.(v.graph.to_a.grep(GraphNode))
+          unsure += not_asked
+          [v, asked.freeze].freeze unless asked.empty?
+        }
+        [synths.map { |s| Voices.new(synth: s) } + clips,
+         Quiet.new(seconds: unsure.empty? ? QuietRun::QUIET_SECONDS : UNSURE_SECONDS, lines: lines.freeze, inside: voices.freeze)]
       end
       private_class_method :quiet_of
 

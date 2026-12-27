@@ -52,7 +52,7 @@ RSpec.describe('Where a play ends', :aggregate_failures) do
   it 'waits for an echo after a gap longer than the quiet it listens for, after the voices or inside them' do
     last, = expect_whole { MB::Sound.synth(hit) { |v| v.hz.saw * v.amp_env(0.001, 0.1, 0, 0.01) }.delay(3.seconds, dry: 1) }
     expect(last).to be > 3
-    last, = expect_whole(wait: 11) { MB::Sound.synth(hit) { |v| (v.hz.saw * v.amp_env(0.001, 0.1, 0, 0.01)).delay(2.seconds, dry: 1) } }
+    last, = expect_whole(wait: 4) { MB::Sound.synth(hit) { |v| (v.hz.saw * v.amp_env(0.001, 0.1, 0, 0.01)).delay(2.seconds, dry: 1) } }
     expect(last).to be_between(2, 2.6)
   end
 
