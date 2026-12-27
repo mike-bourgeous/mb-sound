@@ -9,11 +9,20 @@ module MB
         # scene's block is read as the scene launches, against what plays then, and
         # printed with today's names (#new_scene_text).
         module OldLines
-          # The text of an old set's scene block +b+ with its commands' paths as
-          # they are named now, so it saves as it plays (#legacy_paths): a line
-          # that moved two synths' numbers once for each.
+          # The text of an old set's scene block +b+ as it is written now, so it
+          # saves as it plays: its commands' paths as they are named
+          # (#legacy_paths), a line that moved two synths' numbers once for
+          # each, and what its calls meant (`reverb(:hall)` with the `level:` it
+          # had, a delay's `dry: 0`; Library::Source::DocumentText).
           def new_scene_text(b)
+            head = 'scene(:x) '
+            Library::Source::DocumentText.current_code("#{head}#{new_scene_paths(b)}\n", @document.format).chomp.delete_prefix(head)
+          end
+
+          private def new_scene_paths(b)
             text = b.slice
+            return text unless @old_routes
+
             start = b.location.start_offset
             put = ->(s, from, len, with) { s.byteslice(0, from) + with + s.byteslice(from + len..) }
             (b.body&.body || []).grep(Prism::CallNode).reverse_each do |st|

@@ -377,7 +377,7 @@ module MB
 
           lines = body.lines(chomp: true)
           lines.shift while lines.first&.start_with?('# inputs:')
-          used = writer.knobs_used
+          used = writer.knobs_used | names_read(body, plain.keys + graph_knobs.keys)
           knob_params = plain.select { |k, _| used.include?(k.to_s) }
           knob_params = with_constant_units(knob_params)
           baked = plain.reject { |k, _| used.include?(k.to_s) }.transform_values { |s| s[:value] }
@@ -410,6 +410,20 @@ module MB
             header << "asset #{e.name.inspect}#{", sha256: #{e.sha256.inspect}" if e.sha256}"
           end
           (header + [''] + lines).join("\n") + "\n"
+        end
+
+        # Those of +names+ (Symbols) that code +body+ reads, as Strings: a param
+        # or knob that only a block printed as its text reads (a loaded kit's voice)
+        # is one that the writer printed nowhere.
+        def names_read(body, names)
+          return [] if names.empty? || names.none? { |n| body.include?(n.to_s) }
+          found = []
+          stack = [Prism.parse(body).value]
+          while (n = stack.pop)
+            found << n.name.to_s if n.is_a?(Prism::CallNode) && n.receiver.nil? && n.arguments.nil? && names.include?(n.name)
+            stack.concat(n.compact_child_nodes)
+          end
+          found.uniq
         end
 
         # The GraphNode::Knobs in the graph by name, and problems (two

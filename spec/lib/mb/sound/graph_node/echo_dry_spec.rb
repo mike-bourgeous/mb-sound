@@ -201,7 +201,7 @@ RSpec.describe('#delay, when it plays the dry sound (carols-answers-1)', :aggreg
     s.echo_dry = nil
     s.reverb_makeup = true
     was = saved(s)
-    expect(was).to include('dry: 0').and match(/^graph \d+,.*reverbs: /)
+    expect(was).to include('dry: 0').and match(/reverb\(:hall, level: -[\d.]+\.db\)/)
     # (a width it can't have: refused once the sound is built)
     expect { run(s, 'track(:a, seq(C4).n8.loop, width: :wrong) { |c| c.tone.saw.reverb(:hall) }') }.to raise_error(StandardError)
     c = s.container?(:a)

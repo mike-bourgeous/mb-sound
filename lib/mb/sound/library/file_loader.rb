@@ -72,8 +72,11 @@ module MB
         # `library N` line names the current format.  Text without changes to make
         # comes back as it was.  +old_reverbs+: whether its reverbs are from
         # before format 10, which a newer document's `graph` line can say.
-        def self.upgrade(text, version, old_reverbs: version < 10)
-          return text if version >= Library::FORMAT && !old_reverbs
+        # +old_samples+: whether a `Sample[...].instrument` without `one_shot:`
+        # played each note to its end (GraphIO::Loader#old_release_arguments:
+        # documents before format 24; library files had no version for it).
+        def self.upgrade(text, version, old_reverbs: version < 10, old_samples: false)
+          return text if version >= Library::FORMAT && !old_reverbs && !old_samples
           inserts = []
           with_done = []
           stack = [Prism.parse(text).value]
@@ -97,6 +100,11 @@ module MB
               end
               if version < 4 && old_dc_call?(n, args, kw) && !keyword?(kw, 'dc')
                 inserts << [n.arguments.location.end_offset, ', dc: :keep']
+              end
+              if old_samples && old_sample_call?(n) && !keyword?(kw, 'one_shot') && !keyword?(kw, 'release')
+                inserts << if args.empty? && !n.closing_loc then [n.message_loc.end_offset, '(one_shot: true)', 0, true]
+                           else [args.empty? ? n.closing_loc.start_offset : n.arguments.location.end_offset, "#{', ' unless args.empty?}one_shot: true"]
+                           end
               end
               if version < 7 && OLD_DRIVE_CALLS.include?(n.name) && (keyword?(kw, 'drive') || keyword?(kw, 'self_oscillate')) && !keyword?(kw, 'drive_mode')
                 inserts << [n.arguments.location.end_offset, ', drive_mode: :input']
@@ -148,6 +156,15 @@ module MB
         # than a path.
         def self.old_dc_call?(n, args, kw)
           n.receiver.nil? && %i[sf2 soundfont].include?(n.name) && (args.length > 1 || !kw.nil?)
+        end
+
+        # Whether Prism call +n+ plays a sample on the keys
+        # (`Sample[...].instrument`, a `region`'s or a `slice`'s too).
+        def self.old_sample_call?(n)
+          return false unless n.name == :instrument && n.receiver
+          at = n.receiver
+          at = at.receiver while at.is_a?(Prism::CallNode) && at.receiver
+          at.slice.delete_prefix('::').sub(/\AMB::Sound::/, '') == 'Sample'
         end
 
         # What keeps Prism call +n+'s envelopes legato by the rule before
@@ -268,7 +285,7 @@ module MB
         end
 
         def self.in_place(node) = [node.location.start_offset, ':touching', node.location.length]
-        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_calls, :old_legato_settings, :old_reverb_calls, :plain_settings, :old_delay_calls, :in_place
+        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_sample_call?, :old_legato_calls, :old_legato_settings, :old_reverb_calls, :plain_settings, :old_delay_calls, :in_place
 
         # Library entry +entry+'s statement with its meaning in the current
         # format: what anything but this loader reads of it (printing, copying),

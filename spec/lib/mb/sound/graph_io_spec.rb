@@ -292,6 +292,16 @@ RSpec.describe(MB::Sound::GraphIO, :aggregate_failures) do
       expect(g.sample(10).to_a.uniq).to eq([1.0])
     end
 
+    # (a fitted kick loaded and saved had lost them all, and didn't load again)
+    it "keeps on a re-save a param and a knob that only a kit's voice reads (old-forms-1)" do
+      text = "graph #{io::FORMAT}, name: \"k\"\ninputs midi: :notes\nparam :boom, (30.0..110.0).at(51.0)\nknob :len, (0.1..2.0).at(0.4)\n\n" \
+             "kit(midi, seed: 1) { voice(:kick) { |h| h.mix(h.body(boom, decay: len)) } }\n"
+      load = ->(t) { io.load(t, inputs: { midi: MB::Sound.seq(36).n4.loop }) }
+      again = io.dump(load.(text))
+      expect(again.lines.drop(3)).to eq(text.lines.drop(1))
+      expect(render(load.(again), buffers: 10)).to eq(render(load.(text), buffers: 10))
+    end
+
     it 'prints params back as names and keeps them on a re-save' do
       g = io.load(doc, inputs: { input: 1.constant }, params: { rate: 2.5 })
       again = io.dump(g)

@@ -1360,7 +1360,7 @@ module MB
           params << [:rest, rest] if rest
           pr.define_singleton_method(:arity) { arity }
           pr.define_singleton_method(:parameters) { |**| params }
-          old = !!@old_routes
+          old = !@document.nil? && @document.format < GraphIO::FORMAT
           pr.define_singleton_method(:graph_io_source) { old ? loader.new_scene_text(b) : source }
           pr
         end

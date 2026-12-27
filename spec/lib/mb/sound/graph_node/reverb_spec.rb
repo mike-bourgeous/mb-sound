@@ -769,8 +769,8 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       play = ->(node) { rendered(node, 1) }
       before = load.(first - 1, 'reverb(:shimmer, mix: 0.4)')
       expect(play.(before)).to eq(play.(220.hz.saw.at(0.1).reverb(:shimmer, mix: 0.4, makeup: described_class::OldLevels::OWN, **old)))
-      expect(io.dump(before)).to include('reverb(:shimmer, mix: 0.4, shimmer: 0.5, shimmer_mode: :grains)').and match(/reverbs: 49$/)
-      expect(io.dump(load.(first - 1, 'reverb(:shimmer, shimmer: 0.2)'))).to include('reverb(:shimmer, shimmer: 0.2, shimmer_mode: :grains)').and match(/reverbs: 49$/)
+      expect(io.dump(before)).to include('reverb(:shimmer, mix: 0.4, shimmer: 0.5, shimmer_mode: :grains, level: 4.0149.db)')
+      expect(io.dump(load.(first - 1, 'reverb(:shimmer, shimmer: 0.2)'))).to include('reverb(:shimmer, shimmer: 0.2, shimmer_mode: :grains, level: ')
       expect(io.dump(load.(first, 'reverb(:shimmer, mix: 0.4)'))).to include('reverb(:shimmer, mix: 0.4')
       up = MB::Sound::Library::FileLoader.upgrade("library 7\neffect(:x) { |s| s.reverb(:shimmer, mix: 0.2) }\n", 7)
       expect(up).to include('s.reverb(:shimmer, mix: 0.2, shimmer: 0.5, shimmer_mode: :grains, level: ').and start_with("library #{MB::Sound::Library::FORMAT}")

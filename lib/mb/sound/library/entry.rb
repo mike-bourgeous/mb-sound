@@ -368,7 +368,7 @@ module MB
         # The Ruby that names it with the settings given (an effect's
         # `L.fx.hall.with(decay: 3)`), its #head_path without any.
         def given_path
-          given = family == :reverb ? GraphNode::Reverb::OldLevels.printed(name, self.given) : self.given
+          given = family == :reverb ? GraphNode::Reverb::OldLevels.given(name, self.given) : self.given
           given.empty? ? head_path : "#{head_path}.with(#{RubyValue.kwargs(given) { |x| RubyValue.text(x) || x.inspect }})"
         end
 

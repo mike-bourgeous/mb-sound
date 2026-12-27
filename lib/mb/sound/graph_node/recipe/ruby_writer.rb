@@ -794,7 +794,7 @@ module MB
               kwargs = kwargs.to_h { |k, v| [k == :smoothing && !kwargs.key?(:smooth) ? :smooth : k, v] }
             end
             if c.name == :reverb && kwargs.key?(:makeup)
-              moves = kwargs[:makeup].equal?(Reverb::OldLevels::OWN) && !Thread.current[:mb_sound_reverb_marks] && Reverb::OldLevels.moves?(kwargs)
+              moves = kwargs[:makeup].equal?(Reverb::OldLevels::OWN) && Reverb::OldLevels.moves?(kwargs)
               kwargs = Reverb::OldLevels.printed(Reverb.preset_of(c.args[0], kwargs), kwargs)
             end
             seed = drawn_seed(c)

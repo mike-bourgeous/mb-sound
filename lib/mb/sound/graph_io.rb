@@ -503,7 +503,7 @@ module MB
         # Knobs that COMPARE has at their definition are written as the
         # edits it put aside (GraphNode::Knob.as_edited): a save keeps what
         # was made, not what is listened to just then.
-        def dump(graph, **options) = GraphNode::Knob.as_edited { GraphNode::Reverb::OldLevels.in_document { dump_text(graph, **options) } }
+        def dump(graph, **options) = GraphNode::Knob.as_edited { dump_text(graph, **options) }
 
         private def dump_text(graph, name: nil, kind: nil, inputs: {}, params: {}, options: {}, from: nil, meta: {}, assets: nil, stand_ins: nil, without: nil, leave_out: false, left_out: nil)
           # (values that set a set up save as that set: Tracker::Set)
@@ -1214,3 +1214,4 @@ require_relative 'graph_io/assets'
 require_relative 'graph_io/set_writer'
 require_relative 'graph_io/rack_writer'
 require_relative 'graph_io/read_back'
+require_relative 'graph_io/converter'

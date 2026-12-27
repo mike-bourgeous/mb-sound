@@ -43,11 +43,18 @@ module MB
           # Document text +text+ with what later formats changed written out.
           def current(text)
             format = text[/^\s*graph[\s(]\s*(\d+)/, 1]&.to_i or return text
-            _, first = CHANGES.find { |change, _| !GraphIO.since?(format, change) }
             # (a newer one whose `graph` line says its reverbs are older ones)
             old = text[/^(?:\s*graph\b.*,|) *reverbs: (\d+)$/, 1]&.to_i
+            current_code(text, format, old_reverbs: !old.nil? && !GraphIO.since?(old, :even_reverbs))
+          end
+
+          # +text+, code of a document of +format+, with what later formats
+          # changed written out.  +old_reverbs+: its reverbs are from before
+          # format 50 though it isn't.
+          def current_code(text, format, old_reverbs: false)
+            _, first = CHANGES.find { |change, _| !GraphIO.since?(format, change) }
             version = first ? first - 1 : Library::FORMAT
-            FileLoader.upgrade(text, version, old_reverbs: version < CHANGES[:even_reverbs] || (!old.nil? && !GraphIO.since?(old, :even_reverbs)))
+            FileLoader.upgrade(text, version, old_reverbs: version < CHANGES[:even_reverbs] || old_reverbs, old_samples: !GraphIO.since?(format, :sample_release))
           end
 
           # A library file's `instrument :x do |midi| ... end` or `chain :x
