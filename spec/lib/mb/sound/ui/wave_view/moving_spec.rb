@@ -64,7 +64,7 @@ RSpec.describe('MB::Sound::UI::WaveView, displays of every buffer', :aggregate_f
   end
 
   # (a tween was a glide until it became a node of its own: Sequence::Tween)
-  it 'draws a tween as it does off, watching nothing, and a drawn curve's LFO row without a fault' do
+  it 'draws a tween as it does off, watching nothing, and the LFO row of a drawn curve without a fault' do
     wob = MB::Sound::Curve[0 => 200.hz, 0.2 => [3000.hz, :fast], 1 => 200.hz]
     play { |v| v.hz.saw.lp4(MB::Sound.tween([300.hz, 3000.hz], 2.bars, loop: true)).lp4(wob.lfo(1.bar)) }
     expect(watch('lfo', 60).strip).not_to be_empty
