@@ -620,7 +620,8 @@ module MB
         # 1.n4 => 0.62` moves through the values at those times after the
         # launch point (0, note lengths, Lengths, or bars), joined by a
         # monotone cubic in the knob's scale, or by +curve:+ (:linear,
-        # :step, or a Curve name per segment; see MB::Sound::Gesture).  A
+        # :step, or a Curve name per segment; see MB::Sound::Gesture), or a
+        # key's own shape for the way from it (`0 => [0.30, :fast]`).  A
         # racks-pane gesture's line (#gesture_line) is this form.
         #
         # A build knob (one a track's patch reads while building, such as
@@ -676,7 +677,11 @@ module MB
           end
           unless keys.empty?
             raise ArgumentError, "Turn #{k.name.inspect} with keyframes (0 => a, 1.n8 => b) or a value, not both" unless value.nil? && over.nil? && follow.nil? && from.nil?
-            keys = keys.transform_values { |v| v.is_a?(Numeric) && !v.is_a?(MB::Sound::Decibels) ? v : (v.nil? ? v : knob_value(here, v) || return) }
+            keys = keys.transform_values { |given|
+              v, shape = Curve::Points.shaped(given, 'a turn')
+              v = knob_value(here, v) || return unless v.nil? || (v.is_a?(Numeric) && !v.is_a?(MB::Sound::Decibels))
+              shape ? [v, shape] : v
+            }
             hold_send(k, time)
             return turn_keys(k, keys, curve, point, start_time)
           end
@@ -837,7 +842,7 @@ module MB
           data = { value: gesture.keys.last[1], keys: gesture.keys.length }
           start, time = start_with_sound(k, time)
 
-          if g && g.fitted && g.fitted.keys == gesture.keys && g.fitted.curve == gesture.curve
+          if g && g.fitted && g.fitted.keys == gesture.keys && g.fitted.curve == gesture.curve && gesture.shapes.nil?
             begin
               @committing_gesture = g
               raw = g.steps.map(&:dup).freeze
@@ -875,7 +880,7 @@ module MB
         # Schedules +gesture+ on knob +kn+ from frame +frame+ (see
         # Gesture#segments).
         def play_gesture(kn, gesture, frame)
-          if gesture.curve == :step
+          if gesture.curve == :step && gesture.steps_only?
             gesture.keys.each { |off, v| kn.set(v, frame: frame + off) }
             return
           end
@@ -884,7 +889,7 @@ module MB
             kn.set(v0, frame: frame, smooth: 0)
           else
             # (from where the knob is to the first key)
-            kn.ramp_to(v0, frames: f0, frame: frame + 1, curve: gesture.curve.nil? || gesture.curve == :linear ? nil : MB::Sound::Curve[gesture.curve])
+            kn.ramp_to(v0, frames: f0, frame: frame + 1, curve: Gesture::SPECIAL_CURVES.include?(gesture.curve) ? nil : MB::Sound::Curve[gesture.curve])
           end
           segs.each do |start, frames, va, vb, c|
             kn.ramp_to(vb, frames: frames, frame: frame + start, curve: c, from: va)

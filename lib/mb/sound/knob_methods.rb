@@ -117,6 +117,7 @@ module MB
       #
       #     turn :space, 0 => 0.30, 1.n8 => 0.50, 1.n4 => 0.62
       #     turn :cut, 0 => 400, 1.bar => 3000, 2.bars => 800, curve: :smooth
+      #     turn :cut, 0 => [400, :hold], 1.bar => [3000, :fast], 2.bars => 800   # a shape for the way from a value
       #
       # A track's knobs together, to plain numbers, as one change (one undo
       # step; build knobs rebuild the track once): the track's name and

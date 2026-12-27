@@ -15,6 +15,10 @@ module MB
     #   steps of a recorded gesture;
     # - any Curve name (:smooth, :elastic, ...): each segment shaped by it.
     #
+    # A key may have a shape of its own for the way from it to the next (`0 =>
+    # [0.3, :fast]`; #shapes): a Curve's, :linear, :step, or :through (the
+    # default's line).
+    #
     # The knob reaches each key's value on the key's frame exactly (frame t
     # of the segment from key a to key b holds a + (b - a) * s((t - ta) /
     # (tb - ta))), so keys printed and read back play the same samples.
@@ -42,11 +46,14 @@ module MB
       # nil (monotone cubic), :linear, :step, or a Curve name.
       attr_reader :curve
 
+      # Each key's own shape (nil: #curve), or nil where none has one.
+      attr_reader :shapes
+
       # The largest distance of the raw steps from the fitted curve, as a
       # share of the knob's range (nil unless made by .fit).
       attr_reader :error
 
-      def initialize(keys, curve: nil, error: nil)
+      def initialize(keys, curve: nil, error: nil, shapes: nil)
         raise ArgumentError, 'A gesture needs at least one key' if keys.empty?
         unless keys.all? { |f, v| f.is_a?(Integer) && f >= 0 && v.is_a?(Numeric) && v.real? && v.finite? }
           raise ArgumentError, "Gesture keys are [[frame, value], ...] with whole frames from 0 (got #{keys.inspect})"
@@ -55,6 +62,9 @@ module MB
         Gesture.check_curve(curve)
         @keys = keys.map { |f, v| [f, v.to_f].freeze }.freeze
         @curve = curve
+        shapes = shapes&.map { |s| Curve::Joiner.named(s) }
+        shapes&.each { |s| Gesture.check_curve(s) unless s == :through }
+        @shapes = (shapes.freeze if shapes&.any?)
         @error = error
         freeze
       end
@@ -208,16 +218,35 @@ module MB
       # :step gestures give their keys only.  Returns [first, segments].
       def segments(spec)
         first = @keys[0]
-        return [first, []] if @keys.length == 1 || @curve == :step
+        return [first, []] if steps_only?
         shape_curve = !SPECIAL_CURVES.include?(@curve) ? MB::Sound::Curve[@curve] : nil
         kx = @keys.map(&:first)
         kp = @keys.map { |_, v| spec.position(spec.clamp(v)) }
-        cubic = @curve.nil? ? Gesture.segment_curves(kx, kp) : nil
+        cubic = if @shapes then shaped_curves(kx, kp)
+                elsif @curve.nil? then Gesture.segment_curves(kx, kp)
+                end
         segs = @keys.each_cons(2).each_with_index.map do |((fa, va), (fb, vb)), k|
-          [fa + 1, fb - fa, va, vb, shape_curve || cubic&.[](k)]
+          [fa + 1, fb - fa, va, vb, cubic ? cubic[k] : shape_curve]
         end
         [first, segs]
       end
+
+      # True where it is only its keys: one, or steps from each to the next.
+      def steps_only? = @keys.length == 1 || (@curve == :step && @shapes.nil?)
+
+      # The Curves of the segments where keys have shapes of their own.
+      def shaped_curves(kx, kp)
+        kinds = @shapes[0...-1].map { |s|
+          case s || @curve
+          when nil, :through then :through
+          when :linear then nil
+          when :step then Curve[:hold]
+          else Curve::Points.shape(s || @curve)
+          end
+        }
+        Curve::Joiner.curves(kx.map(&:to_f), kp.each_cons(2).map { |a, b| b - a }, Array.new(kx.length, false), kinds)
+      end
+      private :shaped_curves
 
       # Curves for the monotone cubic segments (see .segment_shapes), as
       # MB::Sound::Curves for Knob#ramp_to (vectorized, the same floats at
@@ -247,7 +276,7 @@ module MB
         return @keys[-1][1] if frame >= @keys[-1][0]
         k = @keys.each_cons(2).find_index { |(fa, _), (fb, _)| frame > fa && frame <= fb }
         (fa, va), (fb, vb) = @keys[k], @keys[k + 1]
-        return va if @curve == :step
+        return va if steps_only?
         _, segs = segments(spec)
         c = segs[k][4]
         u = (frame - fa).to_f / (fb - fa)
@@ -263,7 +292,7 @@ module MB
       def to_ruby(name, per_sample:, rate: 48000)
         return "turn #{name.inspect}, #{GraphNode::Knob.number(@keys[0][1])}" if @keys.length == 1 && @keys[0][0] == 0
         times = Gesture.times_text(@keys.map(&:first), per_sample, rate)
-        pairs = @keys.each_with_index.map { |(_f, v), i| "#{times[i]} => #{GraphNode::Knob.number(v)}" }
+        pairs = @keys.each_with_index.map { |(_f, v), i| "#{times[i]} => #{@shapes&.[](i) ? "[#{GraphNode::Knob.number(v)}, #{RubyValue.to_ruby(@shapes[i])}]" : GraphNode::Knob.number(v)}" }
         pairs << "curve: #{@curve.inspect}" unless @curve.nil?
         "turn #{name.inspect}, #{pairs.join(', ')}"
       end
@@ -291,15 +320,16 @@ module MB
 
       # A Gesture from a `turn` Hash ({ time => value }; times as 0, note
       # lengths and Durations, Lengths (480.samples, 250.ms), or plain
-      # numbers of bars), at +per_sample+ whole notes per frame, +rate+
+      # numbers of bars; a value may be [value, shape]), at +per_sample+ whole notes per frame, +rate+
       # frames per second, and +bar_length+ whole notes.
       def self.from_hash(hash, curve: nil, per_sample:, rate:, bar_length: 1)
-        keys = hash.map { |t, v| [frames_of(t, per_sample: per_sample, rate: rate, bar_length: bar_length), v] }.sort_by(&:first)
+        split = hash.transform_values { |v| Curve::Points.shaped(v, 'a turn') }
+        keys = split.map { |t, (v, shape)| [frames_of(t, per_sample: per_sample, rate: rate, bar_length: bar_length), v, shape] }.sort_by(&:first)
         dup = keys.each_cons(2).find { |a, b| a[0] == b[0] }
         raise ArgumentError, "Two gesture keys land on frame #{dup[0][0]} (#{hash.keys.map(&:inspect).join(', ')})" if dup
         bad = keys.find { |_, v| !(v.is_a?(Numeric) && v.real?) }
         raise ArgumentError, "Gesture values are numbers (got #{bad[1].inspect} at #{bad[0]})" if bad
-        new(keys, curve: curve)
+        new(keys.map { |f, v, _| [f, v] }, curve: curve, shapes: keys.map(&:last))
       end
 
       # Frames after a gesture's start for time +t+ (see .from_hash).
