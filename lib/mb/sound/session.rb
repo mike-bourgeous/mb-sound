@@ -3286,24 +3286,33 @@ module MB
       # nodes are much slower on their first buffers).
       SLOW_WARMUP_BUFFERS = 5
 
-      # Buffers to average when deciding whether a player is too slow.
+      # Spans (buffers, or the parts one is cut into) to average when deciding
+      # whether a player is too slow.
       SLOW_WINDOW = 10
 
       # Records how long +record+ (a player or master chain with a +loads+
-      # field) took for a buffer of +frames+, returning its average fraction
-      # of the buffer time over the last SLOW_WINDOW buffers if that is over
-      # 75% after SLOW_WARMUP_BUFFERS and a full window, or nil.
+      # field) took for a span of +frames+, returning its share of the time the
+      # last SLOW_WINDOW spans play if that is over 75% after SLOW_WARMUP_BUFFERS
+      # and a full window, or nil.  Time over time, not the mean of the spans'
+      # shares: a tempo change lands on a frame of its own, and a span of one frame
+      # costs most of what a buffer does ("531% of its audio buffer time", his
+      # take of 2026-12-27, for a pad at a few percent).
       def sustained_load(record, elapsed, frames)
-        record.loads ||= { buffers: 0, recent: [] }
+        record.loads ||= { buffers: 0, recent: [], frames: [] }
         record.loads[:buffers] += 1
         return nil if record.loads[:buffers] <= SLOW_WARMUP_BUFFERS
 
         recent = record.loads[:recent]
-        recent << elapsed * output.sample_rate / frames
-        recent.shift if recent.length > SLOW_WINDOW
+        lengths = record.loads[:frames]
+        recent << elapsed
+        lengths << frames
+        if recent.length > SLOW_WINDOW
+          recent.shift
+          lengths.shift
+        end
         return nil if recent.length < SLOW_WINDOW # one spike isn't sustained
 
-        average = recent.sum / recent.length
+        average = recent.sum * output.sample_rate / lengths.sum
         average > 0.75 ? average : nil
       end
 
