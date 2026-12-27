@@ -1872,6 +1872,10 @@ module MB
             # Post-chain master gain (pre-chain is in #render_span), each span
             # with its own (GainChanges)
             r = r.map { |c| c * @master_gain } if @master_gain_post && @master_gain != 1
+            # (more spans come: the next one of this length writes into the
+            # same reused buffers; a tempo cell that ended in a buffer's
+            # middle lost its first half to the second)
+            r = r.map(&:dup) if n < remaining
             if first.nil?
               first = r
             else
