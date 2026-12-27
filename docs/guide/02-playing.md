@@ -14,15 +14,9 @@ prompt back right away, so you can keep building while it plays.
 recording of the mix has it.  The master gain and effects don't touch it
 either, so you can pull the mix down and still listen to something new.  A
 sound file plays as loud as it was recorded, and any other sound as loud as
-it would be in the mix with the master gain where it starts.  To turn down
-only what you `play`:
-
-<!-- check: quiet -->
-```ruby
-preview_gain -6.db
-```
-
-`preview_gain 0.db` puts it back.
+it would be in the mix with the master gain where it starts.
+`preview_gain -6.db` turns down only what you `play`, and `preview_gain
+0.db` puts it back.
 
 `bg` sounds are the mix.  Give it a name first:
 
