@@ -59,13 +59,15 @@ module MB
           # it had by then), else nil.
           def arrival(frame, limit)
             begin!
-            return length.arrival_in(frame, limit) if bars?
-            at = MB::M.max(start + length, frame)
+            at = bars? ? length.arrival_in(frame, limit - frame) || limit : MB::M.max(start + length, frame)
             at if at < limit
           end
 
           # True if the ramp has reached +to+ by session frame +frame+.
-          def done?(frame) = !arrival(frame, frame + 1).nil?
+          def done?(frame)
+            begin!
+            bars? ? !length.arrival_in(frame - 1, 1).nil? : frame - start >= length
+          end
 
           # A Numo::SFloat of the levels for +count+ frames from session
           # frame +frame+ (the same values as #at: each depends only on its
@@ -74,7 +76,7 @@ module MB
             begin!
             k0 = frame - start
             if bars?
-              k = length.progress(frame, count)
+              k = length.progress(frame, count, 0)
               by = to - from
             else
               k = Numo::DFloat.new(count).seq(k0)

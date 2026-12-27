@@ -2077,7 +2077,7 @@ module MB
             when Ramp
               if seg.length.is_a?(Sequence::BarMove)
                 # (as far as its line goes straight, or it is there)
-                n = seg.length.line(f + 1, n)
+                n = seg.length.line(f, n)
                 ends = MB::M.max(seg.length.arrival, f + 1)
                 n = MB::M.min(n, ends - f)
                 stop = pos + n
@@ -2259,8 +2259,8 @@ module MB
         # its scale, and exactly +v+ from the glide's last frame on.
         def go_over(seg, v, f, n)
           if seg.glide.is_a?(Sequence::BarMove)
-            levels = seg.glide.progress(f + 1, n)
-            done = seg.glide.arrival_in(f + 1, f + 1 + n)&.-(f + 1)
+            levels = seg.glide.progress(f, n, 1)
+            done = seg.glide.arrival_in(f, n)&.-(f + 1)
             seg.gate = nil if done
           else
             levels = seg.gate.glide(n, @sample_rate)

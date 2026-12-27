@@ -43,46 +43,46 @@ module MB
           ((@clock.position(x, unit: @unit) - origin) / @amount).to_f.clamp(0.0, 1.0)
         end
 
-        # Finds the #first, #step, and #arrival in effect at the start of frame
-        # +x+ (after #start), and returns how many of the +n+ frames from there
-        # on share them.  For the thread that renders.
-        def line(x, n)
-          a = x - 1
+        # Finds the #first, #step, and #arrival in effect on frame +a+ (from
+        # #start on), and returns how many of the +n+ frames from there on share
+        # them.  For the thread that renders.
+        def line(a, n)
           row = @clock.bends.holds(a, a + n)
           return n if row && row.equal?(@row) && a >= @since && a + n <= @straight
 
           @clock.pieces(a...(a + n), unit: @unit) do |from, to, ran, step|
-            next if to < x
+            next if to < a + 1 # (a frame with a bend in it goes with what follows)
             set_line(from, ran, step)
             keep_line(row, a, from)
             return to.floor - a
           end
         end
 
-        # How far it is at the start of each of the +n+ frames from +x+ on: a
-        # DFloat of 0.0 to 1.0, 1.0 from its #arrival on.
-        def progress(x, n)
-          return along(x, n) if x > @start && line(x, n) == n && @arrival >= x + n
+        # How far it is at the start (+edge+ 0) or the end (1) of each of the
+        # +n+ frames from +a+ on: a DFloat of 0.0 to 1.0, 1.0 from its #arrival.
+        def progress(a, n, edge)
+          return along(a + edge, n) if a >= @start && line(a, n) == n && @arrival >= a + edge + n
 
           out = Numo::DFloat.zeros(n)
-          i = MB::M.max(@start + 1 - x, 0)
+          i = MB::M.max(@start - a, 0)
           while i < n
-            c = line(x + i, n - i)
-            out[i...(i + c)] = along(x + i, c)
-            return out.tap { out[MB::M.max(@arrival - x, 0)..] = 1.0 } if @arrival < x + i + c
+            c = line(a + i, n - i)
+            out[i...(i + c)] = along(a + i + edge, c)
+            return out.tap { out[MB::M.max(@arrival - a - edge, 0)..] = 1.0 } if @arrival < a + i + edge + c
             i += c
           end
           out
         end
 
-        # The frame at whose start it has arrived if that is before +limit+,
-        # looking from frame +x+ on (+x+ itself if it had by then), else nil.
-        def arrival_in(x, limit)
-          x = MB::M.max(x, @start + 1)
-          while x < limit
-            c = line(x, limit - x)
-            return MB::M.max(@arrival, x) if @arrival < x + c
-            x += c
+        # The frame at whose start it has arrived, if that is one of +a+ to
+        # +a+ + +n+ (+a+ itself if it had by then), else nil.
+        def arrival_in(a, n)
+          stop = a + n
+          a = MB::M.max(a, @start)
+          while a < stop
+            c = line(a, stop - a)
+            return MB::M.max(@arrival, a) if @arrival <= a + c
+            a += c
           end
           nil
         end
