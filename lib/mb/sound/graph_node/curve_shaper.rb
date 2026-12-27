@@ -74,7 +74,7 @@ module MB
         param :cycles, -> { (0.5..12.0).at(3.0) }, role: :shape, deliver: true, pace: CURVE_PACE, place: [:cycles], description: 'How often the curve swings',
           read: -> { @curve_options[:cycles]&.to_f }, write: ->(v) { turn_curve(:cycles, v) }
         option :edges, ->(node) { node.edge_choices }, role: :shape, description: 'What the curve does past its ends', read: -> { @edges unless @whole_call }, write: ->(e) { @edges = e; refresh }
-        option :symmetric, [false, true], role: :shape, description: 'The same curve below zero, upside down', read: -> { @symmetric unless @whole_call }, write: ->(on) { @symmetric = on; refresh }
+        option :symmetric, [false, true], role: :shape, description: 'The same curve below zero, upside down', read: -> { @symmetric unless @whole_call || @below }, write: ->(on) { @symmetric = on; refresh }
         option :antialias, [true, false], role: :tone, place: { nil => :antialias, aease: nil, ashape_curve: nil }, description: 'Antialiased (half a sample late), or plain', read: -> { @antialias unless @whole_call }, write: ->(on) { @antialias = on; refresh }
         # (the points of a drawn curve, each move faded over #fade_length)
         MB::Sound::Curve::Handles.declare(self, :curve)
@@ -158,7 +158,8 @@ module MB
           @steady_in = nil
           @symmetric = !!symmetric
           @antialias = !!antialias
-          if symmetric && input.nil? && @curve.domain.begin != 0
+          @below = input.nil? && @curve.domain.begin < 0
+          if symmetric && @below
             raise ArgumentError, "A symmetric curve shaper reads a curve from 0 up (this one starts at #{@curve.domain.begin}; in: gives another range)"
           end
           @input = input ? CurveShaper.range(input, 'input') : CurveShaper.own_input(@curve)
