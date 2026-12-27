@@ -205,7 +205,7 @@ module MB
         :pause_level, :pause_ramp, # (the strip's pause level and its Fades::Ramp while the transport pauses; nil for 1; TransportPause)
         :pause_whole, # (true while it holds as a whole: not rendered once faded; TransportPause)
         :bad_warned, # (true once its bad numbers were reported; BadNumbers)
-        :aside, # (:direct or :level for a `play` beside the mix, nil for a player of the mix; Aside)
+        :aside, # (one of Aside::ASIDES for a `play` beside the mix, nil for a player of the mix; Aside)
         keyword_init: true
       ) do
         # True unless this player is being replaced or stopped.

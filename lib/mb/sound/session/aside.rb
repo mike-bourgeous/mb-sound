@@ -26,6 +26,10 @@ module MB
         # Where `play` goes (see .play_output=).
         PLAY_OUTPUTS = %i[level output main].freeze
 
+        # How loud a player beside the mix is (Player#aside; see
+        # #aside_gain).
+        ASIDES = %i[level recording direct].freeze
+
         # After the last such player the sum's limiter glides out over this
         # (seconds; several of its releases), so MAIN over the ceiling (under
         # a master chain) is let go too, without a step.
@@ -36,10 +40,10 @@ module MB
         end
 
         module ClassMethods
-          # Where a foreground `play` goes: :level (beside the mix, what is
-          # played from notes and graphs turned down by the master gain, so
-          # it is as loud as on a track without a master chain, and
-          # recordings as they are; the default), :output (beside the mix,
+          # Where a foreground `play` goes: :level (beside the mix, turned
+          # down by the master gain, so it is as loud as on a track without
+          # a master chain, and a recording as it is, or lower with a master
+          # gain under its starting level: #aside_gain; the default), :output (beside the mix,
           # everything by the monitor trim alone: 10 dB louder at the
           # default master gain), or :main (into the mix, as before
           # 2026-12-26).  Starts from the environment's PLAY_OUTPUT.
@@ -86,10 +90,10 @@ module MB
         end
 
         # What `play` asked of the player #add is making (nil for a player
-        # of the mix): the context's +audition+ field, :direct or :level.
+        # of the mix): the context's +audition+ field, one of ASIDES.
         def aside_asked
           a = Session.context&.audition
-          return nil unless a == :direct || a == :level
+          return nil unless ASIDES.include?(a)
           warm_aside_limiter # (on this thread, not the render thread)
           a
         end
@@ -98,9 +102,8 @@ module MB
         # span, to what this buffer plays beside the mix.  +kind+ is the
         # player's +aside+.
         def add_aside(data, gains, offset, frames, kind)
-          if kind == :level && @master_gain != 1
-            gains = gains ? gains * @master_gain : Numo::SFloat.new(frames).fill(@master_gain)
-          end
+          k = aside_gain(kind)
+          gains = gains ? gains * k : Numo::SFloat.new(frames).fill(k) if k != 1
           return if @aside_count == 0
           # (:auto's split engaging inside this buffer takes it from the next)
           @aside_phones = cue_heard? && !(@cue_output == :auto && @cue_split_from && @cue_split_from > @write_frame) if @aside_phones.nil?
@@ -115,6 +118,17 @@ module MB
             d = d[0...len]
             d = d * gains[0...len] if gains
             s[from...(from + len)].inplace + d
+          end
+        end
+
+        # What the master gain does to a player beside the mix: all of it
+        # (:level), only what is under its starting level (:recording, as it
+        # is from there up, and silent at 0), or nothing (:direct).
+        def aside_gain(kind)
+          case kind
+          when :level then @master_gain
+          when :recording then @master_gain < DEFAULT_MASTER_GAIN ? @master_gain / DEFAULT_MASTER_GAIN : 1
+          else 1
           end
         end
 
