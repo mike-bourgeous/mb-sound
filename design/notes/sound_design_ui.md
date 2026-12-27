@@ -11,7 +11,7 @@
 - Measure the screen: `bin/ui_demo.rb --design 'design :bass, L.inst.acid, riff' -s 20` (pane redraws/s, CPU; terminal_ui.md).
 - Live wave displays (prototype, off by default): `ui.waves :on` (`UI::WaveView.mode`, `MB_SOUND_UI_WAVES=live`) (`ui/wave_view.rb`; The live wave displays, below); scheduling: preview workers yield the GVL to the render thread (`UI::Yielding`, `FastUI::GVLYield`; `MB_SOUND_YIELD=0` off), charts are drawn off the painter (`Result#pictures`, `UI::ChartWorker`), `PatchRender.hold_sweeps` (off; Yielding, below).
 - The tuner's step 3 (hand_tune.md): `ui :tuning` is this screen with the tune strip above it (`Design::SOUND_LAYOUTS`; `design` shows it while the tuner tunes); the inspector's R refine, A apply, S save (save_fit), E reload the fit's file (retune), # note, w W back to the tuner.
-- Hand-tuning (hand_tune.md): `tune :kick, code, ref: 'kick.wav', ...` opens a fit patch here; b in the inspector flips A/B with the reference (`ab`); the RENDER pane's , . < > x place time and frequency markers a `ui.note` points at; kits built by a Machine (tr909, `kit { }`, fitted kicks) render in the RENDER pane through `PatchRender::KitCopy`.
+- Hand-tuning (hand_tune.md): `tune :kick, code, ref: 'kick.wav', ...` opens a fit patch here; b in the inspector flips A/B with the reference (`ab`), B the track with what it was before its last line (`compare :x, :before`; the row under the track's name says which one is heard); the RENDER pane's , . < > x place time and frequency markers a `ui.note` points at; kits built by a Machine (tr909, `kit { }`, fitted kicks) render in the RENDER pane through `PatchRender::KitCopy`.
 
 ## Intent
 
