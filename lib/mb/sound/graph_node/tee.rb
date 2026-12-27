@@ -135,78 +135,6 @@ module MB
             end
           end
 
-          # The Branch => true set of branches #pin_rates is pinning on
-          # this thread, or nil.
-          def rate_pins
-            Thread.current[:mb_sound_tee_rate_pins]
-          end
-
-          # Runs the block (oversample regions setting the rates of their
-          # inputs +upstreams+ to one rate; see Resample.apply_pending) with
-          # the regions' branches of shared nodes pinned: walking the graph
-          # from +upstreams+ through #sources (stopping at Resample nodes),
-          # a Tee whose every branch is reached is inside the regions and
-          # the walk continues from its source; branches of the other Tees
-          # reached are pinned to the rate asked of them (read through
-          # their own resamplers) instead of passing it upstream, so shared
-          # nodes keep their rate.
-          def pin_rates(upstreams)
-            raise 'Nested Tee.pin_rates' if rate_pins
-
-            seen = {}.compare_by_identity
-            reached = {}.compare_by_identity
-            inside = {}.compare_by_identity
-            stack = Array(upstreams).dup
-            loop do
-              while (node = stack.pop)
-                next if seen[node]
-
-                seen[node] = true
-                if node.is_a?(Branch)
-                  reached[node] = true
-                  next
-                end
-                next if node.is_a?(Resample)
-                next unless node.respond_to?(:sources)
-
-                srcs = node.sources
-                next unless srcs.respond_to?(:each_value)
-
-                srcs.each_value { |v| (v.is_a?(Array) ? v : [v]).each { |n| stack << n if n.respond_to?(:sample) || n.is_a?(Tee) } }
-              end
-
-              progress = false
-              reached.each_key.map(&:owner_tee).uniq.each do |tee|
-                next if inside[tee] || !tee.branches.all? { |b| reached[b] }
-
-                inside[tee] = true
-                progress = true
-                stack << tee.sources[:input]
-              end
-              break unless progress
-            end
-
-            pins = reached.reject { |b, _| inside[b.owner_tee] }.compare_by_identity
-            begin
-              Thread.current[:mb_sound_tee_rate_pins] = pins
-              yield
-            ensure
-              Thread.current[:mb_sound_tee_rate_pins] = nil
-            end
-          end
-
-          # Sets +node+ and what it reads to +rate+, for a node there about
-          # to read it in a graph that plays (a live change inside
-          # `.oversample`), as a region sets its inputs when it is built:
-          # branches of nodes read elsewhere too are pinned, so those keep
-          # their rate.  Returns +node+.
-          def at_rate(node, rate)
-            return node if !node.respond_to?(:sample_rate=) || node.sample_rate == rate
-
-            pin_rates([node]) { node.sample_rate = rate }
-            node
-          end
-
           # A count of branches added to and removed from every Tee, for
           # callers that cache something derived from Tee#branches (see
           # Synth#boundary).
@@ -382,7 +310,6 @@ module MB
             # kept 25 old objects per branch for the graph's life)
             @trace = Internal.creation_trace(skip: TRACE_SKIP)
             @sources = { tee: @tee }
-            @rate = nil
             @ear = nil
             @port = nil
             @own_copy = nil
@@ -458,11 +385,6 @@ module MB
 
             raise BranchDestroyedError, "Branch #{index} has been destroyed." unless @reader
 
-            if @rate && @rate != @tee.sample_rate
-              buf = resampler.sample(count)
-              @given += buf.length if buf
-              return buf
-            end
             return @ear.sample(count) if @ear
             return own_copy.sample(count) if @tee.kept_for && !@tee.kept_for.equal?(self)
 
@@ -516,10 +438,9 @@ module MB
           # (what #take_ear gets)
           def give_ear = [@ear, @sources].tap { @ear = nil }
 
-          # The rate this branch gives: the source's, unless an oversample
-          # region pinned it (see the Tee class description).
+          # The rate this branch gives: the source's.
           def sample_rate
-            @rate || (@ear || @tee).sample_rate
+            (@ear || @tee).sample_rate
           end
 
           # Sets the rate of this branch's source and everything upstream, and so of
@@ -539,23 +460,10 @@ module MB
             self
           end
 
-          # True if this branch reads the Tee's source through its own
-          # resampler (pinned at another rate than the source's; see the
-          # Tee class description).  Resampled branches are plan
-          # boundaries.
+          # True if a Port, or what a container keeps (#ear), stands between this
+          # branch and the node behind it.
           def resampled?
             !@ear.nil? || @tee.sources[:input].is_a?(Port)
-          end
-
-          # For internal use: gives this branch its own
-          # +rate+ (nil to follow the source again).
-          def pin_rate(rate)
-            rate = rate&.to_f
-            return if rate == @rate
-
-            @rate = rate
-            @tee.start_with_others(self) if @resampler.nil? && resampled?
-            Plan.changed(self)
           end
 
           # Moves this branch forward to the furthest-ahead other branch of
@@ -601,32 +509,9 @@ module MB
           def held_value
             return @replayed_held if @replayed
             return nil if @ear
-            return nil if @rate && @rate != @tee.sample_rate
 
             @tee.held_value_for(self)
           end
-
-          # For internal use by RateReader.
-          def internal_raw_sample(count)
-            @ear ? @ear.sample(count) : @tee.internal_sample(self, count)
-          end
-
-          private
-
-          # The resampler from the source's rate to this branch's (made
-          # again if either rate changed).
-          def resampler
-            from = @tee.sample_rate.to_f
-            unless @resampler && @resampler_from == from && @resampler.sample_rate == @rate
-              mode = @tee.original_source.is_a?(Constant) ? :libsamplerate_zoh : Resample::DEFAULT_MODE
-              @resampler = Resample.new(upstream: @rate_reader = RateReader.new(self), sample_rate: @rate, mode: mode)
-              @resampler_from = from
-              @given = 0
-            end
-            @resampler
-          end
-
-          public
 
           # Describes this branch as a String.
           def to_s
@@ -636,34 +521,6 @@ module MB
           # Pass unknown methods through to the upstream node.
           def method_missing(m, *a, **ka)
             original_source.send(m, *a, **ka)
-          end
-        end
-
-        # The source side of a resampled Branch (see Branch#sample_rate=):
-        # reads the branch's share of the Tee at the source's rate.
-        class RateReader
-          # The frames read for the branch's resampler (Branch#lag).  Not
-          # those skipped on the branch itself, which never go through it (a
-          # graph that starts inside a buffer: Session::Strip#catch_up_graph).
-          attr_reader :taken
-
-          def initialize(branch)
-            @branch = branch
-            @taken = 0
-          end
-
-          def sample(count)
-            buf = @branch.internal_raw_sample(count)
-            @taken += buf.length if buf
-            buf
-          end
-
-          def sample_rate
-            @branch.owner_tee.sample_rate
-          end
-
-          def get_sampler
-            self
           end
         end
 

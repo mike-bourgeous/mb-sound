@@ -962,7 +962,7 @@ module MB
 
           asleep_reads(w).each { |b|
             # (the node may run faster than the Session, inside `.oversample`)
-            b.internal_raw_sample((offset * b.owner_tee.sample_rate / sample_rate).round)
+            b.pass(offset, sample_rate)
           }
         end
 
