@@ -113,9 +113,9 @@ module MB
 
         # True if player +p+ holds as a whole while paused: nothing in it
         # holds its place by itself (a clip source releases its notes, a
-        # loop or region player fades and holds).
+        # loop or region player fades and holds, a tween stands with the song).
         def holds_whole?(p)
-          p.timeline_nodes.none? { |n| n.is_a?(MIDI::ClipSource) || n.is_a?(Sequence::TimelineHoldFade) }
+          p.timeline_nodes.none? { |n| n.is_a?(MIDI::ClipSource) || n.is_a?(Sequence::TimelineHoldFade) || n.is_a?(Sequence::Tween) }
         end
 
         # True if player +p+ is left alone by a pause: it is ending (ringing

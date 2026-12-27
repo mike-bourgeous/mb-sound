@@ -179,6 +179,61 @@ module MB
           (@stretches.reverse_each.find { |s| x >= s.edge } || @stretches[0]).at(x)
         end
 
+        # A walk over x at a steady step, within one stretch (#walk): sample k is
+        # at +a+ + k * +d+ of +stretch+, or the curve holds +value+; from sample
+        # +over+ on it is in the next one (nil: never).
+        Walk = Struct.new(:value, :stretch, :a, :d, :over) do
+          # Writes samples k...k + n into out[at, n] (a Numo::SFloat).
+          def draw(out, at, n, k)
+            if value
+              out[at...(at + n)] = value unless Kernels.fill_range(out, at, at + n, value)
+              return
+            end
+
+            s = stretch
+            t = Walk.scratch(n)
+            t.seq(k)
+            t.inplace!
+            t * d
+            t + a
+            t.clip(0.0, 1.0)
+            t.not_inplace!
+            t = s.curve.lookup(t) if s.curve
+            t.inplace!
+            t * s.rise
+            Numo::NMath.exp(t) if s.log
+            s.log ? t * s.y : t + s.y
+            t.not_inplace!
+            n == out.length ? out.store(t) : out[at...(at + n)] = t
+          end
+
+          # A reused DFloat of +n+ samples (a thread's own: curves are shared).
+          def self.scratch(n)
+            t = Thread.current[:mb_sound_curve_walk]
+            t = Thread.current[:mb_sound_curve_walk] = Numo::DFloat.zeros(n) if t.nil? || t.length != n
+            t
+          end
+        end
+
+        # The Walk that sample +k+ is in, sample i being at x + i * step (exact
+        # numbers; +step+ 0 or more).  Each value depends on its k alone, so a
+        # walk cut anywhere gives the same samples; shapes come from their
+        # tables (Curve#lookup).  What moves along x evenly, as a clock does
+        # (Sequence::Tween), walks at a fraction of #map's cost.
+        def walk(x, step, k)
+          here = x + k * step
+          return Walk.new(@rows[0][1], nil, nil, nil, step > 0 ? ((@domain.begin.to_r - here) / step).ceil + k : nil) if here < @domain.begin
+          return Walk.new(@rows[-1][2]) if here >= @domain.end
+
+          s = @stretches[(@stretches.bsearch_index { |r| r.x > here } || @stretches.length) - 1]
+          from = s.x.to_r
+          width = s.width.to_r
+          over = step > 0 ? k + [((from + width - here) / step).ceil, 1].max : nil
+          return Walk.new(s.y, nil, nil, nil, over) if s.rise == 0
+          return Walk.new(at_place((here - from) / width, s), nil, nil, nil, nil) if step == 0
+          Walk.new(nil, s, ((x - from) / width).to_f, (step / width).to_f, over)
+        end
+
         # This curve over 0 to 1, for what goes from one value to another
         # (Curve.from): itself where its x do.
         def progress
@@ -319,6 +374,12 @@ module MB
           high = x.ge(@end_edge)
           y[high] = last if high.any?
           y
+        end
+
+        # The value +t+ (0 to 1) of the way through stretch +s+, as #draw has it.
+        def at_place(t, s)
+          t = s.curve.lookup(Numo::DFloat[t.to_f])[0] if s.curve
+          s.log ? Math.exp(t.to_f * s.rise) * s.y : t.to_f * s.rise + s.y
         end
 
         # The index of the stretch +x+ is in, or nearest to.

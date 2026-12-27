@@ -156,7 +156,7 @@ module MB
             if old_sources.all? { |o| o.clip.equal?(first.clip) && pending.(o).equal?(pending.(first)) }
               all.grep(MIDI::ClipSource).each do |x|
                 next if seen[x.__id__]
-                next unless clip.nil? || track_clip?(x, clip) # (a tween the line adds took the melody's clip)
+                next unless clip.nil? || track_clip?(x, clip) # (a clip of the patch's own took the melody's)
                 seen[x.__id__] = true
                 pairs << [first, x]
               end
@@ -196,7 +196,7 @@ module MB
           adopts, pairs = pairs.partition { |_, n| adopt?(n) }
           unfit = adopts.reject { |o, n| fits?(o, n) }
           adopts -= unfit
-          placed = keep_clips(adopts, pairs, all, clip, line)
+          keep_clips(adopts, all, clip, line)
 
           # What voices hold that starts fresh or went (VoiceChanges)
           paired = (pairs + adopts + unfit).filter_map { |o, x| [x.__id__, true] unless shift(o, x) }.to_h
@@ -222,7 +222,6 @@ module MB
           handing, forgiven, changed = changes.settle(inside || [])
 
           matched = (pairs + adopts + unfit).count { |_, x| in_all[x.__id__] && paired[x.__id__] } + forgiven
-          pairs = pairs.reject { |_, n| placed[n.__id__] } unless placed.empty?
           Plan.new(pairs: pairs.freeze, adopts: adopts.freeze, unfit: unfit.freeze, synths: m.synths.freeze, stateful: stateful.length,
                    # (one that a changed setting moves crossfades, as a fresh one)
                    matched: matched,
@@ -236,16 +235,10 @@ module MB
         # what runs, never what it says.  +line+ is :clip if the line gave the
         # track its clip (+clip+), and :code if only a new patch, whose track
         # plays on what it plays, a swap included.  Clips the patch makes of its
-        # own (a tween's) are always the new code's, but for one swapped in since
-        # over the same code.  +pairs+ are the pairs whose state is copied, and +all+
-        # the new graph's nodes.
-        #
-        # Returns the ids of those that take no state ({ id => true }): glides
-        # that find their value from the clip's place (Glide#resumes?), whose
-        # clip has other values now, or who start from another.
-        def keep_clips(adopts, pairs, all, clip, line)
-          placed = {}
-          return placed if clip.nil?
+        # own are always the new code's, but for one swapped in since
+        # over the same code.  +all+ are the new graph's nodes.
+        def keep_clips(adopts, all, clip, line)
+          return if clip.nil?
 
           by_source = nil
           adopts.each do |o, n|
@@ -257,23 +250,14 @@ module MB
               next
             end
 
-            by_source ||= readers_by_source(all)
-            readers = by_source[n] || []
-            tween = readers.any? && readers.all? { |x| x.is_a?(Notes::Glide) && x.resumes? }
-            same = !tween || pairs.all? { |a, b| readers.none? { |x| x.equal?(b) } || b.starts_as?(a) }
-            next if !given && line.nil? && same && reads_same?(n.clip, o.written_clip)
+            next if !given && line.nil? && reads_same?(n.clip, o.written_clip)
             root = (n.clip.lineage & track_clips(clip)).first if given
-            next n.keep_clip(:same, root: root) if same && reads_same?(n.clip, o.pending_clip || o.clip)
+            next n.keep_clip(:same, root: root) if reads_same?(n.clip, o.pending_clip || o.clip)
 
-            if tween
-              n.keep_clip(:placed)
-              readers.each { |x| placed[x.__id__] = true }
-            else
-              n.keep_clip(:other, root: root)
-              readers.each { |x| x.notes_moved! if x.is_a?(Notes::Node) }
-            end
+            n.keep_clip(:other, root: root)
+            by_source ||= readers_by_source(all)
+            by_source[n]&.each { |x| x.notes_moved! if x.is_a?(Notes::Node) }
           end
-          placed
         end
 
         # The Notes nodes and Synths of +nodes+ by the source at the root of the
@@ -320,7 +304,7 @@ module MB
         # (One that varies by the cycle is another clip each time it is made.)
         def reads_same?(a, b)
           return true if a.equal?(b)
-          a.variations.empty? && b.variations.empty? && a.looping? == b.looping? && a.placed? == b.placed? && a.align == b.align && a.clocking == b.clocking &&
+          a.variations.empty? && b.variations.empty? && a.looping? == b.looping? && a.align == b.align && a.clocking == b.clocking &&
             !a.controls? && !b.controls? && Arrangement::PatchCheck.same_notes?(a, b)
         end
 

@@ -356,6 +356,9 @@ module GraphSweep
         c.sig.filter(:lowpass, cutoff: c.s.tween([300.0, 3000.0, 600.0], 1.n64, curve: :smooth), quality: 2) + c.notes.hz.glide(0.002, from: 110.hz).square.at(0.3)
       }],
       # Values with times, from the start and on the timeline (Sequence::TweenKeys)
+      ['tween in seconds, on a clock, and drawn', ->(c) {
+        c.sig * c.s.tween([0.0, 1.0, 0.25], 0.01.seconds, curve: :linear) + c.sig * c.s.tween([0.0, 0.5], 1.n64, loop: true).clocked(5/4r) + c.sig * c.s.tween(MB::Sound::Curve[0 => 0.1, 0.02 => 0.5])
+      }],
       ['tween with times and bar numbers', ->(c) {
         c.sig * c.s.tween(0 => 0.0, 1.n64 => 1.0, 3.n64 => 0.25) + c.sig * c.s.tween(c.s.bar(1.02) => 0.0, c.s.bar(1.05) => 0.5)
       }],

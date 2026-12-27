@@ -1809,7 +1809,7 @@ module MB
           }
         }
         # (one graph typed again with another lead: its clips have the last one's)
-        moved.each { |tr| @session.timeline_nodes_in(tr.graph).grep(MIDI::ClipSource).each { |s| s.ahead = tr.ahead } }
+        moved.each { |tr| @session.timeline_nodes_in(tr.graph).each { |s| s.ahead = tr.ahead if s.is_a?(MIDI::ClipSource) || s.is_a?(Sequence::Tween) } }
       end
 
       # Takes back a scene's launch that never landed (a fill's, when the form
@@ -2595,7 +2595,7 @@ module MB
         end
         ahead = lead - whole_notes(tr.nudge)
         @mutex.synchronize { tr.ahead = ahead; tr.capped = capped }
-        (timeline || @session.timeline_nodes_in(graph)).each { |s| s.ahead = ahead if s.is_a?(MIDI::ClipSource) || s.is_a?(MIDI::Transform::Place) } if graph
+        (timeline || @session.timeline_nodes_in(graph)).each { |s| s.ahead = ahead if s.is_a?(MIDI::ClipSource) || s.is_a?(MIDI::Transform::Place) || s.is_a?(Sequence::Tween) } if graph
         ahead
       end
 

@@ -889,7 +889,7 @@ module MB
       def looping_players
         list = @render_lock.synchronize { @mutex.synchronize { @players.values.select(&:current?) } }
         list.select { |p|
-          p.timeline_nodes.any? { |n| n.is_a?(MIDI::ClipSource) && n.looping? } &&
+          p.timeline_nodes.any? { |n| (n.is_a?(MIDI::ClipSource) || n.is_a?(Sequence::Tween)) && n.looping? } &&
             (p.input.respond_to?(:nodes) ? p.input.nodes : []).none? { |root|
               [root, *root.graph].any?(GraphNode::TimeLimit)
             }
@@ -2645,7 +2645,8 @@ module MB
       # is at its start (the least common multiple of their lengths), or a
       # bar if that is too long or there are no such clips.
       def clip_grid(timeline_nodes)
-        lengths = timeline_nodes.grep(MIDI::ClipSource).map(&:clip).select { |c| c.looping? && !c.launch_aligned? }.map(&:length).uniq
+        lengths = timeline_nodes.grep(MIDI::ClipSource).map(&:clip).select { |c| c.looping? && !c.launch_aligned? }.map(&:length)
+        lengths = lengths.concat(timeline_nodes.grep(Sequence::Tween).filter_map(&:loop_length)).uniq
         return @transport.bar_length if lengths.empty?
 
         lcm = lengths.reduce { |a, b| Rational(a.numerator.lcm(b.numerator), a.denominator.gcd(b.denominator)) }

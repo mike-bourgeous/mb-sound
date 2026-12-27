@@ -64,9 +64,8 @@ module MB
           return nil unless c
           return @mapped_chase[1] if @mapped_chase&.first.equal?(c)
 
-          prev = c.previous && map_note(c.previous)
           note = map_note(c.event)
-          @mapped_chase = [c, note && c.with(event: note, previous: prev)]
+          @mapped_chase = [c, note && c.with(event: note)]
           @mapped_chase[1]
         end
 

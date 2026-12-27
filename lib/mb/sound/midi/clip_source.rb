@@ -444,7 +444,6 @@ module MB
         # +time+.  False for clocked clips (their speed isn't known yet).
         def over_from_by?(start, time)
           return false if @ring_clip || @pending_swap || @clip.looping? || @clip.clocking || time.nil?
-          return @clip.length <= time.to_r if @clip.placed?
           (start || transport.position).to_r + @clip.length <= time.to_r
         end
 
@@ -549,14 +548,12 @@ module MB
           phase = looping ? pos % @clip.length : pos
           since = phase - e.start
           since += @clip.length if since < 0 && looping
-          prev = @clip.event_before(pos)
           # (the event's length from here as its length hint, like a
           # note-on read partway through its note)
           event = note_event(e, time)&.with_length_hint(Sequence::Duration.new(MB::M.max(e.length - since, 0r)))
-          elapsed = transport.seconds_of(since)
           Chase.new(
             generation: @generation, time: time, event: event, starts: since == 0,
-            previous: note_event(prev, time), elapsed: elapsed, resume: resumed?(pos, since) ? elapsed : nil,
+            resume: resumed?(pos, since) ? transport.seconds_of(since) : nil,
             index: @clip.event_index(pos)
           )
         end
@@ -671,9 +668,7 @@ module MB
         # goes on for the one it replaces (#carry_adopt): the line typed again
         # says the notes, and only what runs goes over (the clip's place, the
         # notes in progress).  +how+ is :same for a clip that reads as the one
-        # playing, :other for one with other notes, or :placed for one whose
-        # readers find their value from the clip's place alone (a tween's: no
-        # notes go over).  See Session::Carry.keep_clips.
+        # playing, or :other for one with other notes.  See Session::Carry.keep_clips.
         # +root+ is the track's clip that this one is made from, if it is, and
         # +clip+ another clip to play.
         def keep_clip(how, root: nil, clip: nil)
@@ -736,16 +731,15 @@ module MB
 
           @carried_moved = @keeps_clip == :other
           @carried_early = false # (a note played early is one in progress: #hand_notes_over)
-          @carried_sounding = nil if @keeps_clip == :placed
           here = [@lands_at && @lands_at + @ahead].freeze
           if @clip.launch_aligned?
             @carried_origin = here unless was.launch_aligned? && was.clocking.nil? == @clip.clocking.nil?
-          elsif @clip.looping? || @clip.placed?
+          elsif @clip.looping?
             @swap_anchor = nil
             @carried_origin = 0r
           else
             @swap_anchor = nil
-            @carried_origin = here if was.looping? || was.placed? || was.clocking.nil? != @clip.clocking.nil?
+            @carried_origin = here if was.looping? || was.clocking.nil? != @clip.clocking.nil?
           end
         end
         private :carry_place
@@ -972,12 +966,11 @@ module MB
         # launched at +launch+ (exact) in a graph whose first sample starts
         # at +origin+: 0 for timeline loops, +launch+ for launch-aligned
         # loops (so loop edges stay on the musical grid), +origin+ for
-        # non-looping clips (their first edge on the first sample), but for
-        # those placed on the timeline (Sequence::TweenKeys), 0 too.
+        # non-looping clips (their first edge on the first sample).
         def clip_origin(clip, launch, origin)
           if clip.launch_aligned?
             launch
-          elsif clip.looping? || clip.placed?
+          elsif clip.looping?
             0r
           else
             origin

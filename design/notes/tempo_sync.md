@@ -1,12 +1,13 @@
 # Tempo sync
 
 <!-- summary -->
-`Sequence::Duration` lengths (`3.n16`, `2.bars`) work wherever lengths do; `1.beat.hz` is a Pitch from a `Sequence::TempoNode` whose tones lock their phase to the timeline, and `sig.delay(1.n8.dotted)` follows the tempo.  `Session` finds `TimelineNode`s in every graph.  The Transport's tempo is a `Sequence::TempoMap` of steps, ramps, and followed sources; "bpm = base, tempo = live": `bpm 140` sets the base (the tempo before the first change; later changes stay), `tempo 140, over: 4.bars` (`accel`, `rit`, `tempo :pace`) changes it from a position on; all journaled and undoable, landing on exact frames, rendered in 800-run-frame cells (the same at any buffer size); seeks read the map at their target (into a ramp, the ramp plays on); meters are a map too (`meter 7, 8`).  Build-time conversions read `Sequence.current_transport`.
+`Sequence::Duration` lengths (`3.n16`, `2.bars`) work wherever lengths do; `1.beat.hz` is a Pitch from a `Sequence::TempoNode` whose tones lock their phase to the timeline, and `sig.delay(1.n8.dotted)` follows the tempo.  `Session` finds `TimelineNode`s in every graph.  The Transport's tempo is a `Sequence::TempoMap` of steps, ramps, and followed sources; "bpm = base, tempo = live": `bpm 140` sets the base (the tempo before the first change; later changes stay), `tempo 140, over: 4.bars` (`accel`, `rit`, `tempo :pace`) changes it from a position on; all journaled and undoable, landing on exact frames, the same at any buffer size; seeks read the map at their target (into a ramp, the ramp plays on); `transport.position(frame)` says where it was or will be; meters are a map too (`meter 7, 8`).  Build-time conversions read `Sequence.current_transport`.
 <!-- /summary -->
 
 ## Quick reference
 
 - Lengths `3.n16`, `2.bars`, `1.n8.dotted`; `1.beat.hz` locks a tone to the timeline; the base tempo `bpm 128`; changes `tempo 140`, `tempo 140, over: 4.bars`, `accel`, `rit`, `tempo :pace`; scenes and sections `tempo: [160, over: 4]`; meters `meter 7, 8`.
+- Where the song was, or will be: `transport.position(frame, unit: :whole_notes | :bars | :seconds)`, `transport.pieces(a...b)` (straight lines), the same on a `Clock` (Where the clock is, below).
 - Build-time conversions read `Sequence.current_transport`, never the default transport.
 - Counted lengths: `knob(:bars).bars.lfo`, `v.lfo(lfo_bars.bars)` (`Sequence::NodeDuration`, TempoNode `count:`): a tempo LFO whose cycle follows a node, phase-continuous (below).
 - Code `lib/mb/sound/sequence/duration.rb`; specs `spec/lib/mb/sound/sequence/duration_spec.rb`, `spec/lib/mb/sound/session/tempo_changes_spec.rb`; demo `bin/songs/tempo_song.rb`; help `help :tempo`.
@@ -43,6 +44,16 @@ Clocks (`MB::Sound::Clock`, arrangement.md "Clocks") count **run frames**, not b
 
 Not raw frames since the session started, because a live session keeps rendering while it idles between commands, for however long the performer types, and a take replay doesn't reproduce those wall-clock gaps (its lines land on timeline positions); counting only frames where the timeline moved makes the live run and every replay agree on each clock's phase, exactly, at any buffer size.  Takes that start after the timeline already ran record the run frame and odometer (`run_frame:`, `odometer:` in the start state) and replays restore them.  Not bars, because a clock's whole point is to keep its own time through tempo changes, seeks, and relaunches (a bowl loop of 19.7 s comes back where it would have been).
 
+### Where the clock is: `position(frame)` and `pieces(frames)`
+
+What reads the song's time asks for it; nothing keeps a copy (tween-clock-2).  `Transport#position(frame)` and `Clock#position(frame)` are pure functions of a session frame, exact, in any order.  `#pieces(a...b)` gives the same for a block, as lines: from, to, the position at from, and the step per frame (0 while it stands).
+
+- **Kept once:** `Sequence::Bends`, a row wherever the line bends or jumps (a tempo, a pause and its end, a seek, a meter, and in a ramp every 800 frames): frame, run frame, odometer, position, the song's seconds, speed, meters.  The Session writes it at each span, before the knobs move (`Session::Clocks#note_bend`); clocks read their tempo points from it.  `Bends::LIMIT` 4,096 rows: a whole set at steady tempos, 68 s of a tempo that never rests, and as many cells of a clock whose speed moves (`Clock::MAX_CELLS`).  An older frame raises in scripts and specs; live, the oldest row answers and it is said once.
+- **What comes** is walked through the tempo map as the Session will play it (`Transport#tempo_cells`, also `frames_to_position`), as if nothing were typed meanwhile.  A tempo or a clock that follows a knob can't be read ahead: it stays what it is.
+- **Units:** whole notes, bars (through the meter map there was at that frame), and the song's seconds, which go on from bend to bend and are read from the tempo map after a seek.  Not covered: `bpm` typed while a tween in seconds plays, and then a seek: the map's past changed, so its start is off until it is launched again.
+- Outside a Session, `Clock::Free` keeps the same log of the frames read.
+- Measured on 240 random histories (tempos, ramps, a followed tempo, pauses, seeks, meters, waiting lines) in random buffers: 1.5 million frames asked afterwards, all as the Session had them then.
+
 ### Tempo maps
 
 The Transport's tempo is a function of timeline position: `Sequence::TempoMap` (a frozen value) holds segments, each from a position on: a **step** (a constant BPM), a **ramp** (from a BPM to a BPM over a length in whole notes, shaped by a Curve; afterwards the target holds), or a **follow** (a source read as BPM: a Session knob name, a Knob, or a `MIDI::Param` such as `4.bars.lfo.at(150..180)`).  A map with one step at `-Infinity` is a constant tempo, and every path then takes the constant-tempo route.
@@ -71,6 +82,8 @@ The Session integrates it as the clocks do (`Session::Clocks`): spans are split 
 - Name collisions: `MB::Sound::Tempo` (the value class) and `Numeric#bpm` (`138.75.bpm`) are values; `Structure::Result#tempo`/`#bpm`, `Genre::Template#tempo`, `genre(:dnb, tempo: 174)`, and clocked `tempo:` options are readers and keywords for a value (nouns).  The genre builder's `tempo 174, range: 170..176` is a declaration on its own receiver (`Genre::Builder`, the template's default tempo, applied by `Template#setup` with `bpm`).
 
 ### Seeks, history, and quiet maps
+
+A tempo line that a seek jumps over (`at_bar(9) { tempo 60 }`, then `seek 17`) counts from its own bar: the map is the one of the song played through, so a seek back to bar 13 plays at 60 (`Transport#tempo_from`, the one place that says so; his to confirm).  Until tween-clock-2 it counted from where the seek landed, and from the next buffer on: the Session now runs jumped-over lines before the span they land in takes its tempo (`#run_jumped_lines`; a session with a scheduler thread still hears them when that thread has run them).
 
 The map keeps its history (`TempoMap#with` forgets only segments at or after a new one, like the meter map; a step at or before position 0, or to the tempo already in effect, adds nothing), and `Transport#seek` sets the tempo the map has at the target: inside a ramp, the ramp's tempo there, and the ramp plays on; before a later change, the tempo before it, and the change again where it was.  The reason: "the tempo at a seek target is what the ramp reaches there, so seeks and takes agree".  A followed source in effect at the target is read on the next cell.  The key map still collapses on seeks (a key set live isn't undone by jumping back).  Maps assigned whole (`Transport#tempo_map=`, a MIDI file's) are read the same way as any other.
 

@@ -116,7 +116,7 @@ module MB
           TRIGGERS = %w[Notes::Trigger Notes::KeyTrigger Notes::LegatoTrigger GraphNode::Dust].freeze
           # (always control signals, wherever they are)
           CONTROL = %w[
-            Notes::Glide Notes::Frequency Notes::Number Notes::Trigger Notes::KeyTrigger Notes::LegatoTrigger Bass808::Turns Sequence::TempoNode SQ80::TimeScale
+            Notes::Glide Notes::Frequency Notes::Number Notes::Trigger Notes::KeyTrigger Notes::LegatoTrigger Bass808::Turns Sequence::TempoNode Sequence::Tween SQ80::TimeScale
             Notes::Gate Notes::PitchMark Notes::FlamMark Notes::Lift
             GraphNode::Drift GraphNode::Constant GraphNode::Knob GraphNode::Knob::Reader Unison::Detune Unison::Detune::Output
           ].freeze
@@ -126,7 +126,7 @@ module MB
             'GraphNode::FourPole' => 'lp4', 'GraphNode::DiodeLadder' => 'diode', 'Notes::NoteEnvelope' => 'env', 'Envelope' => 'env',
             'GraphNode::ChannelMixer::Unison' => 'unison', 'GraphNode::Reverb' => 'reverb', 'GraphNode::Chorus' => 'chorus',
             'GraphNode::Dynamics' => 'compress', 'GraphNode::Formant' => 'formant', 'GraphNode::FilterBank' => 'filter_bank', 'GraphNode::FilterBank::Router' => 'filter_bank', 'GraphNode::ModalResonator' => 'resonate',
-            'GraphNode::Resonator' => 'ping', 'Notes::Glide' => 'glide', 'GraphNode::Decimator' => 'decimate',
+            'GraphNode::Resonator' => 'ping', 'Notes::Glide' => 'glide', 'Sequence::Tween' => 'tween', 'GraphNode::Decimator' => 'decimate',
             'GraphNode::ChannelMixer::Pan' => 'pan', 'GraphNode::Drift' => 'drift', 'GraphNode::SampleHold' => 'sample_hold',
             'GraphNode::Dust' => 'dust', 'GraphNode::MultitapDelay' => 'multitap', 'GraphNode::FeedbackLoop' => 'feedback',
             'GraphNode::Sounding' => 'sounding', 'GraphNode::Quantize' => 'quantize', 'GraphNode::Dynamics::Limiter' => 'limit',
@@ -433,6 +433,7 @@ module MB
                 elsif lfo?(n) || sc == 'GraphNode::Drift' then [:mod, 'lfo']
                 elsif MODULATORS.include?(sc) then sig ? (sc == 'GraphNode::Dust' ? [:source, nil] : [:fx, 'crush']) : [:mod, nil]
                 elsif sc == 'Notes::Glide' then [:source, 'pitch']
+                elsif sc == 'Sequence::Tween' then [:mod, nil]
                 elsif OSCILLATORS.include?(sc)
                   if sig then [:source, nil]
                   elsif sc == 'Notes::KeyedTone' then [:source, 'FM operator']

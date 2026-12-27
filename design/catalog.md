@@ -138,6 +138,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 ### Time, length, and units
 
 - `until/for(length)` Returns a node that plays this node for length, then ends, cutting it off
+- `clocked(clock)` Puts a tween on a clock: a tempo, a ratio, seconds, or a named clock
 - `and_then(*sources)` Plays sources (other graph nodes) after this node runs out of data
 - `ringdown` Plays this node, then silence forever so effects ring out (Ringdown)
 - `sounding(hold:, fade:)` A gate that is 1 while this node makes sound (GraphNode::Sounding)
@@ -226,7 +227,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `:tempo` Tempo, tuning, and the timeline: bpm tempo tap_tempo accel rit meter rewind seek bar transport tuning
 - `:schedule` Scheduling: at_bar after every scheduled cancel reset_scheduler marker at_marker
 - `:key` The session key and modes: key mode modes scale .degrees .snap .lock .key
-- `:clocks` Clocks: loops in seconds, clips at their own tempo: clock clocks gear .clocked .follow
+- `:clocks` Clocks: loops in seconds, clips at their own tempo: clock clocks gear .follow
 - `:at` at: by the type of what you give it
 - `:over` over: a span
 

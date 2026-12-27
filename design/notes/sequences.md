@@ -191,7 +191,7 @@ A generator such as the chord pad starts one chord per cycle, so an `:alternate`
 ### Clips on clocks
 
 - `clip.clocked(x)` (`Sequence::Clocked`, `lib/mb/sound/sequence/clocked.rb`; aliases `clock`, `clocked_at`; by type `clip.at(x)`, `clip.over(x)`, `clip % x` through ArgTypes tables) plays a clip on a clock: its own tempo (`138.75.bpm`), a ratio of the session tempo (`5/4r`), a loop period (`19.7.seconds`: the whole loop spans it), or a named Session clock (`:tide`).
-- The clock is carried through every transform (`Clocked.carry!`, like PlayedBy), graphs print the canonical `clocked(...)`, and `ClipSource` reads the clip piece by piece from the clock (exact, same at any buffer size).  Details, session time, and documents: arrangement.md, Clocks; the classifier: arg_types.md.
+- The clock is carried through every transform (`Clocked.carry!`, like PlayedBy), graphs print the canonical `clocked(...)`, and `ClipSource` reads the clip piece by piece from the clock (exact, same at any buffer size).  A tween of a clocked clip (`.clocked(x).tween`, or `tween(...).clocked(x)`) is on the clock too (curves.md, Where a tween is).  Details, session time, and documents: arrangement.md, Clocks; the classifier: arg_types.md.
 
 ### Controller lanes
 

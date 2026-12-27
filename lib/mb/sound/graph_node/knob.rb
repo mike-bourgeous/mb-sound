@@ -1782,7 +1782,7 @@ module MB
           read = nodes.filter_map { |n| n.is_a?(Reader) ? n.knob : (n if n.is_a?(Knob)) }.uniq(&:__id__)
           nodes = nodes.grep(Sequence::TimelineNode).uniq
           if transport
-            nodes.each { |n| n.start_at(0r, origin: 0r, launch: 0r, transport: transport) }
+            nodes.each { |n| start_followed(n, time, transport) }
           end
           pure = transport && time && map.nil? && Knob.timeline_pure?(node) ? node : nil
           curve = curve.nil? || curve == :linear ? nil : MB::Sound::Curve[curve]
@@ -1819,7 +1819,7 @@ module MB
           seg = state.dup
           if transport
             seg.time = time
-            seg.timeline_nodes.each { |n| n.start_at(0r, origin: 0r, launch: 0r, transport: transport) }
+            seg.timeline_nodes.each { |n| start_followed(n, time, transport) }
           end
           seg.start = frame
           seg.glide = (glide if glide && glide > 1)
@@ -1829,6 +1829,12 @@ module MB
           seg.last = last
           rejoin(seg.source)
           add_segment(seg)
+        end
+
+        # Starts timeline node +n+ for a follow that lands at +time+: a tween
+        # there, for good; others count from the turn (TimelineNode).
+        private def start_followed(n, time, transport)
+          n.start_followed(time || transport.position, transport: transport)
         end
 
         # Moves +source+, which nothing read for a while, to where the others

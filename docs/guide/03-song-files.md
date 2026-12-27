@@ -87,10 +87,10 @@ end
 ```
 
 With `bar`, starting or seeking anywhere finds the value of that bar.
-(A tempo change in the middle of a step isn't followed yet: the step keeps
-the time it began with.)  Without `bar`, the times count from where the
-sound starts: `tween(0 => 300.hz, 4 => 3000.hz)` opens over its first four
-bars.
+Without `bar`, the times count from where the sound starts: `tween(0 =>
+300.hz, 4 => 3000.hz)` opens over its first four bars.  Either way it goes
+with the song: when the tempo changes on the way, it still arrives on its
+bar.
 
 Now from the command line:
 

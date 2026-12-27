@@ -339,10 +339,12 @@ module MB
         `tween([300.hz, 3000.hz], over: 8.bars)`.  Or give each value its
         time, as in `turn`: `tween(0 => 300.hz, 8 => 3000.hz, 12 =>
         800.hz)` in bars (or lengths) from the start, or the song's bar
-        numbers, `tween(bar(1) => 300.hz, bar(33) => 3000.hz)`: a launch,
-        a seek, or the line typed again finds the value of its bar.  (A
-        step under way doesn't follow a tempo change, a pause, or a `meter`
-        change yet.)
+        numbers, `tween(bar(1) => 300.hz, bar(33) => 3000.hz)`.  A tween
+        is where the song is, through `accel`, `pause`, and `seek`; steps
+        in seconds (`tween([0, 1], 10.seconds)`) stay seconds.  A curve
+        drawn in bars is one too: `tween(Curve[0 => 200.hz, 8 => 4000.hz])`.
+        `.clocked(x)` puts it on a clock instead, as it does a clip
+        (`help :clocks`): `tween([0, 1], 8.bars, loop: true).clocked(:tide)`.
         `curve:` may be a list, one per step, cycling like the steps
         (breakpoint automation, each segment with its own shape: `:hold
         :linear :fast :slow :smooth :sharp`), and so may a glide's `shape:`, one
@@ -364,6 +366,9 @@ module MB
       end
       example 'a line where only the slid note has no attack' do
         bg :try, seq(D2, D2, ~F2, A1).n8.loop.synth(voices: 1) { |v| v.hz.glide(60.ms, legato: true).saw.at(-10.db).lp4(900) * v.env(0.002, 0.3, 0, 0.02).legato }.until(2.bars)
+      end
+      example 'a sweep on its own clock: up and down every 1.7 seconds, whatever the tempo' do
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar, loop: true).clocked(1.7.seconds)).until(2.bars)
       end
       example 'a filter that opens over a bar and stays open (a one-shot tween)' do
         bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar)).until(2.bars)

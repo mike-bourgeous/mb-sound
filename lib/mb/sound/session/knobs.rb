@@ -1218,6 +1218,10 @@ module MB
         end
         private :far?
 
+        # The first frame of what reads now: a knob's, a player's, or the
+        # span's (Sequence::Tween).
+        def frame_read = @knob_frame || @player_frame || @span.frame
+
         # Runs the block with #knob_frame set to +frame+ (a knob following a
         # Session knob from inside the span: GraphNode::Knob#render), then
         # puts it back.  Returns the block's value.

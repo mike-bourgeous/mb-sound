@@ -26,7 +26,9 @@ module MB
       module NumberOnly
         # { call => { argument => reason } }
         SETTINGS = {
-          'tween' => { 0 => 'keyframe values are data (a Tween steps through numbers or Pitches); tween a knob instead' },
+          'tween' => { 0 => 'keyframe values are data (a Tween steps through numbers or Pitches); tween a knob instead',
+                       :** => 'keyframe values with times (0 => 0.2, bar(9) => 0.8) are data too; tween a knob instead' },
+          'bar' => { 0 => 'a bar number (bar(9), a tween\'s time) is a place in the song' },
           'constant' => { self: 'the number of a constant node: a param is already one, so write the param' },
           'oct' => { self: 'an amount in octaves (0.5.oct) is a unit value; a param of octaves is a plain number with unit: "oct", ' \
                            'whose unit a map node reads (the init voice\'s fenv)' },
