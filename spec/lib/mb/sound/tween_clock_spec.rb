@@ -150,6 +150,15 @@ RSpec.describe 'Tweens that keep time' do
       end
     end
 
+    # (it stayed at 0.20 where 0.40 belongs: the seconds since the step began were
+    # counted at one tempo and read at the other)
+    it 'lands with a seek past a tempo that was scheduled on the way' do
+      TWEEN_CLOCK_SIZES.each do |size|
+        script = [[2400, "at_bar(1.7) { tempo 60 }; bg :x, #{rise}, on: :now, fade: 0"], [20_000, 'seek 5'], [20_000, 'seek 2'], [20_000, 'seek 7.3']]
+        expect(follow(size, script, up, BARS)[1]).to be < 1e-5, size.to_s
+      end
+    end
+
     it 'is where the song is as a followed knob, on a master, and in a planned graph' do
       s = session
       run(s, "bg :song, 0.constant, on: :now; knob :k, 0.0, range: 0..1, smooth: 0; bg :x, knob(:k) * 1, on: :now, fade: 0; turn :k, #{rise}")

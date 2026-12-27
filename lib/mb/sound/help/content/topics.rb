@@ -401,31 +401,63 @@ module MB
         Draw your own by its points, x to value: `Curve[0 => 0, 0.2 => 1,
         0.6 => 0.3, 1 => 0]`.  It runs in straight lines from point to
         point, both numbers read as you typed them, and holds its ends.
-        `curve: :smooth` rounds every stretch and `curve: [:fast, :hold]`
-        gives each its own in turn, as in `tween`; two values make a jump,
-        `0.5 => [1, -1]` (it arrives at 1 and leaves from -1).  Values may
-        be frequencies (even in pitch between points), levels (`-6.db`,
-        even in dB), or octaves.
+        `curve: :smooth` rounds every stretch, `curve: :through` goes
+        smoothly through your points and never past them, and a shape in a
+        point is for the way from it to the next: `0.2 => [1, :fast]`,
+        `0.6 => [0.3, :hold]`.  Two values make a jump, `0.5 => [1, -1]`
+        (it arrives at 1 and leaves from -1; `[1, -1, :hold]` with a
+        shape).  Values may be frequencies (even in pitch between points),
+        levels (`-6.db`, even in dB), or octaves.
 
-        A signal goes through one with `ease`, or with `aease` where it is
-        a control (an LFO, a knob): exact, not antialiased.  A phasor
-        through one is an LFO you drew.  `around(800.hz, 1.oct, curve:
-        Curve[...])` bends what moves a setting: with `v.keytrack`,
-        octaves from C4, that is key scaling with a bend in it.
+        What reads a curve says what its x are:
+
+        `tween(way)` plays it once along the song: x are bars, or the
+        lengths or seconds you drew it in (`loop: true` goes round).
+
+        `wob.lfo` goes round again and again: x are seconds, or lengths
+        that follow the song (`Curve[0 => 200.hz, 1.beat => 3000.hz, 1.bar
+        => 200.hz].lfo`).  `wob.lfo(1.bar)` or `wob.lfo(2.hz)` gives it a
+        rate, x from 0 to 1.
+
+        `110.hz.wavetable(wave)` is an oscillator, x one cycle from 0 to 1.
+        It takes out the DC and levels it; one that ends before 1 goes back
+        to its first point, by the last point's shape.
+
+        `sig.ease(fold)` puts a signal through one, `aease` where it is a
+        control (an LFO, a knob): exact, not antialiased.  x are the
+        signal's own numbers, and it holds its ends.
+
+        `v.keytrack.around(800.hz, 1.oct, curve: Curve[C2 => -1, C4 => 0,
+        C6 => 0.5])` is key scaling: x are notes, Hz, or octaves from C4.
+
         `tremolo(1.n8, shape: Curve[...])` draws the level over a cycle, 1
-        full and -1 all the way down.  `plot Curve[...]` shows one, and
-        `overlay` several.
+        full and -1 all the way down.
+
+        `compand(squash)` and `shape_db(squash)` read levels, in dB both
+        ways: `Curve[-60.db => -60.db, -20.db => -16.db, 0.db => -10.db]`.
+
+        A curve in units that its reader has no use for is an error, unless
+        you add `.fit`: `knob(:scrub).aease(Curve[0 => 200.hz, 8.bars =>
+        6000.hz].fit)` plays the sweep by hand, over all of the knob.  In a
+        wave `.fit` stretches the values too, to -1 to 1.
+
+        `curve.at(2.bars)` is its value at a place.  `plot Curve[...]`
+        shows one, and `overlay` several.
       TEXT
-      dsl :ease, :aease, :around, :tremolo, :smooth
+      dsl :ease, :aease, :around, :tremolo, :wavetable, :compand, :shape_db, :smooth
       note :curves
       see :envelopes, :effects, :plots
       example 'a filter LFO drawn by its points: up fast, down in two steps' do
-        lfo = 1.bar.hz.phasor.aease(Curve[0 => 200.hz, 0.2 => 3000.hz, 0.6 => 600.hz, 1 => 200.hz])
-        bg :try, 55.hz.saw.at(-16.db).lp4(lfo, resonance: 0.4).until(2.bars)
+        wob = Curve[0 => 200.hz, 0.2 => [3000.hz, :fast], 0.6 => [600.hz, :hold], 1 => 200.hz]
+        bg :try, 55.hz.saw.at(-16.db).lp4(wob.lfo(1.bar), resonance: 0.4).until(2.bars)
+      end
+      example 'a wave drawn by its points, straight, then through them' do
+        points = { 0 => 0, 0.1 => 1, 0.4 => -0.4, 0.6 => 0.7, 0.8 => -1 }
+        bg :try, 55.hz.wavetable(Curve[points]).at(-16.db).until(1.bar).and_then(55.hz.wavetable(Curve[points, curve: :through]).at(-16.db).until(1.bar))
       end
       example 'key scaling: bass notes dark, the top only a little brighter' do
         keys = seq(A1, A2, A3, A4, A5, A4, A3, A2).n8.loop
-        bg :try, keys.synth(voices: 2) { |v| v.hz.saw.at(-15.db).lp4(v.keytrack.around(1200.hz, 2.oct, curve: Curve[-2 => -1, 0 => 0, 2 => 0.2])) * v.amp_env }.until(2.bars)
+        bg :try, keys.synth(voices: 2) { |v| v.hz.saw.at(-15.db).lp4(v.keytrack.around(1200.hz, 2.oct, curve: Curve[C2 => -1, C4 => 0, C6 => 0.2])) * v.amp_env }.until(2.bars)
       end
       example 'a tremolo with a jump in it: a chop, then a swell' do
         bg :try, 110.hz.saw.at(-16.db).lp4(1500).tremolo(1.n4, depth: 0, law: :linear, shape: Curve[0 => 1, 0.25 => [0.6, -1], 0.5 => -1, 1 => 1], smooth: 3.ms).until(2.bars)

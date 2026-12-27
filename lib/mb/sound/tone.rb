@@ -825,7 +825,8 @@ module MB
 
       # Makes a MB::Sound::Wavetable this tone's waveform: +table+ is
       # anything Wavetable.[] accepts (a Wavetable, a library name like
-      # :saw, a sound file, samples) or a Wavetable::KeyMap.  A cycle-mode
+      # :saw, a sound file, samples, a curve you drew: `Curve[0 => 0, 0.2 => 1,
+      # 0.6 => -0.8, 1 => 0]`) or a Wavetable::KeyMap.  A cycle-mode
       # table plays one cycle per period, with +scan+ (0..1, a number or a
       # graph node; a Tone without an amplitude scans 0..1) morphing across
       # its frames; a sample-mode table plays its sound at this tone's pitch
@@ -869,6 +870,9 @@ module MB
       #     t = Wavetable.from_file('sounds/piano_120hz_b2.flac', mode: :sample, root: 120)
       #     play E3.wavetable(t)
       def wavetable(table, scan: nil, interpolation: nil, scan_wrap: false)
+        if table.is_a?(MB::Sound::Curve) && @lfo
+          raise ArgumentError, "An LFO along a curve is #{table.to_ruby || 'curve'}.lfo(1.bar), as drawn; wavetable makes a sound of it, without its DC and leveled"
+        end
         table = MB::Sound::Wavetable.for(table)
         tables = table.is_a?(MB::Sound::Wavetable::KeyMap) ? table.tables : [table]
         tables.each { |t| t.interpolation_code(interpolation) } # checks the name

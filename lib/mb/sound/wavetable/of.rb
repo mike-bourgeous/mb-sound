@@ -15,6 +15,7 @@ module MB
         #   sample, called once per sample of a +size+-sample cycle
         # - a cycle-mode Wavetable (its frames)
         # - a Numo::NArray: one cycle (1D, any length) or one per row (2D)
+        # - a Curve: one cycle, x from 0 to 1 (Curve::Reading.cycle)
         #
         # Frames keep at most (+size+ - 1) / 2 harmonics, are lined up in
         # time (+align+, as .from_samples does), and are band-limited per
@@ -52,6 +53,42 @@ module MB
           table
         end
 
+        # The most .from_curve raises a wave by: one that is nearly flat stays
+        # quiet, rather than turning into the noise of its last digits.
+        CURVE_RAISE = 10**(24 / 20.0)
+
+        # The table whose one cycle is +curve+: a drawn one with plain x within
+        # 0 to 1 and plain values, or one with Curve::Points#fit.  One that ends
+        # before 1 goes on to its first point, and what joins the points sees
+        # round the end.
+        #
+        # What belongs to a sound and not to the curve is done here: its DC goes,
+        # and it is brought to the library saw's loudness (Loudness), raised by at
+        # most CURVE_RAISE.
+        #
+        #     110.hz.wavetable(Curve[0 => 0, 0.2 => 1, 0.6 => -0.8, 1 => 0, curve: :through])
+        def from_curve(curve, size: 2048)
+          key = [:from_curve, curve, size].freeze
+          if (made = @of_lock.synchronize { @of_made[key] })
+            return made.clone
+          end
+          row = curve_spectrum(curve, size)
+          row[0] = 0
+          db = Loudness.frame_db(row)
+          raise ArgumentError, "wavetable: this curve is flat (#{curve.inspect}), so it makes no sound" unless db > -200
+          row = row * [10**((Loudness.reference_db - db) / 20.0), CURVE_RAISE].min
+          table = new(spectra: Numo::DComplex.vstack([row]), size: size, name: 'curve')
+          @of_lock.synchronize {
+            @of_made[key] = table
+            @of_made.shift while @of_made.length > OF_KEPT
+          }
+          table.clone
+        end
+
+        # Samples of a curve for each of the table's, so that its corners and
+        # jumps don't fold into the harmonics.
+        CURVE_FINER = 16
+
         # Tables .of keeps (the most recently made), so the same call
         # again (each Synth lane of a preset calls wavetable_of: digibrass's
         # two tables were ~1.6 ms a lane, ten lanes a build) copies one
@@ -71,6 +108,7 @@ module MB
             when Symbol then [:named, src, named(src)]
             when Array then src.all? { |a| a.is_a?(Numeric) && a.real? } ? src.dup.freeze : (return nil)
             when Wavetable then [:table, src]
+            when Curve then [:curve, src]
             else return nil
             end
           }
@@ -116,6 +154,8 @@ module MB
               raise ArgumentError, "Wavetable.of source #{index + 1}: an Array is harmonic amplitudes (numbers, first for harmonic 1), got #{s.inspect[0, 60]}"
             end
             rows_of(Builder.spectra_from_harmonics(s))
+          when Curve
+            [curve_spectrum(s, size, call: :wavetable_of, at: index)]
           when Proc, Method
             cycle = Numo::DFloat.cast(Array.new(size) { |k| Float(s.call(k.to_f / size)) })
             rows_of(Builder.spectra_from_frames(cycle))
@@ -128,6 +168,17 @@ module MB
               "Wavetable.of source #{index + 1} (#{s.class}): give a table name (#{names.first(4).map(&:inspect).join(', ')}, ...), " \
               'harmonic amplitudes ([1, 0.5, 0.33]), a function of phase (->(p) { ... }), a Wavetable, or samples (a Numo::NArray)'
           end
+        end
+
+        # The spectrum of one cycle of +curve+ (see .from_curve), up to half of
+        # +size+.
+        def curve_spectrum(curve, size, call: :wavetable, at: 0)
+          c = Curve::Reading.cycle(curve, call: call, at: at, values: -1.0..1.0)
+          n = size * CURVE_FINER
+          x = (Numo::DFloat.new(n).seq + 0.5) / n
+          row = rows_of(Builder.spectra_from_frames(c.map(x)))[0][0..(size - 1) / 2]
+          # (the samples are half a step late, so a jump falls between two)
+          row * Numo::NMath.exp(Numo::DComplex.new(row.length).seq * Complex(0, -Math::PI / n))
         end
 
         def table_spectra(t, what)

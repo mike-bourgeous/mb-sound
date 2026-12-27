@@ -60,10 +60,9 @@ module MB
         #   times), or nil.
         def initialize(curve:, unit: :whole_notes, ends: nil, align: :timeline, whole: 0r, pace: 1r, redraw: nil, clock: nil, name: 'tween', transport: nil, sample_rate: 48000)
           @spec = { curve: curve, unit: unit, ends: ends, align: align, whole: whole, pace: pace, redraw: redraw, name: name, transport: transport }.freeze
-          @curve = curve
+          @curve = curve.ready
           @unit = unit
-          @first = curve.domain.begin.to_r
-          @loop = ends && ends - @first
+          @loop = ends
           @align = align
           @whole = whole
           @pace = pace
@@ -132,7 +131,7 @@ module MB
           if frame.nil?
             raise ArgumentError, 'A tween on a clock, or in seconds, has its value at a frame (value_at(frame: n))' if pos.nil? || @clocking || @unit == :seconds
             x = @unit == :bars ? (transport || self.transport).bar_at(pos) : pos.to_r * @scale - (@start || 0)
-            return @curve.value((@loop ? x + back(x) : x).to_f)
+            return @curve.walk(@loop ? x + back(x) : x, 0, 0).value
           end
           v = values(frame, 1)
           v.is_a?(Numeric) ? v : v[0]
@@ -365,7 +364,7 @@ module MB
         end
 
         # What takes +x+ back into the loop.
-        def back(x) = @first + (x - @first) % @loop - x
+        def back(x) = x % @loop - x
 
         # One of two SFloats of +count+ samples, in turn (the last block's
         # stays as it was while the next is made).

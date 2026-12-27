@@ -13,6 +13,9 @@ module MB
       # Curve::Points) reads the input as its x and gives its values, both as
       # typed: its input range is the curve's own unless given another, which
       # stretches it.  Values in a unit come out in it (Hz, a gain, octaves).
+      # A curve over notes reads a key or a frequency, and any other with units
+      # for x is refused unless it is stretched (Curve::Points#fit), over the
+      # source's own range or the input range given (Curve::Reading.signal).
       #
       # Inputs outside the input range (+edges+):
       # - :clamp (default) - hold the curve's end values
@@ -62,7 +65,7 @@ module MB
         %i[in_low in_high out_low out_high].each_with_index do |name, i|
           param name, ->(node) { node.range_span(i) }, role: :level, deliver: true, place: [name],
             description: ['Input where the curve starts', 'Input where the curve ends', 'What it gives at the start', 'What it gives at the end'][i],
-            read: -> { (i < 2 ? @input : @output).then { |x| i.even? ? x.begin : x.end } unless i >= 2 && @curve.unit }, write: ->(v) { turn_range(i, v) }
+            read: -> { (i < 2 ? @input : @output).then { |x| i.even? ? x.begin : x.end } unless @whole_call || (i < 2 ? @convert : @curve.unit) }, write: ->(v) { turn_range(i, v) }
         end
         option :curve, -> { MB::Sound::Curve.names }, role: :shape, place: [:curve], description: 'Its shape', prepare: -> { MB::Sound::Curve.prepare_names },
           read: -> { @curve_name if @curve_options.empty? && @code_edges != :none }, write: ->(name) { self.curve = name }
@@ -70,12 +73,13 @@ module MB
           read: -> { @curve_options[:overshoot]&.to_f }, write: ->(v) { turn_curve(:overshoot, v) }
         param :cycles, -> { (0.5..12.0).at(3.0) }, role: :shape, deliver: true, pace: CURVE_PACE, place: [:cycles], description: 'How often the curve swings',
           read: -> { @curve_options[:cycles]&.to_f }, write: ->(v) { turn_curve(:cycles, v) }
-        option :edges, ->(node) { node.edge_choices }, role: :shape, description: 'What the curve does past its ends', read: -> { @edges }, write: ->(e) { @edges = e; refresh }
-        option :symmetric, [false, true], role: :shape, description: 'The same curve below zero, upside down', read: -> { @symmetric }, write: ->(on) { @symmetric = on; refresh }
-        option :antialias, [true, false], role: :tone, place: { nil => :antialias, aease: nil, ashape_curve: nil }, description: 'Antialiased (half a sample late), or plain', write: ->(on) { @antialias = on; refresh }
+        option :edges, ->(node) { node.edge_choices }, role: :shape, description: 'What the curve does past its ends', read: -> { @edges unless @whole_call }, write: ->(e) { @edges = e; refresh }
+        option :symmetric, [false, true], role: :shape, description: 'The same curve below zero, upside down', read: -> { @symmetric unless @whole_call }, write: ->(on) { @symmetric = on; refresh }
+        option :antialias, [true, false], role: :tone, place: { nil => :antialias, aease: nil, ashape_curve: nil }, description: 'Antialiased (half a sample late), or plain', read: -> { @antialias unless @whole_call }, write: ->(on) { @antialias = on; refresh }
         exempt :range, :input, :output, 'their ends: in_low, in_high, out_low, out_high'
         exempt :written, 'how the call said its curve'
         exempt :branch, 'its source, as the cable that makes it reads it (MapNode)'
+        exempt :reading, 'how its source\'s numbers become the curve\'s x (MapNode, Curve#lfo)'
 
         # Curve sources of the C kernel (:db is GraphNode::DbShaper's
         # dB-domain curve, piecewise power laws on the signed input).
@@ -113,13 +117,20 @@ module MB
         # Shapes +source+ through +curve+ (anything Curve.from takes) from
         # +input+ (nil for the curve's own) to +output+ (Ranges; a number n
         # means 0..n) with +edges+ (see the class description).  +branch+ is
-        # +source+'s sampler where the caller has one.
-        def initialize(source, curve:, input: nil, output: nil, edges: :clamp, symmetric: false, antialias: true, written: nil, branch: nil)
+        # +source+'s sampler where the caller has one, and +reading+ how the
+        # curve reads it (a Curve::Reading::Signal).
+        def initialize(source, curve:, input: nil, output: nil, edges: :clamp, symmetric: false, antialias: true, written: nil, branch: nil, reading: nil)
           @source = branch || source.get_sampler
           @reads_real = !branch.nil? # (a cable reads a complex source's real part: MapNode)
           @sample_rate = @source.sample_rate
           @curve = curve.is_a?(MB::Sound::Curve) ? curve : MB::Sound::Curve.from(curve)
           raise ArgumentError, 'A curve shaper needs a curve' if @curve.nil?
+          @reading = reading || MB::Sound::Curve::Reading.signal(@curve, source, input: input, call: antialias ? :ease : :aease)
+          @curve = @reading.curve
+          input = @reading.input
+          @convert = !@reading.convert.nil?
+          @travel = @reading.travel
+          @whole_call = @reading.whole # (a call that says all of it: no setting of this node's has a place there)
           if output && @curve.unit
             raise ArgumentError, "This curve gives #{MB::Sound::Curve::Points::UNITS[@curve.unit]} already (#{@curve.inspect}), so it takes no out: or range:"
           end
@@ -139,6 +150,11 @@ module MB
             raise ArgumentError, "A symmetric curve shaper reads a curve from 0 up (this one starts at #{@curve.domain.begin}; in: gives another range)"
           end
           @input = input ? CurveShaper.range(input, 'input') : CurveShaper.own_input(@curve)
+          # (a phase goes round: what joins the points sees the first after the last)
+          if @curve.points && @curve.through? && (@edges == :wrap || (@input == (0.0..1.0) && CurveShaper.phase?(source)))
+            @curve = @curve.closed
+          end
+          @code_input = @input
           @output = CurveShaper.range(output || (0.0..1.0), 'output')
 
           refresh
@@ -221,7 +237,7 @@ module MB
           kwargs = c.kwargs.dup
           %i[in out].each { |k|
             was = c.kwargs[k] || c.kwargs[:range]
-            was = was ? CurveShaper.range(was, k.to_s) : (k == :in ? CurveShaper.own_input(@curve) : 0.0..1.0)
+            was = was ? CurveShaper.range(was, k.to_s) : (k == :in ? @code_input : 0.0..1.0)
             low, high = %i[low high].map { |e| :"#{k}_#{e}" }
             fit_pair(values, low, high, was.begin, was.end) { |lo, hi| k == :out || lo != hi }
             lo = turned_value(values, low)
@@ -325,6 +341,7 @@ module MB
           end
 
           @buf = Numo::SFloat.zeros(data.length) if @buf.nil? || @buf.length != data.length
+          @steady_in.clear if @convert && travel_moved?
           unless @antialias
             # A steady input (the same frozen buffer again with the same
             # generation, e.g. a held Notes value like v.velocity; see
@@ -346,9 +363,19 @@ module MB
           end
 
           @buf[0..] = data unless MB::Sound::Kernels.copy(@buf, data)
+          @reading.convert!(@buf) if @convert
           p = @params
           Kernels.shape_curve(@buf.inplace!, p[:form], p[:coeffs], p[:ti], p[:tfl], p[:tfr], p[:map], p[:edges], @symmetric, @state).not_inplace!
         end
+
+        # True once where the knob it reads has another range or scale now.
+        def travel_moved?
+          travel = @reading.travel
+          return false if travel.equal?(@travel)
+          @travel = travel
+          true
+        end
+        private :travel_moved?
 
         def to_s
           "#{super} -- #{@node_type_name}(#{@curve}, #{@input} -> #{@output}, #{@edges}#{', symmetric' if @symmetric})"
@@ -359,7 +386,9 @@ module MB
         def plain(data)
           return plain_reused(data) unless @symmetric
 
-          x = (Numo::DFloat.cast(data) - @plain_lo) * @plain_scale
+          x = Numo::DFloat.cast(data)
+          x = @reading.convert!(x.dup) if @convert
+          x = (x - @plain_lo) * @plain_scale
           y = @plain_curve.map_edges(x.abs, @edges)
           neg = x.lt(0)
           y[neg] = -y[neg] if neg.any?
@@ -382,6 +411,7 @@ module MB
           sc = @plain_scratch
           sc = @plain_scratch = Numo::DFloat.zeros(n) if sc.nil? || sc.length != n
           x[0..] = data unless MB::Sound::Kernels.copy(x, data)
+          @reading.convert!(x) if @convert
           x.inplace - @plain_lo
           x.inplace * @plain_scale
           y = @plain_curve.map_edges!(x, @edges, sc)
@@ -389,6 +419,9 @@ module MB
           y.inplace + @out_lo
           y
         end
+
+        # True for a phase from 0 to 1, again and again (Tone#phasor).
+        def self.phase?(source) = GraphNode.climb_tee_tree(source).then { |n| n.is_a?(MB::Sound::Tone) && n.phasor? }
 
         # The input range +curve+ reads unless given one: its own x (one
         # point's is a hair of nothing: any).

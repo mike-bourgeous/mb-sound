@@ -171,6 +171,43 @@ module MB
       # The curve over 0 to 1 (Points#progress).
       def progress = self
 
+      # This curve, to be stretched over what reads it (Points#fit); a named one
+      # always is.
+      def fit = self
+
+      # Its value at +x+, a number or an array of them, and nothing else: the
+      # same whatever was asked before.  Past its ends it has their values, or
+      # with +round+ it starts again, a drawn curve from 0.
+      #
+      #     Curve[0 => 200.hz, 8.bars => 6000.hz].at(2.bars)       # => 468.069...
+      #     Curve[0 => 0, 1.beat => 1].at(5.n8, round: true)       # => 0.5
+      def at(x, round: false)
+        x = Numo::DFloat.cast(x) if x.is_a?(Array)
+        x.is_a?(Numo::NArray) ? map_edges(x, round ? :wrap : :clamp) : map_edges(Numo::DFloat[x.to_f], round ? :wrap : :clamp)[0]
+      end
+
+      # This curve again and again, as an LFO.
+      #
+      # A drawn curve says how long it takes itself, from 0 to its last x:
+      # seconds when they are plain numbers, or lengths (`2.beats`, `1.bar`),
+      # which follow the tempo and are locked to the song's place, as
+      # `1.bar.lfo` is.  It gives the values drawn, in their unit, and jumps
+      # where its last point and its first differ.
+      #
+      # With +rate+ (what any LFO's rate is: `2.hz`, a node of Hz, `1.bar`, or a
+      # length per cycle, `3.seconds`) x is a cycle, 0 to 1, or the whole curve
+      # with #fit.  A named curve needs one.
+      #
+      #     wob = Curve[0 => 200.hz, 0.5 => 3000.hz, 2 => 200.hz, curve: :through]
+      #     play 55.hz.saw.at(-16.db).lp4(wob.lfo)                    # round every 2 seconds
+      #     play 55.hz.saw.at(-16.db).lp4(wob.fit.lfo(1.bar))         # the same, a bar long
+      #     play 55.hz.saw.at(-16.db).lp4(Curve[0 => 200.hz, 1.beat => 3000.hz, 1.bar => 200.hz].lfo)
+      def lfo(rate = nil)
+        curve, rate = Reading.round(self, rate)
+        source = Reading.phase(rate)
+        GraphNode::CurveShaper.new(source, curve: curve, antialias: false, reading: Reading::Signal.new(curve: curve, input: 0.0..1.0, whole: true))
+      end
+
       # Returns the curve's value at +x+ (a Float).
       def call(x)
         x = x.to_f
@@ -598,10 +635,8 @@ module MB
         when nil then nil
         when Curve
           raise ArgumentError, "Options #{options} need a curve name, not a Curve (#{value})" unless options.empty?
-          if value.unit
-            raise ArgumentError, "A curve with values in #{Points::UNITS[value.unit]} says where a signal goes (node.ease(#{value.to_ruby || value})); here a curve goes from 0 to 1"
-          end
-          value.progress
+          return value.progress unless value.unit || value.points && (value.x_unit || value.fit?)
+          Reading.way(value)
         when Symbol, String then named(value, **options)
         when Proc then new(&value)
         when Numeric then db(value)
@@ -693,6 +728,7 @@ module MB
           return builder.call(**options).public_send(m[2].to_sym)
         end
 
+        raise ArgumentError, "#{name.inspect} joins the points of a drawn curve by the ones beside them: Curve[0 => 0, 0.2 => 1, 1 => 0, curve: #{name.inspect}]" if Joiner::NAMES.include?(Joiner.named(name))
         raise ArgumentError, "Unknown curve #{name.inspect} (known: #{NAMES.keys.join(', ')}, with _in, _out, _in_out, or _out_in)"
       end
 
@@ -702,7 +738,7 @@ module MB
       # x => value pairs draw a curve by its points (Curve::Points).
       #
       #     Curve[0 => 0, 0.2 => 1, 0.6 => 0.3, 1 => 0]
-      #     Curve[0 => 200.hz, 0.5 => 4000.hz, 1 => 200.hz, curve: [:fast, :slow]]
+      #     Curve[0 => [200.hz, :fast], 0.5 => [4000.hz, :slow], 1 => 200.hz]
       def self.[](value = NOT_GIVEN, **options)
         points = value.is_a?(Hash) ? value : options.reject { |k, _| k.is_a?(Symbol) }
         if points.empty? && !value.is_a?(Hash)
@@ -776,4 +812,7 @@ module MB
 end
 
 require_relative 'curve/library'
+require_relative 'curve/joiner'
 require_relative 'curve/points'
+require_relative 'curve/misread'
+require_relative 'curve/reading'

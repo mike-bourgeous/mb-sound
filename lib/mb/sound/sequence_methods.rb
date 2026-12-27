@@ -403,12 +403,17 @@ module MB
       #
       # `.clocked(x)` puts it on a clock instead (GraphNode#clocked): a tempo
       # of its own, a ratio of the song's, seconds for the whole of it, or a
-      # named clock, with that clock's +speed:+.  A curve drawn by its points
-      # is a tween by itself, its x in bars from the start.
+      # named clock, with that clock's +speed:+.
+      #
+      # A curve drawn by its points is a tween by itself.  Its x count from the
+      # start: bars where they are plain numbers, or the lengths or seconds it
+      # was drawn in.  With +loop:+ it goes round from 0 to its last x, a jump
+      # there if its ends differ; +over:+ stretches one that says +.fit+.
       #
       #     tween([300.hz, 3000.hz], 8.bars, loop: true).clocked(:tide)
       #     tween([300.hz, 3000.hz], 8.bars).clocked(20.seconds)  # there in 20 seconds
-      #     tween(Curve[0 => 200.hz, 8 => 4000.hz, 12 => 500.hz, curve: :smooth])
+      #     tween(Curve[0 => 200.hz, 8 => 4000.hz, 12 => 500.hz, curve: :through])
+      #     tween(Curve[0 => [200.hz, :fast], 1 => 4000.hz].fit, over: 8.bars)
       #     tween(0 => 300.hz, 8 => 3000.hz, 12 => 800.hz)       # bars from the start
       #     tween(bar(1) => 300.hz, bar(33) => 3000.hz, bar(65) => 500.hz)   # over the song
       #     tween([300.hz, 3000.hz], over: 8.bars)                # there in 8 bars
@@ -477,8 +482,8 @@ module MB
 
         if values.is_a?(MB::Sound::Curve)
           raise ArgumentError, "A named curve is a way from one value to another: tween([0, 1], 8.bars, curve: #{values}); one drawn by its points is a tween by itself: tween(Curve[0 => 200.hz, 8 => 4000.hz])" unless values.is_a?(MB::Sound::Curve::Points)
-          raise ArgumentError, 'A drawn curve has its times in it, in bars: give no step or over: (tween(Curve[0 => 200.hz, 8 => 4000.hz]))' unless step.nil? && over.nil?
-          return Sequence::TweenKeys.drawn(values, transport: transport, loop: loop, **shape)
+          raise ArgumentError, "A drawn curve has its own times, so a tween along one takes no step; to stretch it over a length: tween(curve.fit, over: #{RubyValue.text(step) || '8.bars'})" unless step.nil?
+          return Sequence::TweenKeys.drawn(values, transport: transport, loop: loop, over: over, **shape)
         end
 
         values = Array(values)

@@ -319,8 +319,8 @@ module MB
 
         # A table from +source+: a Wavetable (itself), a Symbol (a named
         # table; see .register and .names), a String, Pathname, or File (a
-        # sound file; see .from_file), or an Array or NArray (samples; see
-        # .from_samples).
+        # sound file; see .from_file), an Array or NArray (samples; see
+        # .from_samples), or a Curve (one cycle; see .from_curve).
         def [](source)
           case source
           when Wavetable
@@ -331,6 +331,8 @@ module MB
             from_file(source)
           when Numo::NArray, Array
             from_samples(source)
+          when Curve
+            from_curve(source)
           else
             return from_file(source.to_s) if defined?(Pathname) && source.is_a?(Pathname)
 

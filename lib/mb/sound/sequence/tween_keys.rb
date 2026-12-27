@@ -21,11 +21,11 @@ module MB
           values = values.map(&:hz) if log
           rows = rows.map(&:first).zip(values)
           rows += [[ends, rows[0][1]]] if ends
-          shapes = shapes(curve, overshoot, cycles)
-          listed = shapes.is_a?(Array)
-          name = "tween #{Array(shapes).join(', ')}"
-          rows, shapes = arrivals(rows, Array(shapes), arrival(time, unit)) unless time.nil?
-          drawn = Curve[rows.to_h, curve: listed || shapes.is_a?(Array) ? Array(shapes) : shapes]
+          shapes = Array(shapes(curve, overshoot, cycles))
+          name = "tween #{shapes.join(', ')}"
+          rows = rows.each_with_index.map { |(t, v), i| [t, v, shapes[i % shapes.length]] }
+          rows = arrivals(rows, arrival(time, unit)) unless time.nil?
+          drawn = Curve[rows.to_h { |t, v, shape| [t, [v, shape]] }]
           node = Tween.new(
             curve: drawn, unit: unit, ends: ends, align: align, whole: whole || (ends || rows[-1][0]) - rows[0][0], pace: unit == :seconds ? Sequence.current_transport.whole_notes_per_second : 1r,
             redraw: redraw, name: name, transport: transport
@@ -52,20 +52,11 @@ module MB
           Duration.whole_notes(time.is_a?(Numeric) ? time.seconds : time)
         end
 
-        # +rows+ with each step there after +time+, and holding from then on
-        # (a step shorter than that takes all of itself), and its curves.
-        def arrivals(rows, shapes, time)
-          out = [rows[0]]
-          curves = []
-          rows.each_cons(2).with_index do |((from, _), (to, v)), i|
-            curves << shapes[i % shapes.length]
-            if from + time < to
-              out << [from + time, v]
-              curves << Curve.linear
-            end
-            out << [to, v]
-          end
-          [out, curves]
+        # +rows+ ([time, value, shape]) with each step there after +time+, and
+        # holding from then on (a step shorter than that takes all of itself).
+        def arrivals(rows, time)
+          held = rows.each_cons(2).filter_map { |(from, _, _), (to, v, _)| [from + time, v, Curve.linear] if from + time < to }
+          (rows + held).sort_by(&:first)
         end
 
         # The tween of keyframes +keys+ ({ time => value }).
@@ -96,17 +87,39 @@ module MB
           tween(rows, unit: unit, ends: ends, redraw: redraw, **options)
         end
 
-        # The tween that reads drawn curve +curve+, its x in bars from the start.
-        def drawn(curve, transport:, loop: false, **options)
-          given = options.compact.reject { |k, v| k == :align || (k == :curve && v == :smoothstep) }
-          raise ArgumentError, "A drawn curve has its times, values, and shapes in it (got #{given.keys.map { |k| "#{k}:" }.join(', ')} too); give them to the curve: Curve[0 => 200.hz, 8 => 4000.hz, curve: :smooth]" unless given.empty?
-          rows = curve.rows
-          if loop && rows[0][2] != rows[-1][1]
-            raise ArgumentError, "A looping tween ends on the value it starts with: #{curve} starts on #{rows[0][2]} and ends on #{rows[-1][1]}"
+        # The tween that reads drawn curve +curve+ (Curve::Reading): its x are
+        # bars, or the lengths or seconds they were drawn in, from the start; or
+        # with Points#fit all of it takes +over+.  With +loop+ it goes round from
+        # 0 to its last x, a jump there if its ends differ.
+        def drawn(curve, transport:, loop: false, over: nil, align: :timeline, **options)
+          given = options.compact.reject { |k, v| k == :curve && v == :smoothstep }
+          raise ArgumentError, "A drawn curve has its values and shapes in it (got #{given.keys.map { |k| "#{k}:" }.join(', ')} too); give them to the curve: Curve[0 => [200.hz, :fast], 8 => 4000.hz]" unless given.empty?
+
+          timed = [nil, :bars, :seconds].include?(curve.x_unit)
+          if !over.nil? && !curve.fit?
+            what = timed ? 'A drawn curve has its own times, so a tween along one takes no over:' : Curve::Reading.refusal(curve, 'a tween reads bars or seconds')
+            raise Curve::Misread.new(what, curve: curve, call: :tween, over: 'the length given', add: "over: #{RubyValue.text(over) || '8.bars'}")
+          elsif over.nil? && !timed
+            what = Curve::Reading.refusal(curve, 'a tween reads bars or seconds')
+            raise ArgumentError, "#{what}: tween(#{curve.inspect}, over: 8.bars)" if curve.fit?
+            raise Curve::Misread.new(what, curve: curve, call: :tween, over: 'a length', add: 'over: 8.bars')
           end
-          bar = transport.bar_length
-          ends = curve.domain.end.to_r if loop
-          Tween.new(curve: curve, unit: :whole_notes, pace: bar, ends: ends, align: options[:align], whole: curve.domain.end.to_r - curve.domain.begin.to_r, name: "tween #{curve}")
+
+          name = "tween #{curve}"
+          unit = (over.nil? ? curve.x_unit == :seconds : unit([over]) == :seconds) ? :seconds : :whole_notes
+          bar = over.nil? && curve.x_unit.nil?
+          curve = curve.stretched(step(over, 2, unit, transport: transport)) unless over.nil?
+          if loop
+            raise ArgumentError, "A looping tween goes from 0 to a last x after it (this curve's go from #{curve.domain.begin} to #{curve.domain.end})" if curve.domain.begin < 0 || curve.domain.end <= 0
+            curve = curve.round
+          end
+          pace = if unit == :seconds then transport.whole_notes_per_second
+                 else bar ? transport.bar_length : 1r
+                 end
+          Tween.new(
+            curve: curve, unit: unit, pace: pace, ends: (curve.domain.end.to_r if loop), align: align, whole: curve.domain.end.to_r - curve.domain.begin.to_r,
+            name: name, transport: transport
+          )
         end
 
         # +keys+ as rows of [time in +unit+, value], earliest first.

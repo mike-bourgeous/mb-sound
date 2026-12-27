@@ -65,6 +65,7 @@ module MB
         #     amp = 1.bar.hz.phasor.aease(:steps, cycles: 4)                        # a 4-step gate ramp each bar
         #     wah = 2.beats.lfo.aease(:bounce, in: -1..1, out: 300..3000)           # a bouncing filter LFO
         #     wob = 1.bar.hz.phasor.aease(Curve[0 => 200.hz, 0.2 => 3000.hz, 0.6 => 500.hz, 1 => 200.hz])   # a drawn LFO, in Hz
+        #     sweep = knob(:scrub).aease(Curve[0.bars => 200.hz, 8.bars => 6000.hz].fit)      # a sweep of the song's, by hand
         #     play 110.hz.ease(Curve[-1 => -0.3, -0.2 => 0.3, 0.2 => -0.3, 1 => 0.3])   # a drawn wavefolder
         def ease(curve = :smoothstep, range: nil, edges: :clamp, symmetric: false, overshoot: nil, cycles: nil, antialias: true, **io)
           extra = io.keys - [:in, :out]
@@ -112,7 +113,8 @@ module MB
         # Shapes every sample through a transfer curve drawn in dB (DbShaper).
         # Input level to output level, the sign kept: points as for #compand
         # (`-60.db => -30.db`, a Hash or [input, output(, shape)] rows; bare
-        # numbers are linear gains), joined by straight lines in dB
+        # numbers are linear gains; or a drawn curve with levels both ways,
+        # `Curve[-60.db => -30.db, 0.db => -6.db]`), joined by straight lines in dB
         # (+interpolation+ :linear, the default) or monotone cubics
         # (:cubic).  Unlike #compand the curve works on each sample, not a
         # smoothed level: it distorts.  Outputs may fall as inputs rise

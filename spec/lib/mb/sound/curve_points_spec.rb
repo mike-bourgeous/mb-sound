@@ -8,7 +8,7 @@ RSpec.describe('MB::Sound::Curve[x => value]', :aggregate_failures) do
     [
       curve[0 => 0, 0.2 => 1, 0.6 => 0.3, 1 => 0],
       curve[0 => 0, 0.2 => 1, 1 => 0, curve: :smooth],
-      curve[0 => 0, 0.2 => 1, 0.5 => -2, 1 => 0, curve: [:fast, curve[:elastic, overshoot: 0.4]]],
+      curve[0 => [0, :fast], 0.2 => [1, curve[:elastic, overshoot: 0.4]], 0.5 => [-2, :fast], 1 => 0],
       curve[0 => 1, 0.25 => [1, -1], 1 => -1],
       curve[0 => 1, 1/3r => -1, 1 => 0.5, curve: :hold],
       curve[0 => 1.hz, 1 => 15.hz, 2 => 300.hz, 3 => 1.hz],
@@ -42,11 +42,16 @@ RSpec.describe('MB::Sound::Curve[x => value]', :aggregate_failures) do
     expect([c.(1), c.value(1.0, side: :left), c.(1.5)]).to eq([5, 1, 5.5])
   end
 
-  it 'takes tween\'s curve:, one shape for every stretch or one for each in turn' do
+  it 'takes one shape for every stretch, or in a point one for the way from it' do
     all = curve[0 => 0, 2 => 1, 4 => 0, curve: :slow]
     expect([all.(1), all.(3)]).to eq([0.25, 0.75])
-    turns = curve[0 => 0, 2 => 1, 4 => 0, 6 => 1, curve: %i[slow hold]]
+    turns = curve[0 => 0, 2 => [1, :hold], 4 => 0, 6 => 1, curve: :slow]
     expect([turns.(1), turns.(3), turns.(4), turns.(5)]).to eq([0.25, 1, 0, 0.25])
+    jump = curve[0 => 0, 2 => [1, -1, :hold], 4 => [0, :linear], 6 => 1, curve: :slow]
+    expect([jump.(1), jump.(2), jump.(3), jump.(4), jump.(5)]).to eq([0.25, -1, -1, 0, 0.5])
+    # (a number beside a value is a jump, a bend in dB beside a jump)
+    expect(curve[0 => [0, -30], 1 => 0].(0)).to eq(-30)
+    expect(curve[0 => [0, 1, -30], 1 => 0]).not_to eq(curve[0 => [0, 1], 1 => 0])
   end
 
   it 'moves in pitch between frequencies, in dB between levels, in octaves between octaves' do
@@ -88,7 +93,7 @@ RSpec.describe('MB::Sound::Curve[x => value]', :aggregate_failures) do
       expect(loaded.curve).to eq(c)
       expect(loaded.to_ruby).to include("aease(#{c.to_ruby})")
     end
-    text = 'Curve[0 => 0, 1/3r => [1, 0.5], 1 => 0, curve: [:fast, -20, Curve[:elastic, overshoot: 0.4, cycles: 3.0]]]'
+    text = 'Curve[0 => [0, :fast], 1/3r => [1, 0.5, -20], 0.5 => [1, Curve[:elastic, overshoot: 0.4, cycles: 3.0]], 1 => 0]'
     expect(MB::Sound.module_eval(text).to_ruby).to eq(text)
     expect(curve[0 => 0, 2 => 1].reverse.to_ruby).to eq('Curve[0.0 => 0, 1.0 => 1].reverse')
     expect(curve[0 => 0, 1 => 1, curve: ->(x) { x }].to_ruby).to be_nil
@@ -128,7 +133,9 @@ RSpec.describe('MB::Sound::Curve[x => value]', :aggregate_failures) do
       -> { curve[0 => 0, 1 => 7.st] } => /octaves/,
       -> { curve[0 => (-Float::INFINITY).db, 1 => 0.db] } => /levels/,
       -> { curve[0 => 0, 1 => 1, 1.0 => 2] } => /x 1 twice .*\[arriving, leaving\]/,
-      -> { curve[0 => 0, 1 => [1, 2, 3]] } => /two values/,
+      -> { curve[0 => 0, 1 => [1, 2, 3, 4]] } => /two values/,
+      -> { curve[0 => 0, 1 => [1]] } => /shape of the way from it/,
+      -> { curve[0 => 0, 1 => 1, curve: %i[fast hold]] } => /goes in the point it starts from: Curve\[0 => \[0, :fast\]/,
       -> { curve['a' => 0] } => /x is a number/,
       -> { curve[0 => 0, 1 => 1, overshoot: 0.4] } => /takes curve:.*Curve\[:elastic, overshoot: 0\.4\]/,
       -> { curve[:smooth, 0 => 1] } => /not both/,
