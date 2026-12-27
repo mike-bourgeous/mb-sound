@@ -144,7 +144,7 @@ module MB
         def frames_before_line(count, per_sample)
           l = @later_lines.first or return nil
           return nil if @tp_paused
-          k = ((l.time - @transport.position) / per_sample).floor
+          k = Sequence::Transport.frame_at(l.time, @transport.position, per_sample)
           k < count ? MB::M.max(k, 0) : nil
         end
 
