@@ -90,7 +90,7 @@ module MB
       # block or draw during a replay).  Lines of nothing but these are kept
       # in the script as comments, except `play` and `plot`, which a replay
       # runs without playing or drawing (see Take::Foreground).
-      FOREGROUND = %w[play plot vis visualize wait spy take changes players stopped scheduled scenes tracks markers metas knobs snaps buses routes help now lesson monitor monitor_gain ls ui keys fg jobs debug_dump].freeze
+      FOREGROUND = %w[play plot vis visualize wait spy take changes players stopped scheduled scenes tracks markers metas knobs snaps buses routes help now lesson monitor monitor_gain preview_gain ls ui keys fg jobs debug_dump].freeze
 
       # A `play` line with no sound (only launch points): the transport's
       # start (TransportMethods#start), which replays, unlike foreground

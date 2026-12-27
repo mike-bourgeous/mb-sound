@@ -96,7 +96,7 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
     end
 
     it 'keeps full scale under the ceiling of the live output' do
-      MB::Sound.master_gain(1)
+      MB::Sound.preview_gain(10.db)
       play_quietly([1.0] * 480)
       expect(out.channel(0).max).to be_within(1e-6).of(MB::Sound::Session::SafetyLimiter::SAFETY_CEILING.to_f)
 
@@ -104,24 +104,29 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
       MB::Sound.master(on: :now) { |mix| mix * 1 } # (a chain takes MAIN's limiter off, not this one)
       play_quietly([1.0] * 480)
       expect(out.channel(0).max).to be_within(1e-6).of(MB::Sound::Session::SafetyLimiter::SAFETY_CEILING.to_f)
+    ensure
+      MB::Sound::Session.preview_gain = 1
     end
 
     it 'scales by gain:' do
-      MB::Sound.master_gain(1)
+      MB::Sound.preview_gain(10.db) # (a constant of 1 at full scale)
       play_quietly(1.constant.until(0.01), gain: 0.5)
       expect(out.channel(0).max).to be_within(1e-6).of(0.5)
+    ensure
+      MB::Sound::Session.preview_gain = 1
     end
 
     # (gain: -14 multiplied by -14: 23 dB louder, upside down; 2026-12-25)
     it "reads a bare negative gain: as dB at the prompt, with a warning, and refuses it in a script (Decibels.gain_of's rule)" do
       expect { play_quietly(1.constant.until(0.01), gain: -14) }.to raise_error(ArgumentError, /gain: -14 .*write -14\.db/)
-      MB::Sound.master_gain(1)
+      MB::Sound.preview_gain(10.db) # (a constant of 1 at full scale)
       MB::Sound.live = true
       expect { play_quietly(1.constant.until(0.01), gain: -14) }.to output(/gain: -14 is read as -14 dB in live mode; write -14\.db/).to_stderr
       expect(out.channel(0).max).to be_within(1e-6).of(-14.db)
       expect(out.channel(0).min).to be >= 0
     ensure
       MB::Sound.live = false
+      MB::Sound::Session.preview_gain = 1
     end
 
     # (the maintainer, 2026-12-26: "play with no background name should go
@@ -129,35 +134,49 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
     describe 'beside the mix' do
       let(:tone) { -> { 0.5.constant.until(0.05) } }
 
-      after(:each) { MB::Sound::Session.play_output = :level }
+      after(:each) {
+        MB::Sound::Session.play_output = :beside
+        MB::Sound::Session.preview_gain = 1
+      }
 
-      it 'plays past the master gain and chain at :output, by the monitor trim alone' do
-        MB::Sound::Session.play_output = :output
+      let(:start) { MB::Sound::Session::DEFAULT_MASTER_GAIN }
+
+      it 'plays past the master gain and chain, by the preview gain and the monitor trim' do
         MB::Sound.master(on: :now) { |mix| mix * 0.25 }
-        play_quietly(tone.())
-        expect(out.channel(0).max).to be_within(1e-6).of(0.5)
+        [-10.db, -30.db, 0.0, 1.0].each do |g|
+          MB::Sound.master_gain(g)
+          expect(play_peak(tone.())).to be_within(1e-6).of(0.5 * start), "at #{g}"
+          expect(play_peak(file)).to be_within(1e-4).of(file_peak), "a file at #{g}"
+        end
 
+        MB::Sound.preview_gain(-6.db)
         MB::Sound.monitor_gain(0.5)
-        out.written.clear
-        play_quietly(tone.())
-        expect(out.channel(0).to_a.last).to be_within(1e-6).of(0.25)
+        play_peak(tone.())
+        expect(out.channel(0).to_a.last).to be_within(1e-6).of(0.5 * start * (-6.db).to_f * 0.5)
+        MB::Sound.preview_gain(0)
+        expect(play_peak(tone.())).to eq(0)
       ensure
         MB::Sound::Session.monitor_gain = 1
       end
 
-      it 'is as loud as on a track, and goes back into the mix with Session.play_output = :main' do
-        level = MB::Sound.master_gain
-        MB::Sound.master(on: :now) { |mix| mix * 0.25 }
-        play_quietly(tone.())
-        expect(out.channel(0).max).to be_within(1e-6).of(0.5 * level)
-
-        out.written.clear
+      it 'goes back into the mix with Session.play_output = :main, whatever the preview gain' do
         MB::Sound::Session.play_output = :main
-        play_quietly(tone.())
-        expect(out.channel(0).max).to be_within(1e-6).of(0.5 * level * 0.25)
-        MB::Sound::Session.play_output = :level
+        MB::Sound.preview_gain(-6.db)
+        MB::Sound.master(on: :now) { |mix| mix * 0.25 }
+        expect(play_peak(tone.())).to be_within(1e-6).of(0.5 * start * 0.25)
+        expect { MB::Sound::Session.play_output = :phones }.to raise_error(ArgumentError, /:beside, :main/)
+      end
 
-        expect { MB::Sound::Session.play_output = :phones }.to raise_error(ArgumentError, /:level, :output, :main/)
+      it 'has a preview gain from silence to +10 dB, typed as monitor_gain is, that replays skip and `now` shows' do
+        require 'mb/sound/help'
+        expect(MB::Sound.preview_gain).to eq(1)
+        expect(MB::Sound.preview_gain(-6.db).to_db).to be_within(1e-9).of(-6)
+        expect(MB::Sound::Help::Now.new.to_s).to match(/preview_gain.*-6\.0 dB/)
+        expect { MB::Sound.preview_gain(20.db) }.to output(/\+10 dB is the most/).to_stderr
+        expect(MB::Sound.preview_gain.to_db).to be_within(1e-9).of(10)
+        MB::Sound.preview_gain(0.db)
+        expect(MB::Sound::Help::Now.new.to_s).not_to include('preview_gain')
+        expect(MB::Sound::Take::FOREGROUND).to include('preview_gain')
       end
 
       let(:file) { 'spec/test_data/arp_a7.flac' }
@@ -169,27 +188,6 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
         MB::Sound.seed(1)
         play_quietly(sound)
         out.written.flatten.map { |c| c.abs.max }.max || 0.0
-      end
-
-      # (review: with the master gain at -30 dB, `play 'x.flac'` came out
-      # 30 dB over the set, and at 0 it still played)
-      it 'turns a file down with a master gain under its starting level, moved while it plays too' do
-        { 0.db => 1, -10.db => 1, -16.db => -6.db, -30.db => -20.db, 0.0 => 0 }.each do |gain, want|
-          MB::Sound.master_gain(gain)
-          expect(play_peak(file)).to be_within(1e-4).of(file_peak * want.to_f), "at #{gain}"
-        end
-
-        MB::Sound.master_gain(-10.db)
-        sample = MB::Sound::Sample[tmp_path('steady.wav').tap { |f| MB::Sound.write(f, [[0.5] * 48000], sample_rate: 48000) }]
-        s = MB::Sound::Session.current
-        out.written.clear
-        thread = Thread.new { play_quietly(sample) }
-        wait_until! { out.written.length > 2 }
-        s.master_gain = -30.db.to_f
-        thread.join(20)
-        played = out.channel(0)
-        expect(played[0]).to be_within(1e-3).of(0.5)
-        expect(played.to_a.last).to be_within(1e-3).of(0.05)
       end
 
       it 'takes what was read from a file for a recording, and nothing else' do
@@ -233,11 +231,16 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
             MB::Sound::Session.play_output = :main
             play_peak(instance_exec(&sound))
           ensure
-            MB::Sound::Session.play_output = :level
+            MB::Sound::Session.play_output = :beside
           end
           now = play_peak(instance_exec(&sound))
           expect(before).to be > 0.001
           expect(20 * Math.log10(now / before)).to be_within(0.05).of(what.end_with?('a file') ? 10 : 0)
+          # (pulled down or off, the mix leaves it as it was)
+          [-30.db, 0.0].each do |g|
+            MB::Sound.master_gain(g)
+            expect(play_peak(instance_exec(&sound))).to be_within(1e-6).of(now)
+          end
         end
       end
 
@@ -245,7 +248,9 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
         expect { MB::Sound.play(tone.(), plot: false) }.to output(satisfy { |t| t.include?('as loud as on a track') && !t.include?('bg plays it') }).to_stderr
         expect { MB::Sound.play(file, plot: false) }.to output(/as loud as it was recorded\e/).to_stderr
         MB::Sound.master_gain(-30.db)
-        expect { MB::Sound.play(file, plot: false) }.to output(/a recording, turned down 20 dB with the master gain/).to_stderr
+        expect { MB::Sound.play(tone.(), plot: false) }.to output(/as loud as on a track at master_gain -10 dB\e/).to_stderr
+        MB::Sound.preview_gain(-6.db)
+        expect { MB::Sound.play(file, plot: false) }.to output(/as loud as it was recorded, preview_gain -6.0 dB/).to_stderr
         MB::Sound.master(on: :now) { |mix| mix * 0.25 }
         expect { MB::Sound.play(tone.(), plot: false) }.to output(/past the master effects \(bg plays it in the mix\)/).to_stderr
       end

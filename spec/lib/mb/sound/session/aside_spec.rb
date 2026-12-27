@@ -18,7 +18,7 @@ RSpec.describe(MB::Sound::Session::Aside, :aggregate_failures) do
     ).tap { |s| sessions << s }
   end
 
-  def play(s, sound, how = :direct, **opts)
+  def play(s, sound, how = :recording, **opts)
     MB::Sound::Session.with_context_fields(session: s, audition: how) { s.add(sound, name: :play, on: :now, fade: 0, **opts) }
   end
 
@@ -162,7 +162,7 @@ RSpec.describe(MB::Sound::Session::Aside, :aggregate_failures) do
 
   it 'is beside the mix again when undo takes back what replaced it' do
     s = session
-    MB::Sound::Session.with_context_fields(session: s, audition: :direct) { MB::Sound.bg(:play, 0.3.constant, on: :now, fade: 0) }
+    MB::Sound::Session.with_context_fields(session: s, audition: :recording) { MB::Sound.bg(:play, 0.3.constant, on: :now, fade: 0) }
     run(s, 2)
     MB::Sound::Session.with_context(session: s) { MB::Sound.bg(:play, 0.4.constant, on: :now, fade: 0) }
     expect(run(s, 2)[0][0][-1]).to be_within(1e-6).of(0.2)
@@ -171,20 +171,47 @@ RSpec.describe(MB::Sound::Session::Aside, :aggregate_failures) do
     expect(s.aside?(:play)).to eq(true)
   end
 
-  it 'keeps a :recording as it is down to the starting master gain, and turns it down from there, at once' do
-    s = session
-    play(s, 0.4.constant, :recording)
-    start = MB::Sound::Session::DEFAULT_MASTER_GAIN
-    { 1.0 => 0.4, start => 0.4, start / 2 => 0.2, start / 10 => 0.04, 0.0 => 0.0 }.each do |gain, want|
-      s.master_gain = gain
-      expect(run(s, 1)[0][0][0]).to be_within(1e-6).of(want)
+  it 'plays a recording as it is and a sound at the starting master gain, whatever the master is, by the preview gain' do
+    { recording: 0.4, level: 0.4 * MB::Sound::Session::DEFAULT_MASTER_GAIN }.each do |how, want|
+      s = session
+      s.master(on: :now) { |mix| mix * 0.1 }
+      play(s, 0.4.constant, how)
+      [0.5, 1.0, 0.01, 0.0].each do |gain|
+        s.master_gain = gain
+        expect(run(s, 1)[0][0][0]).to be_within(1e-6).of(want)
+      end
+      MB::Sound::Session.preview_gain = 0.5
+      w, = run(s, 4) # (a glide, no step)
+      expect((w[0][1..] - w[0][0...-1]).abs.max).to be < 1e-3
+      expect(w[0][-1]).to be_within(1e-6).of(want * 0.5)
+    ensure
+      MB::Sound::Session.preview_gain = 1
     end
   end
 
-  it 'takes the master gain at :level, not its effects' do
-    s = session
-    s.master(on: :now) { |mix| mix * 0.1 }
-    play(s, 0.4.constant, :level)
-    expect(run(s, 2)[0][0][-1]).to be_within(1e-6).of(0.2)
+  it 'glides to a new preview gain in the phones, across a seek inside a buffer, at any buffer size' do
+    [800, 367, 64].each do |n|
+      s = session(channels: 4)
+      s.master_gain = 0
+      play(s, 0.4.constant)
+      run(s, 1, n)
+      MB::Sound::Session.preview_gain = 0.5
+      s.seek(9, start_time: s.transport.position + (n / 2) / 96000r)
+      w, = run(s, 4000 / n + 1, n)
+      expect((w[2][1..] - w[2][0...-1]).abs.max).to be < 1e-3
+      expect(w.map { |c| c[-1].round(5) }).to eq([0.0, 0.0, 0.2, 0.2])
+    ensure
+      MB::Sound::Session.preview_gain = 1
+    end
+  end
+
+  # (review: it was in a phones mix that these outputs have no channels for)
+  it 'is heard with cue_output :split or :phones on an output that has no layout for them' do
+    %i[split phones].each do |mode|
+      s = session(channels: 4)
+      s.cue_output = mode
+      play(s, 0.4.constant)
+      expect(run(s, 2)[0].map { |c| c[-1].round(5) }).to eq([0.4, 0.4, 0.0, 0.0]), mode.to_s
+    end
   end
 end

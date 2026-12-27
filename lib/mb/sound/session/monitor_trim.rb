@@ -132,21 +132,23 @@ module MB
             return mix
           end
 
-          n = mix[0]&.length.to_i
-          if from != gain && n > 0
-            # (at most a full-scale change per RAMP_SECONDS, so a big step
-            # takes several buffers and a small one a few milliseconds)
-            step = 1.0 / (RAMP_SECONDS * output.sample_rate)
-            k = ((gain - from).abs / step).ceil.clamp(1, n)
-            to = from + (gain - from).clamp(-k * step, k * step)
-            ramp = Numo::SFloat.new(n).fill(to)
-            ramp[0...k] = Numo::SFloat.linspace(from, to, k + 1)[1..]
-            @monitor_applied = to
-            mix.map { |c| c * ramp }
-          else
-            @monitor_applied = gain
-            mix.map { |c| c * gain }
-          end
+          k, @monitor_applied = gain_glide(from, gain, mix[0]&.length.to_i)
+          mix.map { |c| c * k }
+        end
+
+        # What takes +n+ frames from gain +from+ toward +gain+, at most a
+        # full-scale change per RAMP_SECONDS (so a big step takes several
+        # buffers and a small one a few milliseconds): the gain or a ramp,
+        # and the gain it ends at.
+        def gain_glide(from, gain, n)
+          return [gain, gain] if from == gain || n <= 0
+
+          step = 1.0 / (RAMP_SECONDS * output.sample_rate)
+          k = ((gain - from).abs / step).ceil.clamp(1, n)
+          to = from + (gain - from).clamp(-k * step, k * step)
+          ramp = Numo::SFloat.new(n).fill(to)
+          ramp[0...k] = Numo::SFloat.linspace(from, to, k + 1)[1..]
+          [ramp, to]
         end
       end
     end

@@ -23,17 +23,17 @@ module MB
       # (and returns to the prompt).
       # It goes to the phones when the output has a CUE (see
       # CueMethods#cue_output), else straight to the output: no master
-      # effects (a master chain used as a volume isn't heard), only the
-      # monitor trim (#monitor_gain) and a limiter at -1 dBFS, and
-      # #rec_audio and buses don't hear it (see Session::Aside; a sidechain
-      # naming :play still does).  The master gain turns it down as it does a
-      # track, so it is as loud as on one.  A recording read from a file
-      # (`play 'x.flac'`, `Sample['x.flac']` and its trims and slices) plays
-      # as loud as it is, and goes down with a master gain under its
-      # starting -10 dB, to silence at 0.  `bg x` plays in the mix.  Genre
+      # gain or effects, so you can pull the mix down and still listen to
+      # something new, and #rec_audio and buses don't hear it (see
+      # Session::Aside; a sidechain naming :play still does).  How loud is
+      # #preview_gain: at 0 dB a recording read from a file (`play
+      # 'x.flac'`, `Sample['x.flac']` and its trims and slices) plays as it
+      # is, and anything else as loud as on a track at the master gain's
+      # starting -10 dB.  #monitor_gain turns it down with everything, and a
+      # limiter keeps it under -1 dBFS.  `bg x` plays in the mix.  Genre
       # templates and tracker modules set up tracks, so they play in the mix.
-      # Session.play_output = :output plays everything by the monitor trim
-      # alone, and :main (or PLAY_OUTPUT=main) puts every play in the mix.
+      # PLAY_OUTPUT=main (Session.play_output = :main) puts every play back
+      # in the mix.
       #
       # Anything playable plays (see Playable.graph), each in a useful way:
       # - graphs and bundles (oscillators play until Ctrl-C), Pitches and
@@ -119,9 +119,7 @@ module MB
         header += "\e[33mPress Ctrl-C to stop\e[0m\n" unless playable.ends
         session = Session.current
         aside = PlaybackMethods.play_aside(given)
-        if aside && (where = PlaybackMethods.aside_note(session, aside))
-          header += "\e[2m#{where}\e[0m\n"
-        end
+        header += "\e[2m#{PlaybackMethods.aside_note(session, aside)}\e[0m\n" if aside
         nodes = session.transport_paused? ? session.timeline_nodes_in(playable) : nil
         if nodes && (session.after_pause?(session.send(:launch_time, point, nodes)) || !session.listens_through?(:play, nodes))
           header += "\e[33mThe transport is #{Session::TransportPause::PAUSED_NOTE}; Ctrl-C gives it up\e[0m\n"
@@ -145,7 +143,6 @@ module MB
       def self.play_aside(sound)
         case Session.play_output
         when :main then nil
-        when :output then :direct
         else recording?(sound) ? :recording : :level
         end
       end
@@ -165,22 +162,17 @@ module MB
       # .play_aside), and, when that differs from what the mix is or keeps,
       # where it plays: on CUE, past the master effects, in no recording.
       def self.aside_note(session, aside)
-        down = 20 * Math.log10(session.master_gain / Session::DEFAULT_MASTER_GAIN) if session.master_gain > 0
-        level = case aside
-                when :level then 'as loud as on a track'
-                when :recording
-                  if down.nil? then 'silent: the master gain is 0'
-                  elsif down < -0.05 then format('a recording, turned down %.0f dB with the master gain', -down)
-                  else 'as loud as it was recorded'
-                  end
+        level = if aside == :recording then 'as loud as it was recorded'
+                elsif (session.master_gain - Session::DEFAULT_MASTER_GAIN).abs < 1e-6 then 'as loud as on a track'
+                else 'as loud as on a track at master_gain -10 dB'
                 end
+        g = Session.preview_gain_text
+        level = "#{level}, preview_gain #{g}" if g
         parts = []
-        parts << 'on CUE, in the phones' if session.cue_heard?
+        parts << 'on CUE, in the phones' if session.aside_in_phones?
         parts << 'past the master effects' if session.master_active?
         parts << 'not in the recording' unless session.recording_audio.empty?
-        note = [level, *parts].compact.join(', ')
-        note += ' (bg plays it in the mix)' unless parts.empty?
-        note.empty? ? nil : note
+        [level, *parts].join(', ') + (parts.empty? ? '' : ' (bg plays it in the mix)')
       end
 
       # The fade when Ctrl-C stops a sound #play is playing (bars, about 10
@@ -1027,6 +1019,25 @@ module MB
         Session.monitor_gain
       end
       alias monitor monitor_gain
+
+      # Returns the preview gain (linear, 1.0 = 0 dB): how loud #play plays
+      # beside the mix, on CUE or straight to the output, whatever the
+      # master gain is (see Session::Aside), so you can pull the mix down and
+      # still listen to something new.  With a +gain+ (linear, +10 dB at
+      # most), sets it first.  At 0 dB a recording read from a file plays as
+      # it is, and anything else as loud as on a track at the master gain's
+      # starting -10 dB.  #monitor_gain turns it down with everything else.
+      # Like that one it is for this console: not in a saved set, not
+      # undone, and a take's replay skips it.
+      #
+      # Example (bin/sound.rb):
+      #     preview_gain -6.db      # what you play is quieter, the mix unchanged
+      #     preview_gain.to_db      # => -6.0
+      #     master_gain -30.db; play L.inst.acid     # the mix far down, the new sound as before
+      def preview_gain(gain = nil)
+        Session.preview_gain = Decibels.typed_gain(gain, 'preview_gain') if gain
+        Session.preview_gain
+      end
 
       # Changes the sequence a background player (see #bg) plays, keeping
       # its synth and effects as they are, e.g. to try a new bass line
