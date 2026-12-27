@@ -1,7 +1,7 @@
 # "Play waited a long time before returning" (his desk, 2026-12-26): a Synth
 # gives ten seconds of silence after its last voice, for the effects behind
 # it, and a play waited them out.  It ends once nothing more will be heard
-# (PlaybackEnd.end_quietly): never on a sound that is still to come.
+# (PlaybackEnd.quietly): never on a sound that is still to come.
 RSpec.describe('Where a play ends', :aggregate_failures) do
   let(:quiet) { MB::Sound::QuietRun::QUIET }
   let(:hit) { MB::Sound.seq(MB::Sound::A2.n8) }
@@ -15,7 +15,7 @@ RSpec.describe('Where a play ends', :aggregate_failures) do
       s.master_gain = gain if gain
       nodes = MB::Sound.with_seed(3) { MB::Sound::Playable.graph(block.call).nodes }
       MB::Sound::Session.with_context_fields(audition: :level) { MB::Sound.bg(:play, nodes.length == 1 ? nodes[0] : nodes, on: :now, fade: 0) }
-      @will = MB::Sound::PlaybackEnd.end_quietly(s, :play, nodes) if as_play
+      @will = MB::Sound::PlaybackEnd.quietly(nodes)&.call(s, :play) if as_play
       frames = 0
       while s.players.key?(:play) && frames < seconds * 48000
         s.process_buffer
@@ -56,6 +56,28 @@ RSpec.describe('Where a play ends', :aggregate_failures) do
     expect(last).to be_between(2, 2.6)
   end
 
+  { "a ping-pong's" => ->(p) { p.ping_pong(1.5.seconds, feedback: 0.2) }, "a dual delay's" => ->(p) { p.dual_delay(1.5.seconds, 2.seconds, feedback: 0.2) },
+    "a multitap's" => ->(p) { p.multitap(0.1, 4) }, "a reverb's, after its predelay" => ->(p) { p.reverb(:room, predelay: 4) } }.each do |what, fx|
+    it "waits for the next echo: #{what}" do
+      last, = expect_whole(wait: 9) { fx.(MB::Sound.synth(hit) { |v| v.hz.saw * v.amp_env(0.001, 0.1, 0, 0.01) }) }
+      expect(@will).to eq(true)
+      expect(last).to be > 4
+    end
+  end
+
+  it 'leaves to its own end what sounds beside or after the notes' do
+    phrase = -> { MB::Sound.synth(hit) { |v| v.hz.saw * v.amp_env(0.001, 0.1, 0, 0.01) } }
+    last, = expect_whole(wait: 11) { phrase.().and_then(440.hz.sine.at(0.3).until(2.seconds)) }
+    expect(last).to be > 12
+    sample = MB::Sound::Sample.new([Numo::SFloat.ones(4800) * 0.3], sample_rate: 48000)
+    [
+      phrase.() + MB::Sound.dust(0.5).ping(800, decay: 0.1) * 0.5,
+      phrase.() + 220.hz.saw * 0.2.hz.square.at(0..1),
+      phrase.() + sample.grains(density: 1),
+      phrase.().proc { |b| b },
+    ].each { |g| expect(MB::Sound::PlaybackEnd.quietly(g.respond_to?(:outputs) ? g.outputs : [g])).to be_nil }
+  end
+
   it 'waits for repeats that die away slowly' do
     last, = expect_whole(wait: 3.2) { MB::Sound.synth(hit) { |v| v.hz.saw * v.amp_env(0.001, 0.05, 0, 0.01) }.delay(1.5.seconds, feedback: 0.3, dry: 1) }
     expect(last).to be > 6
@@ -80,7 +102,7 @@ RSpec.describe('Where a play ends', :aggregate_failures) do
     expect(out.map { |c| c.abs.max }.max).to be > 0.05
   end
 
-  it 'ends every kind of effect tail: a loop, a drift, a time in beats' do
+  it 'ends after a delay in beats and a long reverb (jungle_flute)' do
     expect_whole(wait: 6) { MB::Sound::L.inst.jungle_flute }
   end
 
@@ -92,7 +114,7 @@ RSpec.describe('Where a play ends', :aggregate_failures) do
     gap = Numo::SFloat.zeros(48000 * 5)
     gap[-4800..] = 0.5
     last, = expect_whole(wait: 11) { MB::Sound.synth(hit) { |v| v.hz.saw * v.amp_env(0.001, 0.1, 0, 0.01) } + MB::Sound::Sample.new([gap], sample_rate: 48000).node }
-    expect(@will).to eq(false)
+    expect(@will).to be_nil
     expect(last).to be_within(0.01).of(5)
   end
 
@@ -102,16 +124,20 @@ RSpec.describe('Where a play ends', :aggregate_failures) do
     path = tmp_path('silence_at_the_end.wav')
     MB::Sound.write(path, [data], sample_rate: 48000)
     frames, = render(as_play: true) { path }
-    expect(@will).to eq(false)
+    expect(@will).to be_nil
     expect(frames / 48000.0).to be_within(0.03).of(6)
   end
 
-  it 'is what play waits for' do
+  it 'is what play waits for, one that starts at the next bar too' do
     s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: :virtual), buffer_size: 800, realtime: true)
     allow(MB::Sound::Session).to receive(:current).and_return(s)
     before = s.frames_rendered
     Timeout.timeout(60) { MB::Sound.play(MB::Sound.synth(hit) { |v| v.hz.saw * v.amp_env(0.001, 0.1, 0.5, 0.1) }, plot: false, quiet: true) }
     expect((s.frames_rendered - before) / 48000.0).to be < 6
+    MB::Sound.bg(:drone, 110.hz.sine.at(0.1), on: :now)
+    before = s.frames_rendered
+    Timeout.timeout(60) { MB::Sound.play(MB::Sound.synth(hit) { |v| v.hz.saw * v.amp_env(0.001, 0.1, 0.5, 0.1) }, on: :bar, plot: false, quiet: true) }
+    expect((s.frames_rendered - before) / 48000.0).to be < 8
   ensure
     s&.close
     MB::Sound.rewind

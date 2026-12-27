@@ -130,8 +130,11 @@ module MB
         Session.with_context_fields(audition: aside || true) do
           bg(:play, playable, at: point, fade: fade || 0) or return nil
           row[-1] = :played if row
-          PlaybackEnd.end_quietly(session, :play, playable.nodes)
-          ending = PlaybackEnd.new(session, busy: -> { session.playing_after_queue?(:play) })
+          quietly = PlaybackEnd.quietly(playable.nodes)
+          ending = PlaybackEnd.new(session, busy: -> {
+            quietly = nil if quietly&.call(session, :play) # (asked again while its start waits for a bar)
+            session.playing_after_queue?(:play)
+          })
           next if wait_for_player(ending, plot: plot_option(plot, quiet), graphical: graphical, spectrum: spectrum, header: header)
           row[-1] = :stopped if row
           stop(:play, fade: STOP_FADE)
