@@ -157,6 +157,42 @@ RSpec.describe(MB::Sound::Session::LaterLines, :aggregate_failures) do
     expect(line { outro fade: 0, at: bar(1, beat: 4) }.to_s).to eq('outro lands 1:4 (queued)')
   end
 
+  # A line runs half a bar ahead of its bar: what is typed after that it
+  # doesn't know.
+  describe 'in the half bar before it lands' do
+    it 'undo undoes the change before, and leaves what was typed since' do
+      line { bg :a, 0.5.constant, fade: 0; bg :b, 0.25.constant, fade: 0; mute :b; undo at: bar(3) }
+      run(1.75) # (bar 2, beat 4)
+      line { level :a, 0.5 }
+      got = steps(run(2))
+      expect(got[-1][0]).to eq(0.5) # (:b is back, and :a stays at half)
+      expect(s.undo_steps.map(&:label)).to eq(['bg :a', 'bg :b', 'level :a'])
+    end
+
+    it 'an undo typed then goes back one step further' do
+      line { bg :a, 0.5.constant, fade: 0; bg :b, 0.25.constant, fade: 0; mute :b; undo at: bar(3) }
+      run(1.75)
+      line { undo }
+      expect(steps(run(2))[-1][0]).to eq(0.5) # (:b itself goes)
+    end
+
+    it 'outro fades what played, and a part started since plays on' do
+      line { bg :a, 0.5.constant, fade: 0; outro fade: 0, at: bar(3) }
+      run(1.75)
+      line { bg :b, 0.25.constant, fade: 0 }
+      expect(steps(run(2))[-1][0]).to eq(0.25)
+    end
+
+    it 'swap a => b does nothing, and says nothing, where a was replaced since' do
+      a, b, c = [MB::Sound::C4, MB::Sound::E4, MB::Sound::G4].map { |n| MB::Sound.seq(n).n1.loop }
+      line { bg :x, a.tone.sine.at(1), fade: 0; swap :x, { a => b }, at: bar(3) }
+      run(1.75)
+      line { swap :x, { a => c }, on: :now }
+      expect { run(2) }.not_to output.to_stderr
+      expect(s.timeline_nodes_of(:x).grep(MB::Sound::MIDI::ClipSource).map(&:clip)).to eq([c])
+    end
+  end
+
   describe 'takes' do
     def replay(lines, bars, **options)
       r = MB::Sound::Take::Replay.new(bpm: 240, bar_length: 1r, master_gain: 1, fade_in: 0, fade_out: 0, rng: nil, hands: true, named: true, one_synth: true, **options) { |t|

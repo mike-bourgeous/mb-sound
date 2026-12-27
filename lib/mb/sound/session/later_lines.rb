@@ -15,6 +15,11 @@ module MB
       # runs the line NEAR ahead of its time, so it lands exactly there, as
       # an undo step of its own in place of the waiting one.  A line that
       # lands sooner than NEAR looks at once.
+      #
+      # What is typed in the time between, NEAR before the landing, a line
+      # doesn't know (nor does a block): `undo` undoes the change before it, a
+      # part started then plays on after an `outro`, and `a => b` does nothing
+      # where `a` was replaced since.
       module LaterLines
         # How far ahead (bars) of its time a line looks at what plays: what
         # the scheduler gives a block at least, so a nearer line would look now
