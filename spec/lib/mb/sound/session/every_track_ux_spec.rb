@@ -251,7 +251,7 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
       expect(all.keys).to include(:"raw/lp4/cutoff", :"raw/env/attack")
       expect(run(s, 'knobs :all').keys).to include(:"raw/lp4/cutoff")
       expect(run(s, 'knobs').keys).not_to include(:"raw/lp4/cutoff")
-      expect { run(s, 'knobs :raw, :every') }.to raise_error(ArgumentError, /zoom is :all/)
+      expect { run(s, 'knobs :raw, :every') }.to raise_error(ArgumentError, /no knob under :raw matches :every \(knobs :raw, :all lists them\)/)
     end
 
     it '9: a knob in Hz given semitones says the Hz they mean' do

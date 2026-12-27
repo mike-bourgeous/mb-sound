@@ -75,6 +75,20 @@ wave = Curve[0 => 0, 0.1 => 1, 0.4 => -0.4, 0.6 => 0.7, 0.8 => -1, curve: :throu
 bg :lead, A1.wavetable(wave).at(-16.db)
 ```
 
+While it plays, every point is a knob, counted from 1: its height, and
+how it goes on to the next point (`joint`: 0 holds it, 0.5 is a straight
+line, 1 is smooth).  Turn them by name, or `design :lead` and find them
+under SOURCE; on a control surface the eight faders are the wave:
+
+<!-- check: bars=2 -->
+```ruby
+wave = Curve[0 => 0.1, 0.125 => 0.9, 0.25 => 0.5, 0.375 => 0.7, 0.5 => -0.6, 0.625 => -0.2, 0.75 => -0.9, 0.875 => -0.4]
+track(:lead) { |c| c.synth(voices: 2) { |v| v.hz.wavetable(wave).at(-16.db) * v.amp_env } }
+bg :lead, seq(A1, A1, A2, A1).n8.loop
+turn :"lead/wave/3", 0 => 0.5, 1.bar => -0.9
+turn :"lead/wave/3/joint", 1
+```
+
 The same kind of curve says how much a setting follows the keys, its x
 in notes.  This filter closes quickly below C4 and barely opens above:
 
@@ -198,6 +212,8 @@ to the pad.  A chord you are holding rings on where you played it until
 you let go.  Any other keyboard stays on its track, so you can play along
 on one while you shape another sound.  `design :bass, keys: 'nanoKEY'`
 moves that keyboard instead, and `design :bass, keys: false` moves none.
+With a keyboard armed on the bass itself, `design :bass` leaves its clip
+to you: `bg :bass` starts it.
 
 Every turn is a console line: you can undo it, and it lands in your take.
 

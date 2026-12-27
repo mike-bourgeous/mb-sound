@@ -76,16 +76,21 @@ module MB
         # The lookup form of a file or folder name: Unicode NFC, lower case
         # (invalid bytes replaced).
         def key(name)
+          clean(name).unicode_normalize(:nfc).downcase
+        end
+
+        # +name+ as UTF-8 text, invalid bytes replaced (a name from an old
+        # archive): what String methods other than comparison need.
+        def clean(name)
           s = name.to_s
           s = s.dup.force_encoding(Encoding::UTF_8) unless s.encoding == Encoding::UTF_8
-          s = s.scrub unless s.valid_encoding?
-          s.unicode_normalize(:nfc).downcase
+          s.valid_encoding? ? s : s.scrub
         end
 
         # The lookup forms of a saved path's parts (Windows or POSIX
         # separators; empty and `.` parts left out).
         def parts(path)
-          path.to_s.tr('\\', '/').split('/').reject { |p| p.empty? || p == '.' }.map { |p| key(p) }
+          clean(path).tr('\\', '/').split('/').reject { |p| p.empty? || p == '.' }.map { |p| key(p) }
         end
 
         # ".wav" for "wav", ".WAV", or ".wav".
@@ -125,7 +130,7 @@ module MB
 
       # Every file named +name+ (any case), in path order.
       def files(name)
-        @files.fetch(self.class.key(File.basename(name.to_s.tr('\\', '/'))), [].freeze)
+        @files.fetch(self.class.key(File.basename(self.class.clean(name).tr('\\', '/'))), [].freeze)
       end
 
       # Every file indexed (paths, in path order).
@@ -177,7 +182,7 @@ module MB
       # The number of parts of +path+ (a local file) matching +want+'s from
       # the end, the name included.
       def score(path, want)
-        have = path.split('/')
+        have = self.class.clean(path).split('/')
         n = 0
         n += 1 while n < want.length && n < have.length && self.class.key(have[-1 - n]) == want[-1 - n]
         n

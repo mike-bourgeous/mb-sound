@@ -26,7 +26,7 @@ module MB
                 advance compute fm_feedback_amount fm_feedback_gain frequency last_freq noise_seed output_gain
                 phase phi period period_samples random_advance reset_input reset_to sample_frame state
                 sync_source table timeline to_midi to_note wave_type wavelength amplitude amplitude_set range seed
-                phase_mod scan pivot warp_pivot sync_switch param_info per_band_copy
+                phase_mod scan pivot warp_pivot sync_switch param_info curve_handles per_band_copy
               ],
             },
             'MB::Sound::Pitch' => {
@@ -145,6 +145,7 @@ module MB
               bounce: 'returns a Sample (samples print as bundle assets or through their lineage)',
               resample_to_sample: 'alias of bounce', capture_audio: 'live capture (performance, not graph structure)',
               loops: 'lists loop files (a listing; samples print through their lineage)',
+              soundfonts: 'lists installed SoundFonts (a listing; sf2 prints through its lineage)',
               breakbeat: 'returns a Sample (prints as breakbeat(:name) through its file)',
             },
             'GenerativeMethods' => {

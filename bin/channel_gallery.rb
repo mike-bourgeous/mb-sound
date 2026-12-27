@@ -46,7 +46,7 @@ CASES = {
     l, r = stereo_source.to_a
     MB::Sound::GraphNode::ChannelMixer::Matrix.new([l, r], matrix: [[1, 0.5], [0.25, -1], [0.3, 0.3]]).outputs
   },
-  reverb_hall_stereo: -> { stereo_source.reverb(:hall) },
+  reverb_hall_stereo: -> { stereo_source.reverb(:hall, wet: -18.6.db) },
   place_rear_left: -> { mono_source.place(x: -1, y: -1) },
   place_side: -> { mono_source.place(x: 0.3, y: 0) },
   place_circling: -> { mono_source.place(x: 2.hz.lfo, y: 2.hz.lfo.with_phase(0.25)) },

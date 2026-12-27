@@ -32,12 +32,17 @@ module MB
         # :form (a song form's own blocks), :take (a take's replayed lines),
         # or :script (a script's end of --bars).  #cancel with no ids
         # cancels :user blocks; #reset everything but :take lines.
+        # +typed+ is its place in the order typed (Changes::Change; nil for a
+        # take's line, whose changes are typed as it runs).  +turn+ is the
+        # thread that builds it now, +dropped+ true once somebody else canceled
+        # it meanwhile, and +gone+ the timeline's generation when it was canceled
+        # (#take_out).
         # +label+ is the command for display (e.g. "at_bar 9"), +status+
         # :pending (waiting for its time), :due (handed to the runner),
         # :running, :ran, or :cancelled.  +held+ (a take's line typed while
         # the transport was paused; Session::TransportPause) is the frames
         # into the pause where it runs: only then, while paused.
-        Entry = Struct.new(:id, :time, :period, :block, :description, :epoch, :owner, :label, :status, :exact, :held, keyword_init: true)
+        Entry = Struct.new(:id, :time, :period, :block, :description, :epoch, :owner, :label, :status, :exact, :held, :typed, :turn, :dropped, :gone, keyword_init: true)
 
         # A printable handle for a scheduled block, returned by
         # ScheduleMethods#at_bar, #after, #every (and Session#schedule):
@@ -111,12 +116,16 @@ module MB
             @scheduler.stamp(@entry.time)
           end
 
-          # Cancels the block (if it hasn't run yet).  Returns self, which
-          # then prints as cancelled.
+          # Cancels the block (if it hasn't run yet), one undo step.  Returns
+          # self, which then prints as cancelled.
           def cancel
-            @scheduler.cancel(self)
+            @scheduler.session.cancel(self)
             self
           end
+
+          # (Cancels)
+          def take_out = @scheduler.take_out(@entry)
+          def put_back = @scheduler.put_back(@entry)
 
           # E.g. "at_bar 9 runs 9:1", "every 4 bars runs next 4:1",
           # "after 2 ran 3:1", "at_bar 9 cancelled".
@@ -309,6 +318,7 @@ module MB
               block: block,
               description: description || "bar #{@transport.bar_at(time).floor}",
               epoch: epoch,
+              typed: owner == :take ? nil : @session.journal.last_seq + 0.5,
               owner: owner,
               label: label,
               status: :pending,
@@ -319,19 +329,41 @@ module MB
           Handle.new(self, entry)
         end
 
-        # See Session#cancel.  +ids+ are Handles or ids; with none, cancels
-        # every :user block.  Returns the Handles cancelled.
-        def cancel(*ids)
-          entries = @mutex.synchronize {
-            list =
-              if ids.empty?
-                @entries.values.select { |e| e.owner == :user }
-              else
-                ids.filter_map { |i| @entries[i.is_a?(Handle) ? i.id : i] }
-              end
-            list.each { |e| cancel_entry(e) }
+        attr_reader :session
+
+        # Cancels block +e+ if it waits (see Cancels), or still builds: what it
+        # built is dropped (#run), but for what a block that cancels itself does.
+        def take_out(e)
+          @mutex.synchronize {
+            own = e.turn.equal?(Thread.current)
+            next false if !@entries[e.id].equal?(e) || (e.status == :running && (own || e.turn.nil?))
+            e.dropped = !e.turn.nil? && !own
+            e.gone = @transport.generation
+            !!cancel_entry(e)
           }
-          entries.map { |e| Handle.new(self, e) }
+        end
+
+        # Has the canceled block +e+ wait again (or go on building), a repeating
+        # one from its next turn on.  False if its time has passed.
+        def put_back(e)
+          now = @session.now
+          @mutex.synchronize {
+            next true unless e.status == :cancelled
+            e.time = now + (e.time - now) % e.period if e.period && (e.time < now || e.gone != @transport.generation)
+            next false if e.time < now
+            e.dropped = false
+            e.status = e.turn && e.period.nil? ? :running : :pending
+            @entries[e.id] = e
+            true
+          }
+        end
+
+        # The id given last (0 before any).
+        def last_id = @mutex.synchronize { @next_id }
+
+        # Cancels the blocks scheduled after the one with +id+, whoever did.
+        def cancel_since(id)
+          @mutex.synchronize { @entries.values.select { |e| e.id > id }.each { |e| cancel_entry(e) } }
         end
 
         # See Session#scheduled: Handles for the blocks that haven't run
@@ -473,8 +505,26 @@ module MB
         # Starts blocks whose time is before +to+ plus half a bar of
         # lookahead while +playing+, or whose time has come while idle.
         def dispatch(from, to, playing:)
-          horizon = playing ? to + lookahead_whole_notes : from
+          hand_over(from, playing ? to + lookahead_whole_notes : from, here: !@realtime)
+        end
 
+        # Runs, on this thread, the blocks that a render runs before its first
+        # frame, while the clock stands at a song file's opening lines
+        # (Session::Opening): those whose time has come, and with something to
+        # play those of the lookahead too.  A block's own blocks for then run
+        # as well.
+        def run_opening
+          from = @transport.position
+          loop do
+            playing = !@session.idle? || @session.form_keeps_time?(from)
+            break unless hand_over(from, playing ? from + @transport.bar_length * MIN_LOOKAHEAD : from, here: true)
+          end
+        end
+
+        # Starts the blocks whose time is at or before +horizon+ (see
+        # #dispatch), the timeline standing at +from+: on this thread (+here+),
+        # or handed to the scheduler's.  Returns true if there were any.
+        private def hand_over(from, horizon, here:)
           due = @mutex.synchronize {
             list = nil # (made only when something is due: most buffers)
             epoch = @session.epoch
@@ -490,7 +540,7 @@ module MB
             end
             list
           }
-          return if due.nil?
+          return false if due.nil?
 
           # The latest time blocks ran ahead for (any, and one-shot only),
           # for #waiting?
@@ -504,7 +554,7 @@ module MB
             # Blocks for times still ahead must finish in time; blocks whose
             # time has already come run as soon as possible
             deadline = time > from ? time : nil
-            if @realtime
+            if !here
               start_thread
               item = [e, time, deadline]
               @mutex.synchronize { @handed << item }
@@ -513,6 +563,7 @@ module MB
               run(e, time, deadline)
             end
           end
+          true
         end
 
         # Runs the exact entries (see Entry) whose time is before +to+ (or
@@ -646,8 +697,10 @@ module MB
               @handed.reject! { |item| item[0].equal?(entry) && item[1] == time }
               @handed_cv.broadcast
             end
-            next true if entry.status == :cancelled
+            # (or ran: one canceled and put back was handed over twice)
+            next true if entry.status == :cancelled || (entry.period.nil? && entry.status != :due)
             entry.status = :running unless entry.period
+            entry.turn = Thread.current
             false
           }
 
@@ -663,14 +716,16 @@ module MB
               # then are late (see Changes#check_late)
               Session.with_context_fields(deadline: deadline && [@session, entry.description]) do
                 Session.with_context(session: @session, time: time, batch: batch, source: :schedule) do
-                  entry.block.call
+                  Session.with_context_fields(typed: entry.typed) { entry.block.call }
                 end
               end
             end
           ensure
             note_duration(MB::U.clock_now - started)
+            dropped = @mutex.synchronize { entry.turn = nil; entry.dropped }
           end
 
+          return if dropped
           if deadline && (pos = @transport.position) >= deadline && @session.epoch != epoch
             # (a seek or a new form moved the timeline past the block while it
             # ran: that isn't late, and "2117 ms after its time" was the jump.
@@ -686,7 +741,7 @@ module MB
             # The block's commands are one undo step (see Session#undo)
             GCQuiet.during do
               Session.with_context(session: @session, time: time, source: :schedule) do
-                @session.command(entry.description) { batch.each(&:call) }
+                Session.with_context_fields(typed: entry.typed) { @session.command(entry.description) { batch.each(&:call) } }
               end
             end
           end

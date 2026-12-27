@@ -50,6 +50,10 @@ module MB
         # live-params-1), so a surface's focused view can show them.
         TOUCHED = PerSession.new(:touched_knobs)
 
+        # The sessions whose first turn to a moving source has said how to end
+        # it (KnobMethods#follow_note).
+        FOLLOW_NOTED = PerSession.new(:follow_noted)
+
         # Why a time written as tempo length +now+ (a Sequence::Duration;
         # its knob or path +what+, as text) refuses +value+ (a number or
         # seconds), naming both forms (#knob_value, Container's `with`).

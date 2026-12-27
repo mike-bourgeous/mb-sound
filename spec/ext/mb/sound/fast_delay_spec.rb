@@ -1,16 +1,7 @@
 require 'shellwords'
 
 RSpec.describe('MB::Sound::FastDelay', :aggregate_failures) do
-  it 'loads when the GC runs at every allocation' do
-    so = File.expand_path('../../../../lib/mb/sound/fast_delay.so', __dir__)
-    code = 'require "bundler/setup"; require "numo/narray"; GC.stress = true; require ARGV[0]; GC.stress = false; p MB::Sound::FastDelay.respond_to?(:read)'
-    out = `ruby -e #{code.shellescape} #{so.shellescape} 2>&1`
-
-    expect($?).to be_success, out
-    # Last line only: under `rake memcheck` (RUBY_FREE_AT_EXIT=1) Ruby
-    # first warns "Free at exit is experimental".
-    expect(out.lines.last.to_s.strip).to eq('true'), out
-  end
+  include_examples 'loading under GC stress', 'fast_delay', 'MB::Sound::FastDelay.respond_to?(:read)'
 
   describe '.read' do
     let(:buffer) { Numo::SFloat.new(64).seq }

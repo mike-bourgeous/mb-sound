@@ -39,6 +39,7 @@ require 'shellwords'
 require 'stringio'
 require 'time'
 require_relative '../run_dirs'
+require_relative '../parallel_specs' # (ParallelSpecs.spec_file)
 
 module MemcheckParallel
   ROOT = File.expand_path('../..', __dir__)
@@ -93,7 +94,7 @@ module MemcheckParallel
   # tmp/memcheck_times.json): { 'path' => { 'seconds' =>, 'examples' => } }.
   def file_times_from_json(json)
     json.fetch('examples', []).each_with_object({}) { |e, h|
-      f = e['file_path'].to_s.sub(%r{\A\./}, '')
+      f = ParallelSpecs.spec_file(e)
       h[f] ||= { 'seconds' => 0.0, 'examples' => 0 }
       h[f]['seconds'] += e['run_time'].to_f
       h[f]['examples'] += 1
@@ -416,7 +417,7 @@ module MemcheckParallel
   def record_times(groups, merged, path)
     passed = merged['processes'].select { |p| p['exit'] == 0 && p['seconds'] }
     files = file_times_from_json('examples' => merged['examples'].select { |e|
-      passed.any? { |p| p['files'].include?(e['file_path'].to_s.sub(%r{\A\./}, '')) }
+      passed.any? { |p| p['files'].include?(ParallelSpecs.spec_file(e)) }
     })
     overheads = passed.map { |p| p['seconds'] - p['examples_seconds'] }.sort
     update_table(files, startup: overheads.empty? ? nil : overheads[overheads.length / 2], path: path)
@@ -425,7 +426,7 @@ module MemcheckParallel
   end
 
   def summarize(groups, merged, wall, errors, out, times_path)
-    slowest = merged['examples'].group_by { |e| e['file_path'].to_s.sub(%r{\A\./}, '') }
+    slowest = merged['examples'].group_by { |e| ParallelSpecs.spec_file(e) }
                                 .map { |f, es| [es.sum { |e| e['run_time'].to_f }, f] }.max_by(5, &:first)
     out.puts 'memcheck: slowest files: ' + slowest.map { |s, f| format('%s %.1f min', File.basename(f), s / 60) }.join(', ')
     out.puts format('memcheck: processes took %s min; peak %s (largest process), merged times in %s',

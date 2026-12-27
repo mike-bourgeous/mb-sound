@@ -16,8 +16,17 @@ module MB
         # Butterworth highpass and lowpass.
         CUT_QUALITY = Math.sqrt(0.5)
 
-        # This node's echoes alone, +time+ late; `dry: 1` keeps the node too.
+        # Echoes after this node with `feedback:` (`dry: 0`: echoes alone); without, it is late.
         # A delay line (Filter::Delay) with feedback, smoothing, and inserts.
+        #
+        # With +:feedback+ or +:mix+ it is an echo, and the note it repeats
+        # plays too, as in #ping_pong and #tape_echo: +:dry+ and +:wet+ are
+        # both 1 unless given (the maintainer, 2026-12-26: "now that it's a
+        # full effect, dry on by default makes sense").  On a bus that parts
+        # send to, use the echoes alone, `dry: 0` (or `mix: 1`): the part that
+        # sends is already heard.  Without either it is a building block, this
+        # node and nothing else, later (`x - x.delay(1.samples)`).
+        #
         # +time+ is a number of seconds, any length (`5.samples`,
         # `250.ms`, `0.01.seconds`), a musical length that follows the tempo
         # (`3.n16`, `1.n8.dotted`), or a graph node giving the time every sample
@@ -41,8 +50,8 @@ module MB
         # The +:feedback+ gain and the +:wet+ and +:dry+ levels may be numbers
         # or graph nodes (e.g. an LFO or a MIDI CC), read every sample.
         # +:mix+ (0..1, a number or node) crossfades dry and wet at equal
-        # power: dry * sqrt(1 - mix), wet * sqrt(mix), times +:dry+ (then
-        # 1 by default) and +:wet+ (delays-2, the maintainer's "Equal power",
+        # power: dry * sqrt(1 - mix), wet * sqrt(mix), times +:dry+ and
+        # +:wet+ (delays-2, the maintainer's "Equal power",
         # 2026-10-30; ping_pong and tape_echo mix the same way).
         #
         # +:interpolation+ chooses how fractional and moving delays are read:
@@ -57,18 +66,19 @@ module MB
         # tail handling, like Reverb's extra_time).
         #
         # Examples (bin/sound.rb):
-        #     sig.delay(0.25, feedback: -6.db, dry: 1)           # seconds
-        #     sig.delay(250.ms, feedback: -6.db, dry: 1)         # the same
-        #     sig.delay(1.n8.dotted, feedback: -6.db, dry: 1)    # follows the tempo
-        #     sig.delay(96.samples)                              # samples at the running rate
+        #     sig.delay(0.25, feedback: -6.db)                   # seconds
+        #     sig.delay(250.ms, feedback: -6.db)                 # the same
+        #     sig.delay(1.n8.dotted, feedback: -6.db)            # follows the tempo
+        #     sig.delay(1.n8.dotted, feedback: -6.db, dry: 0)    # only the echoes (for a bus)
+        #     sig.delay(96.samples)                              # 96 samples late (at the running rate)
         #     sig.delay(lfo.at(10..20).samples)                  # a node in samples
-        #     sig.delay(0.3, feedback: 0.2.hz.lfo.at(0.2..0.8), dry: 1)  # swelling repeats
+        #     sig.delay(0.3, feedback: 0.2.hz.lfo.at(0.2..0.8))  # swelling repeats
         #
         # This can be used for spectral distortion:
         #
         #     graph = (60.hz * 0.5.hz.saw.at(1..0).with_phase(-0.5))
         #       .proc { |v| MB::Sound.real_fft(v) }
-        #       .delay(3208.4.samples, feedback: 0.9, dry: 1, wet: 1)
+        #       .delay(3208.4.samples, feedback: 0.9)
         #       .proc { |v| MB::Sound.real_ifft(MB::M.shl(v, 0)) }
         #
         # With a block, the feedback runs through the block's nodes (an
@@ -81,8 +91,8 @@ module MB
         # apart.  The output is +:wet+ times the loop plus +:dry+ times the
         # input.  See GraphNode#feedback for what the block may contain.
         #
-        #     sig.delay(0.3, feedback: 0.7, dry: 1) { |fb| fb.filter(:lowpass, cutoff: 3000).softclip(0.5, 1) }   # tape echo
-        #     sig.delay(lfo.at(1..5).ms, feedback: -0.8, dry: 1) { |fb| fb.softclip }                               # flanger
+        #     sig.delay(0.3, feedback: 0.7) { |fb| fb.filter(:lowpass, cutoff: 3000).softclip(0.5, 1) }   # tape echo
+        #     sig.delay(lfo.at(1..5).ms, feedback: -0.8) { |fb| fb.softclip }                             # flanger
         #
         # Insert pipelines: when the block calls the builders on its argument
         # (see InsertPipeline), `d.fb { |fb| ... }` processes only the
@@ -91,7 +101,7 @@ module MB
         # processes every echo on its way out without feeding it back
         # (outside the loop).  Either may be left out.
         #
-        #     sig.delay(0.3, feedback: 0.7, dry: 1) { |d|
+        #     sig.delay(0.3, feedback: 0.7) { |d|
         #       d.fb { |fb| fb.filter(3000.hz.lowpass).softclip }    # repeats get darker and dirtier
         #       d.wet { |wet| wet.filter(5000.hz.lowpass) }          # every echo, once
         #     }
@@ -102,6 +112,7 @@ module MB
         def delay(time = nil, seconds: nil, smooth: nil, smoothing: nil, max_delay: 1.0, feedback: false, dry: nil, wet: 1, mix: nil, interpolation: MB::Sound::DelayLine::DEFAULT_INTERPOLATION, ring_out: true, &insert)
           time = DelayMethods.seconds_keyword(time, seconds)
           DelayMethods.check_plain_time(time)
+          dry = DelayMethods.echo_dry if DelayMethods.echo?(feedback: feedback, dry: dry, mix: mix)
           options = {
             smooth: DelayMethods.smooth_keyword(smooth, smoothing, true), max_delay: max_delay, feedback: feedback,
             dry: dry, wet: wet, mix: mix, interpolation: interpolation, ring_out: ring_out

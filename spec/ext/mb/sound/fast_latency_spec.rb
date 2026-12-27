@@ -19,14 +19,8 @@ RSpec.describe('MB::Sound::FastLatency', :aggregate_failures) do
 
   # Waits up to +timeout+ seconds for the block to be truthy.
 
-  it 'loads when the GC runs at every allocation' do
-    so = File.expand_path('../../../../lib/mb/sound/fast_latency.so', __dir__)
-    code = 'GC.stress = true; require ARGV[0]; f = MB::Sound::FastLatency; x = f.bucket(12345); p = f::Probe.new({ period_ns: 1_000_000 }); p.start; sleep 0.01; p.stop; d = p.drain; GC.stress = false; p x, d.length > 0'
-    out = `ruby -e #{code.shellescape} #{so.shellescape} 2>&1`
-
-    expect($?).to be_success, out
-    expect(out.lines.last(2).map(&:strip)).to eq([hist.bucket(12345).to_s, 'true']), out
-  end
+  include_examples 'loading under GC stress', 'fast_latency', 'x, d.length > 0', requires: [], want: [MB::Sound::LatencyProbe::Histogram.bucket(12345).to_s, 'true'],
+    stressed: 'f = MB::Sound::FastLatency; x = f.bucket(12345); p = f::Probe.new({ period_ns: 1_000_000 }); p.start; sleep 0.01; p.stop; d = p.drain'
 
   describe '.bucket and .bucket_floor' do
     VALUES = (

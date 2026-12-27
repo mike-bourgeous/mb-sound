@@ -124,7 +124,7 @@ module MB::Sound
     ball = ball_clip.synth(voices: 2) { |v| v.hz.sine * v.amp_env(0.001, 0.12, 0, 0.05) + v.hz.transpose(19).sine.at(0.3) * v.amp_env(0.0005, 0.04, 0, 0.02) }
     ball = ball.pan(0.3) * 0.6
 
-    master { |mix| mix.reverb(:hall, wet: -14.db).softclip(0.6, 0.98) }
+    master { |mix| mix.reverb(:hall, wet: -12.6.db).softclip(0.6, 0.98) }
 
     case part
     when :swarm then bg :swarm, swarm, fade: 0
@@ -134,13 +134,13 @@ module MB::Sound
     else
       bg :swarm, swarm, fade: 0
       bg :pad, pad, fade: 0
-      at_bar(5) { bg :ball, ball, fade: 0 }
+      bg :ball, ball, fade: 0, at: bar(5)
       at_bar(9) do
         stop :swarm, fade: 1
         bg :pad, pumped, fade: 0.5
         bg :bass, bass, fade: 0
       end
-      at_bar(15) { outro fade: 2 }
+      outro fade: 2, at: bar(15)
     end
   end
 

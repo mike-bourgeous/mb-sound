@@ -45,9 +45,13 @@ module MB
         end
 
         # One page of a DESIGN section (UI::Inspect::Slots::Page) with its
-        # columns as Bindings (nil an empty one).
-        Columns = Data.define(:title, :seat, :voice, :bindings, :detail, :part, :drums, :nth) do
-          def initialize(detail: false, part: nil, drums: [].freeze, **) = super
+        # columns as Bindings (nil an empty one), +encoders+ those of its encoders
+        # where they turn something else (a drawn curve's joints, over its
+        # points; else nil).
+        Columns = Data.define(:title, :seat, :voice, :bindings, :detail, :part, :drums, :nth, :curve, :encoders) do
+          def initialize(detail: false, part: nil, drums: [].freeze, curve: nil, encoders: nil, **) = super
+
+          def whose = voice || part || curve
 
           def empty? = bindings.none?
         end
@@ -251,18 +255,22 @@ module MB
           end
           pages = info.slots.pages.transform_values { |list|
             list.map { |p|
-              Columns.new(title: p.title, seat: p.seat, voice: p.voice, detail: p.detail, part: p.part, drums: p.drums, nth: p.nth, bindings: p.slots.map { |x|
-                next nil unless x
+              bound = ->(slots) {
+                slots.map { |x|
+                  next nil unless x
 
-                (b = by_id[x.id]) ? (b.label == x.label ? b : b.with(label: x.label)) : knob_binding(x)
-              }.freeze)
+                  (b = by_id[x.id]) ? (b.label == x.label ? b : b.with(label: x.label)) : knob_binding(x)
+                }.freeze
+              }
+              Columns.new(title: p.title, seat: p.seat, voice: p.voice, detail: p.detail, part: p.part, drums: p.drums, nth: p.nth, curve: p.curve,
+                          bindings: bound.(p.slots), encoders: p.encoders && bound.(p.encoders))
             }.freeze
           }.freeze
           @pages[track] = pages
           @filter_envs[track] = info.slots.filter_env
           @rows[track] = info.nodes.map { |n| (at = n.columns.each_value.min) && [n.voice || n.part ? :source : n.section, at[0] - 1].freeze }.freeze
           UI::Inspect::SECTIONS.filter_map { |sec|
-            list = (pages[sec] || []).flat_map { |c| c.bindings.compact }.uniq { |b| b.knob || b.entry&.id }
+            list = (pages[sec] || []).flat_map { |c| [*c.bindings, *c.encoders].compact }.uniq { |b| b.knob || b.entry&.id }
             list += fixed[sec].each_with_index.sort_by { |(link, phase, rel, _), i| [link, phase, rel, i] }.map { |(_, _, _, b), _| b }
             [sec, list.freeze] unless list.empty?
           }.to_h
@@ -336,6 +344,7 @@ module MB
         def binding_text(binding)
           if binding.knob
             k = knob_heard(binding.knob) or return nil
+            return Curve::Handles.joint_text(k.latest_value.to_f) if MB::Sound::Curve::Handles.point_of(binding.knob)&.last == :joint
             leaf = (Session::Name[binding.knob].leaf.to_s rescue binding.label)
             v = k.latest_value
             return v.is_a?(Numeric) ? UI::Panes.with_unit(v, UI::Panes.unit_of(k.spec, leaf)) : v&.to_s
@@ -518,6 +527,14 @@ module MB
           code
         end
 
+        # Ends the gestures of knobs +names+, which one hand moved together
+        # (every joint of a curve): a line each, all of them one undo step.
+        def commit_together(names)
+          Session.with_context(session: session) do
+            session.command("turn #{names.length} joints") { names.each { |n| commit(n) } }
+          end
+        end
+
         # True if knob +name+ is a build knob of a track playing now (or
         # queued to): a turn rebuilds it (Arrangement#build_knob_tracks).
         # A track that isn't playing reads the knob at its next build, so
@@ -643,6 +660,22 @@ module MB
         def master_gain_position=(pos)
           db = MASTER_DB.begin + pos.to_f.clamp(0.0, 1.0) * (MASTER_DB.end - MASTER_DB.begin)
           session.master_gain = 10**(db / 20.0)
+        end
+
+        # The preview gain (Session.preview_gain: how loud `play` is) as a
+        # position: -30 dB..+10 dB, even in dB, and silence at 0.
+        PREVIEW_DB = (-30.0..10.0)
+
+        def preview_gain_position
+          g = Session.preview_gain
+          return 0.0 if g <= 0
+
+          ((20 * Math.log10(g) - PREVIEW_DB.begin) / (PREVIEW_DB.end - PREVIEW_DB.begin)).clamp(0.0, 1.0)
+        end
+
+        def preview_gain_position=(pos)
+          p = pos.to_f.clamp(0.0, 1.0)
+          Session.preview_gain = p == 0 ? 0.0 : 10**((PREVIEW_DB.begin + p * (PREVIEW_DB.end - PREVIEW_DB.begin)) / 20.0)
         end
 
         # Runs console Ruby +code+ as the screen runs a pane's line

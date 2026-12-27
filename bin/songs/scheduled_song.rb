@@ -1,6 +1,6 @@
 #!/usr/bin/env -S RUBY_THREAD_TIMESLICE=10 MB_SOUND_YJIT=1 ruby
-# A 60 second demo song arranged with the scheduling commands (at_bar,
-# every, resume, outro): a two-voice fifth pad, a bass line, and synth
+# A 60 second demo song arranged in time (`at: bar(5)` on a line,
+# at_bar and every blocks, resume, outro): a two-voice fifth pad, a bass line, and synth
 # drums, at 120 BPM (30 bars).  Master effects glue the mix with a soft
 # clipper and wash the breakdown in a stereo reverb, whose tail spills
 # over into the drop.
@@ -65,14 +65,14 @@ module MB::Sound
     # Intro: the pad swells in
     bg :pad, pad, fade: 2
 
-    at_bar(5) { bg :bass, bass_synth, fade: 1 }
+    bg :bass, bass_synth, fade: 1, at: bar(5)
 
-    at_bar(8, beat: 4) { bg :fill, fill.call, fade: 0 }
+    bg :fill, fill.call, fade: 0, at: bar(8, beat: 4)
     at_bar(9) do
       bg :kick, kick, fade: 0
       bg :hats, hats, fade: 0
     end
-    at_bar(13) { bg :snare, snare, fade: 0 }
+    bg :snare, snare, fade: 0, at: bar(13)
 
     # A fill leading into every fourth bar from bar 16
     every(4, offset: 3) do
@@ -84,7 +84,7 @@ module MB::Sound
     at_bar(17) do
       stop :kick, :snare, :hats, fade: 0
       stop :bass, fade: 2
-      master { |l, r| [l, r].reverb(:hall, wet: -6.db).map(&glue) }
+      master { |l, r| [l, r].reverb(:hall, wet: -4.6.db).map(&glue) }
     end
 
     # Everything comes back dry, while the reverb's tail rings out
@@ -97,7 +97,7 @@ module MB::Sound
     end
 
     # Fade out over the last five bars, silent right at 60 seconds
-    at_bar(26) { outro fade: 5 }
+    outro fade: 5, at: bar(26)
   end
 
   song_script(bars: SCHEDULED_SONG_BARS) { scheduled_song } if main_script?(__FILE__)

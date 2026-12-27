@@ -15,7 +15,7 @@ module MB
       line { 110.hz.saw.lp4(800, resonance: 0.4) }
       line { 55.hz.unison(5, detune: 0.2) { |p| p.saw } }
       line('one-shot envelope') { env([[1, 0.01], [0, 1, 60]]) }
-      line { g.delay(1.n8.dotted, feedback: 0.4, dry: 1) }
+      line { g.delay(1.n8.dotted, feedback: 0.4) }
       line { stereo(l, r).reverb(:hall, mix: 0.3) }
       line { g.feedback { |fb, x| x + fb.delay(5.ms) * 0.8 } }
       line { g.compress.limit(ceiling: -1.db) }
@@ -25,7 +25,7 @@ module MB
     Help::Sheet.group :time do
       line('clip in eighths') { seq(C4, E4, G4).n8.loop }
       line { bpm 128; tempo 140, over: 4; meter 7, 8 }
-      line('run at bar 9') { at_bar(9) { go :drop } }
+      line('in at bar 9') { bg :hat, beat, at: bar(9) }
       line { every(4) { turn :cut, 300 } }
       line('locks to the beat') { 1.beat.hz.lfo.triangle }
     end

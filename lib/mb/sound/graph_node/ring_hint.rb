@@ -142,6 +142,9 @@ module MB
               end
           end
 
+          # True if +node+ has a graph node at a main input: it sounds from that.
+          def fed?(node) = !own_inputs(node).empty? || (node.is_a?(NodeOutput) && !node.original_source.equal?(node))
+
           private
 
           # The first of the kinds +first+ and +second+ (see .after_notes) that

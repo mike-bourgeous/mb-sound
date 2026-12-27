@@ -358,6 +358,7 @@ module MB
         # one place).
         def self.drawn_value(curve, x, side: :right)
           x -= x.floor
+          return curve.value(x, side: side) if curve.wraps?
           first = curve.rows[0]
           last = curve.rows[-1]
           return curve.value(x, side: side) if x >= first[0] && (x < last[0] || (x == last[0] && side == :left))
@@ -403,6 +404,7 @@ module MB
         # The value of drawn shape +curve+ just before the end of the cycle
         # (x = 1 approached from below).
         def self.end_value(curve)
+          return curve.ends[1] if curve.wraps?
           first = curve.rows[0]
           last = curve.rows[-1]
           last[0] == 1 ? last[1] : wrapping(first, last, 1.0)

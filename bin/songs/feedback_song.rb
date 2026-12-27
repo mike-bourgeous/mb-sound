@@ -96,10 +96,10 @@ module MB::Sound
     master { |mix| mix.limit(ceiling: -1.db, true_peak: true) }
 
     bg :strings, (tape * 0.9).pan(-0.15)
-    at_bar(5) { bg :pad, flanged.pan(0.25), fade: 0 }
-    at_bar(9) { bg :drums, drum_string, fade: 0 }
-    at_bar(13) { stop :pad, fade: 2 }
-    at_bar(15) { outro fade: 2 }
+    bg :pad, flanged.pan(0.25), fade: 0, at: bar(5)
+    bg :drums, drum_string, fade: 0, at: bar(9)
+    stop :pad, fade: 2, at: bar(13)
+    outro fade: 2, at: bar(15)
   end
 
   if main_script?(__FILE__)

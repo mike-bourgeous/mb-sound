@@ -189,41 +189,6 @@ module MB
           seg.varying? && (seg.is_a?(Follow) || pos < seg.end_pos)
         end
 
-        # Seconds from position +a+ to +b+ through the map (negative if +b+ is
-        # before +a+): exact where the tempo is constant; in a ramp the
-        # integral of its curve (its cells differ from it by about a
-        # millisecond); a followed source at the tempo it last read.
-        def seconds_between(a, b)
-          a = a.to_r
-          b = b.to_r
-          return -seconds_between(b, a) if b < a
-
-          sum = 0r
-          while a < b
-            seg = segment_at(a)
-            stop = next_break(a)
-            stop = b if stop.nil? || stop > b
-            sum += if seg.is_a?(Ramp) && a < seg.end_pos
-                     TempoMap.ramp_seconds(seg, a, stop)
-                   else
-                     TempoMap.seconds_at(stop - a, seg.is_a?(Follow) ? seg.last.to_r : seg.bpm_at(a))
-                   end
-            a = stop
-          end
-          sum
-        end
-
-        # Seconds from +a+ to +b+ inside +ramp+ (Simpson's rule).
-        def self.ramp_seconds(ramp, a, b)
-          n = 64
-          at = ->(i) {
-            x = ((a + (b - a) * Rational(i, n) - ramp.pos) / ramp.length).to_f
-            1.0 / (ramp.from + (ramp.to - ramp.from) * (ramp.curve ? ramp.curve.call(x) : x)).to_f
-          }
-          sum = at.(0) + at.(n) + (1...n).sum { |i| (i.odd? ? 4 : 2) * at.(i) }
-          (WHOLE_NOTE_SECONDS_AT_1_BPM * (b - a) * sum / (3 * n)).to_r
-        end
-
         # The next position after +pos+ where the map changes shape (the
         # end of the ramp in effect, the next segment's start), or nil.
         def next_break(pos)

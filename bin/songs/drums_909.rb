@@ -23,7 +23,7 @@
 #     bg :rumble, tr909(grid(16, kick: 'X..xX..xX..xX..x').loop, kick: { tune: seq(A1, A1, C2, G1).n1.loop.freq, decay: 1.2 })   # a tuned kick
 #     bg :hats, tr909(grid(16, hat: 'x' * 16).loop, hat: { decay: 2.bars.lfo.at(0.05..0.3) })                                  # moving hat decay
 #     o = tr909(grid(16, kick: 'X...x...x...x...', clap: '....X.......X...', oh: '..x...x...x...x.').loop, outputs: :separate)
-#     bg :outs, o[:kick].softclip(0.6) + o[:clap].reverb(:room) * 0.8 + o[:open_hat].delay(3.n16, feedback: 0.3)
+#     bg :outs, o[:kick].softclip(0.6) + o[:clap].reverb(:room, wet: -15.1.db) * 0.8 + o[:open_hat].delay(3.n16, feedback: 0.3)
 #     bg :mine, kit(grid(16, kick: 'X...x...x...x...', clap: '....X.......X...').loop) { tr909 :kick, :clap, kick: { decay: 0.3 } }  # borrow voices
 #
 # Voices: kick, snare, rimshot (rim), clap, low/mid/high_tom, closed_hat
@@ -94,16 +94,19 @@ module MB::Sound
     master { |mix| mix.softclip(0.75, 0.98) }
 
     bg :house, house.()
-    at_bar(5) { bg :ride, ride.(), fade: 0 }
-    at_bar(7) { bg :roll, roll, fade: 0 }
+    bg :ride, ride.(), fade: 0, at: bar(5)
+    bg :roll, roll, fade: 0, at: bar(7)
+    # (built here, before the house beat of bar 13: kits draw their noise from
+    # one seed, in the order they are built)
+    drop = techno.()
     at_bar(9) do
       stop :house, fade: 0
       stop :ride, fade: 0
       bg :crash, crash, fade: 0
-      bg :techno, techno.(), fade: 0
+      bg :techno, drop, fade: 0
     end
-    at_bar(13) { bg :house, house.(), fade: 0 }
-    at_bar(15) { outro fade: 2 }
+    bg :house, house.(), fade: 0, at: bar(13)
+    outro fade: 2, at: bar(15)
   end
 
   if main_script?(__FILE__)

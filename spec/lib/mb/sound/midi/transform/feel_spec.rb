@@ -78,6 +78,10 @@ RSpec.describe('MIDI feel transforms', :midi_transforms) do
       ])
     end
 
+    it 'names the directions when given a negative spread (the maintainer\'s `strum(-1.n16)`)' do
+      expect { chord_stream.strum(-1.n16) }.to raise_error(ArgumentError, /must not be negative \(got .*-n16.*\); .*:up strums from the top note, :down from the bottom/)
+    end
+
     it 'strums up, alternates, follows the played order, or shuffles from a seed' do
       expect(ons(read_all(chord_stream.strum(0.04, :up))).map { |e| e[1] }).to eq([67, 64, 60])
       expect(ons(read_all(chord_stream.strum(0.04, :played))).map { |e| e[1] }).to eq([64, 60, 67])

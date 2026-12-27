@@ -250,10 +250,9 @@ module MB
 
           # The key deciding a render: the track, its voice block, the
           # note, the oscillator, and the values of the knobs the voice
-          # reads (+read+: names).
+          # reads (PatchRender::Driver.values_read).
           def self.key_of(source, input, tone, knobs, read)
-            values = read.map { |n| knobs.find { |k| k.name == n }&.value }
-            [source.track, source.synth&.voice_block.object_id, input.id, tone, *values].freeze
+            [source.track, source.synth&.voice_block.object_id, input.id, tone, *PatchRender::Driver.values_read(source, knobs, read)].freeze
           end
 
           # One tick (see the class description).  Returns self.
@@ -266,7 +265,7 @@ module MB
             key = Driver.key_of(source, input, tone, knobs, read)
             if key != @key
               @key = key
-              rows = knobs.map { |k| [k.name, k.value, k.spec].freeze }.freeze
+              rows = PatchRender::Driver.rows(source, knobs)
               @job = [source, input, rows, tone]
               @debounce.change(now) unless @kept.key?(key)
             end

@@ -139,8 +139,10 @@ RSpec.describe(MB::Sound::MIDI::Touching, :aggregate_failures) do
   it 'ends a note of no length after it starts, and not the note beside it' do
     m = MB::Sound
     held = ->(rows, **o) {
-      n = m.events(*rows, length: 1r, loop: true).notes
-      x = SpecBuffers.join(120.times.map { n.gate.sample(800).dup })
+      # (one gate, held: Notes#memo is weak, so `n.gate` in the loop was a new
+      # one, from where the clip had got to, after a collection)
+      g = m.events(*rows, length: 1r, loop: true).notes.gate
+      x = SpecBuffers.join(120.times.map { g.sample(800).dup })
       [1000, 20_000, 30_000, 96_000 - 1].map { |i| x[i] }
     }
     expect(held.([[0r, 0r, 57, 0.8]])).to eq([0, 0, 0, 0])

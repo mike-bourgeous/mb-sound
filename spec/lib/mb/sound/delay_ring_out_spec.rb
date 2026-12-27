@@ -74,15 +74,15 @@ RSpec.describe('Delays ringing out after their input ends') do
     end
 
     it 'rings out with feedback until the repeats fall below -90 dB, at any buffer size' do
-      out = drain(pluck.delay(1.n8.dotted, feedback: 0.5))
+      out = drain(pluck.delay(1.n8.dotted, feedback: 0.5, dry: 0))
       expect(out[0...18000].abs.max).to eq(0)
 
       # Each repeat is 6 dB quieter: about 15 echoes until -90 dB
       expect(out.length).to be_between(14 * 18000, 17 * 18000)
-      expect_quiet_cut(out) { pluck.ringdown.delay(1.n8.dotted, feedback: 0.5) }
+      expect_quiet_cut(out) { pluck.ringdown.delay(1.n8.dotted, feedback: 0.5, dry: 0) }
 
-      expect_same(drain(pluck.delay(1.n8.dotted, feedback: 0.5), size: 97), out)
-      expect_same(drain(pluck.delay(1.n8.dotted, feedback: 0.5), size: 4800), out)
+      expect_same(drain(pluck.delay(1.n8.dotted, feedback: 0.5, dry: 0), size: 97), out)
+      expect_same(drain(pluck.delay(1.n8.dotted, feedback: 0.5, dry: 0), size: 4800), out)
     end
 
     it 'ends with its input given ring_out: false (for structures with their own tails)' do
@@ -100,7 +100,7 @@ RSpec.describe('Delays ringing out after their input ends') do
     it 'rings out through a Session (it used to play nothing)' do
       out = MB::Sound::NullOutput.new(channels: 2, sleep: false)
       session = MB::Sound::Session.new(master_gain: 1, output: out, buffer_size: 800, realtime: false, raise_errors: true)
-      session.add(pluck.delay(1.n8.dotted, feedback: 0.5))
+      session.add(pluck.delay(1.n8.dotted, feedback: 0.5, dry: 0))
       data = SpecBuffers.join(Array.new(60) { session.process_buffer[0].dup })
       expect(data[0...18000].abs.max).to eq(0)
       expect(data[18000...36000].abs.max).to be > 0.9

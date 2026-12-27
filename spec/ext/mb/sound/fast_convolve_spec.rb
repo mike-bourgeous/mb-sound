@@ -4,14 +4,7 @@ RSpec.describe('MB::Sound::FastConvolve::Engine', :aggregate_failures) do
   let(:c_engine) { MB::Sound::FastConvolve::Engine }
   let(:ruby_engine) { MB::Sound::Convolution::RubyEngine }
 
-  it 'loads when the GC runs at every allocation' do
-    so = File.expand_path('../../../../lib/mb/sound/fast_convolve.so', __dir__)
-    code = 'require "bundler/setup"; require "numo/narray"; GC.stress = true; require ARGV[0]; GC.stress = false; p MB::Sound::FastConvolve::Engine.instance_methods(false).include?(:process)'
-    out = `ruby -e #{code.shellescape} #{so.shellescape} 2>&1`
-
-    expect($?).to be_success, out
-    expect(out.lines.last.to_s.strip).to eq('true'), out
-  end
+  include_examples 'loading under GC stress', 'fast_convolve', 'MB::Sound::FastConvolve::Engine.instance_methods(false).include?(:process)'
 
   def impulse(len, seed)
     rng = Random.new(seed)

@@ -284,7 +284,7 @@ RSpec.describe(MB::Sound::UI::WaveView, :aggregate_failures) do
       expect(synth.output_tap).to be_nil
     end
 
-    it 'picks a live display for oscillator, filter, and LFO rows only, and the tap publishes what the voice used' do
+    it 'picks a live display for oscillator, filter, shaper, and LFO rows only, and the tap publishes what the voice used' do
       out = MB::Sound::Sampler::CaptureOutput.new(channels: 2)
       @session = s = MB::Sound::Session.new(output: out, realtime: false)
       MB::Sound::Session.with_context(session: s) do
@@ -311,9 +311,10 @@ RSpec.describe(MB::Sound::UI::WaveView, :aggregate_failures) do
       }
       expect(kinds.select { |(l, _), _| %w[osc1 osc2].include?(l) }.values).to eq(%i[tone tone]), kinds.inspect
       expect(kinds.find { |(l, _), _| l == 'lp4' }&.last).to eq(:four_pole)
+      expect(kinds.find { |(l, _), _| l == 'softclip' }&.last).to eq(:shaper)
       # (the LFO rows, and the plumbing view's LFO oscillators themselves)
       expect(kinds.select { |(_, w), _| w.to_s.start_with?('lfo') }.values.uniq).to eq([:lfo]), kinds.inspect
-      expect(kinds.reject { |(l, w), _| %w[osc1 osc2 lp4].include?(l) || w.to_s.start_with?('lfo') }.values.uniq).to eq([nil]), kinds.inspect
+      expect(kinds.reject { |(l, w), _| %w[osc1 osc2 lp4 softclip].include?(l) || w.to_s.start_with?('lfo') }.values.uniq).to eq([nil]), kinds.inspect
 
       osc2 = info.nodes.index { |n| n.label == 'osc2' }
       t = wv.watch_for(s, g, info.with(node: osc2))

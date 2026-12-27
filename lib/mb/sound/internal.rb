@@ -102,6 +102,27 @@ module MB
           MB::Sound.respond_to?(name) || super
         end
 
+        # Keeps console command +name+ the library's in the library's own
+        # blocks once a song has a top-level def of that name: the def is a
+        # private method of every object, so Ruby finds it before
+        # #method_missing can forward (`def grid(...)` in a song broke `genre
+        # :techno`).  A block of the song's own gets the song's.  (DSL
+        # .take_own_word)
+        def self.keep(name)
+          return if private_method_defined?(name, false)
+          define_method(name) do |*args, **kwargs, &block|
+            at = caller_locations(1, 1).first
+            next super(*args, **kwargs, &block) unless MB::Sound::DSL.library_file?((at.absolute_path || at.path).to_s)
+            MB::Sound.public_send(name, *args, **kwargs, &block)
+          end
+          private name
+        end
+
+        # Undoes .keep (the song's def is gone).
+        def self.release(name)
+          send(:remove_method, name) if private_method_defined?(name, false)
+        end
+
         private
 
         # Called for a name that is neither the builder's nor a console
@@ -1169,6 +1190,16 @@ module MB
         Thread.current.thread_variable_set(:mb_sound_strict, old)
       end
 
+      # LiveMethods#live_error for +error+, which says that a value was limited to
+      # its range: what it was read for goes on with the limited one.  So a
+      # copy built for a picture at the console (.strictly) goes on too, and
+      # quietly, since the track it copies said it already.
+      def limited(error)
+        return nil if MB::Sound.instance_variable_get(:@live) && !MB::Sound.live?
+
+        MB::Sound.live_error(error)
+      end
+
       # Runs the block with a root generator of the calling thread's own,
       # started from +seed+: every draw from the root generator on this
       # thread (RandomMethods#seed, #with_seed, #next_seed, Synth lane
@@ -1240,6 +1271,7 @@ module MB
       # through in all are the same as in one step.  With no block
       # scheduled it lets the audio through in one step, as before.
       def wait_audio(session, seconds)
+        session&.end_opening # (a song file that waits in its opening lines: Session::Opening)
         out = session&.instance_variable_get(:@output)
         if out.respond_to?(:virtual?) && out.virtual? && !out.closed?
           scheduler = session.instance_variable_get(:@scheduler)
@@ -1268,6 +1300,16 @@ module MB
         else
           sleep seconds
         end
+        nil
+      end
+
+      # The commit of the code this process runs (40 hex digits), or nil for
+      # an installed gem.  Read once, here, as mb-sound loads: HEAD later is
+      # whatever was checked out since.
+      # (Text git keeps that Ruby can't read must not stop the load.)
+      LOADED_COMMIT = begin
+        (git_head(GEM_ROOT, length: 40) if File.exist?(File.join(GEM_ROOT, '.git'))).freeze
+      rescue ArgumentError, EncodingError
         nil
       end
     end

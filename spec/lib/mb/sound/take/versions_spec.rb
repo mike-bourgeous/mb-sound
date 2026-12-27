@@ -149,6 +149,24 @@ RSpec.describe(MB::Sound::Take::Versions) do
     expect { render(r) }.not_to output.to_stderr
   end
 
+  # his-notes-2: the commit was read at each save, so a checkout while the
+  # console was open put the new commit on what the old code played
+  it 'keeps the commit mb-sound was loaded from when HEAD moves' do
+    was = described_class.commit
+    skip 'not a checkout' unless was
+    gio = MB::Sound::GraphIO
+    old = gio.instance_variable_get(:@library_version)
+    gio.instance_variable_set(:@library_version, nil)
+    allow(MB::Sound::Internal).to receive(:git_head) { |_dir, length: 7| ('ab' * 20)[0, length] }
+    expect(described_class.current(dirty: false)[:commit]).to eq(was)
+    expect(gio.library_version).to end_with("(#{was[0, 7]})")
+    expect(MB::Sound::Take.new(session: session).to_ruby).to include("commit: '#{was}'").or include("commit: \"#{was}\"")
+    # (git status compares with the new HEAD, which says nothing of the code)
+    expect(described_class.send(:lookup_dirty)).to eq(nil)
+  ensure
+    gio&.instance_variable_set(:@library_version, old)
+  end
+
   it 'names a dirty saved commit and an unknown one' do
     now = { commit: nil, mb_sound: '1', graph_format: 1, library_format: 1, take_format: 1 }
     expect(described_class.warning(now.merge(commit: 'abc', dirty: true), now)).to include('commit abc (dirty) -> unknown')

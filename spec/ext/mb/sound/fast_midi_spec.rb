@@ -3,14 +3,7 @@ require 'shellwords'
 # Real MIDI messages through a private JACK server with the dummy driver
 # (see spec/support/jack_dummy.rb); the container has no ALSA sequencer.
 RSpec.describe('MB::Sound::FastMIDI', :aggregate_failures) do
-  it 'loads when the GC runs at every allocation' do
-    so = File.expand_path('../../../../lib/mb/sound/fast_midi.so', __dir__)
-    code = 'require "bundler/setup"; GC.stress = true; require ARGV[0]; GC.stress = false; p MB::Sound::FastMIDI.respond_to?(:input_ports)'
-    out = `ruby -e #{code.shellescape} #{so.shellescape} 2>&1`
-
-    expect($?).to be_success, out
-    expect(out.lines.last.to_s.strip).to eq('true'), out
-  end
+  include_examples 'loading under GC stress', 'fast_midi', 'MB::Sound::FastMIDI.respond_to?(:input_ports)', requires: %w[bundler/setup]
 
   it 'is RtMidi 6.0.0' do
     expect(MB::Sound::FastMIDI::RTMIDI_VERSION).to eq('6.0.0')

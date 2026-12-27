@@ -136,7 +136,8 @@ module MB
           # mix in), early by its latency.
           def heard_in(loop_node)
             out = joined(@loops[loop_node], 0, @done).dup
-            wet, dry, = loop_node.output_mix_gains
+            # (either may be a knob's, or a signal's, which counts as all of it)
+            wet, dry = loop_node.output_mix_gains&.map { |g| number(g) || 1.0 }
             if wet && wet != 0
               dry_in = @loops[@view.box_node(loop_node.sources[:input])]
               out = (out - (dry_in ? joined(dry_in, 0, @done) * dry : 0)) / wet
@@ -324,7 +325,22 @@ module MB
 
           def index_of(output) = @view.box_node(output).then { |x| @nodes.index { |n| n.equal?(x) } }
 
-          def arithmetic?(n) = n.is_a?(GraphNode::Multiplier) || n.is_a?(GraphNode::Mixer) || n.is_a?(GraphNode::BinaryOperation)
+          def arithmetic?(n) = n.is_a?(GraphNode::Multiplier) || n.is_a?(GraphNode::Mixer) || n.is_a?(GraphNode::BinaryOperation) || scales?(n)
+
+          # True for `x * 3 + 200` as a track builds it (one map node, so that
+          # its numbers can turn: GraphNode::MapNode.operator).
+          def scales?(n)
+            n.is_a?(GraphNode::MapNode) && n.arithmetic? && n.curve == :linear && !number(n.base).nil? && !number(n.amount).nil?
+          end
+
+          # +x+ as a number: one the code wrote, or a knob's that nothing moves
+          # (the copy's knobs hold still while it plays).
+          def number(x)
+            return x if x.is_a?(Numeric)
+            x = GraphNode.climb_tee_tree(x) if x.is_a?(GraphNode)
+            x = x.knob if x.is_a?(GraphNode::Knob::Reader)
+            x.value.to_f if x.is_a?(GraphNode::Knob) && x.cables.empty?
+          end
 
           # The number +n+ divides by, or nil when it does something else.
           def divisor(n)
@@ -372,6 +388,7 @@ module MB
               when GraphNode::Multiplier, GraphNode::Mixer, GraphNode::BinaryOperation
                 (bends?(n) && @audio[i] && @ins[i].any? { |w| moves?(w.from) }) ||
                   !joins_a_sum?(i) && @ins[i].reject(&:feedback).select { |w| moves?(w.from) }.uniq(&:from).length >= 2
+              when ->(x) { scales?(x) } then false
               else !plumbing?(n) && !n.instance_of?(GraphNode::Channels) # (a bundle; Dynamics is a kind of one)
               end
           end
@@ -390,7 +407,7 @@ module MB
               i = @outs[i][0].to
               n = @nodes[i]
               return true if n.is_a?(GraphNode::Mixer)
-              return false unless n.is_a?(GraphNode::Multiplier) && n.constant.is_a?(Numeric) && @ins[i].length == 1
+              return false unless scales?(n) || n.is_a?(GraphNode::Multiplier) && n.constant.is_a?(Numeric) && @ins[i].length == 1
             end
           end
 
@@ -422,7 +439,11 @@ module MB
             n = @nodes[i]
             gain *= n.constant if n.is_a?(GraphNode::Multiplier) && n.constant.is_a?(Numeric)
             gain /= divisor(n) if divisor(n)
-            offset += gain * n.constant if n.is_a?(GraphNode::Mixer) && n.constant.is_a?(Numeric)
+            offset += gain * number(n.constant) if n.is_a?(GraphNode::Mixer) && number(n.constant)
+            if scales?(n)
+              offset += gain * number(n.base)
+              gain *= number(n.amount)
+            end
             list = @ins[i]
             list = list.select { |w| @boxes[i].ins[w.in].name == :body } if n.is_a?(GraphNode::FeedbackLoop) # (it puts out its body)
             found = list.flat_map { |w| sources_of(w.from, gain * input_gain(i, w), 0.0, fb || w.feedback, seen) }
@@ -438,7 +459,7 @@ module MB
             return 1.0 unless n.is_a?(GraphNode::Mixer)
 
             g = n[@boxes[i].ins[w.in].name.to_s[/\d+/].to_i - 1] # (input_1 is summand 0)
-            g.is_a?(Numeric) ? g : 1.0
+            number(g) || 1.0
           end
 
           # Module +i+ before its curve: a Hash.
@@ -454,8 +475,12 @@ module MB
               w = @ins[i].find { |x| x.in == k }
               if w.nil?
                 next if (tone && s.name == :frequency) || (s.name == :phase && s.value == '0') || s.value == '…'
+                next if s.name.match?(/\Ah\d+\z/) # (a Chebyshev shaper's fifteen harmonics: its curve shows them)
 
-                rows << [s.name == :constant ? (n.is_a?(GraphNode::Mixer) ? 'plus' : 'by') : s.name.to_s, s.value.to_s]
+                text = section_text(source_named(n, s.name), s.name)
+                next if text == :written
+
+                rows << [s.name == :constant ? (n.is_a?(GraphNode::Mixer) ? 'plus' : 'by') : s.name.to_s, text || s.value.to_s]
                 next
               end
               hits = sources_of(w.from)
@@ -473,7 +498,10 @@ module MB
               cutoff = wave if s.name == :cutoff
               pitch = wave if tone && s.name == :frequency && !hits.empty?
               hits.each { |h, _, _, fb| @cables << Cable.new(from: @pos[h], to: @pos[i], row: rows.length, type: :control, feedback: fb) }
-              rows << [s.name.to_s, knob_text(@nodes[w.from]) || range_text(wave, hits.empty?)]
+              text = hits.empty? ? section_text(@nodes[w.from], s.name) : nil
+              next if text == :written
+
+              rows << [s.name.to_s, text || knob_text(@nodes[w.from], s.name) || range_text(wave, hits.empty?)]
             end
             { index: i, node: n, kind: bends?(n) && @ins[i].length == 1 ? :shaper : kind_of(n), rows: rows, wave: heard_of(n)[0], copies: heard_of(n).drop(1), rate: @rate * (@rates[n] || 1), input: tone ? nil : input, cutoff: cutoff, pitch: pitch }
           end
@@ -488,9 +516,45 @@ module MB
             [level, (format('%+.3g', offset) if offset.abs > 1e-6)].compact.join(' ').then { |t| t unless t.empty? }
           end
 
-          # A setting a knob gives: the knob's name and value.
-          def knob_text(n)
-            "#{Session::Name[n.name].leaf} #{Wiring.number(n.value.to_f)}" if n.is_a?(GraphNode::Knob)
+          # What +n+ reads as +name+: its own, or its first output's (a
+          # compressor's).
+          def source_named(n, name)
+            [n, *(n.outputs.first(1) if n.is_a?(GraphNode::MultiOutput))].each do |x|
+              src = x.respond_to?(:sources) && x.sources[name]
+              return src if src
+            end
+            nil
+          end
+
+          # What an effect's own setting says (a BuilderSection's, a node of its
+          # own where a track builds it): :written for a number as the code has
+          # it, which no box says for an effect built elsewhere either; the
+          # knob's value once it turned; the length of a time in beats.  Its
+          # wave is not what the effect read: that reads the knob itself.  Nil
+          # for anything else.
+          def section_text(n, name)
+            n = GraphNode.climb_tee_tree(n) if n.is_a?(GraphNode)
+            n = GraphNode.climb_tee_tree(n.reads) while n.is_a?(GraphNode::FromHeld) && n.reads
+            return unless n.is_a?(GraphNode::BuilderSection::Setting)
+
+            v = n.declared_value
+            return "#{Wiring.number(MB::Sound::Length.seconds(v, sample_rate: @rate))} ♪" if v.is_a?(MB::Sound::Sequence::Duration)
+            v = GraphNode.climb_tee_tree(v)
+            v = v.knob if v.is_a?(GraphNode::Knob::Reader)
+            return :written if v.is_a?(Numeric)
+            return knob_text(v, name) if v.is_a?(GraphNode::Knob)
+          end
+
+          # A setting a knob gives: the knob's name and value, or the value with
+          # its unit where the name is the setting's own (+setting+), as for a
+          # number the code wrote.
+          def knob_text(n, setting)
+            return unless n.is_a?(GraphNode::Knob)
+            leaf = Session::Name[n.name].leaf
+            return "#{leaf} #{Wiring.number(n.value.to_f)}" unless leaf.to_s == setting.to_s
+            return n.typed_text(n.value.to_f) if n.spec.param&.type == :duration
+
+            [Wiring.number(n.value.to_f), n.spec.unit].compact.join(' ')
           end
 
           # A setting while the note plays: one value, a swing, or a travel;
@@ -566,7 +630,9 @@ module MB
             return nil unless d[:kind] == :delay
 
             f = d[:node].is_a?(Filter::SampleWrapper) ? d[:node].base_filter : d[:node]
-            f.delay.is_a?(Numeric) && f.delay > 0 ? (f.delay * @rate).round : nil
+            delay = f.delay.is_a?(GraphNode) ? GraphNode.climb_tee_tree(f.delay) : f.delay
+            delay = delay.held_number if delay.is_a?(GraphNode::BuilderSection::Setting) && delay.declared_value.is_a?(Numeric)
+            delay.is_a?(Numeric) && delay > 0 ? (delay * @rate).round : nil
           end
 
           # --- The window --------------------------------------------------

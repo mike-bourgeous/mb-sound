@@ -129,6 +129,13 @@ module TracksMapperSpec
     def cued?(t) = @cued.include?(t)
     def transport_state = @state
     def bpm = @bpm_now
+    attr_writer :preview_at
+    def preview_gain_position = @preview_at || 0.75
+    def preview_gain_position=(v)
+      @calls << [:preview_gain, v.round(3)]
+      @preview_at = v
+    end
+
     def master_gain_position = 0.8
     def master_gain_position=(v)
       @calls << [:master_gain, v.round(3)]

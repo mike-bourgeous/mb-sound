@@ -91,25 +91,25 @@ module MB::Sound
     }
     chords = chords.filter(:lowpass, cutoff: 1800, quality: 0.7) * 0.45
 
-    master { |mix| mix.reverb(:hall, wet: -12.db).softclip(0.6, 0.98) }
+    master { |mix| mix.reverb(:hall, wet: -10.6.db).softclip(0.6, 0.98) }
 
     if part == :all || part == :deep
       bg :deep, deep, fade: 0
-      at_bar(5) { stop :deep, fade: 2 } if part == :all
+      stop :deep, fade: 2, at: bar(5) if part == :all
     end
 
     if part == :lead
       bg :lead, lead, fade: 0
     elsif part == :all
-      at_bar(5) { bg :lead, lead, fade: 0 }
-      at_bar(12) { stop :lead, fade: 1 }
+      bg :lead, lead, fade: 0, at: bar(5)
+      stop :lead, fade: 1, at: bar(12)
     end
 
     if part == :chords
       bg :chords, chords, fade: 0
     elsif part == :all
-      at_bar(9) { bg :chords, chords, fade: 0 }
-      at_bar(15) { outro fade: 2 }
+      bg :chords, chords, fade: 0, at: bar(9)
+      outro fade: 2, at: bar(15)
     end
   end
 

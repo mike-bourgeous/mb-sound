@@ -548,7 +548,7 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       s = session
       line = ->(hz) { "track(:x, seq(C3, G3).n8.loop) { |c| c.tone.saw.lp4(#{hz}) * c.amp_env(0.01, 0.1, 0.5, 0.1) }" }
       run(s, line.(800), 'bg :x', 'wire :"x/lp4/cutoff", 2.hz.lfo, 1.oct', line.(2000))
-      run(s, 'undo', 'undo on: :bar', blocks: 1)
+      run(s, 'undo', 'MB::Sound::Session.current.undo(on: :bar)', blocks: 1)
       run(s, line.(2000))
       expect(knob(s, 'lp4/cutoff').latest_value).to eq(2000)
     end

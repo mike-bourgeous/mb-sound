@@ -284,6 +284,21 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
     MB::Sound::Session.monitor_gain = old
   end
 
+  it 'reads and sets the preview gain as a position' do
+    side = described_class.new(session {})
+    expect(side.preview_gain_position).to be_within(1e-9).of(0.75) # (0 dB)
+    side.preview_gain_position = 0.5
+    expect(MB::Sound::Session.preview_gain.to_db).to be_within(1e-9).of(-10)
+    side.preview_gain_position = 0
+    expect(MB::Sound::Session.preview_gain).to eq(0)
+    side.preview_gain_position = (0.75 * 16383).round / 16383.0 # (the encoder's step nearest 0 dB)
+    expect(MB::Sound::Session.preview_gain_text).to eq(nil)
+    side.preview_gain_position = 1
+    expect(MB::Sound::Session.preview_gain.to_db).to be_within(1e-9).of(10)
+  ensure
+    MB::Sound::Session.preview_gain = 1
+  end
+
   # (a console where nothing has played: a Session renders nothing, so
   # its knobs' changes wait for its next frame; Knob#value is the last
   # rendered value, and a control reading it was pulled back by the
@@ -626,7 +641,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       said = []
       model, mapper = fx_mapper(s, side, said, now)
       mix = s.knob_named(:"pad/fx/mix")
-      m0 = MB::Sound::GraphNode::BlendMethods.mix_of(1.0, (-20.db).to_f, :linear)[0]
+      m0 = MB::Sound::GraphNode::BlendMethods.mix_of(1.0, 1.0, :linear)[0]
       expect(mix.latest_value).to be_within(1e-9).of(m0)
       # (on TRACK FX, after the patch's own two FX pages)
       MB::Sound::Session.with_context(session: s) { (%i[press release] * 2).each { |a| model.input(:page4, a) } }

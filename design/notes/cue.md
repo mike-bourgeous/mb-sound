@@ -58,6 +58,8 @@ cue_output :split                               # where CUE goes (below)
 - The monitor trim (`MonitorTrim`) applies to the phones channels too, after both limiters.
 - The keys stay on MAIN: a cued copy hears none until it is launched (`Hands#build` with `cue: true`).
 
+A foreground `play x` goes to the phones the same way while CUE is heard (`#cue_heard?`), but never engages the split, and isn't in `cues`: audio_io.md, "`play` beside the mix".
+
 ### Launch
 
 `launch :x` is one change (`:launch`, subject `:x`) at the launch point: the track's `q:` (else the set's `quant`) for tracks, `:bar` while playing otherwise, or `on:`/`in:`/`at:`.  On its exact landing frame:

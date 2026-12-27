@@ -26,7 +26,7 @@ module MB
       #     bg :file, tr808('drums.mid')               # or a drum track
       #     play tr808(grid(16, kick: 'x...').loop, kick: { tune: 4.bars.lfo.at(45..60) })   # moving knobs
       #     outs = tr808(grid(16, kick: 'x...x...', snare: '....x...').loop, outputs: :separate)
-      #     bg :drums, outs[:kick].softclip(0.5) + outs[:snare].reverb(:room)   # individual outputs
+      #     bg :drums, outs[:kick].softclip(0.5) + outs[:snare].reverb(:room, mix: 0.15)   # individual outputs
       def tr808(source, **settings)
         Drums::TR808.kit(source, **settings)
       end

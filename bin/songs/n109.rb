@@ -269,8 +269,8 @@ module MB::Sound
     # only for strays.
     master { |mix| dnb_master(mix, drive: 12, ceiling: -0.5, air: nil, glue: false, mono_below: 120, clip: 0.94, release: nil) }
 
-    bus(:hall)  { |sig| sig.filter(:highpass, cutoff: 400).reverb(:hall, mix: 1) }
-    bus(:plate) { |sig| sig.filter(:highpass, cutoff: 600).reverb(:plate, mix: 1) }
+    bus(:hall)  { |sig| sig.filter(:highpass, cutoff: 400).reverb(:hall, dry: 0, wet: -18.6.db) }
+    bus(:plate) { |sig| sig.filter(:highpass, cutoff: 600).reverb(:plate, dry: 0, wet: 5.1.db) }
     bus(:dub)   { |sig| sig.ping_pong(3.n16, feedback: 0.5).filter(:lowpass, cutoff: 2400).filter(:highpass, cutoff: 400) }
     # The weather's sends, wetter in the second version (the rain's hall
     # -18 -> -5 dB, the downpour's -14 -> -5 dB, the dub echo in at -12 dB):

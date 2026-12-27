@@ -154,7 +154,7 @@ module MB
                          antialias: antialias, table: table)
         end
 
-        # The plain (exact, aliasing) version of #shape_db, for control
+        # The plain (exact) version of #shape_db, for control
         # signals.
         def ashape_db(points = nil, **options)
           shape_db(points, **options, antialias: false)

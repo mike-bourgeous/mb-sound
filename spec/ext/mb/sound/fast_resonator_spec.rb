@@ -4,14 +4,7 @@ RSpec.describe('MB::Sound::FastResonator', :aggregate_failures) do
   let(:fast) { MB::Sound::FastResonator }
   let(:mirror) { MB::Sound::GraphNode::Resonator }
 
-  it 'loads when the GC runs at every allocation' do
-    so = File.expand_path('../../../../lib/mb/sound/fast_resonator.so', __dir__)
-    code = 'require "bundler/setup"; require "numo/narray"; GC.stress = true; require ARGV[0]; GC.stress = false; p MB::Sound::FastResonator.respond_to?(:ping)'
-    out = `ruby -e #{code.shellescape} #{so.shellescape} 2>&1`
-
-    expect($?).to be_success, out
-    expect(out.lines.last.to_s.strip).to eq('true'), out
-  end
+  include_examples 'loading under GC stress', 'fast_resonator', 'MB::Sound::FastResonator.respond_to?(:ping)'
 
   # Runs the kernel and the mirror on the same inputs from the same state
   # and expects identical samples and states.

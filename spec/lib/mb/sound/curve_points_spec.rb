@@ -212,7 +212,10 @@ RSpec.describe('MB::Sound::Curve[x => value]', :aggregate_failures) do
       hz = curve[0 => 1.hz, 1 => 2.hz]
       expect { 1.constant.ease(hz, out: 0..10) }.to raise_error(ArgumentError, /gives Hz already/)
       expect { 1.constant.ease(0 => 0, 1 => 2.hz) }.to raise_error(ArgumentError, /ease\(Curve\[0 => 0, 1 => 2\.hz\]\)/)
-      expect { 1.constant.ease(curve[1 => 0, 2 => 1], symmetric: true) }.to raise_error(ArgumentError, /from 0 up/)
+      expect { 1.constant.ease(curve[-1 => 0, 2 => 1], symmetric: true) }.to raise_error(ArgumentError, /from 0 up/)
+      # (one that starts above 0 plays, since its first point's place is a knob from
+      # 0 up and what is saved must load; it spans 0 to its last x, as in: does)
+      expect(input(-0.75, -0.1, 0.75).aease(curve[0.5 => 0.2, 1 => 1.0], symmetric: true).sample(3).to_a.map { |v| v.round(6) }).to eq([-0.8, -0.28, 0.8])
       s = 0.5.constant.aease(curve[0.5 => 0, 1 => 1], symmetric: true, in: 0..1)
       s.turn_range(0, 0.5) # (its own x now, which start above 0)
       expect(s.sample(1)[0]).to eq(0.5)

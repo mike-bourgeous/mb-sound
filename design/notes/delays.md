@@ -1,7 +1,7 @@
 # Delays
 
 <!-- summary -->
-`#delay` (`Filter::Delay`) and `#multitap` share `MB::Sound::DelayLine` (C reads, exact mirrors; `:sinc` interpolation by default, `:cubic`, `:linear`); times are any length or node (`96.samples`, `3.n16`, `lfo.samples`), `feedback:`/`wet:`/`dry:`/`mix:` numbers or nodes (`mix:` an equal-power crossfade for `#delay`, `ping_pong`, and `tape_echo`), and delays ring out after their input ends (`MB::Sound::QuietRun#advance`).  Delay networks (`FastDelay.network`) build `multitap(t1, t2, feedback: [g1, g2] | g)`, `ping_pong(t, feedback:, spread:, mix:, input:)`, `dual_delay(left, right, ...)` (the dB-T's form: taps with loop cuts), and `haas(15.ms, side:)`; tape echoes are `sig.tape_echo(:reel | :slapback | :ping_pong | :dub, time:, feedback:, mix:, tone:, low_cut:, drive:, wow:, flutter:)` (library family `:delay`).  Same output at any buffer size.
+`#delay` (`Filter::Delay`) and `#multitap` share `MB::Sound::DelayLine` (C reads, exact mirrors; `:sinc` interpolation by default, `:cubic`, `:linear`); times are any length or node (`96.samples`, `3.n16`, `lfo.samples`), `feedback:`/`wet:`/`dry:`/`mix:` numbers or nodes (`mix:` crossfades at equal power).  A `delay` with `feedback:` or `mix:` is an echo and plays the dry sound too (`dry: 0` on a send); one without is the signal, later.  Delay networks (`FastDelay.network`) build `multitap(t1, t2, feedback: [g1, g2] | g)`, `ping_pong(t, feedback:, spread:, mix:, input:)`, `dual_delay(left, right, ...)` (the dB-T's form: taps with loop cuts), and `haas(15.ms, side:)`; tape echoes are `sig.tape_echo(:reel | :slapback | :ping_pong | :dub, time:, feedback:, mix:, tone:, low_cut:, drive:, wow:, flutter:)` (library family `:delay`).  Same output at any buffer size.
 <!-- /summary -->
 
 ## Quick reference
@@ -39,7 +39,13 @@ Two details keep short blocks cheap: numeric `wet:`/`dry:` are mixed into the lo
 
 ### Mix law
 
-`#delay(mix:)`, `ping_pong(mix:)`, and `tape_echo(mix:)` (presets included) crossfade at equal power through `DelayMethods.mix_levels`: dry x sqrt(1 - mix), wet x sqrt(mix) (`BlendMethods.gains`' `:power` law), times `dry:` (1 by default once `mix:` is given; `#delay`'s plain default stays 0) and `wet:`.  Equal power, because a delay's echoes are uncorrelated with the dry signal: a linear law lowers the mix by up to 3 dB at 0.5 and makes `mix:` "dry minus" for echoes.  Chorus and reverb keep the linear law (their `mix:` is not a delay's).
+`#delay(mix:)`, `ping_pong(mix:)`, and `tape_echo(mix:)` (presets included) crossfade at equal power through `DelayMethods.mix_levels`: dry x sqrt(1 - mix), wet x sqrt(mix) (`BlendMethods.gains`' `:power` law), times `dry:` and `wet:` (1 each by default).  Equal power, because a delay's echoes are uncorrelated with the dry signal: a linear law lowers the mix by up to 3 dB at 0.5 and makes `mix:` "dry minus" for echoes.  Chorus and reverb keep the linear law (their `mix:` is not a delay's).
+
+### When the dry sound plays
+
+`#delay` is two things under one name: an effect, and the building block that means "late by t".  The effect's words tell them apart: with `feedback:` (a 0 counts: the word is what says it, so a knob saved at 0 keeps the note) or `mix:` it is an echo, `dry:` and `wet:` 1 each, as in `ping_pong`, `dual_delay`, and `tape_echo` (the maintainer, 2026-12-26: "Delay was originally a pure primitive with no mix or feedback, but now that it's a full effect, dry on by default makes sense"); without either it is the signal alone, later, which 67 of the 82 uses in lib/, bin/, and presets/ that said no `dry:` want (`x + x.delay(t)`, combs, strings, Doppler, wow, one-sample differences, every `fb.delay(t)` in a loop).  `wet:` alone doesn't make an echo: a plain delay's turned `wet` knob saves as `delay(t, wet: 0.5)` and must not gain a dry sound.  `feedback_delay` follows the same rule; `multitap`, `Duration#delay` (a Filter), and `DelayMethods.build` (the library's own delays) never add dry.  On a bus that parts send to, `dry: 0`.  The shipped echoes that left the note out say `dry: 0` now: a send, sources summed by hand, and two songs' leads that play only their echoes (`night_bus_set.rb`, `generative_steer.rb`).  Until set format 51 the echo left the note out (graph_io.md).
+
+Not covered: a rack that an old take defines and that goes on a new track after the take plays its echoes with the note (the track says which rule holds, not the rack; `drive_mode` has the same gap).  In the take, and on the take's tracks after it, it plays as it did.  Avoid: `dry: 0` in the rack.
 
 ### Ringing out
 

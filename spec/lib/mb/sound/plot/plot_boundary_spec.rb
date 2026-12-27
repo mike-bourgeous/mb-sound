@@ -4,13 +4,13 @@ require_relative '../../../../support/boundary_check'
 # maintainer's D4 = option 2 on 2026-10-30: a guard now, the extraction
 # after his native Mac check of mb-term).  A second user exists: mb-math's
 # gnuplot MB::M::Plot.  The previews of mb-sound's nodes (panels.rb,
-# envelope_view.rb, presets.rb) and its graph walk (graph_view.rb; wiring/copy.rb,
+# envelope_view.rb, curve_view.rb, presets.rb) and its graph walk (graph_view.rb; wiring/copy.rb,
 # curves.rb, and reader.rb) are mb-sound's side of the line; the rest
 # reads only Ruby, Numo, mb-math, mb-util, mb-term, and the ADAPTERS below
 # (spec/support/boundary_check.rb has the rules).
 module PlotBoundary
   # mb-sound's side: node previews and signal presets, which would stay.
-  MB_SOUND_SIDE = %w[mb/sound/plot/panels.rb mb/sound/plot/envelope_view.rb mb/sound/plot/presets.rb mb/sound/plot/graph_view.rb
+  MB_SOUND_SIDE = %w[mb/sound/plot/panels.rb mb/sound/plot/envelope_view.rb mb/sound/plot/curve_view.rb mb/sound/plot/presets.rb mb/sound/plot/graph_view.rb
                      mb/sound/plot/wiring/copy.rb mb/sound/plot/wiring/curves.rb mb/sound/plot/wiring/reader.rb].freeze
 
   FILES = (['mb/sound/plot.rb'] + Dir[File.join(BoundaryCheck::LIB, 'mb/sound/plot/{*,wiring/*}.rb')].map { |f| f.delete_prefix("#{BoundaryCheck::LIB}/") }.sort - MB_SOUND_SIDE).freeze

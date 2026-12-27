@@ -121,7 +121,7 @@ module MB::Sound
     cloud = rain.grains(
       scan: 0.25, size: 40.ms, density: 120 * density, pitch_spread: 5, reverse: 0.35, window: :expodec, pan_spread: 1, seed: 2
     ).lp4(7000).delay(per_channel(1.n8.dotted, 1.n4), feedback: 0.45, dry: 1, wet: -5.db) { |fb| fb.filter(:lowpass, cutoff: 2500) }
-      .reverb(:hall, wet: -16.db) * 1.db
+      .reverb(:hall, wet: -14.6.db) * 1.db
 
     sung_pv = voice.stretch(8, mode: :spectral).node.pan(-0.2) * -1.db
     sung_paul = voice.stretch(8, mode: :paul, window: 0.4.seconds).node.pan(0.2) * -1.db
@@ -137,14 +137,14 @@ module MB::Sound
       ) * -1.db
     }
 
-    master { |mix| mix.reverb(:hall, wet: -10.db) }
+    master { |mix| mix.reverb(:hall, wet: -8.6.db) }
 
     case part
     when :drone then bg :drone, drone.(0), fade: 0
     when :rain then bg :rain, cloud, fade: 0
     when :voice
       bg :voice, sung_pv, fade: 0
-      at_bar(9) { bg :voice, sung_paul, fade: 0.5 }
+      bg :voice, sung_paul, fade: 0.5, at: bar(9)
     when :spray then bg :spray, spray.(0), fade: 0
     else
       # The sung phrase (A C E D, two bars a note), then the pad's chords
@@ -153,22 +153,22 @@ module MB::Sound
       # rain, moving from G down to D (IV -> I), under the echo's last
       # note, the D, carried into the outro
       bg :drone, drone.(0), fade: 0
-      at_bar(3) { bg :rain, cloud, fade: 1 }
-      at_bar(5) { bg :voice, sung_pv, fade: 0 }
-      at_bar(9) { bg :spray, spray.(0), fade: 1 }
-      at_bar(11) { bg :spray, spray.(5), fade: 0.25 }
-      at_bar(12) { stop :rain, fade: 1 }
+      bg :rain, cloud, fade: 1, at: bar(3)
+      bg :voice, sung_pv, fade: 0, at: bar(5)
+      bg :spray, spray.(0), fade: 1, at: bar(9)
+      bg :spray, spray.(5), fade: 0.25, at: bar(11)
+      stop :rain, fade: 1, at: bar(12)
       at_bar(13) do
         bg :voice, sung_paul, fade: 0.5
         bg :spray, spray.(7), fade: 0.25
       end
-      at_bar(15) { bg :spray, spray.(0), fade: 0.25 }
-      at_bar(16) { bg :rain, cloud, fade: 1 }
+      bg :spray, spray.(0), fade: 0.25, at: bar(15)
+      bg :rain, cloud, fade: 1, at: bar(16)
       at_bar(17) do
         bg :drone, drone.(-5), fade: 1
         stop :spray, fade: 2
       end
-      at_bar(19) { outro fade: 2 }
+      outro fade: 2, at: bar(19)
     end
   end
 

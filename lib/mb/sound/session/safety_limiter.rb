@@ -25,6 +25,8 @@ module MB
       # MAIN's off, including old chains still ringing out; `master nil`
       # (bypass) brings it back.  Session#master_info says when it is on.
       # The phones are on someone's ears: theirs stays on under a chain.
+      # A third, on under a chain too, follows the sum of MAIN and what
+      # `play` puts beside it, only while there is some (see Aside).
       module SafetyLimiter
         # The safety limiter's ceiling.
         SAFETY_CEILING = -1.db
@@ -49,6 +51,7 @@ module MB
           @safety_limiter = on
           @main_limiter = nil
           @phones_limiter = nil
+          @aside_limiter = nil
         end
 
         # The main mix to write: +mix+ through MAIN's limiter when it
@@ -67,6 +70,24 @@ module MB
           return phones unless @safety_limiter
 
           (@phones_limiter ||= OutputLimiter.new(sample_rate)).limit(phones)
+        end
+
+        # The output's channels +main+ (MAIN with what plays beside it: see
+        # Aside) through a limiter of their own (master chain or not), in
+        # buffers reused by the next call.
+        def aside_limited(main)
+          return main unless @safety_limiter
+
+          (@aside_limiter ||= OutputLimiter.new(sample_rate)).limit(main)
+        end
+
+        # Makes #aside_limited's limiter if there is none yet.
+        def warm_aside_limiter
+          return if !@safety_limiter || @aside_limiter
+
+          l = OutputLimiter.new(sample_rate)
+          l.limit(Array.new(@channels) { Numo::SFloat.zeros(buffer_size) })
+          @aside_limiter = l
         end
 
         # The limiter of one place the sound goes.

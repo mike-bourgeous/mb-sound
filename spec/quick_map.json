@@ -1,51 +1,65 @@
 {
   "about": "Covering set for rake spec:quick: the cheapest spec files reaching `target` of the lib/ branches the suite reaches (per-file coverage, spec/support/per_file_coverage.rb); `rake spec:quick:map` regenerates it.  See spec/quick_selection.rb.",
-  "generated": "2026-10-25",
-  "sha": "ef794608",
+  "generated": "2026-12-27",
+  "sha": "8799f192e",
   "target": 0.95,
-  "branches": 27948,
-  "seconds": 360.2,
-  "suite_seconds": 1234.7,
+  "branches": 73302,
+  "seconds": 900.1,
+  "suite_seconds": 3970.9,
   "specs_known": [
+    "spec/allocation_budget_spec.rb",
     "spec/bin/ab_listen_spec.rb",
     "spec/bin/alloc_audit_spec.rb",
     "spec/bin/audio_check_spec.rb",
     "spec/bin/audio_load_check_spec.rb",
+    "spec/bin/bar_stats_spec.rb",
+    "spec/bin/ctrl_c_sweep_spec.rb",
+    "spec/bin/dropout_probe_spec.rb",
     "spec/bin/effects/effect_midi_spec.rb",
     "spec/bin/effects/juno_chorus_spec.rb",
     "spec/bin/effects/reverb_spec.rb",
     "spec/bin/effects/tape_delay_spec.rb",
     "spec/bin/freq_estimate_spec.rb",
+    "spec/bin/gc_soak_spec.rb",
     "spec/bin/graph_profile_spec.rb",
     "spec/bin/haas_pan_spec.rb",
     "spec/bin/info_spec.rb",
+    "spec/bin/jit_bench_spec.rb",
     "spec/bin/keyboard_timing_spec.rb",
     "spec/bin/latency_probe_spec.rb",
     "spec/bin/loudness_spec.rb",
     "spec/bin/make_wavetable_spec.rb",
     "spec/bin/matrix_process_spec.rb",
+    "spec/bin/midi/midi_bridge_spec.rb",
+    "spec/bin/midi/midi_cc_chart_spec.rb",
+    "spec/bin/midi/midi_events_spec.rb",
     "spec/bin/midi/midi_info_spec.rb",
+    "spec/bin/midi/midi_note_chart_spec.rb",
     "spec/bin/midi/midi_roll_spec.rb",
+    "spec/bin/midi/sysex_spec.rb",
     "spec/bin/midi_check_spec.rb",
     "spec/bin/node_graph_benchmark_spec.rb",
     "spec/bin/param_declarations_spec.rb",
     "spec/bin/phase_synth_spec.rb",
     "spec/bin/play_noise_spec.rb",
+    "spec/bin/play_spec.rb",
     "spec/bin/plot_curves_spec.rb",
     "spec/bin/plot_envelope_spec.rb",
     "spec/bin/plot_gallery_spec.rb",
     "spec/bin/plot_noise_spec.rb",
     "spec/bin/plot_waveforms_spec.rb",
     "spec/bin/plot_windows_spec.rb",
-    "spec/bin/recipe_script_sweep_spec.rb",
+    "spec/bin/preset_bench_spec.rb",
+    "spec/bin/record_spec.rb",
     "spec/bin/resample_benchmark_spec.rb",
     "spec/bin/save_presets_spec.rb",
     "spec/bin/scene_profile_spec.rb",
-    "spec/bin/script_smoke_spec.rb",
     "spec/bin/script_ui_spec.rb",
     "spec/bin/shebang_spec.rb",
     "spec/bin/songs/critters_spec.rb",
+    "spec/bin/songs/endless_spec.rb",
     "spec/bin/songs/generative_blur_spec.rb",
+    "spec/bin/songs/generative_steer_spec.rb",
     "spec/bin/songs/loop_church_spec.rb",
     "spec/bin/songs/memory_card_spec.rb",
     "spec/bin/songs/night_bus_capture_spec.rb",
@@ -55,28 +69,57 @@
     "spec/bin/songs/small_talk_spec.rb",
     "spec/bin/songs/tin_roof_spec.rb",
     "spec/bin/songs/tunnel_vision_spec.rb",
+    "spec/bin/sound_above_prompt_spec.rb",
     "spec/bin/sound_band_spec.rb",
     "spec/bin/sound_console_keys_spec.rb",
+    "spec/bin/sound_exit_termios_spec.rb",
+    "spec/bin/sound_history_spec.rb",
+    "spec/bin/sound_nudge_spec.rb",
+    "spec/bin/sound_short_play_spec.rb",
     "spec/bin/sound_spec.rb",
+    "spec/bin/sound_take_output_spec.rb",
     "spec/bin/sound_tiles_spec.rb",
     "spec/bin/sound_ui_switch_spec.rb",
+    "spec/bin/split_spec.rb",
     "spec/bin/synths/acid_spec.rb",
     "spec/bin/synths/ambient_spec.rb",
+    "spec/bin/synths/ambient_voices_spec.rb",
+    "spec/bin/synths/club_voices_spec.rb",
     "spec/bin/synths/dnb_spec.rb",
+    "spec/bin/synths/drop_voices_spec.rb",
     "spec/bin/synths/electric_pianos_spec.rb",
     "spec/bin/synths/filter_ping_spec.rb",
     "spec/bin/synths/funk_spec.rb",
+    "spec/bin/synths/house_organ_spec.rb",
+    "spec/bin/synths/init_voice_spec.rb",
     "spec/bin/synths/jungle_spec.rb",
+    "spec/bin/synths/jungle_voices_spec.rb",
+    "spec/bin/synths/library_packs_spec.rb",
+    "spec/bin/synths/library_voices_spec.rb",
     "spec/bin/synths/pluck_spec.rb",
+    "spec/bin/synths/song_voices_spec.rb",
+    "spec/bin/synths/studio_voices_spec.rb",
     "spec/bin/synths/wave_voices_spec.rb",
+    "spec/bin/ui_bench_spec.rb",
     "spec/bin/ui_check_spec.rb",
     "spec/bin/ui_demo_spec.rb",
     "spec/bin/write_noise_spec.rb",
+    "spec/catalog_spec.rb",
+    "spec/data_member_names_spec.rb",
+    "spec/device_guard_spec.rb",
+    "spec/docs_index_spec.rb",
+    "spec/env_restore_spec.rb",
+    "spec/example_defaults_spec.rb",
+    "spec/ext/extconf_flags_spec.rb",
+    "spec/ext/mb/fast_sound/complex_synthesis_spec.rb",
     "spec/ext/mb/fast_sound_spec.rb",
     "spec/ext/mb/sound/fast_arithmetic_spec.rb",
+    "spec/ext/mb/sound/fast_audio_conceal_spec.rb",
     "spec/ext/mb/sound/fast_audio_jack_spec.rb",
     "spec/ext/mb/sound/fast_audio_spec.rb",
+    "spec/ext/mb/sound/fast_audio_trace_spec.rb",
     "spec/ext/mb/sound/fast_control_spec.rb",
+    "spec/ext/mb/sound/fast_convolve_spec.rb",
     "spec/ext/mb/sound/fast_delay_spec.rb",
     "spec/ext/mb/sound/fast_dynamics_spec.rb",
     "spec/ext/mb/sound/fast_generative_spec.rb",
@@ -94,28 +137,101 @@
     "spec/ext/mb/sound/fast_sampler_spec.rb",
     "spec/ext/mb/sound/fast_synth_feedback_spec.rb",
     "spec/ext/mb/sound/fast_texture_spec.rb",
+    "spec/ext/mb/sound/fast_ui_light_spec.rb",
     "spec/ext/mb/sound/fast_ui_spec.rb",
     "spec/ext/mb/sound/fast_unison_spec.rb",
     "spec/ext/mb/sound/fast_wavetable_spec.rb",
     "spec/ext/mb/sound/jack_late_client_spec.rb",
+    "spec/ext/mb/sound/jack_midi_timed_spec.rb",
     "spec/ext/mb/sound/jack_port_teardown_spec.rb",
+    "spec/ext/mb/sound/jack_reconnect_spec.rb",
+    "spec/ext/mb/sound/jack_server_loss_spec.rb",
+    "spec/ext/mb/sound/midi_timed_groups_spec.rb",
+    "spec/ext/mb/sound/midi_timing_filter_spec.rb",
     "spec/fork_script_spec.rb",
+    "spec/gem_specs_spec.rb",
     "spec/lib/mb/fast_sound_spec.rb",
+    "spec/lib/mb/sound/analysis/attack_spec.rb",
+    "spec/lib/mb/sound/analysis/band_envelopes_spec.rb",
+    "spec/lib/mb/sound/analysis/bleed_spec.rb",
+    "spec/lib/mb/sound/analysis/comparison_spec.rb",
+    "spec/lib/mb/sound/analysis/envelope_spec.rb",
+    "spec/lib/mb/sound/analysis/impulse_response_spec.rb",
+    "spec/lib/mb/sound/analysis/look_spec.rb",
+    "spec/lib/mb/sound/analysis/modulation_spectrum_spec.rb",
+    "spec/lib/mb/sound/analysis/perceived_pitch_spec.rb",
+    "spec/lib/mb/sound/analysis/pitch_contour_spec.rb",
+    "spec/lib/mb/sound/analysis/pitch_envelope_spec.rb",
+    "spec/lib/mb/sound/analysis/preferences_spec.rb",
+    "spec/lib/mb/sound/analysis/report_spec.rb",
+    "spec/lib/mb/sound/analysis/signal_spec.rb",
+    "spec/lib/mb/sound/analysis/spectral_motion_spec.rb",
+    "spec/lib/mb/sound/analysis/spectrum_spec.rb",
     "spec/lib/mb/sound/analysis_methods_spec.rb",
+    "spec/lib/mb/sound/analysis_spec.rb",
+    "spec/lib/mb/sound/api_guesses_spec.rb",
     "spec/lib/mb/sound/arg_types_spec.rb",
     "spec/lib/mb/sound/arrangement/arm_state_spec.rb",
+    "spec/lib/mb/sound/arrangement/bind_numbers_spec.rb",
+    "spec/lib/mb/sound/arrangement/build_knobs_spec.rb",
+    "spec/lib/mb/sound/arrangement/fx_build_knobs_spec.rb",
+    "spec/lib/mb/sound/arrangement/fx_knobs_spec.rb",
+    "spec/lib/mb/sound/arrangement/fx_knobs_sweep_spec.rb",
+    "spec/lib/mb/sound/arrangement/fx_spec.rb",
+    "spec/lib/mb/sound/arrangement/instrument_spec.rb",
+    "spec/lib/mb/sound/arrangement/instrument_swap_knobs_spec.rb",
+    "spec/lib/mb/sound/arrangement/keys_spec.rb",
+    "spec/lib/mb/sound/arrangement/literal_binding_spec.rb",
+    "spec/lib/mb/sound/arrangement/literal_units_spec.rb",
+    "spec/lib/mb/sound/arrangement/monitor_warm_spec.rb",
+    "spec/lib/mb/sound/arrangement/one_synth_spec.rb",
     "spec/lib/mb/sound/arrangement/patch_check_spec.rb",
+    "spec/lib/mb/sound/arrangement/track_hash_spec.rb",
+    "spec/lib/mb/sound/arrangement/track_knobs_spec.rb",
+    "spec/lib/mb/sound/arrangement/track_strip_spec.rb",
+    "spec/lib/mb/sound/arrangement/untrack_knobs_spec.rb",
+    "spec/lib/mb/sound/arrangement/untrack_spec.rb",
+    "spec/lib/mb/sound/arrangement/wires_spec.rb",
+    "spec/lib/mb/sound/arrangement_methods_bare_track_spec.rb",
     "spec/lib/mb/sound/arrangement_spec.rb",
+    "spec/lib/mb/sound/arrangement_start_yield_spec.rb",
     "spec/lib/mb/sound/array_input_spec.rb",
+    "spec/lib/mb/sound/audio_io_boundary_spec.rb",
+    "spec/lib/mb/sound/b_control/preset_spec.rb",
+    "spec/lib/mb/sound/b_control/profile_spec.rb",
+    "spec/lib/mb/sound/b_control_spec.rb",
     "spec/lib/mb/sound/background_output_spec.rb",
     "spec/lib/mb/sound/band_limit_spec.rb",
+    "spec/lib/mb/sound/bar_stats/comparison_spec.rb",
+    "spec/lib/mb/sound/bar_stats/grid_spec.rb",
+    "spec/lib/mb/sound/bar_stats/measures_spec.rb",
+    "spec/lib/mb/sound/bar_stats/sidecar_spec.rb",
+    "spec/lib/mb/sound/bar_stats/timing_spec.rb",
+    "spec/lib/mb/sound/bar_stats_methods_spec.rb",
+    "spec/lib/mb/sound/bass808_spec.rb",
+    "spec/lib/mb/sound/boom_spec.rb",
     "spec/lib/mb/sound/bounce_hits_spec.rb",
+    "spec/lib/mb/sound/bound_inputs_spec.rb",
     "spec/lib/mb/sound/buffer_helper_spec.rb",
     "spec/lib/mb/sound/buffer_size_invariance_spec.rb",
     "spec/lib/mb/sound/buffer_size_invariance_synth_spec.rb",
+    "spec/lib/mb/sound/checkout_tmp_spec.rb",
+    "spec/lib/mb/sound/child_guard_spec.rb",
     "spec/lib/mb/sound/circular_buffer_spec.rb",
     "spec/lib/mb/sound/clock_spec.rb",
     "spec/lib/mb/sound/console_results_spec.rb",
+    "spec/lib/mb/sound/controls/flags_spec.rb",
+    "spec/lib/mb/sound/controls/knobs_fixes_1_spec.rb",
+    "spec/lib/mb/sound/controls/knobs_fx2_order_spec.rb",
+    "spec/lib/mb/sound/controls/knobs_fx2_panel_spec.rb",
+    "spec/lib/mb/sound/controls/knobs_fx2_switch_spec.rb",
+    "spec/lib/mb/sound/controls/knobs_m2_ux_spec.rb",
+    "spec/lib/mb/sound/controls/layer_spec.rb",
+    "spec/lib/mb/sound/controls/learn_lines_spec.rb",
+    "spec/lib/mb/sound/controls/panel_moves_spec.rb",
+    "spec/lib/mb/sound/controls/shared_ports_spec.rb",
+    "spec/lib/mb/sound/controls/surface_spec.rb",
+    "spec/lib/mb/sound/ctrl_c_spec.rb",
     "spec/lib/mb/sound/curve_spec.rb",
     "spec/lib/mb/sound/debug_methods_spec.rb",
     "spec/lib/mb/sound/decibels_arguments_spec.rb",
@@ -124,15 +240,28 @@
     "spec/lib/mb/sound/delay_ring_out_spec.rb",
     "spec/lib/mb/sound/demo_methods_spec.rb",
     "spec/lib/mb/sound/device_input_spec.rb",
+    "spec/lib/mb/sound/device_output/jack_routes_spec.rb",
+    "spec/lib/mb/sound/device_output/queue_rule_spec.rb",
     "spec/lib/mb/sound/device_output_spec.rb",
+    "spec/lib/mb/sound/device_report_spec.rb",
+    "spec/lib/mb/sound/drive_mode_default_spec.rb",
+    "spec/lib/mb/sound/dropout_methods_spec.rb",
+    "spec/lib/mb/sound/dropout_probe_spec.rb",
+    "spec/lib/mb/sound/drums/dnb_kick_spec.rb",
+    "spec/lib/mb/sound/drums/fits_spec.rb",
     "spec/lib/mb/sound/drums/kit_spec.rb",
     "spec/lib/mb/sound/drums/machine_spec.rb",
+    "spec/lib/mb/sound/drums/modeled_spec.rb",
+    "spec/lib/mb/sound/drums/roles_spec.rb",
     "spec/lib/mb/sound/drums/tr808_spec.rb",
     "spec/lib/mb/sound/drums/tr909_spec.rb",
+    "spec/lib/mb/sound/dsl_spec.rb",
+    "spec/lib/mb/sound/envelope_carry_spec.rb",
     "spec/lib/mb/sound/envelope_methods_spec.rb",
     "spec/lib/mb/sound/envelope_segments_spec.rb",
     "spec/lib/mb/sound/envelope_spec.rb",
     "spec/lib/mb/sound/error_format_spec.rb",
+    "spec/lib/mb/sound/example_sounds_spec.rb",
     "spec/lib/mb/sound/exit_close_spec.rb",
     "spec/lib/mb/sound/ffmpeg_input_spec.rb",
     "spec/lib/mb/sound/ffmpeg_output_spec.rb",
@@ -143,35 +272,51 @@
     "spec/lib/mb/sound/filter/cookbook_spec.rb",
     "spec/lib/mb/sound/filter/delay_spec.rb",
     "spec/lib/mb/sound/filter/diode_ladder_spec.rb",
-    "spec/lib/mb/sound/filter/filter_bank_spec.rb",
     "spec/lib/mb/sound/filter/filter_chain_spec.rb",
-    "spec/lib/mb/sound/filter/filter_sum_spec.rb",
     "spec/lib/mb/sound/filter/fir_spec.rb",
     "spec/lib/mb/sound/filter/first_order_spec.rb",
     "spec/lib/mb/sound/filter/four_pole_spec.rb",
     "spec/lib/mb/sound/filter/four_pole_tuning_spec.rb",
-    "spec/lib/mb/sound/filter/gain_spec.rb",
     "spec/lib/mb/sound/filter/hilbert_iir_spec.rb",
     "spec/lib/mb/sound/filter/linear_follower_spec.rb",
     "spec/lib/mb/sound/filter/sample_rate_setters_spec.rb",
     "spec/lib/mb/sound/filter/sample_wrapper_spec.rb",
-    "spec/lib/mb/sound/filter/simple_envelope_follower_spec.rb",
-    "spec/lib/mb/sound/filter/smoothstep_spec.rb",
+    "spec/lib/mb/sound/filter/smooth_spec.rb",
     "spec/lib/mb/sound/filter/svf_spec.rb",
     "spec/lib/mb/sound/filter_spec.rb",
+    "spec/lib/mb/sound/finite_spec.rb",
+    "spec/lib/mb/sound/fit_patch_spec.rb",
+    "spec/lib/mb/sound/form/playback_lock_spec.rb",
     "spec/lib/mb/sound/form_spec.rb",
+    "spec/lib/mb/sound/format_words_spec.rb",
     "spec/lib/mb/sound/gain_methods_spec.rb",
+    "spec/lib/mb/sound/gc_quiet_spec.rb",
+    "spec/lib/mb/sound/gc_tidy_spec.rb",
     "spec/lib/mb/sound/generation_methods_spec.rb",
+    "spec/lib/mb/sound/generative/beats_spec.rb",
+    "spec/lib/mb/sound/generative/chops_spec.rb",
     "spec/lib/mb/sound/generative/dice_spec.rb",
     "spec/lib/mb/sound/generative/generator_spec.rb",
+    "spec/lib/mb/sound/generative/key_follow_spec.rb",
+    "spec/lib/mb/sound/generative/long_form_spec.rb",
     "spec/lib/mb/sound/generative/motifs_spec.rb",
     "spec/lib/mb/sound/generative/scales_spec.rb",
+    "spec/lib/mb/sound/generative/steer_spec.rb",
+    "spec/lib/mb/sound/generative/steer_timing_spec.rb",
     "spec/lib/mb/sound/genre_spec.rb",
     "spec/lib/mb/sound/gesture_spec.rb",
     "spec/lib/mb/sound/glide_shape_spec.rb",
     "spec/lib/mb/sound/granular_spec.rb",
+    "spec/lib/mb/sound/graph_io/left_out_tracks_spec.rb",
+    "spec/lib/mb/sound/graph_io/number_only_spec.rb",
+    "spec/lib/mb/sound/graph_io/read_back_spec.rb",
+    "spec/lib/mb/sound/graph_io/saved_binds_spec.rb",
+    "spec/lib/mb/sound/graph_io/saved_sends_spec.rb",
+    "spec/lib/mb/sound/graph_io/saved_snaps_spec.rb",
     "spec/lib/mb/sound/graph_io_bundles_spec.rb",
     "spec/lib/mb/sound/graph_io_clips_spec.rb",
+    "spec/lib/mb/sound/graph_io_meta_spec.rb",
+    "spec/lib/mb/sound/graph_io_set_state_spec.rb",
     "spec/lib/mb/sound/graph_io_sets_spec.rb",
     "spec/lib/mb/sound/graph_io_spec.rb",
     "spec/lib/mb/sound/graph_node/arithmetic_fast_path_spec.rb",
@@ -179,167 +324,409 @@
     "spec/lib/mb/sound/graph_node/blend_spec.rb",
     "spec/lib/mb/sound/graph_node/branch_watch_spec.rb",
     "spec/lib/mb/sound/graph_node/buffer_adapter_spec.rb",
+    "spec/lib/mb/sound/graph_node/calculus_spec.rb",
     "spec/lib/mb/sound/graph_node/channel_dispatch_spec.rb",
+    "spec/lib/mb/sound/graph_node/channel_mixer/pan_laws_spec.rb",
     "spec/lib/mb/sound/graph_node/channel_mixer/position_spec.rb",
     "spec/lib/mb/sound/graph_node/channel_mixer_spec.rb",
     "spec/lib/mb/sound/graph_node/channels_spec.rb",
+    "spec/lib/mb/sound/graph_node/chebyshev_spec.rb",
     "spec/lib/mb/sound/graph_node/chorus_spec.rb",
     "spec/lib/mb/sound/graph_node/complex_node_spec.rb",
     "spec/lib/mb/sound/graph_node/constant_spec.rb",
+    "spec/lib/mb/sound/graph_node/convolver_spec.rb",
+    "spec/lib/mb/sound/graph_node/crusher_spec.rb",
     "spec/lib/mb/sound/graph_node/curve_shaper_spec.rb",
     "spec/lib/mb/sound/graph_node/data_shuffler_spec.rb",
+    "spec/lib/mb/sound/graph_node/db_shaper_spec.rb",
     "spec/lib/mb/sound/graph_node/decimator_spec.rb",
+    "spec/lib/mb/sound/graph_node/declared_guard_spec.rb",
     "spec/lib/mb/sound/graph_node/delay_keywords_spec.rb",
+    "spec/lib/mb/sound/graph_node/delay_network_spec.rb",
+    "spec/lib/mb/sound/graph_node/dither_spec.rb",
     "spec/lib/mb/sound/graph_node/dsl_shadowing_spec.rb",
+    "spec/lib/mb/sound/graph_node/dynamics/simple_envelope_follower_spec.rb",
+    "spec/lib/mb/sound/graph_node/dynamics/transient_shaper_spec.rb",
     "spec/lib/mb/sound/graph_node/dynamics_spec.rb",
+    "spec/lib/mb/sound/graph_node/echo_dry_spec.rb",
     "spec/lib/mb/sound/graph_node/feedback_loop_spec.rb",
+    "spec/lib/mb/sound/graph_node/filter_bank_spec.rb",
+    "spec/lib/mb/sound/graph_node/flanger_spec.rb",
     "spec/lib/mb/sound/graph_node/formant_spec.rb",
     "spec/lib/mb/sound/graph_node/four_pole_spec.rb",
+    "spec/lib/mb/sound/graph_node/frequency_shifter_spec.rb",
     "spec/lib/mb/sound/graph_node/frozen_copy_spec.rb",
+    "spec/lib/mb/sound/graph_node/frozen_view_spec.rb",
     "spec/lib/mb/sound/graph_node/graph_node_array_mixin_spec.rb",
     "spec/lib/mb/sound/graph_node/harmonic_table_spec.rb",
+    "spec/lib/mb/sound/graph_node/held_spec.rb",
+    "spec/lib/mb/sound/graph_node/inertia_spec.rb",
     "spec/lib/mb/sound/graph_node/input_channel_split_spec.rb",
     "spec/lib/mb/sound/graph_node/inspect_spec.rb",
     "spec/lib/mb/sound/graph_node/inspection_spec.rb",
     "spec/lib/mb/sound/graph_node/ivar_preset_spec.rb",
+    "spec/lib/mb/sound/graph_node/knob_sandbox_spec.rb",
     "spec/lib/mb/sound/graph_node/longest_path_spec.rb",
+    "spec/lib/mb/sound/graph_node/loop_player_restretch_spec.rb",
     "spec/lib/mb/sound/graph_node/loudness_meter_spec.rb",
+    "spec/lib/mb/sound/graph_node/map_node_spec.rb",
     "spec/lib/mb/sound/graph_node/math_function_spec.rb",
     "spec/lib/mb/sound/graph_node/mix_source_spec.rb",
     "spec/lib/mb/sound/graph_node/mixer_spec.rb",
     "spec/lib/mb/sound/graph_node/modal_resonator_spec.rb",
     "spec/lib/mb/sound/graph_node/multiplier_spec.rb",
+    "spec/lib/mb/sound/graph_node/multitap_carry_spec.rb",
     "spec/lib/mb/sound/graph_node/multitap_delay_spec.rb",
     "spec/lib/mb/sound/graph_node/nameable_spec.rb",
     "spec/lib/mb/sound/graph_node/node_sequence_spec.rb",
+    "spec/lib/mb/sound/graph_node/node_set_spec.rb",
+    "spec/lib/mb/sound/graph_node/phaser_spec.rb",
+    "spec/lib/mb/sound/graph_node/pitch_shifter_spec.rb",
+    "spec/lib/mb/sound/graph_node/pitch_shifter_spectral_spec.rb",
     "spec/lib/mb/sound/graph_node/port_info_spec.rb",
     "spec/lib/mb/sound/graph_node/ports_spec.rb",
     "spec/lib/mb/sound/graph_node/proc_node_spec.rb",
     "spec/lib/mb/sound/graph_node/quantize_spec.rb",
+    "spec/lib/mb/sound/graph_node/read_ahead_spec.rb",
     "spec/lib/mb/sound/graph_node/recipe_alias_spec.rb",
+    "spec/lib/mb/sound/graph_node/recipe_names_spec.rb",
     "spec/lib/mb/sound/graph_node/recipe_spec.rb",
+    "spec/lib/mb/sound/graph_node/resample_min_phase_spec.rb",
     "spec/lib/mb/sound/graph_node/resample_spec.rb",
     "spec/lib/mb/sound/graph_node/resonator_spec.rb",
+    "spec/lib/mb/sound/graph_node/reverb_level_spec.rb",
     "spec/lib/mb/sound/graph_node/reverb_spec.rb",
     "spec/lib/mb/sound/graph_node/ring_spec.rb",
+    "spec/lib/mb/sound/graph_node/room_smash_spec.rb",
+    "spec/lib/mb/sound/graph_node/rotary_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_ends/contract_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_ends/effects_1_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_ends/effects_2_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_ends/filters_1_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_ends/filters_2_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_ends/sources_1_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_ends/sources_2_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_lock_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_pairs/contract_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_pairs/effects_1_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_pairs/effects_2_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_pairs/filters_1_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_pairs/filters_2_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_pairs/sources_1_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_pairs/sources_2_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_states/contract_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_states/effects_1_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_states/effects_2_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_states/filters_1_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_states/filters_2_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_states/sources_1_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_states/sources_2_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_states_spec.rb",
+    "spec/lib/mb/sound/graph_node/signal_detector_spec.rb",
     "spec/lib/mb/sound/graph_node/silence_spec.rb",
     "spec/lib/mb/sound/graph_node/sounding_spec.rb",
+    "spec/lib/mb/sound/graph_node/speaker_cone_spec.rb",
+    "spec/lib/mb/sound/graph_node/strip_spec.rb",
+    "spec/lib/mb/sound/graph_node/tape_echo_spec.rb",
     "spec/lib/mb/sound/graph_node/tee_spec.rb",
     "spec/lib/mb/sound/graph_node/tempo_delay_spec.rb",
     "spec/lib/mb/sound/graph_node/texture_spec.rb",
     "spec/lib/mb/sound/graph_node/time_limit_spec.rb",
+    "spec/lib/mb/sound/graph_node/torn_woofer_spec.rb",
+    "spec/lib/mb/sound/graph_node/tremolo_spec.rb",
+    "spec/lib/mb/sound/graph_node/wavesets_spec.rb",
     "spec/lib/mb/sound/graph_node/wavetable_spec.rb",
+    "spec/lib/mb/sound/graph_node/within_spec.rb",
     "spec/lib/mb/sound/graph_node_input_spec.rb",
     "spec/lib/mb/sound/graph_node_spec.rb",
     "spec/lib/mb/sound/graph_sweep_spec.rb",
     "spec/lib/mb/sound/haas_pan_spec.rb",
+    "spec/lib/mb/sound/hand_tune/cmaes_spec.rb",
+    "spec/lib/mb/sound/hand_tune/knob_effects_spec.rb",
+    "spec/lib/mb/sound/hand_tune/refine_job_spec.rb",
+    "spec/lib/mb/sound/hand_tune/refine_spec.rb",
+    "spec/lib/mb/sound/hand_tune/retune_spec.rb",
+    "spec/lib/mb/sound/hand_tune/save_spec.rb",
+    "spec/lib/mb/sound/hand_tune/search_spec.rb",
+    "spec/lib/mb/sound/hand_tune/wizard_spec.rb",
+    "spec/lib/mb/sound/hand_tune/worker_spec.rb",
+    "spec/lib/mb/sound/hand_tune_spec.rb",
+    "spec/lib/mb/sound/held_voice_pitch_spec.rb",
+    "spec/lib/mb/sound/help/entry_page_spec.rb",
+    "spec/lib/mb/sound/help/guide_spec.rb",
+    "spec/lib/mb/sound/help/opposites_spec.rb",
+    "spec/lib/mb/sound/help/result_print_spec.rb",
     "spec/lib/mb/sound/help_spec.rb",
+    "spec/lib/mb/sound/help_wording_spec.rb",
+    "spec/lib/mb/sound/history_fuzz_spec.rb",
     "spec/lib/mb/sound/input_buffer_wrapper_spec.rb",
+    "spec/lib/mb/sound/input_recorder_spec.rb",
+    "spec/lib/mb/sound/internal_paths_spec.rb",
+    "spec/lib/mb/sound/internal_spec.rb",
     "spec/lib/mb/sound/interval_spec.rb",
+    "spec/lib/mb/sound/io_input_spec.rb",
     "spec/lib/mb/sound/io_logger_spec.rb",
     "spec/lib/mb/sound/io_methods_spec.rb",
+    "spec/lib/mb/sound/jack_period_spec.rb",
     "spec/lib/mb/sound/jack_spec.rb",
+    "spec/lib/mb/sound/jit_spec.rb",
+    "spec/lib/mb/sound/kernels_check_spec.rb",
+    "spec/lib/mb/sound/kernels_guard_spec.rb",
+    "spec/lib/mb/sound/kernels_recipe_quiet_spec.rb",
+    "spec/lib/mb/sound/kit_track_guesses_spec.rb",
+    "spec/lib/mb/sound/knob_search_spec.rb",
     "spec/lib/mb/sound/knob_spec.rb",
     "spec/lib/mb/sound/knob_value_at_spec.rb",
+    "spec/lib/mb/sound/knobs_linux_test_session_spec.rb",
     "spec/lib/mb/sound/latency_probe_spec.rb",
     "spec/lib/mb/sound/launch_point_spec.rb",
     "spec/lib/mb/sound/length_spec.rb",
+    "spec/lib/mb/sound/library/audition_spec.rb",
+    "spec/lib/mb/sound/library/bad_numbers_sweep_spec.rb",
+    "spec/lib/mb/sound/library/beat_family_spec.rb",
+    "spec/lib/mb/sound/library/bench_spec.rb",
+    "spec/lib/mb/sound/library/composed_spec.rb",
+    "spec/lib/mb/sound/library/drum_beats_spec.rb",
+    "spec/lib/mb/sound/library/generator_morph_spec.rb",
+    "spec/lib/mb/sound/library/generators_endless_melodic_spec.rb",
+    "spec/lib/mb/sound/library/generators_endless_spec.rb",
+    "spec/lib/mb/sound/library/generators_spec.rb",
+    "spec/lib/mb/sound/library/generators_track_knobs_spec.rb",
+    "spec/lib/mb/sound/library/kit_entry_spec.rb",
+    "spec/lib/mb/sound/library/setting_ends/part_3_spec.rb",
+    "spec/lib/mb/sound/library/setting_ends/part_4_spec.rb",
+    "spec/lib/mb/sound/library/setting_ends/part_5_spec.rb",
+    "spec/lib/mb/sound/library/setting_ends/part_6_spec.rb",
+    "spec/lib/mb/sound/library/source_spec.rb",
+    "spec/lib/mb/sound/library/track_sound_spec.rb",
+    "spec/lib/mb/sound/library/variants_sweep_spec.rb",
+    "spec/lib/mb/sound/library_spec.rb",
     "spec/lib/mb/sound/live_methods_spec.rb",
+    "spec/lib/mb/sound/live_paths_spawn_spec.rb",
     "spec/lib/mb/sound/loopback_spec.rb",
     "spec/lib/mb/sound/loudness_spec.rb",
+    "spec/lib/mb/sound/mastering_chain_effect_spec.rb",
+    "spec/lib/mb/sound/mastering_match_spec.rb",
     "spec/lib/mb/sound/mastering_measure_spec.rb",
     "spec/lib/mb/sound/mastering_spec.rb",
+    "spec/lib/mb/sound/media_index_spec.rb",
+    "spec/lib/mb/sound/meta/comments_spec.rb",
+    "spec/lib/mb/sound/meta/documents_spec.rb",
+    "spec/lib/mb/sound/meta/formats_spec.rb",
+    "spec/lib/mb/sound/meta/layers_spec.rb",
+    "spec/lib/mb/sound/meta/separation_spec.rb",
+    "spec/lib/mb/sound/meta/value_spec.rb",
+    "spec/lib/mb/sound/meta_guard_spec.rb",
+    "spec/lib/mb/sound/meta_invariance_spec.rb",
+    "spec/lib/mb/sound/meta_methods_spec.rb",
+    "spec/lib/mb/sound/meta_spec.rb",
     "spec/lib/mb/sound/midi/allocator_spec.rb",
+    "spec/lib/mb/sound/midi/bridge_container_spec.rb",
+    "spec/lib/mb/sound/midi/bridge_display_spec.rb",
+    "spec/lib/mb/sound/midi/bridge_host_spec.rb",
+    "spec/lib/mb/sound/midi/bridge_policy_spec.rb",
+    "spec/lib/mb/sound/midi/bridge_spec.rb",
     "spec/lib/mb/sound/midi/capture_spec.rb",
+    "spec/lib/mb/sound/midi/chart_spec.rb",
     "spec/lib/mb/sound/midi/clip_source_quiet_spec.rb",
     "spec/lib/mb/sound/midi/clip_source_spec.rb",
+    "spec/lib/mb/sound/midi/clock_flood_spec.rb",
     "spec/lib/mb/sound/midi/control_map_spec.rb",
+    "spec/lib/mb/sound/midi/control_names_spec.rb",
     "spec/lib/mb/sound/midi/control_spec_spec.rb",
+    "spec/lib/mb/sound/midi/derived_control_names_spec.rb",
+    "spec/lib/mb/sound/midi/destination_jack_late_spec.rb",
+    "spec/lib/mb/sound/midi/destination_jack_spec.rb",
+    "spec/lib/mb/sound/midi/destination_spec.rb",
+    "spec/lib/mb/sound/midi/event_format_spec.rb",
+    "spec/lib/mb/sound/midi/event_log_spec.rb",
     "spec/lib/mb/sound/midi/event_spec.rb",
+    "spec/lib/mb/sound/midi/export_spec.rb",
+    "spec/lib/mb/sound/midi/feedback_spec.rb",
     "spec/lib/mb/sound/midi/file_source_spec.rb",
+    "spec/lib/mb/sound/midi/import_spec.rb",
+    "spec/lib/mb/sound/midi/input_share_spec.rb",
     "spec/lib/mb/sound/midi/input_spec.rb",
     "spec/lib/mb/sound/midi/live_source_spec.rb",
     "spec/lib/mb/sound/midi/lock_spec.rb",
     "spec/lib/mb/sound/midi/midi_file_spec.rb",
     "spec/lib/mb/sound/midi/note_list_spec.rb",
+    "spec/lib/mb/sound/midi/one_based_guard_spec.rb",
     "spec/lib/mb/sound/midi/output_spec.rb",
+    "spec/lib/mb/sound/midi/param_decoder_spec.rb",
+    "spec/lib/mb/sound/midi/param_session_spec.rb",
+    "spec/lib/mb/sound/midi/param_text_agreement_spec.rb",
+    "spec/lib/mb/sound/midi/place_spec.rb",
+    "spec/lib/mb/sound/midi/port_listing_spec.rb",
+    "spec/lib/mb/sound/midi/ports_spec.rb",
     "spec/lib/mb/sound/midi/realtime_reader_spec.rb",
     "spec/lib/mb/sound/midi/same_key_spec.rb",
     "spec/lib/mb/sound/midi/stream_spec.rb",
+    "spec/lib/mb/sound/midi/sysex_capture_spec.rb",
+    "spec/lib/mb/sound/midi/sysex_hex_spec.rb",
+    "spec/lib/mb/sound/midi/sysex_send_spec.rb",
+    "spec/lib/mb/sound/midi/sysex_spec.rb",
+    "spec/lib/mb/sound/midi/tempo_map_spec.rb",
+    "spec/lib/mb/sound/midi/touching_spec.rb",
     "spec/lib/mb/sound/midi/transform/arp_spec.rb",
     "spec/lib/mb/sound/midi/transform/clip_ops_spec.rb",
+    "spec/lib/mb/sound/midi/transform/count_spec.rb",
     "spec/lib/mb/sound/midi/transform/echo_spec.rb",
     "spec/lib/mb/sound/midi/transform/feel_spec.rb",
     "spec/lib/mb/sound/midi/transform/note_map_spec.rb",
     "spec/lib/mb/sound/midi/transform/param_spec.rb",
+    "spec/lib/mb/sound/midi/transform_errors_spec.rb",
     "spec/lib/mb/sound/midi/transform_spec.rb",
     "spec/lib/mb/sound/midi_methods_spec.rb",
+    "spec/lib/mb/sound/midi_viewer_spec.rb",
     "spec/lib/mb/sound/mix_report_spec.rb",
+    "spec/lib/mb/sound/module_method_names_spec.rb",
     "spec/lib/mb/sound/multi_writer_spec.rb",
+    "spec/lib/mb/sound/name_clash_guard_spec.rb",
+    "spec/lib/mb/sound/names_spec.rb",
+    "spec/lib/mb/sound/no_devices_spec.rb",
+    "spec/lib/mb/sound/node_traits_spec.rb",
     "spec/lib/mb/sound/noise_spec.rb",
     "spec/lib/mb/sound/note_negation_spec.rb",
     "spec/lib/mb/sound/note_spec.rb",
     "spec/lib/mb/sound/notes_acid_spec.rb",
     "spec/lib/mb/sound/notes_fast_paths_spec.rb",
     "spec/lib/mb/sound/notes_key_trigger_spec.rb",
+    "spec/lib/mb/sound/notes_legato_trigger_spec.rb",
     "spec/lib/mb/sound/notes_lfo_spec.rb",
+    "spec/lib/mb/sound/notes_newest_spec.rb",
+    "spec/lib/mb/sound/notes_param_spec.rb",
+    "spec/lib/mb/sound/notes_plan_controllers_spec.rb",
     "spec/lib/mb/sound/notes_poly_pressure_spec.rb",
+    "spec/lib/mb/sound/notes_quiet_blocks_spec.rb",
     "spec/lib/mb/sound/notes_smoothing_spec.rb",
     "spec/lib/mb/sound/notes_spec.rb",
     "spec/lib/mb/sound/null_input_spec.rb",
     "spec/lib/mb/sound/null_output_spec.rb",
     "spec/lib/mb/sound/numeric_sound_mixins_spec.rb",
+    "spec/lib/mb/sound/octave_fold_spec.rb",
+    "spec/lib/mb/sound/octave_range_spec.rb",
+    "spec/lib/mb/sound/one_line_print_spec.rb",
+    "spec/lib/mb/sound/output_api_guard_spec.rb",
     "spec/lib/mb/sound/output_buffer_wrapper_spec.rb",
+    "spec/lib/mb/sound/output_open_guard_spec.rb",
+    "spec/lib/mb/sound/output_switch_spec.rb",
+    "spec/lib/mb/sound/param/scale_spec.rb",
     "spec/lib/mb/sound/param_guard_spec.rb",
     "spec/lib/mb/sound/param_spec.rb",
+    "spec/lib/mb/sound/per_harmonic_spec.rb",
+    "spec/lib/mb/sound/per_note_marks_spec.rb",
+    "spec/lib/mb/sound/phase_knob_spec.rb",
     "spec/lib/mb/sound/phase_spec.rb",
+    "spec/lib/mb/sound/pipewire_period_spec.rb",
+    "spec/lib/mb/sound/pipewire_spec.rb",
+    "spec/lib/mb/sound/pitch_arithmetic_spec.rb",
     "spec/lib/mb/sound/pitch_spec.rb",
     "spec/lib/mb/sound/plan/arithmetic_ops_spec.rb",
     "spec/lib/mb/sound/plan/channel_mixer_ops_spec.rb",
     "spec/lib/mb/sound/plan/dynamics_ops_spec.rb",
+    "spec/lib/mb/sound/plan/ended_inputs_spec.rb",
+    "spec/lib/mb/sound/plan/filter_bank_op_spec.rb",
     "spec/lib/mb/sound/plan/filter_ops_spec.rb",
+    "spec/lib/mb/sound/plan/glide_time_spec.rb",
+    "spec/lib/mb/sound/plan/held_constants_spec.rb",
+    "spec/lib/mb/sound/plan/held_params_spec.rb",
+    "spec/lib/mb/sound/plan/held_scalar_spec.rb",
     "spec/lib/mb/sound/plan/hold_tempo_ops_spec.rb",
     "spec/lib/mb/sound/plan/installation_spec.rb",
     "spec/lib/mb/sound/plan/lane_group_spec.rb",
     "spec/lib/mb/sound/plan/lofi_ops_spec.rb",
     "spec/lib/mb/sound/plan/loop_spec.rb",
+    "spec/lib/mb/sound/plan/mirror_tolerance_spec.rb",
+    "spec/lib/mb/sound/plan/multi_output_ends_spec.rb",
     "spec/lib/mb/sound/plan/notes_ops_spec.rb",
+    "spec/lib/mb/sound/plan/numbered_blocks_spec.rb",
+    "spec/lib/mb/sound/plan/rebuild_spec.rb",
+    "spec/lib/mb/sound/plan/resampled_source_spec.rb",
+    "spec/lib/mb/sound/plan/resonator_op_spec.rb",
     "spec/lib/mb/sound/plan/shared_inputs_spec.rb",
+    "spec/lib/mb/sound/plan/snapshot_spec.rb",
     "spec/lib/mb/sound/plan/stream_restart_spec.rb",
     "spec/lib/mb/sound/plan/tone_op_spec.rb",
+    "spec/lib/mb/sound/plan/unison_ops_spec.rb",
+    "spec/lib/mb/sound/play_quiet_end_spec.rb",
     "spec/lib/mb/sound/playable_spec.rb",
+    "spec/lib/mb/sound/playback_end_spec.rb",
     "spec/lib/mb/sound/playback_methods_spec.rb",
+    "spec/lib/mb/sound/player_spec.rb",
     "spec/lib/mb/sound/plot/ansi_html_spec.rb",
     "spec/lib/mb/sound/plot/chart_spec.rb",
+    "spec/lib/mb/sound/plot/draw_library_sweep_spec.rb",
+    "spec/lib/mb/sound/plot/envelope_view_spec.rb",
     "spec/lib/mb/sound/plot/format_spec.rb",
+    "spec/lib/mb/sound/plot/graph_spec.rb",
     "spec/lib/mb/sound/plot/image_spec.rb",
     "spec/lib/mb/sound/plot/live_spec.rb",
+    "spec/lib/mb/sound/plot/plot_boundary_spec.rb",
     "spec/lib/mb/sound/plot/plotter_spec.rb",
     "spec/lib/mb/sound/plot/presets_spec.rb",
     "spec/lib/mb/sound/plot/raster_spec.rb",
+    "spec/lib/mb/sound/plot/response_spec.rb",
     "spec/lib/mb/sound/plot/scale_spec.rb",
     "spec/lib/mb/sound/plot/svg_spec.rb",
     "spec/lib/mb/sound/plot/terminal_spec.rb",
     "spec/lib/mb/sound/plot/text_spec.rb",
+    "spec/lib/mb/sound/plot/wave_spec.rb",
+    "spec/lib/mb/sound/plot/wiring/map_spec.rb",
+    "spec/lib/mb/sound/plot/wiring/reader_spec.rb",
+    "spec/lib/mb/sound/plot/wiring/view_spec.rb",
     "spec/lib/mb/sound/plot_methods_spec.rb",
     "spec/lib/mb/sound/plot_output_spec.rb",
+    "spec/lib/mb/sound/precision_spec.rb",
     "spec/lib/mb/sound/process_reader_spec.rb",
+    "spec/lib/mb/sound/process_stats_spec.rb",
     "spec/lib/mb/sound/processing_matrix_spec.rb",
+    "spec/lib/mb/sound/quiet_run_spec.rb",
     "spec/lib/mb/sound/rack_documents_spec.rb",
     "spec/lib/mb/sound/rack_knobs_spec.rb",
+    "spec/lib/mb/sound/rack_slots_spec.rb",
     "spec/lib/mb/sound/rack_spec.rb",
+    "spec/lib/mb/sound/rack_stand_ins_spec.rb",
     "spec/lib/mb/sound/random_methods_spec.rb",
+    "spec/lib/mb/sound/reconnect_jack_spec.rb",
+    "spec/lib/mb/sound/reconnect_ports_spec.rb",
+    "spec/lib/mb/sound/reconnect_watch_spec.rb",
+    "spec/lib/mb/sound/reconnector_spec.rb",
+    "spec/lib/mb/sound/record_methods_capture_note_spec.rb",
+    "spec/lib/mb/sound/record_methods_keyboard_wires_spec.rb",
     "spec/lib/mb/sound/recording_spec.rb",
+    "spec/lib/mb/sound/reference_spec.rb",
+    "spec/lib/mb/sound/region_player_spec.rb",
     "spec/lib/mb/sound/relation_fuzz_spec.rb",
     "spec/lib/mb/sound/render_allocations_spec.rb",
+    "spec/lib/mb/sound/render_ends_spec.rb",
+    "spec/lib/mb/sound/render_path_guard_spec.rb",
+    "spec/lib/mb/sound/render_priority_spec.rb",
     "spec/lib/mb/sound/render_progress_spec.rb",
     "spec/lib/mb/sound/render_window_script_spec.rb",
     "spec/lib/mb/sound/render_window_spec.rb",
+    "spec/lib/mb/sound/replace_file_spec.rb",
+    "spec/lib/mb/sound/require_once_spec.rb",
+    "spec/lib/mb/sound/reverb_match_spec.rb",
+    "spec/lib/mb/sound/ruby_value_spec.rb",
+    "spec/lib/mb/sound/sample_acid_spec.rb",
     "spec/lib/mb/sound/sample_loop_spec.rb",
+    "spec/lib/mb/sound/sample_source_spec.rb",
     "spec/lib/mb/sound/sample_spec.rb",
     "spec/lib/mb/sound/sample_spectral_spec.rb",
+    "spec/lib/mb/sound/sample_stretch_attack_sweep_spec.rb",
+    "spec/lib/mb/sound/sampler/drum_kits_spec.rb",
+    "spec/lib/mb/sound/sampler/kit_loading_spec.rb",
+    "spec/lib/mb/sound/sampler_dc_spec.rb",
     "spec/lib/mb/sound/sampler_graph_io_spec.rb",
+    "spec/lib/mb/sound/sampler_kit_cost_spec.rb",
+    "spec/lib/mb/sound/sampler_lanes_spec.rb",
+    "spec/lib/mb/sound/sampler_piano_cost_spec.rb",
+    "spec/lib/mb/sound/sampler_reach_levels_spec.rb",
+    "spec/lib/mb/sound/sampler_reader_spec.rb",
+    "spec/lib/mb/sound/sampler_resume_spec.rb",
     "spec/lib/mb/sound/sampler_spec.rb",
+    "spec/lib/mb/sound/sandbox_sessions_guard_spec.rb",
     "spec/lib/mb/sound/scale_spec.rb",
     "spec/lib/mb/sound/schedule_methods_spec.rb",
     "spec/lib/mb/sound/script_runner/live_keys_spec.rb",
@@ -347,106 +734,1073 @@
     "spec/lib/mb/sound/script_runner_spec.rb",
     "spec/lib/mb/sound/script_take_spec.rb",
     "spec/lib/mb/sound/scripting_methods_spec.rb",
+    "spec/lib/mb/sound/sequence/chop_spec.rb",
     "spec/lib/mb/sound/sequence/clip_feel_spec.rb",
     "spec/lib/mb/sound/sequence/clip_playback_spec.rb",
+    "spec/lib/mb/sound/sequence/clip_pregenerate_spec.rb",
     "spec/lib/mb/sound/sequence/clip_spec.rb",
+    "spec/lib/mb/sound/sequence/control_lane_spec.rb",
+    "spec/lib/mb/sound/sequence/cycle_counters_spec.rb",
+    "spec/lib/mb/sound/sequence/drum_grid_spec.rb",
+    "spec/lib/mb/sound/sequence/drum_map_spec.rb",
     "spec/lib/mb/sound/sequence/duration_spec.rb",
     "spec/lib/mb/sound/sequence/flam_mark_spec.rb",
     "spec/lib/mb/sound/sequence/generators_spec.rb",
     "spec/lib/mb/sound/sequence/ghost_chords_spec.rb",
     "spec/lib/mb/sound/sequence/grid_spec.rb",
     "spec/lib/mb/sound/sequence/halftime_spec.rb",
+    "spec/lib/mb/sound/sequence/keyed_spec.rb",
     "spec/lib/mb/sound/sequence/marks_spec.rb",
     "spec/lib/mb/sound/sequence/meter_map_spec.rb",
+    "spec/lib/mb/sound/sequence/node_duration_spec.rb",
+    "spec/lib/mb/sound/sequence/note_edit_spec.rb",
+    "spec/lib/mb/sound/sequence/rhythm_groove_spec.rb",
+    "spec/lib/mb/sound/sequence/seq_literal_spec.rb",
     "spec/lib/mb/sound/sequence/seq_spec.rb",
     "spec/lib/mb/sound/sequence/tempo_node_spec.rb",
+    "spec/lib/mb/sound/sequence/time_math_guard_spec.rb",
+    "spec/lib/mb/sound/sequence/transform_parity_spec.rb",
+    "spec/lib/mb/sound/sequence/view_spec.rb",
+    "spec/lib/mb/sound/sequence/within_spec.rb",
+    "spec/lib/mb/sound/session/aside_spec.rb",
     "spec/lib/mb/sound/session/audio_recording_spec.rb",
+    "spec/lib/mb/sound/session/audio_stats_spec.rb",
+    "spec/lib/mb/sound/session/bad_numbers_spec.rb",
+    "spec/lib/mb/sound/session/bus_removal_spec.rb",
     "spec/lib/mb/sound/session/buses_spec.rb",
+    "spec/lib/mb/sound/session/cable_amount_spec.rb",
+    "spec/lib/mb/sound/session/cable_chains_spec.rb",
+    "spec/lib/mb/sound/session/cable_controllers_spec.rb",
+    "spec/lib/mb/sound/session/cable_gate_spec.rb",
+    "spec/lib/mb/sound/session/cable_mute_spec.rb",
+    "spec/lib/mb/sound/session/cable_oversample_spec.rb",
+    "spec/lib/mb/sound/session/cable_save_spec.rb",
+    "spec/lib/mb/sound/session/cable_shared_source_spec.rb",
+    "spec/lib/mb/sound/session/cable_sleep_spec.rb",
+    "spec/lib/mb/sound/session/cable_undo_bar_spec.rb",
+    "spec/lib/mb/sound/session/cable_undo_spec.rb",
+    "spec/lib/mb/sound/session/carry_changed_voices_spec.rb",
+    "spec/lib/mb/sound/session/carry_kinds_spec.rb",
+    "spec/lib/mb/sound/session/carry_rate_spec.rb",
+    "spec/lib/mb/sound/session/carry_spec.rb",
+    "spec/lib/mb/sound/session/carry_sweep_spec.rb",
+    "spec/lib/mb/sound/session/carry_voices_spec.rb",
+    "spec/lib/mb/sound/session/chain_sounds_spec.rb",
     "spec/lib/mb/sound/session/changes_spec.rb",
     "spec/lib/mb/sound/session/clip_swaps_spec.rb",
+    "spec/lib/mb/sound/session/compare_save_spec.rb",
+    "spec/lib/mb/sound/session/container_fused_spec.rb",
+    "spec/lib/mb/sound/session/container_run_spec.rb",
+    "spec/lib/mb/sound/session/container_ux_spec.rb",
+    "spec/lib/mb/sound/session/containers_spec.rb",
+    "spec/lib/mb/sound/session/context_spec.rb",
+    "spec/lib/mb/sound/session/copies_spec.rb",
     "spec/lib/mb/sound/session/cue_spec.rb",
+    "spec/lib/mb/sound/session/declared_contract_spec.rb",
+    "spec/lib/mb/sound/session/declared_effects_spec.rb",
+    "spec/lib/mb/sound/session/declared_filters_spec.rb",
+    "spec/lib/mb/sound/session/effect_chains_spec.rb",
+    "spec/lib/mb/sound/session/effect_knob_edges_spec.rb",
+    "spec/lib/mb/sound/session/every_track_spec.rb",
+    "spec/lib/mb/sound/session/every_track_ux_spec.rb",
+    "spec/lib/mb/sound/session/faders_spec.rb",
+    "spec/lib/mb/sound/session/file_readers_spec.rb",
+    "spec/lib/mb/sound/session/format38_names_spec.rb",
+    "spec/lib/mb/sound/session/gesture_log_spec.rb",
+    "spec/lib/mb/sound/session/glide_legato_spec.rb",
+    "spec/lib/mb/sound/session/holds_spec.rb",
+    "spec/lib/mb/sound/session/ivar_layout_spec.rb",
+    "spec/lib/mb/sound/session/key_changes_spec.rb",
+    "spec/lib/mb/sound/session/kit_knobs_spec.rb",
+    "spec/lib/mb/sound/session/kit_resave_spec.rb",
+    "spec/lib/mb/sound/session/knob_again_spec.rb",
     "spec/lib/mb/sound/session/knob_gesture_spec.rb",
+    "spec/lib/mb/sound/session/knob_identity_review_spec.rb",
+    "spec/lib/mb/sound/session/knob_identity_spec.rb",
     "spec/lib/mb/sound/session/knob_ranges_spec.rb",
+    "spec/lib/mb/sound/session/knob_units_sweep_spec.rb",
+    "spec/lib/mb/sound/session/knob_walk_spec.rb",
+    "spec/lib/mb/sound/session/knobs_m3_ux_spec.rb",
+    "spec/lib/mb/sound/session/knobs_m3b_spec.rb",
+    "spec/lib/mb/sound/session/known_bugs_spec.rb",
+    "spec/lib/mb/sound/session/library_load_spec.rb",
+    "spec/lib/mb/sound/session/line_garbage_spec.rb",
+    "spec/lib/mb/sound/session/links_spec.rb",
+    "spec/lib/mb/sound/session/live_clip_spec.rb",
+    "spec/lib/mb/sound/session/lookup_spec.rb",
+    "spec/lib/mb/sound/session/master_rack_spec.rb",
     "spec/lib/mb/sound/session/master_spec.rb",
+    "spec/lib/mb/sound/session/master_trim_spec.rb",
+    "spec/lib/mb/sound/session/member_cable_landing_spec.rb",
+    "spec/lib/mb/sound/session/member_cables_spec.rb",
     "spec/lib/mb/sound/session/midi_input_spec.rb",
+    "spec/lib/mb/sound/session/module_methods_spec.rb",
     "spec/lib/mb/sound/session/monitor_trim_spec.rb",
+    "spec/lib/mb/sound/session/moving_turns_spec.rb",
+    "spec/lib/mb/sound/session/name_spec.rb",
+    "spec/lib/mb/sound/session/old_names_spec.rb",
+    "spec/lib/mb/sound/session/operands_spec.rb",
+    "spec/lib/mb/sound/session/output_swap_spec.rb",
+    "spec/lib/mb/sound/session/pause_fade_spec.rb",
+    "spec/lib/mb/sound/session/player_words_spec.rb",
+    "spec/lib/mb/sound/session/queued_redefinition_spec.rb",
+    "spec/lib/mb/sound/session/retyped_glide_spec.rb",
+    "spec/lib/mb/sound/session/retyped_line_spec.rb",
+    "spec/lib/mb/sound/session/retyped_stream_spec.rb",
+    "spec/lib/mb/sound/session/route_names_spec.rb",
+    "spec/lib/mb/sound/session/route_paths_sweep_spec.rb",
+    "spec/lib/mb/sound/session/rows_spec.rb",
     "spec/lib/mb/sound/session/safety_limiter_spec.rb",
+    "spec/lib/mb/sound/session/saved_design_spec.rb",
+    "spec/lib/mb/sound/session/set_clear_spec.rb",
+    "spec/lib/mb/sound/session/set_knob_cables_spec.rb",
+    "spec/lib/mb/sound/session/shared_clip_leaving_spec.rb",
+    "spec/lib/mb/sound/session/shared_clip_spec.rb",
+    "spec/lib/mb/sound/session/shared_lane_spec.rb",
+    "spec/lib/mb/sound/session/shared_lfo_spec.rb",
+    "spec/lib/mb/sound/session/shared_tracks_spec.rb",
+    "spec/lib/mb/sound/session/sounds_spec.rb",
+    "spec/lib/mb/sound/session/source_settings_spec.rb",
+    "spec/lib/mb/sound/session/spill_spec.rb",
     "spec/lib/mb/sound/session/stems_spec.rb",
+    "spec/lib/mb/sound/session/strip_follow_spec.rb",
+    "spec/lib/mb/sound/session/strip_registry_spec.rb",
     "spec/lib/mb/sound/session/strip_spec.rb",
+    "spec/lib/mb/sound/session/swap_undo_spec.rb",
+    "spec/lib/mb/sound/session/swap_waits_spec.rb",
+    "spec/lib/mb/sound/session/synth_names_spec.rb",
     "spec/lib/mb/sound/session/tails_spec.rb",
+    "spec/lib/mb/sound/session/tempo_changes_spec.rb",
+    "spec/lib/mb/sound/session/tempo_times_spec.rb",
+    "spec/lib/mb/sound/session/touching_strikes_spec.rb",
+    "spec/lib/mb/sound/session/transport_pause_spec.rb",
+    "spec/lib/mb/sound/session/trunk_sets_spec.rb",
+    "spec/lib/mb/sound/session/typed_filter_save_spec.rb",
+    "spec/lib/mb/sound/session/undo_ears_spec.rb",
+    "spec/lib/mb/sound/session/undo_held_key_spec.rb",
+    "spec/lib/mb/sound/session/undo_line_spec.rb",
     "spec/lib/mb/sound/session/undo_spec.rb",
+    "spec/lib/mb/sound/session/undo_subjects_spec.rb",
+    "spec/lib/mb/sound/session/warm_container_spec.rb",
+    "spec/lib/mb/sound/session/warming_spec.rb",
+    "spec/lib/mb/sound/session/warming_yield_spec.rb",
+    "spec/lib/mb/sound/session/wire_controllers_spec.rb",
+    "spec/lib/mb/sound/session/wire_order_spec.rb",
+    "spec/lib/mb/sound/session/wire_shared_spec.rb",
+    "spec/lib/mb/sound/session/wire_taps_spec.rb",
+    "spec/lib/mb/sound/session/with_routes_spec.rb",
+    "spec/lib/mb/sound/session_fuzz_spec.rb",
+    "spec/lib/mb/sound/session_player_failed_spec.rb",
     "spec/lib/mb/sound/session_spec.rb",
     "spec/lib/mb/sound/sf2_spec.rb",
     "spec/lib/mb/sound/shaper_spec.rb",
     "spec/lib/mb/sound/sidechain_methods_spec.rb",
+    "spec/lib/mb/sound/signal_events_spec.rb",
+    "spec/lib/mb/sound/sleep_catch_up_spec.rb",
     "spec/lib/mb/sound/softest_clip_spec.rb",
     "spec/lib/mb/sound/sound_guard_spec.rb",
+    "spec/lib/mb/sound/sound_splitter_spec.rb",
+    "spec/lib/mb/sound/spawn_sites_spec.rb",
     "spec/lib/mb/sound/sq80_sysex_spec.rb",
     "spec/lib/mb/sound/sq80_voice_spec.rb",
+    "spec/lib/mb/sound/stage/board_spec.rb",
+    "spec/lib/mb/sound/stage/painter_spec.rb",
+    "spec/lib/mb/sound/stage/picture_spec.rb",
+    "spec/lib/mb/sound/stage/show_spec.rb",
+    "spec/lib/mb/sound/stale_extension_spec.rb",
+    "spec/lib/mb/sound/starter_spec.rb",
+    "spec/lib/mb/sound/struck_spec.rb",
+    "spec/lib/mb/sound/structure_sections_spec.rb",
     "spec/lib/mb/sound/structure_spec.rb",
     "spec/lib/mb/sound/sub_lane_spec.rb",
+    "spec/lib/mb/sound/surface/design_container_spec.rb",
+    "spec/lib/mb/sound/surface/first_touch_spec.rb",
+    "spec/lib/mb/sound/surface/focus_spec.rb",
+    "spec/lib/mb/sound/surface/generic_spec.rb",
+    "spec/lib/mb/sound/surface/link_spec.rb",
+    "spec/lib/mb/sound/surface/link_timed_spec.rb",
+    "spec/lib/mb/sound/surface/mapper_spec.rb",
+    "spec/lib/mb/sound/surface/mod_page_jack_spec.rb",
+    "spec/lib/mb/sound/surface/mod_page_spec.rb",
+    "spec/lib/mb/sound/surface/model_spec.rb",
+    "spec/lib/mb/sound/surface/names_spec.rb",
+    "spec/lib/mb/sound/surface/page_places_spec.rb",
+    "spec/lib/mb/sound/surface/pages_spec.rb",
+    "spec/lib/mb/sound/surface/rehearsal_spec.rb",
+    "spec/lib/mb/sound/surface/restyler_spec.rb",
+    "spec/lib/mb/sound/surface/ring_style_spec.rb",
+    "spec/lib/mb/sound/surface/session_side_spec.rb",
+    "spec/lib/mb/sound/surface/slots_spec.rb",
+    "spec/lib/mb/sound/surface/sync_switch_jack_spec.rb",
+    "spec/lib/mb/sound/surface/tracks_mapper_spec.rb",
+    "spec/lib/mb/sound/surface/warm_up_spec.rb",
+    "spec/lib/mb/sound/surface_methods_spec.rb",
+    "spec/lib/mb/sound/synth/growth_library_spec.rb",
+    "spec/lib/mb/sound/synth/growth_spec.rb",
+    "spec/lib/mb/sound/synth/voice_spec.rb",
+    "spec/lib/mb/sound/synth_seek_spec.rb",
     "spec/lib/mb/sound/synth_spec.rb",
+    "spec/lib/mb/sound/sysex_methods_spec.rb",
     "spec/lib/mb/sound/table_spec.rb",
+    "spec/lib/mb/sound/take/console_replay_spec.rb",
+    "spec/lib/mb/sound/take/foreground_spec.rb",
+    "spec/lib/mb/sound/take/fresh_process_spec.rb",
+    "spec/lib/mb/sound/take/line_text_spec.rb",
+    "spec/lib/mb/sound/take/output_spec.rb",
+    "spec/lib/mb/sound/take/reader_spec.rb",
+    "spec/lib/mb/sound/take/replay_saves_spec.rb",
+    "spec/lib/mb/sound/take/versions_spec.rb",
     "spec/lib/mb/sound/take_spec.rb",
+    "spec/lib/mb/sound/tap_tempo_spec.rb",
+    "spec/lib/mb/sound/time_knob_ranges_spec.rb",
     "spec/lib/mb/sound/timeline_interpolator_spec.rb",
     "spec/lib/mb/sound/tone/state_spec.rb",
     "spec/lib/mb/sound/tone_feedback_spec.rb",
     "spec/lib/mb/sound/tone_gain_spec.rb",
+    "spec/lib/mb/sound/tone_lfo_start_spec.rb",
     "spec/lib/mb/sound/tone_phasor_spec.rb",
+    "spec/lib/mb/sound/tone_prime_render_spec.rb",
     "spec/lib/mb/sound/tone_reference_spec.rb",
     "spec/lib/mb/sound/tone_reset_spec.rb",
     "spec/lib/mb/sound/tone_spec.rb",
     "spec/lib/mb/sound/tone_waveforms_spec.rb",
     "spec/lib/mb/sound/tone_wavetable_spec.rb",
+    "spec/lib/mb/sound/tracker/effects_spec.rb",
+    "spec/lib/mb/sound/tracker/it_spec.rb",
+    "spec/lib/mb/sound/tracker/mod_spec.rb",
+    "spec/lib/mb/sound/tracker/names_spec.rb",
+    "spec/lib/mb/sound/tracker/pitch_guard_spec.rb",
+    "spec/lib/mb/sound/tracker/s3m_spec.rb",
+    "spec/lib/mb/sound/tracker/set_spec.rb",
+    "spec/lib/mb/sound/tracker/six_six_nine_spec.rb",
+    "spec/lib/mb/sound/tracker/xm_spec.rb",
     "spec/lib/mb/sound/transport_guard_spec.rb",
     "spec/lib/mb/sound/tuning_spec.rb",
     "spec/lib/mb/sound/tween_reference_spec.rb",
     "spec/lib/mb/sound/tween_spec.rb",
+    "spec/lib/mb/sound/typed_gains_spec.rb",
     "spec/lib/mb/sound/ui/band_spec.rb",
+    "spec/lib/mb/sound/ui/blank_layout_spec.rb",
+    "spec/lib/mb/sound/ui/chart_worker_spec.rb",
+    "spec/lib/mb/sound/ui/clip_editor_spec.rb",
+    "spec/lib/mb/sound/ui/close_hint_spec.rb",
     "spec/lib/mb/sound/ui/command_bus_spec.rb",
     "spec/lib/mb/sound/ui/console_keys_owner_spec.rb",
     "spec/lib/mb/sound/ui/console_spec.rb",
-    "spec/lib/mb/sound/ui/decoder_spec.rb",
+    "spec/lib/mb/sound/ui/console_yield_spec.rb",
     "spec/lib/mb/sound/ui/density_spec.rb",
+    "spec/lib/mb/sound/ui/design_armed_spec.rb",
+    "spec/lib/mb/sound/ui/design_phrase_spec.rb",
+    "spec/lib/mb/sound/ui/design_spec.rb",
     "spec/lib/mb/sound/ui/facade_spec.rb",
     "spec/lib/mb/sound/ui/feed_round4_spec.rb",
     "spec/lib/mb/sound/ui/feed_spec.rb",
-    "spec/lib/mb/sound/ui/gem_boundary_spec.rb",
+    "spec/lib/mb/sound/ui/form_pane_spec.rb",
+    "spec/lib/mb/sound/ui/frame_rate_terminal_spec.rb",
     "spec/lib/mb/sound/ui/help_index_spec.rb",
     "spec/lib/mb/sound/ui/input_keys_spec.rb",
+    "spec/lib/mb/sound/ui/inspect_audible_spec.rb",
+    "spec/lib/mb/sound/ui/inspect_editability_spec.rb",
+    "spec/lib/mb/sound/ui/inspect_entries_spec.rb",
+    "spec/lib/mb/sound/ui/inspect_filter_spec.rb",
+    "spec/lib/mb/sound/ui/inspect_presets_spec.rb",
+    "spec/lib/mb/sound/ui/inspect_shared_walk_spec.rb",
+    "spec/lib/mb/sound/ui/inspector_allocations_spec.rb",
+    "spec/lib/mb/sound/ui/inspector_base_spec.rb",
+    "spec/lib/mb/sound/ui/inspector_live_spec.rb",
+    "spec/lib/mb/sound/ui/inspector_status_spec.rb",
     "spec/lib/mb/sound/ui/keyboard_scale_lock_spec.rb",
     "spec/lib/mb/sound/ui/keyboard_spec.rb",
     "spec/lib/mb/sound/ui/keys_spec.rb",
+    "spec/lib/mb/sound/ui/keys_takeover_spec.rb",
+    "spec/lib/mb/sound/ui/knobs_pane_spec.rb",
     "spec/lib/mb/sound/ui/layout_spec.rb",
+    "spec/lib/mb/sound/ui/library_pictures_spec.rb",
+    "spec/lib/mb/sound/ui/library_popup_spec.rb",
+    "spec/lib/mb/sound/ui/line_widths_spec.rb",
     "spec/lib/mb/sound/ui/listing_spec.rb",
+    "spec/lib/mb/sound/ui/live_file_access_spec.rb",
+    "spec/lib/mb/sound/ui/live_threads_spec.rb",
     "spec/lib/mb/sound/ui/messages_spec.rb",
+    "spec/lib/mb/sound/ui/midi_chart_panes_spec.rb",
+    "spec/lib/mb/sound/ui/midi_events_pane_spec.rb",
+    "spec/lib/mb/sound/ui/midi_ports_pane_spec.rb",
+    "spec/lib/mb/sound/ui/nav_quit_spec.rb",
+    "spec/lib/mb/sound/ui/note_log_spec.rb",
+    "spec/lib/mb/sound/ui/note_record_spec.rb",
+    "spec/lib/mb/sound/ui/nudge_keys_spec.rb",
+    "spec/lib/mb/sound/ui/number_nudge_spec.rb",
     "spec/lib/mb/sound/ui/overlay_guard_spec.rb",
     "spec/lib/mb/sound/ui/pacer_spec.rb",
+    "spec/lib/mb/sound/ui/page_pane_spec.rb",
+    "spec/lib/mb/sound/ui/painter_allocations_spec.rb",
     "spec/lib/mb/sound/ui/painter_timing_spec.rb",
+    "spec/lib/mb/sound/ui/pane_edit_line_spec.rb",
     "spec/lib/mb/sound/ui/pane_keys_spec.rb",
     "spec/lib/mb/sound/ui/pane_rates_spec.rb",
+    "spec/lib/mb/sound/ui/pane_row_keys_guard_spec.rb",
+    "spec/lib/mb/sound/ui/pane_swap_spec.rb",
+    "spec/lib/mb/sound/ui/patch_render_spec.rb",
+    "spec/lib/mb/sound/ui/perf_spec.rb",
+    "spec/lib/mb/sound/ui/picker_spec.rb",
     "spec/lib/mb/sound/ui/plot_looks_spec.rb",
     "spec/lib/mb/sound/ui/plot_pane_spec.rb",
     "spec/lib/mb/sound/ui/prompt_spec.rb",
-    "spec/lib/mb/sound/ui/repl_host_spec.rb",
-    "spec/lib/mb/sound/ui/router_spec.rb",
+    "spec/lib/mb/sound/ui/rack_pane_spec.rb",
+    "spec/lib/mb/sound/ui/repl_history_spec.rb",
     "spec/lib/mb/sound/ui/session_panes_spec.rb",
     "spec/lib/mb/sound/ui/set_panes_spec.rb",
     "spec/lib/mb/sound/ui/signals_spec.rb",
+    "spec/lib/mb/sound/ui/sound_panes_spec.rb",
+    "spec/lib/mb/sound/ui/stage_panes_spec.rb",
+    "spec/lib/mb/sound/ui/styled_text_spec.rb",
     "spec/lib/mb/sound/ui/temporary_panes_spec.rb",
+    "spec/lib/mb/sound/ui/term_integration_spec.rb",
+    "spec/lib/mb/sound/ui/terminal_profile_spec.rb",
     "spec/lib/mb/sound/ui/text_fit_spec.rb",
+    "spec/lib/mb/sound/ui/tiles_history_spec.rb",
     "spec/lib/mb/sound/ui/tiles_keys_spec.rb",
+    "spec/lib/mb/sound/ui/tiles_nudge_spec.rb",
     "spec/lib/mb/sound/ui/tiles_property_spec.rb",
     "spec/lib/mb/sound/ui/tiles_spec.rb",
+    "spec/lib/mb/sound/ui/tone_cycle_spec.rb",
+    "spec/lib/mb/sound/ui/tracks_enter_spec.rb",
+    "spec/lib/mb/sound/ui/tuner_spec.rb",
     "spec/lib/mb/sound/ui/turn_gesture_spec.rb",
     "spec/lib/mb/sound/ui/ui_files_spec.rb",
     "spec/lib/mb/sound/ui/ui_screen_guard_spec.rb",
-    "spec/lib/mb/sound/ui/viewports_spec.rb",
-    "spec/lib/mb/sound/ui/vt_spec.rb",
+    "spec/lib/mb/sound/ui/ui_thread_guard_spec.rb",
+    "spec/lib/mb/sound/ui/warm_up_spec.rb",
+    "spec/lib/mb/sound/ui/wave_budgets_spec.rb",
+    "spec/lib/mb/sound/ui/wave_view_spec.rb",
+    "spec/lib/mb/sound/ui/wiring_pane_spec.rb",
+    "spec/lib/mb/sound/ui/yielding_spec.rb",
+    "spec/lib/mb/sound/undo_fuzz_spec.rb",
+    "spec/lib/mb/sound/unison_look_spec.rb",
     "spec/lib/mb/sound/unison_spec.rb",
     "spec/lib/mb/sound/unison_spellings_spec.rb",
     "spec/lib/mb/sound/unison_swarm_spec.rb",
+    "spec/lib/mb/sound/value_source_spec.rb",
     "spec/lib/mb/sound/warm_up_methods_spec.rb",
+    "spec/lib/mb/sound/wavetable/builder_spec.rb",
+    "spec/lib/mb/sound/wavetable/of_spec.rb",
+    "spec/lib/mb/sound/wavetable/tools_spec.rb",
+    "spec/lib/mb/sound/wavetable_spec.rb",
+    "spec/lib/mb/sound/weak_maps_spec.rb",
+    "spec/lib/mb/sound/window/all_windows_spec.rb",
+    "spec/lib/mb/sound/window_methods_spec.rb",
+    "spec/lib/mb/sound/window_reader_spec.rb",
+    "spec/lib/mb/sound/window_writer_spec.rb",
+    "spec/lib/mb/sound/within_hints_spec.rb",
+    "spec/lib/mb/sound_spec.rb",
+    "spec/library_files_spec.rb",
+    "spec/merge_gate_spec.rb",
+    "spec/parallel_specs_spec.rb",
+    "spec/proc_paths_spec.rb",
+    "spec/quick_selection_spec.rb",
+    "spec/readme_spec.rb",
+    "spec/release/gemspec_spec.rb",
+    "spec/render_budget_spec.rb",
+    "spec/rss_cap_spec.rb",
+    "spec/run_dirs_spec.rb",
+    "spec/safe_json_formatter_spec.rb",
+    "spec/smoke_runs_spec.rb",
+    "spec/source_watch_spec.rb",
+    "spec/spec_hygiene_spec.rb",
+    "spec/stale_extensions_spec.rb",
+    "spec/subprocess_coverage_helper_spec.rb",
+    "spec/sweep_sample_spec.rb",
+    "spec/time_budgets_spec.rb",
+    "spec/us_spelling_spec.rb",
+    "spec/valgrind/memcheck_parallel_spec.rb",
+    "spec/valgrind/memcheck_selection_spec.rb",
+    "spec/warning_guard_spec.rb"
+  ],
+  "uncovered": [
+    "spec/bin/recipe_script_sweep_spec.rb",
+    "spec/bin/script_smoke_spec.rb",
+    "spec/bin/synths/library_packs_slow_spec.rb",
+    "spec/lib/mb/sound/gc_compaction_sweep_spec.rb",
+    "spec/lib/mb/sound/library/generators_endless_melodic_slow_spec.rb",
+    "spec/lib/mb/sound/library/generators_endless_slow_spec.rb",
+    "spec/lib/mb/sound/library/setting_ends/part_1_spec.rb",
+    "spec/lib/mb/sound/library/setting_ends/part_2_spec.rb",
+    "spec/lib/mb/sound/midi/destination_jack_slow_spec.rb",
+    "spec/lib/mb/sound/session/container_lanes_sweep_spec.rb",
+    "spec/lib/mb/sound/surface/first_touch_sweep_slow_spec.rb",
+    "spec/lib/mb/sound/surface/rehearsal_sweep_spec.rb"
+  ],
+  "cover": [
+    "spec/bin/dropout_probe_spec.rb",
+    "spec/bin/haas_pan_spec.rb",
+    "spec/bin/latency_probe_spec.rb",
+    "spec/bin/record_spec.rb",
+    "spec/bin/sound_band_spec.rb",
+    "spec/bin/sound_tiles_spec.rb",
+    "spec/bin/ui_demo_spec.rb",
+    "spec/device_guard_spec.rb",
+    "spec/ext/mb/sound/fast_arithmetic_spec.rb",
+    "spec/ext/mb/sound/fast_audio_conceal_spec.rb",
+    "spec/ext/mb/sound/fast_control_spec.rb",
+    "spec/ext/mb/sound/fast_convolve_spec.rb",
+    "spec/ext/mb/sound/fast_dynamics_spec.rb",
+    "spec/ext/mb/sound/fast_plan_spec.rb",
+    "spec/ext/mb/sound/fast_resonator_spec.rb",
+    "spec/ext/mb/sound/fast_reverb_spec.rb",
+    "spec/ext/mb/sound/fast_sampler_grains_spec.rb",
+    "spec/ext/mb/sound/fast_sampler_spec.rb",
+    "spec/ext/mb/sound/fast_texture_spec.rb",
+    "spec/ext/mb/sound/fast_ui_light_spec.rb",
+    "spec/ext/mb/sound/fast_wavetable_spec.rb",
+    "spec/lib/mb/sound/analysis/attack_spec.rb",
+    "spec/lib/mb/sound/analysis/band_envelopes_spec.rb",
+    "spec/lib/mb/sound/analysis/bleed_spec.rb",
+    "spec/lib/mb/sound/analysis/envelope_spec.rb",
+    "spec/lib/mb/sound/analysis/impulse_response_spec.rb",
+    "spec/lib/mb/sound/analysis/perceived_pitch_spec.rb",
+    "spec/lib/mb/sound/analysis/pitch_contour_spec.rb",
+    "spec/lib/mb/sound/analysis/pitch_envelope_spec.rb",
+    "spec/lib/mb/sound/analysis/preferences_spec.rb",
+    "spec/lib/mb/sound/analysis/report_spec.rb",
+    "spec/lib/mb/sound/analysis/spectral_motion_spec.rb",
+    "spec/lib/mb/sound/analysis/spectrum_spec.rb",
+    "spec/lib/mb/sound/analysis_methods_spec.rb",
+    "spec/lib/mb/sound/analysis_spec.rb",
+    "spec/lib/mb/sound/api_guesses_spec.rb",
+    "spec/lib/mb/sound/arg_types_spec.rb",
+    "spec/lib/mb/sound/arrangement/arm_state_spec.rb",
+    "spec/lib/mb/sound/arrangement/fx_build_knobs_spec.rb",
+    "spec/lib/mb/sound/arrangement/instrument_spec.rb",
+    "spec/lib/mb/sound/arrangement/literal_binding_spec.rb",
+    "spec/lib/mb/sound/arrangement/literal_units_spec.rb",
+    "spec/lib/mb/sound/arrangement/monitor_warm_spec.rb",
+    "spec/lib/mb/sound/arrangement/patch_check_spec.rb",
+    "spec/lib/mb/sound/arrangement/track_hash_spec.rb",
+    "spec/lib/mb/sound/arrangement/untrack_knobs_spec.rb",
+    "spec/lib/mb/sound/arrangement/untrack_spec.rb",
+    "spec/lib/mb/sound/arrangement/wires_spec.rb",
+    "spec/lib/mb/sound/arrangement_methods_bare_track_spec.rb",
+    "spec/lib/mb/sound/arrangement_spec.rb",
+    "spec/lib/mb/sound/arrangement_start_yield_spec.rb",
+    "spec/lib/mb/sound/array_input_spec.rb",
+    "spec/lib/mb/sound/b_control/preset_spec.rb",
+    "spec/lib/mb/sound/b_control/profile_spec.rb",
+    "spec/lib/mb/sound/b_control_spec.rb",
+    "spec/lib/mb/sound/background_output_spec.rb",
+    "spec/lib/mb/sound/band_limit_spec.rb",
+    "spec/lib/mb/sound/bar_stats/comparison_spec.rb",
+    "spec/lib/mb/sound/bar_stats/grid_spec.rb",
+    "spec/lib/mb/sound/bar_stats/sidecar_spec.rb",
+    "spec/lib/mb/sound/bar_stats_methods_spec.rb",
+    "spec/lib/mb/sound/bounce_hits_spec.rb",
+    "spec/lib/mb/sound/bound_inputs_spec.rb",
+    "spec/lib/mb/sound/buffer_size_invariance_spec.rb",
+    "spec/lib/mb/sound/checkout_tmp_spec.rb",
+    "spec/lib/mb/sound/circular_buffer_spec.rb",
+    "spec/lib/mb/sound/clock_spec.rb",
+    "spec/lib/mb/sound/console_results_spec.rb",
+    "spec/lib/mb/sound/controls/flags_spec.rb",
+    "spec/lib/mb/sound/controls/knobs_fixes_1_spec.rb",
+    "spec/lib/mb/sound/controls/knobs_m2_ux_spec.rb",
+    "spec/lib/mb/sound/controls/layer_spec.rb",
+    "spec/lib/mb/sound/controls/learn_lines_spec.rb",
+    "spec/lib/mb/sound/controls/panel_moves_spec.rb",
+    "spec/lib/mb/sound/controls/surface_spec.rb",
+    "spec/lib/mb/sound/curve_spec.rb",
+    "spec/lib/mb/sound/debug_methods_spec.rb",
+    "spec/lib/mb/sound/decibels_arguments_spec.rb",
+    "spec/lib/mb/sound/decibels_spec.rb",
+    "spec/lib/mb/sound/delay_line_spec.rb",
+    "spec/lib/mb/sound/delay_ring_out_spec.rb",
+    "spec/lib/mb/sound/device_input_spec.rb",
+    "spec/lib/mb/sound/device_output/jack_routes_spec.rb",
+    "spec/lib/mb/sound/device_output/queue_rule_spec.rb",
+    "spec/lib/mb/sound/device_report_spec.rb",
+    "spec/lib/mb/sound/dropout_methods_spec.rb",
+    "spec/lib/mb/sound/dropout_probe_spec.rb",
+    "spec/lib/mb/sound/drums/fits_spec.rb",
+    "spec/lib/mb/sound/drums/kit_spec.rb",
+    "spec/lib/mb/sound/drums/machine_spec.rb",
+    "spec/lib/mb/sound/drums/roles_spec.rb",
+    "spec/lib/mb/sound/drums/tr808_spec.rb",
+    "spec/lib/mb/sound/envelope_carry_spec.rb",
+    "spec/lib/mb/sound/envelope_methods_spec.rb",
+    "spec/lib/mb/sound/envelope_segments_spec.rb",
+    "spec/lib/mb/sound/envelope_spec.rb",
+    "spec/lib/mb/sound/error_format_spec.rb",
+    "spec/lib/mb/sound/example_sounds_spec.rb",
+    "spec/lib/mb/sound/fft_methods_spec.rb",
+    "spec/lib/mb/sound/filter/biquad_spec.rb",
+    "spec/lib/mb/sound/filter/butterworth_spec.rb",
+    "spec/lib/mb/sound/filter/cookbook_spec.rb",
+    "spec/lib/mb/sound/filter/delay_spec.rb",
+    "spec/lib/mb/sound/filter/diode_ladder_spec.rb",
+    "spec/lib/mb/sound/filter/filter_chain_spec.rb",
+    "spec/lib/mb/sound/filter/fir_spec.rb",
+    "spec/lib/mb/sound/filter/four_pole_spec.rb",
+    "spec/lib/mb/sound/filter/four_pole_tuning_spec.rb",
+    "spec/lib/mb/sound/filter/linear_follower_spec.rb",
+    "spec/lib/mb/sound/filter/sample_rate_setters_spec.rb",
+    "spec/lib/mb/sound/filter/sample_wrapper_spec.rb",
+    "spec/lib/mb/sound/filter/smooth_spec.rb",
+    "spec/lib/mb/sound/filter/svf_spec.rb",
+    "spec/lib/mb/sound/fit_patch_spec.rb",
+    "spec/lib/mb/sound/form/playback_lock_spec.rb",
+    "spec/lib/mb/sound/form_spec.rb",
+    "spec/lib/mb/sound/gain_methods_spec.rb",
+    "spec/lib/mb/sound/gc_quiet_spec.rb",
+    "spec/lib/mb/sound/gc_tidy_spec.rb",
+    "spec/lib/mb/sound/generation_methods_spec.rb",
+    "spec/lib/mb/sound/generative/beats_spec.rb",
+    "spec/lib/mb/sound/generative/chops_spec.rb",
+    "spec/lib/mb/sound/generative/dice_spec.rb",
+    "spec/lib/mb/sound/generative/generator_spec.rb",
+    "spec/lib/mb/sound/generative/key_follow_spec.rb",
+    "spec/lib/mb/sound/generative/long_form_spec.rb",
+    "spec/lib/mb/sound/generative/motifs_spec.rb",
+    "spec/lib/mb/sound/generative/scales_spec.rb",
+    "spec/lib/mb/sound/generative/steer_spec.rb",
+    "spec/lib/mb/sound/genre_spec.rb",
+    "spec/lib/mb/sound/gesture_spec.rb",
+    "spec/lib/mb/sound/glide_shape_spec.rb",
+    "spec/lib/mb/sound/granular_spec.rb",
+    "spec/lib/mb/sound/graph_io/left_out_tracks_spec.rb",
+    "spec/lib/mb/sound/graph_io/saved_sends_spec.rb",
+    "spec/lib/mb/sound/graph_io/saved_snaps_spec.rb",
+    "spec/lib/mb/sound/graph_io_clips_spec.rb",
+    "spec/lib/mb/sound/graph_io_set_state_spec.rb",
+    "spec/lib/mb/sound/graph_io_sets_spec.rb",
+    "spec/lib/mb/sound/graph_io_spec.rb",
+    "spec/lib/mb/sound/graph_node/at_spec.rb",
+    "spec/lib/mb/sound/graph_node/blend_spec.rb",
+    "spec/lib/mb/sound/graph_node/buffer_adapter_spec.rb",
+    "spec/lib/mb/sound/graph_node/calculus_spec.rb",
+    "spec/lib/mb/sound/graph_node/channel_dispatch_spec.rb",
+    "spec/lib/mb/sound/graph_node/channel_mixer/pan_laws_spec.rb",
+    "spec/lib/mb/sound/graph_node/channel_mixer/position_spec.rb",
+    "spec/lib/mb/sound/graph_node/channel_mixer_spec.rb",
+    "spec/lib/mb/sound/graph_node/channels_spec.rb",
+    "spec/lib/mb/sound/graph_node/chebyshev_spec.rb",
+    "spec/lib/mb/sound/graph_node/chorus_spec.rb",
+    "spec/lib/mb/sound/graph_node/complex_node_spec.rb",
+    "spec/lib/mb/sound/graph_node/convolver_spec.rb",
+    "spec/lib/mb/sound/graph_node/crusher_spec.rb",
+    "spec/lib/mb/sound/graph_node/curve_shaper_spec.rb",
+    "spec/lib/mb/sound/graph_node/data_shuffler_spec.rb",
+    "spec/lib/mb/sound/graph_node/db_shaper_spec.rb",
+    "spec/lib/mb/sound/graph_node/decimator_spec.rb",
+    "spec/lib/mb/sound/graph_node/declared_guard_spec.rb",
+    "spec/lib/mb/sound/graph_node/delay_keywords_spec.rb",
+    "spec/lib/mb/sound/graph_node/delay_network_spec.rb",
+    "spec/lib/mb/sound/graph_node/dither_spec.rb",
+    "spec/lib/mb/sound/graph_node/dynamics/simple_envelope_follower_spec.rb",
+    "spec/lib/mb/sound/graph_node/dynamics/transient_shaper_spec.rb",
+    "spec/lib/mb/sound/graph_node/dynamics_spec.rb",
+    "spec/lib/mb/sound/graph_node/echo_dry_spec.rb",
+    "spec/lib/mb/sound/graph_node/feedback_loop_spec.rb",
+    "spec/lib/mb/sound/graph_node/filter_bank_spec.rb",
+    "spec/lib/mb/sound/graph_node/flanger_spec.rb",
+    "spec/lib/mb/sound/graph_node/formant_spec.rb",
+    "spec/lib/mb/sound/graph_node/four_pole_spec.rb",
+    "spec/lib/mb/sound/graph_node/frequency_shifter_spec.rb",
+    "spec/lib/mb/sound/graph_node/frozen_copy_spec.rb",
+    "spec/lib/mb/sound/graph_node/graph_node_array_mixin_spec.rb",
+    "spec/lib/mb/sound/graph_node/harmonic_table_spec.rb",
+    "spec/lib/mb/sound/graph_node/held_spec.rb",
+    "spec/lib/mb/sound/graph_node/inertia_spec.rb",
+    "spec/lib/mb/sound/graph_node/inspect_spec.rb",
+    "spec/lib/mb/sound/graph_node/inspection_spec.rb",
+    "spec/lib/mb/sound/graph_node/ivar_preset_spec.rb",
+    "spec/lib/mb/sound/graph_node/loop_player_restretch_spec.rb",
+    "spec/lib/mb/sound/graph_node/loudness_meter_spec.rb",
+    "spec/lib/mb/sound/graph_node/map_node_spec.rb",
+    "spec/lib/mb/sound/graph_node/math_function_spec.rb",
+    "spec/lib/mb/sound/graph_node/mix_source_spec.rb",
+    "spec/lib/mb/sound/graph_node/mixer_spec.rb",
+    "spec/lib/mb/sound/graph_node/modal_resonator_spec.rb",
+    "spec/lib/mb/sound/graph_node/multiplier_spec.rb",
+    "spec/lib/mb/sound/graph_node/multitap_carry_spec.rb",
+    "spec/lib/mb/sound/graph_node/multitap_delay_spec.rb",
+    "spec/lib/mb/sound/graph_node/node_set_spec.rb",
+    "spec/lib/mb/sound/graph_node/phaser_spec.rb",
+    "spec/lib/mb/sound/graph_node/pitch_shifter_spectral_spec.rb",
+    "spec/lib/mb/sound/graph_node/port_info_spec.rb",
+    "spec/lib/mb/sound/graph_node/ports_spec.rb",
+    "spec/lib/mb/sound/graph_node/quantize_spec.rb",
+    "spec/lib/mb/sound/graph_node/read_ahead_spec.rb",
+    "spec/lib/mb/sound/graph_node/recipe_names_spec.rb",
+    "spec/lib/mb/sound/graph_node/recipe_spec.rb",
+    "spec/lib/mb/sound/graph_node/resample_min_phase_spec.rb",
+    "spec/lib/mb/sound/graph_node/resonator_spec.rb",
+    "spec/lib/mb/sound/graph_node/reverb_spec.rb",
+    "spec/lib/mb/sound/graph_node/ring_spec.rb",
+    "spec/lib/mb/sound/graph_node/room_smash_spec.rb",
+    "spec/lib/mb/sound/graph_node/rotary_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_ends/filters_1_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_ends/filters_2_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_ends/sources_1_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_lock_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_pairs/filters_1_spec.rb",
+    "spec/lib/mb/sound/graph_node/setting_states/effects_2_spec.rb",
+    "spec/lib/mb/sound/graph_node/signal_detector_spec.rb",
+    "spec/lib/mb/sound/graph_node/silence_spec.rb",
+    "spec/lib/mb/sound/graph_node/sounding_spec.rb",
+    "spec/lib/mb/sound/graph_node/strip_spec.rb",
+    "spec/lib/mb/sound/graph_node/tape_echo_spec.rb",
+    "spec/lib/mb/sound/graph_node/tee_spec.rb",
+    "spec/lib/mb/sound/graph_node/tempo_delay_spec.rb",
+    "spec/lib/mb/sound/graph_node/texture_spec.rb",
+    "spec/lib/mb/sound/graph_node/time_limit_spec.rb",
+    "spec/lib/mb/sound/graph_node/torn_woofer_spec.rb",
+    "spec/lib/mb/sound/graph_node/tremolo_spec.rb",
+    "spec/lib/mb/sound/graph_node/wavesets_spec.rb",
+    "spec/lib/mb/sound/graph_node/wavetable_spec.rb",
+    "spec/lib/mb/sound/graph_node/within_spec.rb",
+    "spec/lib/mb/sound/graph_node_input_spec.rb",
+    "spec/lib/mb/sound/graph_node_spec.rb",
+    "spec/lib/mb/sound/haas_pan_spec.rb",
+    "spec/lib/mb/sound/hand_tune/knob_effects_spec.rb",
+    "spec/lib/mb/sound/hand_tune/refine_job_spec.rb",
+    "spec/lib/mb/sound/hand_tune/refine_spec.rb",
+    "spec/lib/mb/sound/hand_tune/retune_spec.rb",
+    "spec/lib/mb/sound/hand_tune/save_spec.rb",
+    "spec/lib/mb/sound/hand_tune/search_spec.rb",
+    "spec/lib/mb/sound/hand_tune/wizard_spec.rb",
+    "spec/lib/mb/sound/hand_tune_spec.rb",
+    "spec/lib/mb/sound/help/entry_page_spec.rb",
+    "spec/lib/mb/sound/help/opposites_spec.rb",
+    "spec/lib/mb/sound/help/result_print_spec.rb",
+    "spec/lib/mb/sound/help_spec.rb",
+    "spec/lib/mb/sound/input_recorder_spec.rb",
+    "spec/lib/mb/sound/internal_paths_spec.rb",
+    "spec/lib/mb/sound/internal_spec.rb",
+    "spec/lib/mb/sound/interval_spec.rb",
+    "spec/lib/mb/sound/io_input_spec.rb",
+    "spec/lib/mb/sound/io_methods_spec.rb",
+    "spec/lib/mb/sound/jack_period_spec.rb",
+    "spec/lib/mb/sound/kernels_recipe_quiet_spec.rb",
+    "spec/lib/mb/sound/kit_track_guesses_spec.rb",
+    "spec/lib/mb/sound/knob_search_spec.rb",
+    "spec/lib/mb/sound/knob_spec.rb",
+    "spec/lib/mb/sound/knob_value_at_spec.rb",
+    "spec/lib/mb/sound/launch_point_spec.rb",
+    "spec/lib/mb/sound/length_spec.rb",
+    "spec/lib/mb/sound/library/audition_spec.rb",
+    "spec/lib/mb/sound/library/beat_family_spec.rb",
+    "spec/lib/mb/sound/library/bench_spec.rb",
+    "spec/lib/mb/sound/library/composed_spec.rb",
+    "spec/lib/mb/sound/library/generators_spec.rb",
+    "spec/lib/mb/sound/library/kit_entry_spec.rb",
+    "spec/lib/mb/sound/library/source_spec.rb",
+    "spec/lib/mb/sound/library_spec.rb",
+    "spec/lib/mb/sound/live_methods_spec.rb",
+    "spec/lib/mb/sound/live_paths_spawn_spec.rb",
+    "spec/lib/mb/sound/loopback_spec.rb",
+    "spec/lib/mb/sound/mastering_chain_effect_spec.rb",
+    "spec/lib/mb/sound/mastering_match_spec.rb",
+    "spec/lib/mb/sound/mastering_measure_spec.rb",
+    "spec/lib/mb/sound/media_index_spec.rb",
+    "spec/lib/mb/sound/meta/comments_spec.rb",
+    "spec/lib/mb/sound/meta/documents_spec.rb",
+    "spec/lib/mb/sound/meta/formats_spec.rb",
+    "spec/lib/mb/sound/meta/layers_spec.rb",
+    "spec/lib/mb/sound/meta/separation_spec.rb",
+    "spec/lib/mb/sound/meta/value_spec.rb",
+    "spec/lib/mb/sound/meta_methods_spec.rb",
+    "spec/lib/mb/sound/meta_spec.rb",
+    "spec/lib/mb/sound/midi/allocator_spec.rb",
+    "spec/lib/mb/sound/midi/bridge_container_spec.rb",
+    "spec/lib/mb/sound/midi/bridge_display_spec.rb",
+    "spec/lib/mb/sound/midi/bridge_host_spec.rb",
+    "spec/lib/mb/sound/midi/bridge_policy_spec.rb",
+    "spec/lib/mb/sound/midi/bridge_spec.rb",
+    "spec/lib/mb/sound/midi/capture_spec.rb",
+    "spec/lib/mb/sound/midi/chart_spec.rb",
+    "spec/lib/mb/sound/midi/clip_source_quiet_spec.rb",
+    "spec/lib/mb/sound/midi/clip_source_spec.rb",
+    "spec/lib/mb/sound/midi/clock_flood_spec.rb",
+    "spec/lib/mb/sound/midi/control_map_spec.rb",
+    "spec/lib/mb/sound/midi/control_spec_spec.rb",
+    "spec/lib/mb/sound/midi/derived_control_names_spec.rb",
+    "spec/lib/mb/sound/midi/destination_spec.rb",
+    "spec/lib/mb/sound/midi/event_format_spec.rb",
+    "spec/lib/mb/sound/midi/event_log_spec.rb",
+    "spec/lib/mb/sound/midi/event_spec.rb",
+    "spec/lib/mb/sound/midi/export_spec.rb",
+    "spec/lib/mb/sound/midi/feedback_spec.rb",
+    "spec/lib/mb/sound/midi/file_source_spec.rb",
+    "spec/lib/mb/sound/midi/import_spec.rb",
+    "spec/lib/mb/sound/midi/input_share_spec.rb",
+    "spec/lib/mb/sound/midi/lock_spec.rb",
+    "spec/lib/mb/sound/midi/midi_file_spec.rb",
+    "spec/lib/mb/sound/midi/note_list_spec.rb",
+    "spec/lib/mb/sound/midi/one_based_guard_spec.rb",
+    "spec/lib/mb/sound/midi/output_spec.rb",
+    "spec/lib/mb/sound/midi/param_decoder_spec.rb",
+    "spec/lib/mb/sound/midi/param_session_spec.rb",
+    "spec/lib/mb/sound/midi/param_text_agreement_spec.rb",
+    "spec/lib/mb/sound/midi/port_listing_spec.rb",
+    "spec/lib/mb/sound/midi/ports_spec.rb",
+    "spec/lib/mb/sound/midi/realtime_reader_spec.rb",
+    "spec/lib/mb/sound/midi/same_key_spec.rb",
+    "spec/lib/mb/sound/midi/stream_spec.rb",
+    "spec/lib/mb/sound/midi/sysex_capture_spec.rb",
+    "spec/lib/mb/sound/midi/sysex_hex_spec.rb",
+    "spec/lib/mb/sound/midi/sysex_send_spec.rb",
+    "spec/lib/mb/sound/midi/sysex_spec.rb",
+    "spec/lib/mb/sound/midi/tempo_map_spec.rb",
+    "spec/lib/mb/sound/midi/transform/arp_spec.rb",
+    "spec/lib/mb/sound/midi/transform/clip_ops_spec.rb",
+    "spec/lib/mb/sound/midi/transform/count_spec.rb",
+    "spec/lib/mb/sound/midi/transform/echo_spec.rb",
+    "spec/lib/mb/sound/midi/transform/feel_spec.rb",
+    "spec/lib/mb/sound/midi/transform/note_map_spec.rb",
+    "spec/lib/mb/sound/midi/transform/param_spec.rb",
+    "spec/lib/mb/sound/midi/transform_errors_spec.rb",
+    "spec/lib/mb/sound/midi/transform_spec.rb",
+    "spec/lib/mb/sound/midi_methods_spec.rb",
+    "spec/lib/mb/sound/midi_viewer_spec.rb",
+    "spec/lib/mb/sound/multi_writer_spec.rb",
+    "spec/lib/mb/sound/names_spec.rb",
+    "spec/lib/mb/sound/note_negation_spec.rb",
+    "spec/lib/mb/sound/note_spec.rb",
+    "spec/lib/mb/sound/notes_acid_spec.rb",
+    "spec/lib/mb/sound/notes_fast_paths_spec.rb",
+    "spec/lib/mb/sound/notes_legato_trigger_spec.rb",
+    "spec/lib/mb/sound/notes_lfo_spec.rb",
+    "spec/lib/mb/sound/notes_newest_spec.rb",
+    "spec/lib/mb/sound/notes_param_spec.rb",
+    "spec/lib/mb/sound/notes_poly_pressure_spec.rb",
+    "spec/lib/mb/sound/notes_smoothing_spec.rb",
+    "spec/lib/mb/sound/notes_spec.rb",
+    "spec/lib/mb/sound/null_input_spec.rb",
+    "spec/lib/mb/sound/null_output_spec.rb",
+    "spec/lib/mb/sound/numeric_sound_mixins_spec.rb",
+    "spec/lib/mb/sound/octave_fold_spec.rb",
+    "spec/lib/mb/sound/octave_range_spec.rb",
+    "spec/lib/mb/sound/output_buffer_wrapper_spec.rb",
+    "spec/lib/mb/sound/output_open_guard_spec.rb",
+    "spec/lib/mb/sound/param/scale_spec.rb",
+    "spec/lib/mb/sound/param_spec.rb",
+    "spec/lib/mb/sound/per_harmonic_spec.rb",
+    "spec/lib/mb/sound/per_note_marks_spec.rb",
+    "spec/lib/mb/sound/phase_knob_spec.rb",
+    "spec/lib/mb/sound/phase_spec.rb",
+    "spec/lib/mb/sound/pipewire_spec.rb",
+    "spec/lib/mb/sound/pitch_arithmetic_spec.rb",
+    "spec/lib/mb/sound/pitch_spec.rb",
+    "spec/lib/mb/sound/plan/arithmetic_ops_spec.rb",
+    "spec/lib/mb/sound/plan/channel_mixer_ops_spec.rb",
+    "spec/lib/mb/sound/plan/dynamics_ops_spec.rb",
+    "spec/lib/mb/sound/plan/ended_inputs_spec.rb",
+    "spec/lib/mb/sound/plan/filter_bank_op_spec.rb",
+    "spec/lib/mb/sound/plan/hold_tempo_ops_spec.rb",
+    "spec/lib/mb/sound/plan/installation_spec.rb",
+    "spec/lib/mb/sound/plan/lane_group_spec.rb",
+    "spec/lib/mb/sound/plan/lofi_ops_spec.rb",
+    "spec/lib/mb/sound/plan/mirror_tolerance_spec.rb",
+    "spec/lib/mb/sound/plan/resonator_op_spec.rb",
+    "spec/lib/mb/sound/plan/shared_inputs_spec.rb",
+    "spec/lib/mb/sound/plan/snapshot_spec.rb",
+    "spec/lib/mb/sound/plan/tone_op_spec.rb",
+    "spec/lib/mb/sound/plan/unison_ops_spec.rb",
+    "spec/lib/mb/sound/playable_spec.rb",
+    "spec/lib/mb/sound/playback_methods_spec.rb",
+    "spec/lib/mb/sound/player_spec.rb",
+    "spec/lib/mb/sound/plot/ansi_html_spec.rb",
+    "spec/lib/mb/sound/plot/chart_spec.rb",
+    "spec/lib/mb/sound/plot/draw_library_sweep_spec.rb",
+    "spec/lib/mb/sound/plot/envelope_view_spec.rb",
+    "spec/lib/mb/sound/plot/format_spec.rb",
+    "spec/lib/mb/sound/plot/image_spec.rb",
+    "spec/lib/mb/sound/plot/live_spec.rb",
+    "spec/lib/mb/sound/plot/plotter_spec.rb",
+    "spec/lib/mb/sound/plot/presets_spec.rb",
+    "spec/lib/mb/sound/plot/raster_spec.rb",
+    "spec/lib/mb/sound/plot/response_spec.rb",
+    "spec/lib/mb/sound/plot/scale_spec.rb",
+    "spec/lib/mb/sound/plot/svg_spec.rb",
+    "spec/lib/mb/sound/plot/terminal_spec.rb",
+    "spec/lib/mb/sound/plot/text_spec.rb",
+    "spec/lib/mb/sound/plot/wave_spec.rb",
+    "spec/lib/mb/sound/plot/wiring/map_spec.rb",
+    "spec/lib/mb/sound/plot/wiring/reader_spec.rb",
+    "spec/lib/mb/sound/plot/wiring/view_spec.rb",
+    "spec/lib/mb/sound/plot_methods_spec.rb",
+    "spec/lib/mb/sound/plot_output_spec.rb",
+    "spec/lib/mb/sound/precision_spec.rb",
+    "spec/lib/mb/sound/process_reader_spec.rb",
+    "spec/lib/mb/sound/process_stats_spec.rb",
+    "spec/lib/mb/sound/processing_matrix_spec.rb",
+    "spec/lib/mb/sound/rack_documents_spec.rb",
+    "spec/lib/mb/sound/rack_knobs_spec.rb",
+    "spec/lib/mb/sound/rack_slots_spec.rb",
+    "spec/lib/mb/sound/rack_spec.rb",
+    "spec/lib/mb/sound/rack_stand_ins_spec.rb",
+    "spec/lib/mb/sound/random_methods_spec.rb",
+    "spec/lib/mb/sound/reconnect_watch_spec.rb",
+    "spec/lib/mb/sound/reconnector_spec.rb",
+    "spec/lib/mb/sound/record_methods_capture_note_spec.rb",
+    "spec/lib/mb/sound/record_methods_keyboard_wires_spec.rb",
+    "spec/lib/mb/sound/recording_spec.rb",
+    "spec/lib/mb/sound/reference_spec.rb",
+    "spec/lib/mb/sound/region_player_spec.rb",
+    "spec/lib/mb/sound/render_priority_spec.rb",
+    "spec/lib/mb/sound/render_progress_spec.rb",
+    "spec/lib/mb/sound/render_window_script_spec.rb",
+    "spec/lib/mb/sound/render_window_spec.rb",
+    "spec/lib/mb/sound/replace_file_spec.rb",
+    "spec/lib/mb/sound/reverb_match_spec.rb",
+    "spec/lib/mb/sound/ruby_value_spec.rb",
+    "spec/lib/mb/sound/sample_acid_spec.rb",
+    "spec/lib/mb/sound/sample_loop_spec.rb",
+    "spec/lib/mb/sound/sample_spec.rb",
+    "spec/lib/mb/sound/sample_spectral_spec.rb",
+    "spec/lib/mb/sound/sampler/drum_kits_spec.rb",
+    "spec/lib/mb/sound/sampler_lanes_spec.rb",
+    "spec/lib/mb/sound/sampler_reader_spec.rb",
+    "spec/lib/mb/sound/sampler_spec.rb",
+    "spec/lib/mb/sound/scale_spec.rb",
+    "spec/lib/mb/sound/schedule_methods_spec.rb",
+    "spec/lib/mb/sound/script_runner/live_keys_spec.rb",
+    "spec/lib/mb/sound/script_runner/scrub_spec.rb",
+    "spec/lib/mb/sound/script_runner_spec.rb",
+    "spec/lib/mb/sound/scripting_methods_spec.rb",
+    "spec/lib/mb/sound/sequence/chop_spec.rb",
+    "spec/lib/mb/sound/sequence/clip_feel_spec.rb",
+    "spec/lib/mb/sound/sequence/clip_pregenerate_spec.rb",
+    "spec/lib/mb/sound/sequence/clip_spec.rb",
+    "spec/lib/mb/sound/sequence/control_lane_spec.rb",
+    "spec/lib/mb/sound/sequence/cycle_counters_spec.rb",
+    "spec/lib/mb/sound/sequence/drum_grid_spec.rb",
+    "spec/lib/mb/sound/sequence/drum_map_spec.rb",
+    "spec/lib/mb/sound/sequence/duration_spec.rb",
+    "spec/lib/mb/sound/sequence/flam_mark_spec.rb",
+    "spec/lib/mb/sound/sequence/generators_spec.rb",
+    "spec/lib/mb/sound/sequence/ghost_chords_spec.rb",
+    "spec/lib/mb/sound/sequence/grid_spec.rb",
+    "spec/lib/mb/sound/sequence/halftime_spec.rb",
+    "spec/lib/mb/sound/sequence/keyed_spec.rb",
+    "spec/lib/mb/sound/sequence/marks_spec.rb",
+    "spec/lib/mb/sound/sequence/meter_map_spec.rb",
+    "spec/lib/mb/sound/sequence/note_edit_spec.rb",
+    "spec/lib/mb/sound/sequence/rhythm_groove_spec.rb",
+    "spec/lib/mb/sound/sequence/seq_literal_spec.rb",
+    "spec/lib/mb/sound/sequence/seq_spec.rb",
+    "spec/lib/mb/sound/sequence/tempo_node_spec.rb",
+    "spec/lib/mb/sound/sequence/transform_parity_spec.rb",
+    "spec/lib/mb/sound/sequence/view_spec.rb",
+    "spec/lib/mb/sound/sequence/within_spec.rb",
+    "spec/lib/mb/sound/session/aside_spec.rb",
+    "spec/lib/mb/sound/session/audio_recording_spec.rb",
+    "spec/lib/mb/sound/session/audio_stats_spec.rb",
+    "spec/lib/mb/sound/session/bad_numbers_spec.rb",
+    "spec/lib/mb/sound/session/bus_removal_spec.rb",
+    "spec/lib/mb/sound/session/cable_mute_spec.rb",
+    "spec/lib/mb/sound/session/cable_undo_spec.rb",
+    "spec/lib/mb/sound/session/carry_changed_voices_spec.rb",
+    "spec/lib/mb/sound/session/clip_swaps_spec.rb",
+    "spec/lib/mb/sound/session/container_fused_spec.rb",
+    "spec/lib/mb/sound/session/context_spec.rb",
+    "spec/lib/mb/sound/session/copies_spec.rb",
+    "spec/lib/mb/sound/session/cue_spec.rb",
+    "spec/lib/mb/sound/session/declared_contract_spec.rb",
+    "spec/lib/mb/sound/session/every_track_ux_spec.rb",
+    "spec/lib/mb/sound/session/faders_spec.rb",
+    "spec/lib/mb/sound/session/format38_names_spec.rb",
+    "spec/lib/mb/sound/session/gesture_log_spec.rb",
+    "spec/lib/mb/sound/session/glide_legato_spec.rb",
+    "spec/lib/mb/sound/session/holds_spec.rb",
+    "spec/lib/mb/sound/session/key_changes_spec.rb",
+    "spec/lib/mb/sound/session/knob_gesture_spec.rb",
+    "spec/lib/mb/sound/session/knob_identity_review_spec.rb",
+    "spec/lib/mb/sound/session/knob_identity_spec.rb",
+    "spec/lib/mb/sound/session/knob_ranges_spec.rb",
+    "spec/lib/mb/sound/session/knob_units_sweep_spec.rb",
+    "spec/lib/mb/sound/session/knobs_m3_ux_spec.rb",
+    "spec/lib/mb/sound/session/knobs_m3b_spec.rb",
+    "spec/lib/mb/sound/session/links_spec.rb",
+    "spec/lib/mb/sound/session/lookup_spec.rb",
+    "spec/lib/mb/sound/session/master_rack_spec.rb",
+    "spec/lib/mb/sound/session/master_spec.rb",
+    "spec/lib/mb/sound/session/master_trim_spec.rb",
+    "spec/lib/mb/sound/session/member_cable_landing_spec.rb",
+    "spec/lib/mb/sound/session/monitor_trim_spec.rb",
+    "spec/lib/mb/sound/session/moving_turns_spec.rb",
+    "spec/lib/mb/sound/session/old_names_spec.rb",
+    "spec/lib/mb/sound/session/operands_spec.rb",
+    "spec/lib/mb/sound/session/output_swap_spec.rb",
+    "spec/lib/mb/sound/session/pause_fade_spec.rb",
+    "spec/lib/mb/sound/session/player_words_spec.rb",
+    "spec/lib/mb/sound/session/queued_redefinition_spec.rb",
+    "spec/lib/mb/sound/session/route_names_spec.rb",
+    "spec/lib/mb/sound/session/rows_spec.rb",
+    "spec/lib/mb/sound/session/safety_limiter_spec.rb",
+    "spec/lib/mb/sound/session/set_clear_spec.rb",
+    "spec/lib/mb/sound/session/set_knob_cables_spec.rb",
+    "spec/lib/mb/sound/session/shared_clip_leaving_spec.rb",
+    "spec/lib/mb/sound/session/sounds_spec.rb",
+    "spec/lib/mb/sound/session/strip_follow_spec.rb",
+    "spec/lib/mb/sound/session/strip_registry_spec.rb",
+    "spec/lib/mb/sound/session/synth_names_spec.rb",
+    "spec/lib/mb/sound/session/tempo_changes_spec.rb",
+    "spec/lib/mb/sound/session/tempo_times_spec.rb",
+    "spec/lib/mb/sound/session/touching_strikes_spec.rb",
+    "spec/lib/mb/sound/session/transport_pause_spec.rb",
+    "spec/lib/mb/sound/session/trunk_sets_spec.rb",
+    "spec/lib/mb/sound/session/undo_held_key_spec.rb",
+    "spec/lib/mb/sound/session/undo_spec.rb",
+    "spec/lib/mb/sound/session/undo_subjects_spec.rb",
+    "spec/lib/mb/sound/session/wire_order_spec.rb",
+    "spec/lib/mb/sound/session/wire_taps_spec.rb",
+    "spec/lib/mb/sound/session_spec.rb",
+    "spec/lib/mb/sound/sf2_spec.rb",
+    "spec/lib/mb/sound/shaper_spec.rb",
+    "spec/lib/mb/sound/sidechain_methods_spec.rb",
+    "spec/lib/mb/sound/signal_events_spec.rb",
+    "spec/lib/mb/sound/sleep_catch_up_spec.rb",
+    "spec/lib/mb/sound/softest_clip_spec.rb",
+    "spec/lib/mb/sound/sound_guard_spec.rb",
+    "spec/lib/mb/sound/sound_splitter_spec.rb",
+    "spec/lib/mb/sound/sq80_sysex_spec.rb",
+    "spec/lib/mb/sound/stage/board_spec.rb",
+    "spec/lib/mb/sound/stage/painter_spec.rb",
+    "spec/lib/mb/sound/stage/picture_spec.rb",
+    "spec/lib/mb/sound/stage/show_spec.rb",
+    "spec/lib/mb/sound/stale_extension_spec.rb",
+    "spec/lib/mb/sound/starter_spec.rb",
+    "spec/lib/mb/sound/structure_sections_spec.rb",
+    "spec/lib/mb/sound/structure_spec.rb",
+    "spec/lib/mb/sound/surface/focus_spec.rb",
+    "spec/lib/mb/sound/surface/generic_spec.rb",
+    "spec/lib/mb/sound/surface/mapper_spec.rb",
+    "spec/lib/mb/sound/surface/mod_page_jack_spec.rb",
+    "spec/lib/mb/sound/surface/mod_page_spec.rb",
+    "spec/lib/mb/sound/surface/model_spec.rb",
+    "spec/lib/mb/sound/surface/names_spec.rb",
+    "spec/lib/mb/sound/surface/pages_spec.rb",
+    "spec/lib/mb/sound/surface/rehearsal_spec.rb",
+    "spec/lib/mb/sound/surface/restyler_spec.rb",
+    "spec/lib/mb/sound/surface/ring_style_spec.rb",
+    "spec/lib/mb/sound/surface/tracks_mapper_spec.rb",
+    "spec/lib/mb/sound/surface/warm_up_spec.rb",
+    "spec/lib/mb/sound/surface_methods_spec.rb",
+    "spec/lib/mb/sound/synth/growth_library_spec.rb",
+    "spec/lib/mb/sound/synth/voice_spec.rb",
+    "spec/lib/mb/sound/synth_spec.rb",
+    "spec/lib/mb/sound/sysex_methods_spec.rb",
+    "spec/lib/mb/sound/table_spec.rb",
+    "spec/lib/mb/sound/take/console_replay_spec.rb",
+    "spec/lib/mb/sound/take/foreground_spec.rb",
+    "spec/lib/mb/sound/take/line_text_spec.rb",
+    "spec/lib/mb/sound/take/output_spec.rb",
+    "spec/lib/mb/sound/take/reader_spec.rb",
+    "spec/lib/mb/sound/take/replay_saves_spec.rb",
+    "spec/lib/mb/sound/take/versions_spec.rb",
+    "spec/lib/mb/sound/tap_tempo_spec.rb",
+    "spec/lib/mb/sound/timeline_interpolator_spec.rb",
+    "spec/lib/mb/sound/tone/state_spec.rb",
+    "spec/lib/mb/sound/tone_feedback_spec.rb",
+    "spec/lib/mb/sound/tone_gain_spec.rb",
+    "spec/lib/mb/sound/tone_phasor_spec.rb",
+    "spec/lib/mb/sound/tone_prime_render_spec.rb",
+    "spec/lib/mb/sound/tone_reference_spec.rb",
+    "spec/lib/mb/sound/tone_reset_spec.rb",
+    "spec/lib/mb/sound/tone_spec.rb",
+    "spec/lib/mb/sound/tone_waveforms_spec.rb",
+    "spec/lib/mb/sound/tone_wavetable_spec.rb",
+    "spec/lib/mb/sound/tracker/effects_spec.rb",
+    "spec/lib/mb/sound/tracker/it_spec.rb",
+    "spec/lib/mb/sound/tracker/mod_spec.rb",
+    "spec/lib/mb/sound/tracker/names_spec.rb",
+    "spec/lib/mb/sound/tracker/pitch_guard_spec.rb",
+    "spec/lib/mb/sound/tracker/s3m_spec.rb",
+    "spec/lib/mb/sound/tracker/six_six_nine_spec.rb",
+    "spec/lib/mb/sound/tracker/xm_spec.rb",
+    "spec/lib/mb/sound/tuning_spec.rb",
+    "spec/lib/mb/sound/tween_spec.rb",
+    "spec/lib/mb/sound/typed_gains_spec.rb",
+    "spec/lib/mb/sound/ui/band_spec.rb",
+    "spec/lib/mb/sound/ui/blank_layout_spec.rb",
+    "spec/lib/mb/sound/ui/chart_worker_spec.rb",
+    "spec/lib/mb/sound/ui/clip_editor_spec.rb",
+    "spec/lib/mb/sound/ui/close_hint_spec.rb",
+    "spec/lib/mb/sound/ui/console_keys_owner_spec.rb",
+    "spec/lib/mb/sound/ui/console_spec.rb",
+    "spec/lib/mb/sound/ui/console_yield_spec.rb",
+    "spec/lib/mb/sound/ui/density_spec.rb",
+    "spec/lib/mb/sound/ui/design_phrase_spec.rb",
+    "spec/lib/mb/sound/ui/facade_spec.rb",
+    "spec/lib/mb/sound/ui/feed_round4_spec.rb",
+    "spec/lib/mb/sound/ui/feed_spec.rb",
+    "spec/lib/mb/sound/ui/form_pane_spec.rb",
+    "spec/lib/mb/sound/ui/frame_rate_terminal_spec.rb",
+    "spec/lib/mb/sound/ui/help_index_spec.rb",
+    "spec/lib/mb/sound/ui/input_keys_spec.rb",
+    "spec/lib/mb/sound/ui/inspect_entries_spec.rb",
+    "spec/lib/mb/sound/ui/inspect_filter_spec.rb",
+    "spec/lib/mb/sound/ui/inspector_base_spec.rb",
+    "spec/lib/mb/sound/ui/inspector_live_spec.rb",
+    "spec/lib/mb/sound/ui/inspector_status_spec.rb",
+    "spec/lib/mb/sound/ui/keyboard_scale_lock_spec.rb",
+    "spec/lib/mb/sound/ui/keyboard_spec.rb",
+    "spec/lib/mb/sound/ui/keys_spec.rb",
+    "spec/lib/mb/sound/ui/keys_takeover_spec.rb",
+    "spec/lib/mb/sound/ui/knobs_pane_spec.rb",
+    "spec/lib/mb/sound/ui/layout_spec.rb",
+    "spec/lib/mb/sound/ui/library_pictures_spec.rb",
+    "spec/lib/mb/sound/ui/library_popup_spec.rb",
+    "spec/lib/mb/sound/ui/line_widths_spec.rb",
+    "spec/lib/mb/sound/ui/listing_spec.rb",
+    "spec/lib/mb/sound/ui/messages_spec.rb",
+    "spec/lib/mb/sound/ui/midi_chart_panes_spec.rb",
+    "spec/lib/mb/sound/ui/midi_events_pane_spec.rb",
+    "spec/lib/mb/sound/ui/midi_ports_pane_spec.rb",
+    "spec/lib/mb/sound/ui/nav_quit_spec.rb",
+    "spec/lib/mb/sound/ui/note_log_spec.rb",
+    "spec/lib/mb/sound/ui/note_record_spec.rb",
+    "spec/lib/mb/sound/ui/number_nudge_spec.rb",
+    "spec/lib/mb/sound/ui/overlay_guard_spec.rb",
+    "spec/lib/mb/sound/ui/pacer_spec.rb",
+    "spec/lib/mb/sound/ui/page_pane_spec.rb",
+    "spec/lib/mb/sound/ui/pane_edit_line_spec.rb",
+    "spec/lib/mb/sound/ui/pane_rates_spec.rb",
+    "spec/lib/mb/sound/ui/pane_swap_spec.rb",
+    "spec/lib/mb/sound/ui/patch_render_spec.rb",
+    "spec/lib/mb/sound/ui/perf_spec.rb",
+    "spec/lib/mb/sound/ui/picker_spec.rb",
+    "spec/lib/mb/sound/ui/plot_looks_spec.rb",
+    "spec/lib/mb/sound/ui/plot_pane_spec.rb",
+    "spec/lib/mb/sound/ui/rack_pane_spec.rb",
+    "spec/lib/mb/sound/ui/session_panes_spec.rb",
+    "spec/lib/mb/sound/ui/set_panes_spec.rb",
+    "spec/lib/mb/sound/ui/sound_panes_spec.rb",
+    "spec/lib/mb/sound/ui/stage_panes_spec.rb",
+    "spec/lib/mb/sound/ui/styled_text_spec.rb",
+    "spec/lib/mb/sound/ui/temporary_panes_spec.rb",
+    "spec/lib/mb/sound/ui/terminal_profile_spec.rb",
+    "spec/lib/mb/sound/ui/text_fit_spec.rb",
+    "spec/lib/mb/sound/ui/tiles_history_spec.rb",
+    "spec/lib/mb/sound/ui/tiles_keys_spec.rb",
+    "spec/lib/mb/sound/ui/tiles_nudge_spec.rb",
+    "spec/lib/mb/sound/ui/tiles_property_spec.rb",
+    "spec/lib/mb/sound/ui/tiles_spec.rb",
+    "spec/lib/mb/sound/ui/tracks_enter_spec.rb",
+    "spec/lib/mb/sound/ui/tuner_spec.rb",
+    "spec/lib/mb/sound/ui/turn_gesture_spec.rb",
+    "spec/lib/mb/sound/ui/ui_files_spec.rb",
+    "spec/lib/mb/sound/ui/ui_screen_guard_spec.rb",
+    "spec/lib/mb/sound/ui/ui_thread_guard_spec.rb",
+    "spec/lib/mb/sound/ui/warm_up_spec.rb",
+    "spec/lib/mb/sound/ui/wave_budgets_spec.rb",
+    "spec/lib/mb/sound/ui/wave_view_spec.rb",
+    "spec/lib/mb/sound/ui/wiring_pane_spec.rb",
+    "spec/lib/mb/sound/ui/yielding_spec.rb",
+    "spec/lib/mb/sound/unison_look_spec.rb",
+    "spec/lib/mb/sound/unison_spec.rb",
+    "spec/lib/mb/sound/unison_spellings_spec.rb",
+    "spec/lib/mb/sound/unison_swarm_spec.rb",
+    "spec/lib/mb/sound/value_source_spec.rb",
     "spec/lib/mb/sound/wavetable/builder_spec.rb",
     "spec/lib/mb/sound/wavetable/of_spec.rb",
     "spec/lib/mb/sound/wavetable/tools_spec.rb",
@@ -455,303 +1809,1666 @@
     "spec/lib/mb/sound/window_methods_spec.rb",
     "spec/lib/mb/sound/window_reader_spec.rb",
     "spec/lib/mb/sound/window_writer_spec.rb",
-    "spec/lib/mb/sound_spec.rb",
-    "spec/parallel_specs_spec.rb",
-    "spec/quick_selection_spec.rb",
-    "spec/readme_spec.rb",
-    "spec/render_budget_spec.rb",
-    "spec/smoke_runs_spec.rb",
-    "spec/spec_hygiene_spec.rb",
-    "spec/valgrind/memcheck_selection_spec.rb",
-    "spec/warning_guard_spec.rb"
+    "spec/lib/mb/sound/within_hints_spec.rb",
+    "spec/readme_spec.rb"
   ],
-  "cover": [
-    "spec/bin/latency_probe_spec.rb",
-    "spec/bin/sound_console_keys_spec.rb",
-    "spec/bin/sound_spec.rb",
-    "spec/ext/mb/sound/fast_dynamics_spec.rb",
-    "spec/ext/mb/sound/fast_latency_spec.rb",
-    "spec/ext/mb/sound/fast_plan_spec.rb",
-    "spec/ext/mb/sound/fast_resonator_spec.rb",
-    "spec/ext/mb/sound/fast_reverb_spec.rb",
-    "spec/ext/mb/sound/fast_sampler_grains_spec.rb",
-    "spec/ext/mb/sound/fast_sampler_spec.rb",
-    "spec/ext/mb/sound/fast_texture_spec.rb",
-    "spec/ext/mb/sound/fast_ui_spec.rb",
-    "spec/ext/mb/sound/fast_wavetable_spec.rb",
-    "spec/lib/mb/sound/analysis_methods_spec.rb",
-    "spec/lib/mb/sound/arg_types_spec.rb",
-    "spec/lib/mb/sound/arrangement/arm_state_spec.rb",
-    "spec/lib/mb/sound/arrangement/patch_check_spec.rb",
-    "spec/lib/mb/sound/arrangement_spec.rb",
-    "spec/lib/mb/sound/array_input_spec.rb",
-    "spec/lib/mb/sound/background_output_spec.rb",
-    "spec/lib/mb/sound/band_limit_spec.rb",
-    "spec/lib/mb/sound/bounce_hits_spec.rb",
-    "spec/lib/mb/sound/buffer_helper_spec.rb",
-    "spec/lib/mb/sound/circular_buffer_spec.rb",
-    "spec/lib/mb/sound/clock_spec.rb",
-    "spec/lib/mb/sound/console_results_spec.rb",
-    "spec/lib/mb/sound/curve_spec.rb",
-    "spec/lib/mb/sound/debug_methods_spec.rb",
-    "spec/lib/mb/sound/decibels_arguments_spec.rb",
-    "spec/lib/mb/sound/decibels_spec.rb",
-    "spec/lib/mb/sound/delay_line_spec.rb",
-    "spec/lib/mb/sound/delay_ring_out_spec.rb",
-    "spec/lib/mb/sound/demo_methods_spec.rb",
-    "spec/lib/mb/sound/device_input_spec.rb",
-    "spec/lib/mb/sound/device_output_spec.rb",
-    "spec/lib/mb/sound/drums/machine_spec.rb",
-    "spec/lib/mb/sound/drums/tr808_spec.rb",
-    "spec/lib/mb/sound/envelope_methods_spec.rb",
-    "spec/lib/mb/sound/envelope_segments_spec.rb",
-    "spec/lib/mb/sound/envelope_spec.rb",
-    "spec/lib/mb/sound/fft_methods_spec.rb",
-    "spec/lib/mb/sound/filter/biquad_spec.rb",
-    "spec/lib/mb/sound/filter/butterworth_spec.rb",
-    "spec/lib/mb/sound/filter/cookbook_spec.rb",
-    "spec/lib/mb/sound/filter/delay_spec.rb",
-    "spec/lib/mb/sound/filter/diode_ladder_spec.rb",
-    "spec/lib/mb/sound/filter/filter_bank_spec.rb",
-    "spec/lib/mb/sound/filter/filter_chain_spec.rb",
-    "spec/lib/mb/sound/filter/filter_sum_spec.rb",
-    "spec/lib/mb/sound/filter/four_pole_spec.rb",
-    "spec/lib/mb/sound/filter/four_pole_tuning_spec.rb",
-    "spec/lib/mb/sound/filter/linear_follower_spec.rb",
-    "spec/lib/mb/sound/filter/sample_rate_setters_spec.rb",
-    "spec/lib/mb/sound/filter/sample_wrapper_spec.rb",
-    "spec/lib/mb/sound/filter/smoothstep_spec.rb",
-    "spec/lib/mb/sound/filter/svf_spec.rb",
-    "spec/lib/mb/sound/form_spec.rb",
-    "spec/lib/mb/sound/gain_methods_spec.rb",
-    "spec/lib/mb/sound/generative/dice_spec.rb",
-    "spec/lib/mb/sound/generative/generator_spec.rb",
-    "spec/lib/mb/sound/generative/motifs_spec.rb",
-    "spec/lib/mb/sound/generative/scales_spec.rb",
-    "spec/lib/mb/sound/genre_spec.rb",
-    "spec/lib/mb/sound/gesture_spec.rb",
-    "spec/lib/mb/sound/glide_shape_spec.rb",
-    "spec/lib/mb/sound/graph_io_clips_spec.rb",
-    "spec/lib/mb/sound/graph_io_sets_spec.rb",
-    "spec/lib/mb/sound/graph_io_spec.rb",
-    "spec/lib/mb/sound/graph_node/at_spec.rb",
-    "spec/lib/mb/sound/graph_node/blend_spec.rb",
-    "spec/lib/mb/sound/graph_node/buffer_adapter_spec.rb",
-    "spec/lib/mb/sound/graph_node/channel_dispatch_spec.rb",
-    "spec/lib/mb/sound/graph_node/channel_mixer/position_spec.rb",
-    "spec/lib/mb/sound/graph_node/channel_mixer_spec.rb",
-    "spec/lib/mb/sound/graph_node/channels_spec.rb",
-    "spec/lib/mb/sound/graph_node/chorus_spec.rb",
-    "spec/lib/mb/sound/graph_node/complex_node_spec.rb",
-    "spec/lib/mb/sound/graph_node/constant_spec.rb",
-    "spec/lib/mb/sound/graph_node/curve_shaper_spec.rb",
-    "spec/lib/mb/sound/graph_node/data_shuffler_spec.rb",
-    "spec/lib/mb/sound/graph_node/decimator_spec.rb",
-    "spec/lib/mb/sound/graph_node/delay_keywords_spec.rb",
-    "spec/lib/mb/sound/graph_node/dsl_shadowing_spec.rb",
-    "spec/lib/mb/sound/graph_node/dynamics_spec.rb",
-    "spec/lib/mb/sound/graph_node/feedback_loop_spec.rb",
-    "spec/lib/mb/sound/graph_node/formant_spec.rb",
-    "spec/lib/mb/sound/graph_node/four_pole_spec.rb",
-    "spec/lib/mb/sound/graph_node/frozen_copy_spec.rb",
-    "spec/lib/mb/sound/graph_node/graph_node_array_mixin_spec.rb",
-    "spec/lib/mb/sound/graph_node/harmonic_table_spec.rb",
-    "spec/lib/mb/sound/graph_node/inspect_spec.rb",
-    "spec/lib/mb/sound/graph_node/inspection_spec.rb",
-    "spec/lib/mb/sound/graph_node/ivar_preset_spec.rb",
-    "spec/lib/mb/sound/graph_node/longest_path_spec.rb",
-    "spec/lib/mb/sound/graph_node/loudness_meter_spec.rb",
-    "spec/lib/mb/sound/graph_node/math_function_spec.rb",
-    "spec/lib/mb/sound/graph_node/mix_source_spec.rb",
-    "spec/lib/mb/sound/graph_node/mixer_spec.rb",
-    "spec/lib/mb/sound/graph_node/modal_resonator_spec.rb",
-    "spec/lib/mb/sound/graph_node/multiplier_spec.rb",
-    "spec/lib/mb/sound/graph_node/multitap_delay_spec.rb",
-    "spec/lib/mb/sound/graph_node/node_sequence_spec.rb",
-    "spec/lib/mb/sound/graph_node/ports_spec.rb",
-    "spec/lib/mb/sound/graph_node/quantize_spec.rb",
-    "spec/lib/mb/sound/graph_node/recipe_spec.rb",
-    "spec/lib/mb/sound/graph_node/resonator_spec.rb",
-    "spec/lib/mb/sound/graph_node/reverb_spec.rb",
-    "spec/lib/mb/sound/graph_node/silence_spec.rb",
-    "spec/lib/mb/sound/graph_node/sounding_spec.rb",
-    "spec/lib/mb/sound/graph_node/tee_spec.rb",
-    "spec/lib/mb/sound/graph_node/tempo_delay_spec.rb",
-    "spec/lib/mb/sound/graph_node/texture_spec.rb",
-    "spec/lib/mb/sound/graph_node/wavetable_spec.rb",
-    "spec/lib/mb/sound/graph_node_input_spec.rb",
-    "spec/lib/mb/sound/graph_node_spec.rb",
-    "spec/lib/mb/sound/haas_pan_spec.rb",
-    "spec/lib/mb/sound/help_spec.rb",
-    "spec/lib/mb/sound/interval_spec.rb",
-    "spec/lib/mb/sound/knob_spec.rb",
-    "spec/lib/mb/sound/knob_value_at_spec.rb",
-    "spec/lib/mb/sound/latency_probe_spec.rb",
-    "spec/lib/mb/sound/launch_point_spec.rb",
-    "spec/lib/mb/sound/length_spec.rb",
-    "spec/lib/mb/sound/loopback_spec.rb",
-    "spec/lib/mb/sound/midi/allocator_spec.rb",
-    "spec/lib/mb/sound/midi/capture_spec.rb",
-    "spec/lib/mb/sound/midi/clip_source_spec.rb",
-    "spec/lib/mb/sound/midi/control_map_spec.rb",
-    "spec/lib/mb/sound/midi/control_spec_spec.rb",
-    "spec/lib/mb/sound/midi/event_spec.rb",
-    "spec/lib/mb/sound/midi/file_source_spec.rb",
-    "spec/lib/mb/sound/midi/input_spec.rb",
-    "spec/lib/mb/sound/midi/lock_spec.rb",
-    "spec/lib/mb/sound/midi/midi_file_spec.rb",
-    "spec/lib/mb/sound/midi/note_list_spec.rb",
-    "spec/lib/mb/sound/midi/output_spec.rb",
-    "spec/lib/mb/sound/midi/realtime_reader_spec.rb",
-    "spec/lib/mb/sound/midi/same_key_spec.rb",
-    "spec/lib/mb/sound/midi/stream_spec.rb",
-    "spec/lib/mb/sound/midi/transform/arp_spec.rb",
-    "spec/lib/mb/sound/midi/transform/clip_ops_spec.rb",
-    "spec/lib/mb/sound/midi/transform/echo_spec.rb",
-    "spec/lib/mb/sound/midi/transform/feel_spec.rb",
-    "spec/lib/mb/sound/midi/transform/note_map_spec.rb",
-    "spec/lib/mb/sound/midi/transform/param_spec.rb",
-    "spec/lib/mb/sound/midi/transform_spec.rb",
-    "spec/lib/mb/sound/midi_methods_spec.rb",
-    "spec/lib/mb/sound/multi_writer_spec.rb",
-    "spec/lib/mb/sound/note_spec.rb",
-    "spec/lib/mb/sound/notes_acid_spec.rb",
-    "spec/lib/mb/sound/notes_lfo_spec.rb",
-    "spec/lib/mb/sound/notes_poly_pressure_spec.rb",
-    "spec/lib/mb/sound/notes_smoothing_spec.rb",
-    "spec/lib/mb/sound/notes_spec.rb",
-    "spec/lib/mb/sound/null_input_spec.rb",
-    "spec/lib/mb/sound/null_output_spec.rb",
-    "spec/lib/mb/sound/numeric_sound_mixins_spec.rb",
-    "spec/lib/mb/sound/output_buffer_wrapper_spec.rb",
-    "spec/lib/mb/sound/param_spec.rb",
-    "spec/lib/mb/sound/phase_spec.rb",
-    "spec/lib/mb/sound/pitch_spec.rb",
-    "spec/lib/mb/sound/plan/arithmetic_ops_spec.rb",
-    "spec/lib/mb/sound/plan/channel_mixer_ops_spec.rb",
-    "spec/lib/mb/sound/plan/dynamics_ops_spec.rb",
-    "spec/lib/mb/sound/plan/filter_ops_spec.rb",
-    "spec/lib/mb/sound/plan/hold_tempo_ops_spec.rb",
-    "spec/lib/mb/sound/plan/lane_group_spec.rb",
-    "spec/lib/mb/sound/plan/lofi_ops_spec.rb",
-    "spec/lib/mb/sound/plan/loop_spec.rb",
-    "spec/lib/mb/sound/plan/stream_restart_spec.rb",
-    "spec/lib/mb/sound/plan/tone_op_spec.rb",
-    "spec/lib/mb/sound/playable_spec.rb",
-    "spec/lib/mb/sound/plot/ansi_html_spec.rb",
-    "spec/lib/mb/sound/plot/chart_spec.rb",
-    "spec/lib/mb/sound/plot/format_spec.rb",
-    "spec/lib/mb/sound/plot/image_spec.rb",
-    "spec/lib/mb/sound/plot/plotter_spec.rb",
-    "spec/lib/mb/sound/plot/presets_spec.rb",
-    "spec/lib/mb/sound/plot/raster_spec.rb",
-    "spec/lib/mb/sound/plot/scale_spec.rb",
-    "spec/lib/mb/sound/plot/svg_spec.rb",
-    "spec/lib/mb/sound/plot/terminal_spec.rb",
-    "spec/lib/mb/sound/plot/text_spec.rb",
-    "spec/lib/mb/sound/plot_methods_spec.rb",
-    "spec/lib/mb/sound/plot_output_spec.rb",
-    "spec/lib/mb/sound/process_reader_spec.rb",
-    "spec/lib/mb/sound/processing_matrix_spec.rb",
-    "spec/lib/mb/sound/rack_documents_spec.rb",
-    "spec/lib/mb/sound/rack_knobs_spec.rb",
-    "spec/lib/mb/sound/rack_spec.rb",
-    "spec/lib/mb/sound/random_methods_spec.rb",
-    "spec/lib/mb/sound/recording_spec.rb",
-    "spec/lib/mb/sound/render_progress_spec.rb",
-    "spec/lib/mb/sound/sample_loop_spec.rb",
-    "spec/lib/mb/sound/sample_spec.rb",
-    "spec/lib/mb/sound/sampler_spec.rb",
-    "spec/lib/mb/sound/scale_spec.rb",
-    "spec/lib/mb/sound/schedule_methods_spec.rb",
-    "spec/lib/mb/sound/script_runner/live_keys_spec.rb",
-    "spec/lib/mb/sound/script_runner/scrub_spec.rb",
-    "spec/lib/mb/sound/script_runner_spec.rb",
-    "spec/lib/mb/sound/scripting_methods_spec.rb",
-    "spec/lib/mb/sound/sequence/clip_feel_spec.rb",
-    "spec/lib/mb/sound/sequence/clip_spec.rb",
-    "spec/lib/mb/sound/sequence/duration_spec.rb",
-    "spec/lib/mb/sound/sequence/flam_mark_spec.rb",
-    "spec/lib/mb/sound/sequence/generators_spec.rb",
-    "spec/lib/mb/sound/sequence/ghost_chords_spec.rb",
-    "spec/lib/mb/sound/sequence/grid_spec.rb",
-    "spec/lib/mb/sound/sequence/halftime_spec.rb",
-    "spec/lib/mb/sound/sequence/marks_spec.rb",
-    "spec/lib/mb/sound/sequence/meter_map_spec.rb",
-    "spec/lib/mb/sound/sequence/seq_spec.rb",
-    "spec/lib/mb/sound/sequence/tempo_node_spec.rb",
-    "spec/lib/mb/sound/session/audio_recording_spec.rb",
-    "spec/lib/mb/sound/session/clip_swaps_spec.rb",
-    "spec/lib/mb/sound/session/cue_spec.rb",
-    "spec/lib/mb/sound/session/knob_gesture_spec.rb",
-    "spec/lib/mb/sound/session/knob_ranges_spec.rb",
-    "spec/lib/mb/sound/session/midi_input_spec.rb",
-    "spec/lib/mb/sound/session/monitor_trim_spec.rb",
-    "spec/lib/mb/sound/session/safety_limiter_spec.rb",
-    "spec/lib/mb/sound/session/tails_spec.rb",
-    "spec/lib/mb/sound/session/undo_spec.rb",
-    "spec/lib/mb/sound/session_spec.rb",
-    "spec/lib/mb/sound/sf2_spec.rb",
-    "spec/lib/mb/sound/shaper_spec.rb",
-    "spec/lib/mb/sound/sidechain_methods_spec.rb",
-    "spec/lib/mb/sound/softest_clip_spec.rb",
-    "spec/lib/mb/sound/sound_guard_spec.rb",
-    "spec/lib/mb/sound/sq80_sysex_spec.rb",
-    "spec/lib/mb/sound/structure_spec.rb",
-    "spec/lib/mb/sound/synth_spec.rb",
-    "spec/lib/mb/sound/table_spec.rb",
-    "spec/lib/mb/sound/timeline_interpolator_spec.rb",
-    "spec/lib/mb/sound/tone/state_spec.rb",
-    "spec/lib/mb/sound/tone_feedback_spec.rb",
-    "spec/lib/mb/sound/tone_gain_spec.rb",
-    "spec/lib/mb/sound/tone_phasor_spec.rb",
-    "spec/lib/mb/sound/tone_reset_spec.rb",
-    "spec/lib/mb/sound/tone_spec.rb",
-    "spec/lib/mb/sound/tone_waveforms_spec.rb",
-    "spec/lib/mb/sound/tone_wavetable_spec.rb",
-    "spec/lib/mb/sound/tuning_spec.rb",
-    "spec/lib/mb/sound/ui/band_spec.rb",
-    "spec/lib/mb/sound/ui/console_keys_owner_spec.rb",
-    "spec/lib/mb/sound/ui/console_spec.rb",
-    "spec/lib/mb/sound/ui/decoder_spec.rb",
-    "spec/lib/mb/sound/ui/density_spec.rb",
-    "spec/lib/mb/sound/ui/facade_spec.rb",
-    "spec/lib/mb/sound/ui/feed_round4_spec.rb",
-    "spec/lib/mb/sound/ui/feed_spec.rb",
-    "spec/lib/mb/sound/ui/help_index_spec.rb",
-    "spec/lib/mb/sound/ui/input_keys_spec.rb",
-    "spec/lib/mb/sound/ui/keyboard_scale_lock_spec.rb",
-    "spec/lib/mb/sound/ui/keyboard_spec.rb",
-    "spec/lib/mb/sound/ui/keys_spec.rb",
-    "spec/lib/mb/sound/ui/layout_spec.rb",
-    "spec/lib/mb/sound/ui/listing_spec.rb",
-    "spec/lib/mb/sound/ui/messages_spec.rb",
-    "spec/lib/mb/sound/ui/pacer_spec.rb",
-    "spec/lib/mb/sound/ui/pane_keys_spec.rb",
-    "spec/lib/mb/sound/ui/pane_rates_spec.rb",
-    "spec/lib/mb/sound/ui/plot_looks_spec.rb",
-    "spec/lib/mb/sound/ui/plot_pane_spec.rb",
-    "spec/lib/mb/sound/ui/prompt_spec.rb",
-    "spec/lib/mb/sound/ui/router_spec.rb",
-    "spec/lib/mb/sound/ui/session_panes_spec.rb",
-    "spec/lib/mb/sound/ui/set_panes_spec.rb",
-    "spec/lib/mb/sound/ui/temporary_panes_spec.rb",
-    "spec/lib/mb/sound/ui/text_fit_spec.rb",
-    "spec/lib/mb/sound/ui/tiles_keys_spec.rb",
-    "spec/lib/mb/sound/ui/tiles_property_spec.rb",
-    "spec/lib/mb/sound/ui/turn_gesture_spec.rb",
-    "spec/lib/mb/sound/ui/ui_files_spec.rb",
-    "spec/lib/mb/sound/ui/viewports_spec.rb",
-    "spec/lib/mb/sound/ui/vt_spec.rb",
-    "spec/lib/mb/sound/unison_spec.rb",
-    "spec/lib/mb/sound/unison_spellings_spec.rb",
-    "spec/lib/mb/sound/unison_swarm_spec.rb",
-    "spec/lib/mb/sound/wavetable/builder_spec.rb",
-    "spec/lib/mb/sound/wavetable/of_spec.rb",
-    "spec/lib/mb/sound/wavetable/tools_spec.rb",
-    "spec/lib/mb/sound/window/all_windows_spec.rb",
-    "spec/lib/mb/sound/window_reader_spec.rb",
-    "spec/lib/mb/sound/window_writer_spec.rb",
-    "spec/lib/mb/sound_spec.rb"
-  ]
+  "reach": {
+    "lib/mb/sound.rb": [
+      "spec/bin/write_noise_spec.rb"
+    ],
+    "lib/mb/sound/analysis_methods.rb": [
+      "spec/lib/mb/sound/loudness_spec.rb"
+    ],
+    "lib/mb/sound/arrangement.rb": [
+      "spec/lib/mb/sound/arrangement/fx_spec.rb",
+      "spec/lib/mb/sound/arrangement/instrument_swap_knobs_spec.rb",
+      "spec/lib/mb/sound/arrangement/keys_spec.rb",
+      "spec/lib/mb/sound/arrangement/track_strip_spec.rb",
+      "spec/lib/mb/sound/demo_methods_spec.rb",
+      "spec/lib/mb/sound/graph_io/read_back_spec.rb",
+      "spec/lib/mb/sound/session/compare_save_spec.rb",
+      "spec/lib/mb/sound/session/kit_knobs_spec.rb",
+      "spec/lib/mb/sound/session/known_bugs_spec.rb",
+      "spec/lib/mb/sound/session/line_garbage_spec.rb",
+      "spec/lib/mb/sound/session/live_clip_spec.rb",
+      "spec/lib/mb/sound/session/retyped_line_spec.rb",
+      "spec/lib/mb/sound/session/undo_line_spec.rb",
+      "spec/lib/mb/sound/session_fuzz_spec.rb",
+      "spec/lib/mb/sound/surface/first_touch_spec.rb",
+      "spec/lib/mb/sound/ui/design_armed_spec.rb",
+      "spec/lib/mb/sound/undo_fuzz_spec.rb"
+    ],
+    "lib/mb/sound/arrangement/build_copies.rb": [
+      "spec/lib/mb/sound/arrangement/one_synth_spec.rb"
+    ],
+    "lib/mb/sound/arrangement/cue.rb": [
+      "spec/lib/mb/sound/ui/design_armed_spec.rb"
+    ],
+    "lib/mb/sound/arrangement/fx.rb": [
+      "spec/lib/mb/sound/graph_node/reverb_level_spec.rb"
+    ],
+    "lib/mb/sound/arrangement/instrument.rb": [
+      "spec/lib/mb/sound/struck_spec.rb"
+    ],
+    "lib/mb/sound/arrangement/keys.rb": [
+      "spec/lib/mb/sound/arrangement/one_synth_spec.rb",
+      "spec/lib/mb/sound/ui/design_armed_spec.rb"
+    ],
+    "lib/mb/sound/arrangement/literal_binding.rb": [
+      "spec/lib/mb/sound/arrangement/bind_numbers_spec.rb",
+      "spec/lib/mb/sound/arrangement/track_knobs_spec.rb",
+      "spec/lib/mb/sound/graph_io/saved_binds_spec.rb",
+      "spec/lib/mb/sound/sampler_piano_cost_spec.rb",
+      "spec/lib/mb/sound/session/known_bugs_spec.rb",
+      "spec/lib/mb/sound/surface/first_touch_spec.rb"
+    ],
+    "lib/mb/sound/arrangement/one_synth.rb": [
+      "spec/lib/mb/sound/drive_mode_default_spec.rb",
+      "spec/lib/mb/sound/ui/design_armed_spec.rb"
+    ],
+    "lib/mb/sound/arrangement/patch_check.rb": [
+      "spec/lib/mb/sound/arrangement/fx_spec.rb",
+      "spec/lib/mb/sound/session/kit_knobs_spec.rb",
+      "spec/lib/mb/sound/session/knob_walk_spec.rb",
+      "spec/lib/mb/sound/session/line_garbage_spec.rb",
+      "spec/lib/mb/sound/session/swap_waits_spec.rb"
+    ],
+    "lib/mb/sound/arrangement/recording.rb": [
+      "spec/bin/songs/night_bus_capture_spec.rb",
+      "spec/lib/mb/sound/arrangement/keys_spec.rb",
+      "spec/lib/mb/sound/arrangement/one_synth_spec.rb",
+      "spec/lib/mb/sound/knobs_linux_test_session_spec.rb"
+    ],
+    "lib/mb/sound/arrangement/track_knobs.rb": [
+      "spec/lib/mb/sound/help/guide_spec.rb",
+      "spec/lib/mb/sound/session/swap_waits_spec.rb"
+    ],
+    "lib/mb/sound/arrangement_methods.rb": [
+      "spec/lib/mb/sound/arrangement/fx_spec.rb",
+      "spec/lib/mb/sound/session/container_run_spec.rb",
+      "spec/lib/mb/sound/session_fuzz_spec.rb",
+      "spec/lib/mb/sound/take_spec.rb"
+    ],
+    "lib/mb/sound/b_control/profile.rb": [
+      "spec/lib/mb/sound/surface/link_spec.rb"
+    ],
+    "lib/mb/sound/band_limit.rb": [
+      "spec/lib/mb/sound/finite_spec.rb",
+      "spec/lib/mb/sound/surface/first_touch_spec.rb"
+    ],
+    "lib/mb/sound/bar_stats.rb": [
+      "spec/lib/mb/sound/bar_stats/measures_spec.rb"
+    ],
+    "lib/mb/sound/bar_stats/sidecar.rb": [
+      "spec/bin/bar_stats_spec.rb"
+    ],
+    "lib/mb/sound/bass808_methods.rb": [
+      "spec/lib/mb/sound/bass808_spec.rb"
+    ],
+    "lib/mb/sound/boom_methods.rb": [
+      "spec/lib/mb/sound/boom_spec.rb"
+    ],
+    "lib/mb/sound/clock.rb": [
+      "spec/lib/mb/sound/session/undo_line_spec.rb"
+    ],
+    "lib/mb/sound/color_policy.rb": [
+      "spec/bin/midi/midi_cc_chart_spec.rb"
+    ],
+    "lib/mb/sound/concealment.rb": [
+      "spec/lib/mb/sound/device_output_spec.rb"
+    ],
+    "lib/mb/sound/controls/columns.rb": [
+      "spec/lib/mb/sound/surface/page_places_spec.rb",
+      "spec/lib/mb/sound/surface/session_side_spec.rb",
+      "spec/lib/mb/sound/surface/slots_spec.rb"
+    ],
+    "lib/mb/sound/controls/layer.rb": [
+      "spec/lib/mb/sound/arrangement/instrument_swap_knobs_spec.rb",
+      "spec/lib/mb/sound/controls/shared_ports_spec.rb",
+      "spec/lib/mb/sound/session/cable_sleep_spec.rb",
+      "spec/lib/mb/sound/surface/page_places_spec.rb",
+      "spec/lib/mb/sound/surface/slots_spec.rb"
+    ],
+    "lib/mb/sound/controls/profile.rb": [
+      "spec/lib/mb/sound/surface/slots_spec.rb"
+    ],
+    "lib/mb/sound/convolution.rb": [
+      "spec/lib/mb/sound/kernels_check_spec.rb"
+    ],
+    "lib/mb/sound/delay_line.rb": [
+      "spec/lib/mb/sound/graph_sweep_spec.rb"
+    ],
+    "lib/mb/sound/device_input.rb": [
+      "spec/ext/mb/sound/jack_late_client_spec.rb",
+      "spec/lib/mb/sound/reconnect_jack_spec.rb"
+    ],
+    "lib/mb/sound/device_output.rb": [
+      "spec/lib/mb/sound/jack_spec.rb",
+      "spec/lib/mb/sound/midi/destination_jack_late_spec.rb",
+      "spec/lib/mb/sound/pipewire_period_spec.rb",
+      "spec/lib/mb/sound/reconnect_ports_spec.rb"
+    ],
+    "lib/mb/sound/device_output/jack_routes.rb": [
+      "spec/lib/mb/sound/reconnect_ports_spec.rb"
+    ],
+    "lib/mb/sound/device_output/queue_rule.rb": [
+      "spec/lib/mb/sound/device_output_spec.rb",
+      "spec/lib/mb/sound/pipewire_period_spec.rb"
+    ],
+    "lib/mb/sound/device_report.rb": [
+      "spec/lib/mb/sound/pipewire_period_spec.rb"
+    ],
+    "lib/mb/sound/dropout_probe.rb": [
+      "spec/lib/mb/sound/ui/live_threads_spec.rb"
+    ],
+    "lib/mb/sound/drums.rb": [
+      "spec/lib/mb/sound/drums/dnb_kick_spec.rb",
+      "spec/lib/mb/sound/drums/modeled_spec.rb",
+      "spec/lib/mb/sound/ui/design_armed_spec.rb"
+    ],
+    "lib/mb/sound/drums/hit.rb": [
+      "spec/lib/mb/sound/boom_spec.rb"
+    ],
+    "lib/mb/sound/drums/kit.rb": [
+      "spec/lib/mb/sound/session/buses_spec.rb"
+    ],
+    "lib/mb/sound/drums/kit_settings.rb": [
+      "spec/lib/mb/sound/drums/dnb_kick_spec.rb"
+    ],
+    "lib/mb/sound/drums/machine.rb": [
+      "spec/lib/mb/sound/drums/modeled_spec.rb",
+      "spec/lib/mb/sound/graph_io/read_back_spec.rb",
+      "spec/lib/mb/sound/session/source_settings_spec.rb"
+    ],
+    "lib/mb/sound/drums/nodes.rb": [
+      "spec/lib/mb/sound/drums/modeled_spec.rb",
+      "spec/lib/mb/sound/library/generators_endless_spec.rb",
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb",
+      "spec/lib/mb/sound/session/source_settings_spec.rb"
+    ],
+    "lib/mb/sound/drums/tr808.rb": [
+      "spec/lib/mb/sound/buffer_size_invariance_synth_spec.rb"
+    ],
+    "lib/mb/sound/drums/voice.rb": [
+      "spec/lib/mb/sound/ui/design_armed_spec.rb"
+    ],
+    "lib/mb/sound/envelope.rb": [
+      "spec/lib/mb/sound/drive_mode_default_spec.rb",
+      "spec/lib/mb/sound/library/generators_endless_melodic_spec.rb",
+      "spec/lib/mb/sound/session/typed_filter_save_spec.rb"
+    ],
+    "lib/mb/sound/envelope_plan.rb": [
+      "spec/lib/mb/sound/session/carry_spec.rb"
+    ],
+    "lib/mb/sound/error_format.rb": [
+      "spec/lib/mb/sound/demo_methods_spec.rb",
+      "spec/lib/mb/sound/dsl_spec.rb"
+    ],
+    "lib/mb/sound/exit_close.rb": [
+      "spec/lib/mb/sound/dsl_spec.rb"
+    ],
+    "lib/mb/sound/fft_methods.rb": [
+      "spec/bin/plot_windows_spec.rb"
+    ],
+    "lib/mb/sound/fft_writer.rb": [
+      "spec/bin/play_noise_spec.rb"
+    ],
+    "lib/mb/sound/filter/biquad.rb": [
+      "spec/lib/mb/sound/kernels_check_spec.rb"
+    ],
+    "lib/mb/sound/filter/cookbook.rb": [
+      "spec/lib/mb/sound/session/declared_filters_spec.rb"
+    ],
+    "lib/mb/sound/filter/delay.rb": [
+      "spec/lib/mb/sound/relation_fuzz_spec.rb",
+      "spec/lib/mb/sound/session/declared_filters_spec.rb"
+    ],
+    "lib/mb/sound/filter/noise_color.rb": [
+      "spec/lib/mb/sound/graph_node/setting_ends/sources_2_spec.rb"
+    ],
+    "lib/mb/sound/filter/sample_wrapper.rb": [
+      "spec/lib/mb/sound/graph_node/setting_pairs/filters_2_spec.rb",
+      "spec/lib/mb/sound/plan/filter_ops_spec.rb",
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb",
+      "spec/lib/mb/sound/session/effect_knob_edges_spec.rb"
+    ],
+    "lib/mb/sound/filter/smooth.rb": [
+      "spec/lib/mb/sound/session/carry_rate_spec.rb"
+    ],
+    "lib/mb/sound/filter/svf.rb": [
+      "spec/bin/node_graph_benchmark_spec.rb"
+    ],
+    "lib/mb/sound/fit_patch.rb": [
+      "spec/lib/mb/sound/graph_io/number_only_spec.rb",
+      "spec/lib/mb/sound/library/track_sound_spec.rb"
+    ],
+    "lib/mb/sound/form/builder.rb": [
+      "spec/lib/mb/sound/session_fuzz_spec.rb"
+    ],
+    "lib/mb/sound/form/plan.rb": [
+      "spec/lib/mb/sound/session_fuzz_spec.rb"
+    ],
+    "lib/mb/sound/form/playback.rb": [
+      "spec/lib/mb/sound/session/known_bugs_spec.rb",
+      "spec/lib/mb/sound/session_fuzz_spec.rb",
+      "spec/lib/mb/sound/take_spec.rb"
+    ],
+    "lib/mb/sound/generation_methods.rb": [
+      "spec/bin/save_presets_spec.rb"
+    ],
+    "lib/mb/sound/generative/ahead.rb": [
+      "spec/lib/mb/sound/library/generators_endless_spec.rb"
+    ],
+    "lib/mb/sound/generative/dice.rb": [
+      "spec/ext/mb/sound/fast_generative_spec.rb",
+      "spec/lib/mb/sound/kernels_check_spec.rb"
+    ],
+    "lib/mb/sound/generative/harmony.rb": [
+      "spec/lib/mb/sound/library/generators_endless_melodic_spec.rb"
+    ],
+    "lib/mb/sound/generative/melody.rb": [
+      "spec/lib/mb/sound/session_fuzz_spec.rb"
+    ],
+    "lib/mb/sound/generative/morph.rb": [
+      "spec/lib/mb/sound/library/generator_morph_spec.rb"
+    ],
+    "lib/mb/sound/generative/producer.rb": [
+      "spec/lib/mb/sound/library/generator_morph_spec.rb"
+    ],
+    "lib/mb/sound/generative/steer.rb": [
+      "spec/lib/mb/sound/library/generator_morph_spec.rb"
+    ],
+    "lib/mb/sound/generative_methods.rb": [
+      "spec/lib/mb/sound/generative/steer_timing_spec.rb"
+    ],
+    "lib/mb/sound/genre.rb": [
+      "spec/bin/songs/endless_spec.rb",
+      "spec/bin/songs/memory_card_spec.rb",
+      "spec/lib/mb/sound/graph_io/read_back_spec.rb"
+    ],
+    "lib/mb/sound/genre/patches.rb": [
+      "spec/lib/mb/sound/library/setting_ends/part_4_spec.rb"
+    ],
+    "lib/mb/sound/granular/kernel_ruby.rb": [
+      "spec/lib/mb/sound/kernels_check_spec.rb"
+    ],
+    "lib/mb/sound/graph_io.rb": [
+      "spec/lib/mb/sound/arrangement/track_knobs_spec.rb",
+      "spec/lib/mb/sound/session/compare_save_spec.rb",
+      "spec/lib/mb/sound/tracker/set_spec.rb"
+    ],
+    "lib/mb/sound/graph_io/assets.rb": [
+      "spec/lib/mb/sound/graph_io_bundles_spec.rb",
+      "spec/lib/mb/sound/sampler_graph_io_spec.rb"
+    ],
+    "lib/mb/sound/graph_io/document.rb": [
+      "spec/lib/mb/sound/sampler_graph_io_spec.rb"
+    ],
+    "lib/mb/sound/graph_io/loader.rb": [
+      "spec/lib/mb/sound/arrangement/track_strip_spec.rb",
+      "spec/lib/mb/sound/graph_io/read_back_spec.rb",
+      "spec/lib/mb/sound/graph_io/saved_binds_spec.rb",
+      "spec/lib/mb/sound/graph_io_bundles_spec.rb",
+      "spec/lib/mb/sound/graph_node/reverb_level_spec.rb",
+      "spec/lib/mb/sound/mastering_spec.rb",
+      "spec/lib/mb/sound/param_guard_spec.rb",
+      "spec/lib/mb/sound/sampler_piano_cost_spec.rb",
+      "spec/lib/mb/sound/session/cable_save_spec.rb",
+      "spec/lib/mb/sound/session/chain_sounds_spec.rb",
+      "spec/lib/mb/sound/session/container_run_spec.rb",
+      "spec/lib/mb/sound/session/saved_design_spec.rb",
+      "spec/lib/mb/sound/session/shared_lfo_spec.rb",
+      "spec/lib/mb/sound/session/typed_filter_save_spec.rb"
+    ],
+    "lib/mb/sound/graph_io/old_lines.rb": [
+      "spec/lib/mb/sound/session/typed_filter_save_spec.rb"
+    ],
+    "lib/mb/sound/graph_io/registry.rb": [
+      "spec/lib/mb/sound/session/live_clip_spec.rb"
+    ],
+    "lib/mb/sound/graph_io/set_writer.rb": [
+      "spec/lib/mb/sound/arrangement/fx_spec.rb",
+      "spec/lib/mb/sound/drive_mode_default_spec.rb",
+      "spec/lib/mb/sound/graph_io/read_back_spec.rb",
+      "spec/lib/mb/sound/graph_io/saved_binds_spec.rb",
+      "spec/lib/mb/sound/session/cable_save_spec.rb",
+      "spec/lib/mb/sound/session/chain_sounds_spec.rb",
+      "spec/lib/mb/sound/session/compare_save_spec.rb",
+      "spec/lib/mb/sound/session/source_settings_spec.rb",
+      "spec/lib/mb/sound/session/undo_line_spec.rb"
+    ],
+    "lib/mb/sound/graph_node.rb": [
+      "spec/lib/mb/sound/graph_node/longest_path_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/binary_operation.rb": [
+      "spec/lib/mb/sound/library/track_sound_spec.rb",
+      "spec/lib/mb/sound/session/wire_shared_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/blend_methods.rb": [
+      "spec/lib/mb/sound/arrangement/fx_knobs_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/builder_section.rb": [
+      "spec/lib/mb/sound/graph_node/setting_states/filters_2_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/calculus.rb": [
+      "spec/lib/mb/sound/session/declared_filters_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/channel_mixer.rb": [
+      "spec/bin/save_presets_spec.rb",
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb",
+      "spec/lib/mb/sound/session/effect_chains_spec.rb",
+      "spec/lib/mb/sound/session/live_clip_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/channel_mixer/matrix.rb": [
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/chorus_nodes.rb": [
+      "spec/bin/save_presets_spec.rb",
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/constant.rb": [
+      "spec/lib/mb/sound/arrangement/track_knobs_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/crusher.rb": [
+      "spec/lib/mb/sound/graph_node/setting_states/filters_1_spec.rb",
+      "spec/lib/mb/sound/session/container_run_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/curve_shaper.rb": [
+      "spec/lib/mb/sound/graph_sweep_spec.rb",
+      "spec/lib/mb/sound/library/bad_numbers_sweep_spec.rb",
+      "spec/lib/mb/sound/relation_fuzz_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/db_shaper.rb": [
+      "spec/bin/save_presets_spec.rb",
+      "spec/lib/mb/sound/relation_fuzz_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/decimator.rb": [
+      "spec/lib/mb/sound/graph_node/setting_states/filters_1_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/declared.rb": [
+      "spec/lib/mb/sound/session/container_ux_spec.rb",
+      "spec/lib/mb/sound/session/typed_filter_save_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/delay_methods.rb": [
+      "spec/lib/mb/sound/session/effect_knob_edges_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/delay_network.rb": [
+      "spec/lib/mb/sound/library/bad_numbers_sweep_spec.rb",
+      "spec/lib/mb/sound/play_quiet_end_spec.rb",
+      "spec/lib/mb/sound/session/carry_sweep_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/delay_settings.rb": [
+      "spec/lib/mb/sound/session/declared_effects_spec.rb",
+      "spec/lib/mb/sound/session/live_clip_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/dust.rb": [
+      "spec/lib/mb/sound/graph_node/setting_ends/sources_2_spec.rb",
+      "spec/lib/mb/sound/graph_node/setting_states/sources_2_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/dynamics.rb": [
+      "spec/bin/save_presets_spec.rb",
+      "spec/lib/mb/sound/drums/modeled_spec.rb",
+      "spec/lib/mb/sound/session/carry_sweep_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/dynamics/crossover.rb": [
+      "spec/lib/mb/sound/drums/modeled_spec.rb",
+      "spec/lib/mb/sound/session/carry_sweep_spec.rb",
+      "spec/lib/mb/sound/session/effect_knob_edges_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/dynamics/limiter.rb": [
+      "spec/lib/mb/sound/session/carry_sweep_spec.rb",
+      "spec/lib/mb/sound/session/effect_knob_edges_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/dynamics/simple_envelope_follower.rb": [
+      "spec/lib/mb/sound/session/carry_sweep_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/dynamics/transient_shaper.rb": [
+      "spec/lib/mb/sound/session/carry_sweep_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/dynamics_methods.rb": [
+      "spec/lib/mb/sound/session/effect_knob_edges_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/dynamics_settings.rb": [
+      "spec/lib/mb/sound/session/effect_knob_edges_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/effect_section.rb": [
+      "spec/lib/mb/sound/graph_node/setting_pairs/effects_1_spec.rb",
+      "spec/lib/mb/sound/session/declared_effects_spec.rb",
+      "spec/lib/mb/sound/session/effect_knob_edges_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/feedback_loop.rb": [
+      "spec/bin/effects/tape_delay_spec.rb",
+      "spec/lib/mb/sound/graph_sweep_spec.rb",
+      "spec/lib/mb/sound/session/carry_sweep_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/filter_bank.rb": [
+      "spec/lib/mb/sound/graph_node/setting_pairs/filters_2_spec.rb",
+      "spec/lib/mb/sound/session/source_settings_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/formant.rb": [
+      "spec/bin/ui_bench_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/four_pole.rb": [
+      "spec/lib/mb/sound/plan/filter_ops_spec.rb",
+      "spec/lib/mb/sound/relation_fuzz_spec.rb",
+      "spec/lib/mb/sound/session/cable_save_spec.rb",
+      "spec/lib/mb/sound/session/compare_save_spec.rb",
+      "spec/lib/mb/sound/session/container_ux_spec.rb",
+      "spec/lib/mb/sound/session/typed_filter_save_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/frequency_shifter.rb": [
+      "spec/lib/mb/sound/session/carry_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/from_held.rb": [
+      "spec/lib/mb/sound/demo_methods_spec.rb",
+      "spec/lib/mb/sound/ui/inspect_presets_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/grains.rb": [
+      "spec/lib/mb/sound/script_take_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/harmonic_table.rb": [
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb",
+      "spec/lib/mb/sound/surface/page_places_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/held.rb": [
+      "spec/lib/mb/sound/graph_node/setting_states/sources_2_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/inertia.rb": [
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/io_sample_mixin.rb": [
+      "spec/lib/mb/sound/graph_node/input_channel_split_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/knob.rb": [
+      "spec/lib/mb/sound/controls/knobs_fx2_switch_spec.rb",
+      "spec/lib/mb/sound/graph_node/setting_states/filters_2_spec.rb",
+      "spec/lib/mb/sound/session/cable_oversample_spec.rb",
+      "spec/lib/mb/sound/session/chain_sounds_spec.rb",
+      "spec/lib/mb/sound/session/compare_save_spec.rb",
+      "spec/lib/mb/sound/session/container_run_spec.rb",
+      "spec/lib/mb/sound/session/container_ux_spec.rb",
+      "spec/lib/mb/sound/session/line_garbage_spec.rb",
+      "spec/lib/mb/sound/session/live_clip_spec.rb",
+      "spec/lib/mb/sound/session/retyped_glide_spec.rb",
+      "spec/lib/mb/sound/take_spec.rb",
+      "spec/lib/mb/sound/ui/inspect_editability_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/knob_cables.rb": [
+      "spec/lib/mb/sound/session/cable_chains_spec.rb",
+      "spec/lib/mb/sound/session/cable_save_spec.rb",
+      "spec/lib/mb/sound/session/containers_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/knob_kept.rb": [
+      "spec/lib/mb/sound/session/cable_chains_spec.rb",
+      "spec/lib/mb/sound/session/container_run_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/knob_value_at.rb": [
+      "spec/lib/mb/sound/generative/steer_timing_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/loop_player.rb": [
+      "spec/lib/mb/sound/session_fuzz_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/map_node.rb": [
+      "spec/lib/mb/sound/session/effect_chains_spec.rb",
+      "spec/lib/mb/sound/session/live_clip_spec.rb",
+      "spec/lib/mb/sound/session/shared_lfo_spec.rb",
+      "spec/lib/mb/sound/session/wire_shared_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/member_cable.rb": [
+      "spec/lib/mb/sound/session/cable_chains_spec.rb",
+      "spec/lib/mb/sound/session/cable_save_spec.rb",
+      "spec/lib/mb/sound/session/wire_shared_spec.rb",
+      "spec/lib/mb/sound/surface/slots_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/mixer.rb": [
+      "spec/lib/mb/sound/session/wire_shared_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/modal_resonator.rb": [
+      "spec/lib/mb/sound/graph_node/setting_states/filters_2_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/multiplier.rb": [
+      "spec/lib/mb/sound/session/wire_shared_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/multitap_delay.rb": [
+      "spec/lib/mb/sound/play_quiet_end_spec.rb",
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/node_set.rb": [
+      "spec/lib/mb/sound/session/cable_shared_source_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/phaser.rb": [
+      "spec/lib/mb/sound/graph_io/number_only_spec.rb",
+      "spec/lib/mb/sound/session/effect_knob_edges_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/pitch_shifter/ruby_kernel.rb": [
+      "spec/lib/mb/sound/graph_node/pitch_shifter_spec.rb",
+      "spec/lib/mb/sound/kernels_check_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/quality_resonance.rb": [
+      "spec/bin/synths/dnb_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/quantize.rb": [
+      "spec/bin/save_presets_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/recipe.rb": [
+      "spec/lib/mb/sound/graph_io_meta_spec.rb",
+      "spec/lib/mb/sound/graph_node/reverb_level_spec.rb",
+      "spec/lib/mb/sound/session/container_ux_spec.rb",
+      "spec/lib/mb/sound/session/source_settings_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/recipe/ruby_writer.rb": [
+      "spec/bin/save_presets_spec.rb",
+      "spec/lib/mb/sound/arrangement/fx_spec.rb",
+      "spec/lib/mb/sound/graph_io/read_back_spec.rb",
+      "spec/lib/mb/sound/graph_io_bundles_spec.rb",
+      "spec/lib/mb/sound/graph_node/reverb_level_spec.rb",
+      "spec/lib/mb/sound/sampler_graph_io_spec.rb",
+      "spec/lib/mb/sound/sampler_piano_cost_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/resonator.rb": [
+      "spec/lib/mb/sound/play_quiet_end_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/reverb.rb": [
+      "spec/lib/mb/sound/arrangement/fx_knobs_spec.rb",
+      "spec/lib/mb/sound/relation_fuzz_spec.rb",
+      "spec/lib/mb/sound/session/declared_effects_spec.rb",
+      "spec/lib/mb/sound/session/effect_knob_edges_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/reverb/makeup.rb": [
+      "spec/lib/mb/sound/session/effect_knob_edges_spec.rb",
+      "spec/lib/mb/sound/session/spill_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/reverb/network.rb": [
+      "spec/lib/mb/sound/session/effect_knob_edges_spec.rb",
+      "spec/lib/mb/sound/session/spill_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/reverb/old_levels.rb": [
+      "spec/lib/mb/sound/graph_node/reverb_level_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/reverb/ruby_kernel.rb": [
+      "spec/lib/mb/sound/graph_sweep_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/rider.rb": [
+      "spec/lib/mb/sound/mastering_spec.rb",
+      "spec/lib/mb/sound/session/declared_effects_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/ring_hint.rb": [
+      "spec/lib/mb/sound/script_take_spec.rb",
+      "spec/lib/mb/sound/session/undo_ears_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/ringdown.rb": [
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/rotary.rb": [
+      "spec/lib/mb/sound/session/carry_sweep_spec.rb",
+      "spec/lib/mb/sound/session/declared_effects_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/sample_hold.rb": [
+      "spec/lib/mb/sound/session/source_settings_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/sampler_voice.rb": [
+      "spec/lib/mb/sound/buffer_size_invariance_synth_spec.rb",
+      "spec/lib/mb/sound/drums/modeled_spec.rb",
+      "spec/lib/mb/sound/held_voice_pitch_spec.rb",
+      "spec/lib/mb/sound/sampler/kit_loading_spec.rb",
+      "spec/lib/mb/sound/sampler_resume_spec.rb",
+      "spec/lib/mb/sound/session_fuzz_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/shaper.rb": [
+      "spec/lib/mb/sound/graph_node/setting_ends/effects_1_spec.rb",
+      "spec/lib/mb/sound/relation_fuzz_spec.rb",
+      "spec/lib/mb/sound/session/declared_filters_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/shared_place.rb": [
+      "spec/bin/songs/small_talk_spec.rb",
+      "spec/lib/mb/sound/session/wire_shared_spec.rb",
+      "spec/lib/mb/sound/surface/slots_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/slot.rb": [
+      "spec/lib/mb/sound/relation_fuzz_spec.rb",
+      "spec/lib/mb/sound/session_fuzz_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/sounding.rb": [
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/speaker_cone.rb": [
+      "spec/lib/mb/sound/arrangement/fx_knobs_sweep_spec.rb",
+      "spec/lib/mb/sound/graph_sweep_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/sub_lane.rb": [
+      "spec/lib/mb/sound/buffer_size_invariance_synth_spec.rb",
+      "spec/lib/mb/sound/meta_invariance_spec.rb",
+      "spec/lib/mb/sound/session/cable_controllers_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/synthesis_methods.rb": [
+      "spec/lib/mb/sound/session/typed_filter_save_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/tape_echo.rb": [
+      "spec/lib/mb/sound/session/effect_knob_edges_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/tee.rb": [
+      "spec/bin/synths/wave_voices_spec.rb",
+      "spec/lib/mb/sound/library/generators_endless_spec.rb",
+      "spec/lib/mb/sound/session/container_run_spec.rb",
+      "spec/lib/mb/sound/session/strip_spec.rb",
+      "spec/lib/mb/sound/synth/growth_spec.rb",
+      "spec/lib/mb/sound/synth_seek_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/time_limit.rb": [
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb",
+      "spec/lib/mb/sound/synth_seek_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/traversable.rb": [
+      "spec/lib/mb/sound/surface/first_touch_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/wavesets.rb": [
+      "spec/lib/mb/sound/help/guide_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/wavetable.rb": [
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb",
+      "spec/lib/mb/sound/session/source_settings_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/wired_inputs.rb": [
+      "spec/lib/mb/sound/session/wire_shared_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/within.rb": [
+      "spec/lib/mb/sound/session/source_settings_spec.rb"
+    ],
+    "lib/mb/sound/graph_node/zone_value.rb": [
+      "spec/lib/mb/sound/sub_lane_spec.rb"
+    ],
+    "lib/mb/sound/graph_node_input.rb": [
+      "spec/lib/mb/sound/session/undo_ears_spec.rb"
+    ],
+    "lib/mb/sound/hand_tune/refine.rb": [
+      "spec/lib/mb/sound/hand_tune/worker_spec.rb"
+    ],
+    "lib/mb/sound/hand_tune/refine_job.rb": [
+      "spec/lib/mb/sound/hand_tune/worker_spec.rb"
+    ],
+    "lib/mb/sound/help/help_methods.rb": [
+      "spec/lib/mb/sound/help/guide_spec.rb"
+    ],
+    "lib/mb/sound/help/now.rb": [
+      "spec/lib/mb/sound/arrangement/track_strip_spec.rb"
+    ],
+    "lib/mb/sound/internal.rb": [
+      "spec/bin/write_noise_spec.rb",
+      "spec/lib/mb/sound/arrangement/fx_spec.rb",
+      "spec/lib/mb/sound/demo_methods_spec.rb",
+      "spec/lib/mb/sound/dsl_spec.rb",
+      "spec/lib/mb/sound/midi/input_spec.rb",
+      "spec/lib/mb/sound/warm_up_methods_spec.rb"
+    ],
+    "lib/mb/sound/io_input.rb": [
+      "spec/lib/mb/sound/ffmpeg_input_spec.rb"
+    ],
+    "lib/mb/sound/io_output.rb": [
+      "spec/lib/mb/sound/ffmpeg_output_spec.rb"
+    ],
+    "lib/mb/sound/jack.rb": [
+      "spec/lib/mb/sound/reconnect_jack_spec.rb"
+    ],
+    "lib/mb/sound/kernels/arithmetic.rb": [
+      "spec/lib/mb/sound/kernels_check_spec.rb"
+    ],
+    "lib/mb/sound/kernels/buffers.rb": [
+      "spec/lib/mb/sound/kernels_check_spec.rb"
+    ],
+    "lib/mb/sound/knob_methods.rb": [
+      "spec/lib/mb/sound/session/container_ux_spec.rb",
+      "spec/lib/mb/sound/take_spec.rb"
+    ],
+    "lib/mb/sound/latency_probe/histogram.rb": [
+      "spec/ext/mb/sound/fast_latency_spec.rb",
+      "spec/lib/mb/sound/latency_probe_spec.rb"
+    ],
+    "lib/mb/sound/latency_probe/periodicity.rb": [
+      "spec/lib/mb/sound/latency_probe_spec.rb"
+    ],
+    "lib/mb/sound/latency_probe/report.rb": [
+      "spec/lib/mb/sound/latency_probe_spec.rb"
+    ],
+    "lib/mb/sound/latency_probe/ticker.rb": [
+      "spec/lib/mb/sound/latency_probe_spec.rb"
+    ],
+    "lib/mb/sound/length.rb": [
+      "spec/lib/mb/sound/session/typed_filter_save_spec.rb"
+    ],
+    "lib/mb/sound/library/bench.rb": [
+      "spec/bin/preset_bench_spec.rb"
+    ],
+    "lib/mb/sound/library/bench/materials.rb": [
+      "spec/bin/save_presets_spec.rb",
+      "spec/lib/mb/sound/boom_spec.rb",
+      "spec/lib/mb/sound/struck_spec.rb"
+    ],
+    "lib/mb/sound/library/bench/notes.rb": [
+      "spec/bin/preset_bench_spec.rb"
+    ],
+    "lib/mb/sound/library/bench/set_writer.rb": [
+      "spec/bin/preset_bench_spec.rb"
+    ],
+    "lib/mb/sound/library/entry.rb": [
+      "spec/lib/mb/sound/arrangement/track_knobs_spec.rb",
+      "spec/lib/mb/sound/library/generators_endless_spec.rb"
+    ],
+    "lib/mb/sound/library/file_loader.rb": [
+      "spec/lib/mb/sound/boom_spec.rb",
+      "spec/lib/mb/sound/graph_node/reverb_level_spec.rb",
+      "spec/lib/mb/sound/sampler_piano_cost_spec.rb"
+    ],
+    "lib/mb/sound/library/former.rb": [
+      "spec/lib/mb/sound/drive_mode_default_spec.rb"
+    ],
+    "lib/mb/sound/library/generators.rb": [
+      "spec/bin/ui_bench_spec.rb",
+      "spec/lib/mb/sound/session/warming_spec.rb"
+    ],
+    "lib/mb/sound/library/heads.rb": [
+      "spec/lib/mb/sound/library/generator_morph_spec.rb"
+    ],
+    "lib/mb/sound/library/index.rb": [
+      "spec/lib/mb/sound/ui/live_file_access_spec.rb"
+    ],
+    "lib/mb/sound/library/kit_entry.rb": [
+      "spec/lib/mb/sound/drums/dnb_kick_spec.rb",
+      "spec/lib/mb/sound/drums/modeled_spec.rb",
+      "spec/lib/mb/sound/session/route_paths_sweep_spec.rb"
+    ],
+    "lib/mb/sound/library/pins.rb": [
+      "spec/lib/mb/sound/drums/dnb_kick_spec.rb",
+      "spec/lib/mb/sound/drums/modeled_spec.rb"
+    ],
+    "lib/mb/sound/library/saving.rb": [
+      "spec/lib/mb/sound/library/generators_track_knobs_spec.rb",
+      "spec/lib/mb/sound/library/track_sound_spec.rb",
+      "spec/lib/mb/sound/session/compare_save_spec.rb"
+    ],
+    "lib/mb/sound/library/variants.rb": [
+      "spec/lib/mb/sound/drive_mode_default_spec.rb",
+      "spec/lib/mb/sound/graph_node/reverb_level_spec.rb",
+      "spec/lib/mb/sound/library/setting_ends/part_5_spec.rb",
+      "spec/lib/mb/sound/session/compare_save_spec.rb",
+      "spec/lib/mb/sound/session/every_track_spec.rb",
+      "spec/lib/mb/sound/session/route_paths_sweep_spec.rb"
+    ],
+    "lib/mb/sound/mastering/chain_effect.rb": [
+      "spec/bin/songs/tin_roof_spec.rb"
+    ],
+    "lib/mb/sound/mastering/codec_peaks.rb": [
+      "spec/lib/mb/sound/mastering_spec.rb"
+    ],
+    "lib/mb/sound/mastering/targeting.rb": [
+      "spec/bin/songs/tin_roof_spec.rb",
+      "spec/bin/songs/tunnel_vision_spec.rb",
+      "spec/lib/mb/sound/mastering_spec.rb"
+    ],
+    "lib/mb/sound/meta.rb": [
+      "spec/lib/mb/sound/sample_source_spec.rb"
+    ],
+    "lib/mb/sound/meta/formats.rb": [
+      "spec/lib/mb/sound/sample_source_spec.rb"
+    ],
+    "lib/mb/sound/midi/allocator.rb": [
+      "spec/lib/mb/sound/help/guide_spec.rb",
+      "spec/lib/mb/sound/midi/place_spec.rb",
+      "spec/lib/mb/sound/midi/touching_spec.rb",
+      "spec/lib/mb/sound/notes_quiet_blocks_spec.rb",
+      "spec/lib/mb/sound/plan/numbered_blocks_spec.rb",
+      "spec/lib/mb/sound/sampler_resume_spec.rb",
+      "spec/lib/mb/sound/session/wire_shared_spec.rb",
+      "spec/lib/mb/sound/session_fuzz_spec.rb",
+      "spec/lib/mb/sound/synth/growth_spec.rb"
+    ],
+    "lib/mb/sound/midi/bridge.rb": [
+      "spec/lib/mb/sound/jack_spec.rb",
+      "spec/lib/mb/sound/no_devices_spec.rb"
+    ],
+    "lib/mb/sound/midi/bridge_display.rb": [
+      "spec/bin/ctrl_c_sweep_spec.rb"
+    ],
+    "lib/mb/sound/midi/bridge_host.rb": [
+      "spec/bin/midi/midi_bridge_spec.rb"
+    ],
+    "lib/mb/sound/midi/bridge_hub.rb": [
+      "spec/bin/midi/midi_bridge_spec.rb"
+    ],
+    "lib/mb/sound/midi/clip_source.rb": [
+      "spec/lib/mb/sound/arrangement/one_synth_spec.rb",
+      "spec/lib/mb/sound/sampler/kit_loading_spec.rb",
+      "spec/lib/mb/sound/sequence/clip_playback_spec.rb",
+      "spec/lib/mb/sound/session/retyped_line_spec.rb",
+      "spec/lib/mb/sound/session/retyped_stream_spec.rb",
+      "spec/lib/mb/sound/session/shared_clip_spec.rb",
+      "spec/lib/mb/sound/session/undo_ears_spec.rb",
+      "spec/lib/mb/sound/session/undo_line_spec.rb",
+      "spec/lib/mb/sound/session/wire_controllers_spec.rb",
+      "spec/lib/mb/sound/session_fuzz_spec.rb"
+    ],
+    "lib/mb/sound/midi/destination.rb": [
+      "spec/lib/mb/sound/graph_io/read_back_spec.rb",
+      "spec/lib/mb/sound/no_devices_spec.rb"
+    ],
+    "lib/mb/sound/midi/event_format.rb": [
+      "spec/bin/midi/midi_events_spec.rb"
+    ],
+    "lib/mb/sound/midi/event_log.rb": [
+      "spec/bin/midi/midi_events_spec.rb"
+    ],
+    "lib/mb/sound/midi/input.rb": [
+      "spec/bin/ctrl_c_sweep_spec.rb",
+      "spec/bin/midi/midi_events_spec.rb",
+      "spec/ext/mb/sound/jack_late_client_spec.rb",
+      "spec/lib/mb/sound/no_devices_spec.rb",
+      "spec/lib/mb/sound/reconnect_jack_spec.rb"
+    ],
+    "lib/mb/sound/midi/lock.rb": [
+      "spec/lib/mb/sound/take_spec.rb"
+    ],
+    "lib/mb/sound/midi/out_node.rb": [
+      "spec/lib/mb/sound/midi/destination_jack_late_spec.rb"
+    ],
+    "lib/mb/sound/midi/output.rb": [
+      "spec/bin/midi_check_spec.rb",
+      "spec/lib/mb/sound/midi/destination_jack_late_spec.rb",
+      "spec/lib/mb/sound/reconnect_jack_spec.rb"
+    ],
+    "lib/mb/sound/midi/param.rb": [
+      "spec/lib/mb/sound/session/cable_save_spec.rb"
+    ],
+    "lib/mb/sound/midi/param_decoder.rb": [
+      "spec/bin/midi/midi_events_spec.rb"
+    ],
+    "lib/mb/sound/midi/realtime_reader.rb": [
+      "spec/bin/midi/midi_events_spec.rb"
+    ],
+    "lib/mb/sound/midi/source.rb": [
+      "spec/lib/mb/sound/session/shared_clip_spec.rb"
+    ],
+    "lib/mb/sound/midi/standing.rb": [
+      "spec/lib/mb/sound/midi/place_spec.rb"
+    ],
+    "lib/mb/sound/midi/stream.rb": [
+      "spec/lib/mb/sound/midi/live_source_spec.rb",
+      "spec/lib/mb/sound/session/retyped_stream_spec.rb"
+    ],
+    "lib/mb/sound/midi/sysex_hex.rb": [
+      "spec/bin/midi/sysex_spec.rb"
+    ],
+    "lib/mb/sound/midi/transform.rb": [
+      "spec/lib/mb/sound/midi/place_spec.rb",
+      "spec/lib/mb/sound/plan/rebuild_spec.rb"
+    ],
+    "lib/mb/sound/midi/transform/arp.rb": [
+      "spec/lib/mb/sound/session/retyped_stream_spec.rb",
+      "spec/lib/mb/sound/session/shared_tracks_spec.rb"
+    ],
+    "lib/mb/sound/midi/transform/count.rb": [
+      "spec/lib/mb/sound/midi/place_spec.rb"
+    ],
+    "lib/mb/sound/midi/transform/feel.rb": [
+      "spec/lib/mb/sound/midi/place_spec.rb"
+    ],
+    "lib/mb/sound/midi/transform/merge.rb": [
+      "spec/lib/mb/sound/midi/place_spec.rb"
+    ],
+    "lib/mb/sound/midi/transform/place.rb": [
+      "spec/lib/mb/sound/session/retyped_stream_spec.rb",
+      "spec/lib/mb/sound/session/shared_clip_spec.rb",
+      "spec/lib/mb/sound/surface/session_side_spec.rb"
+    ],
+    "lib/mb/sound/midi/transform/scheduled.rb": [
+      "spec/lib/mb/sound/midi/place_spec.rb",
+      "spec/lib/mb/sound/session/retyped_stream_spec.rb"
+    ],
+    "lib/mb/sound/midi/virtual_input.rb": [
+      "spec/bin/alloc_audit_spec.rb",
+      "spec/lib/mb/sound/session/midi_input_spec.rb"
+    ],
+    "lib/mb/sound/midi_viewer.rb": [
+      "spec/bin/ctrl_c_sweep_spec.rb",
+      "spec/bin/midi/midi_cc_chart_spec.rb",
+      "spec/bin/midi/midi_note_chart_spec.rb"
+    ],
+    "lib/mb/sound/noise.rb": [
+      "spec/bin/play_noise_spec.rb"
+    ],
+    "lib/mb/sound/notes.rb": [
+      "spec/lib/mb/sound/arrangement/one_synth_spec.rb",
+      "spec/lib/mb/sound/sampler_kit_cost_spec.rb"
+    ],
+    "lib/mb/sound/notes/channel_nodes.rb": [
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb"
+    ],
+    "lib/mb/sound/notes/envelope_inputs.rb": [
+      "spec/lib/mb/sound/synth_seek_spec.rb"
+    ],
+    "lib/mb/sound/notes/fade_in.rb": [
+      "spec/lib/mb/sound/session/carry_rate_spec.rb"
+    ],
+    "lib/mb/sound/notes/filter_nodes.rb": [
+      "spec/lib/mb/sound/plan/notes_ops_spec.rb"
+    ],
+    "lib/mb/sound/notes/glide.rb": [
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb",
+      "spec/lib/mb/sound/session/carry_rate_spec.rb",
+      "spec/lib/mb/sound/session/retyped_line_spec.rb"
+    ],
+    "lib/mb/sound/notes/newest.rb": [
+      "spec/lib/mb/sound/session/wire_shared_spec.rb"
+    ],
+    "lib/mb/sound/notes/node.rb": [
+      "spec/lib/mb/sound/midi/place_spec.rb",
+      "spec/lib/mb/sound/plan/notes_ops_spec.rb",
+      "spec/lib/mb/sound/render_allocations_spec.rb",
+      "spec/lib/mb/sound/synth_seek_spec.rb"
+    ],
+    "lib/mb/sound/notes/note_envelope.rb": [
+      "spec/lib/mb/sound/arrangement/bind_numbers_spec.rb",
+      "spec/lib/mb/sound/graph_sweep_spec.rb",
+      "spec/lib/mb/sound/midi/place_spec.rb",
+      "spec/lib/mb/sound/notes_key_trigger_spec.rb",
+      "spec/lib/mb/sound/plan/notes_ops_spec.rb",
+      "spec/lib/mb/sound/session/cable_controllers_spec.rb",
+      "spec/lib/mb/sound/synth_seek_spec.rb"
+    ],
+    "lib/mb/sound/notes/note_nodes.rb": [
+      "spec/lib/mb/sound/generative/steer_timing_spec.rb",
+      "spec/lib/mb/sound/history_fuzz_spec.rb",
+      "spec/lib/mb/sound/meta_invariance_spec.rb"
+    ],
+    "lib/mb/sound/notes/note_stack.rb": [
+      "spec/lib/mb/sound/history_fuzz_spec.rb"
+    ],
+    "lib/mb/sound/notes/plan_support.rb": [
+      "spec/lib/mb/sound/session/cable_controllers_spec.rb"
+    ],
+    "lib/mb/sound/notes/poly_pressure.rb": [
+      "spec/lib/mb/sound/notes_plan_controllers_spec.rb",
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb"
+    ],
+    "lib/mb/sound/notes/smoother.rb": [
+      "spec/lib/mb/sound/library/bad_numbers_sweep_spec.rb",
+      "spec/lib/mb/sound/plan/notes_ops_spec.rb",
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb",
+      "spec/lib/mb/sound/session/retyped_line_spec.rb",
+      "spec/lib/mb/sound/surface/first_touch_spec.rb"
+    ],
+    "lib/mb/sound/param.rb": [
+      "spec/bin/synths/dnb_spec.rb"
+    ],
+    "lib/mb/sound/pitch.rb": [
+      "spec/bin/songs/critters_spec.rb",
+      "spec/lib/mb/sound/graph_io/number_only_spec.rb"
+    ],
+    "lib/mb/sound/plan/block.rb": [
+      "spec/lib/mb/sound/plan/numbered_blocks_spec.rb"
+    ],
+    "lib/mb/sound/plan/describable.rb": [
+      "spec/lib/mb/sound/plan/multi_output_ends_spec.rb"
+    ],
+    "lib/mb/sound/plan/envelope_op.rb": [
+      "spec/lib/mb/sound/plan/held_constants_spec.rb"
+    ],
+    "lib/mb/sound/plan/events.rb": [
+      "spec/lib/mb/sound/plan/notes_ops_spec.rb"
+    ],
+    "lib/mb/sound/plan/filter_ops.rb": [
+      "spec/bin/node_graph_benchmark_spec.rb"
+    ],
+    "lib/mb/sound/plan/installation.rb": [
+      "spec/lib/mb/sound/graph_node/setting_states/filters_2_spec.rb",
+      "spec/lib/mb/sound/plan/rebuild_spec.rb",
+      "spec/lib/mb/sound/plan/resampled_source_spec.rb",
+      "spec/lib/mb/sound/warm_up_methods_spec.rb"
+    ],
+    "lib/mb/sound/plan/lane_group.rb": [
+      "spec/lib/mb/sound/drive_mode_default_spec.rb",
+      "spec/lib/mb/sound/plan/numbered_blocks_spec.rb"
+    ],
+    "lib/mb/sound/plan/loop.rb": [
+      "spec/lib/mb/sound/graph_sweep_spec.rb"
+    ],
+    "lib/mb/sound/plan/loop_pitch.rb": [
+      "spec/bin/graph_profile_spec.rb",
+      "spec/lib/mb/sound/session/carry_spec.rb"
+    ],
+    "lib/mb/sound/plan/ops.rb": [
+      "spec/lib/mb/sound/plan/held_constants_spec.rb"
+    ],
+    "lib/mb/sound/plan/program.rb": [
+      "spec/lib/mb/sound/plan/held_constants_spec.rb"
+    ],
+    "lib/mb/sound/plan/rebuild.rb": [
+      "spec/lib/mb/sound/warm_up_methods_spec.rb"
+    ],
+    "lib/mb/sound/plan/region.rb": [
+      "spec/bin/node_graph_benchmark_spec.rb",
+      "spec/lib/mb/sound/drive_mode_default_spec.rb",
+      "spec/lib/mb/sound/plan/numbered_blocks_spec.rb",
+      "spec/lib/mb/sound/session/container_run_spec.rb",
+      "spec/lib/mb/sound/session/effect_knob_edges_spec.rb"
+    ],
+    "lib/mb/sound/plan/scale_match.rb": [
+      "spec/bin/synths/pluck_spec.rb"
+    ],
+    "lib/mb/sound/plan/shared_inputs.rb": [
+      "spec/bin/synths/init_voice_spec.rb",
+      "spec/lib/mb/sound/plan/numbered_blocks_spec.rb"
+    ],
+    "lib/mb/sound/playable.rb": [
+      "spec/lib/mb/sound/tracker/set_spec.rb"
+    ],
+    "lib/mb/sound/playback_end.rb": [
+      "spec/lib/mb/sound/play_quiet_end_spec.rb"
+    ],
+    "lib/mb/sound/playback_methods.rb": [
+      "spec/bin/effects/reverb_spec.rb",
+      "spec/bin/sound_short_play_spec.rb",
+      "spec/lib/mb/sound/arrangement/fx_spec.rb",
+      "spec/lib/mb/sound/arrangement/one_synth_spec.rb",
+      "spec/lib/mb/sound/arrangement/track_knobs_spec.rb",
+      "spec/lib/mb/sound/library/generators_endless_spec.rb",
+      "spec/lib/mb/sound/mastering_spec.rb",
+      "spec/lib/mb/sound/mix_report_spec.rb",
+      "spec/lib/mb/sound/play_quiet_end_spec.rb",
+      "spec/lib/mb/sound/playback_end_spec.rb",
+      "spec/lib/mb/sound/render_ends_spec.rb",
+      "spec/lib/mb/sound/session_fuzz_spec.rb",
+      "spec/lib/mb/sound/take/fresh_process_spec.rb",
+      "spec/lib/mb/sound/tracker/set_spec.rb",
+      "spec/lib/mb/sound/ui/design_armed_spec.rb"
+    ],
+    "lib/mb/sound/player.rb": [
+      "spec/bin/play_spec.rb"
+    ],
+    "lib/mb/sound/player/items.rb": [
+      "spec/bin/play_spec.rb"
+    ],
+    "lib/mb/sound/plot/ansi_html.rb": [
+      "spec/bin/plot_gallery_spec.rb"
+    ],
+    "lib/mb/sound/plot/cell_drawing.rb": [
+      "spec/lib/mb/sound/plot/graph_spec.rb"
+    ],
+    "lib/mb/sound/plot/graph_view.rb": [
+      "spec/lib/mb/sound/plot/graph_spec.rb"
+    ],
+    "lib/mb/sound/plot/layout.rb": [
+      "spec/bin/plot_gallery_spec.rb"
+    ],
+    "lib/mb/sound/plot/plotter.rb": [
+      "spec/bin/plot_waveforms_spec.rb"
+    ],
+    "lib/mb/sound/plot/raster.rb": [
+      "spec/ext/mb/sound/fast_ui_spec.rb",
+      "spec/lib/mb/sound/kernels_check_spec.rb"
+    ],
+    "lib/mb/sound/plot/scale.rb": [
+      "spec/bin/plot_windows_spec.rb",
+      "spec/ext/mb/sound/fast_ui_spec.rb",
+      "spec/lib/mb/sound/latency_probe_spec.rb"
+    ],
+    "lib/mb/sound/plot/terminal.rb": [
+      "spec/bin/plot_waveforms_spec.rb"
+    ],
+    "lib/mb/sound/plot/theme.rb": [
+      "spec/bin/plot_gallery_spec.rb"
+    ],
+    "lib/mb/sound/plot_methods.rb": [
+      "spec/lib/mb/sound/help/guide_spec.rb",
+      "spec/lib/mb/sound/take/fresh_process_spec.rb"
+    ],
+    "lib/mb/sound/process_stats.rb": [
+      "spec/lib/mb/sound/graph_io/read_back_spec.rb"
+    ],
+    "lib/mb/sound/processing_matrix.rb": [
+      "spec/bin/matrix_process_spec.rb"
+    ],
+    "lib/mb/sound/rack.rb": [
+      "spec/lib/mb/sound/plot/graph_spec.rb"
+    ],
+    "lib/mb/sound/record_methods.rb": [
+      "spec/lib/mb/sound/arrangement/keys_spec.rb",
+      "spec/lib/mb/sound/knobs_linux_test_session_spec.rb",
+      "spec/lib/mb/sound/session/container_ux_spec.rb",
+      "spec/lib/mb/sound/take_spec.rb"
+    ],
+    "lib/mb/sound/render_priority.rb": [
+      "spec/lib/mb/sound/reconnect_ports_spec.rb"
+    ],
+    "lib/mb/sound/ruby_value.rb": [
+      "spec/bin/effects/effect_midi_spec.rb",
+      "spec/lib/mb/sound/graph_node/reverb_level_spec.rb"
+    ],
+    "lib/mb/sound/sample/loop_info.rb": [
+      "spec/lib/mb/sound/sample_source_spec.rb"
+    ],
+    "lib/mb/sound/sampler/capture.rb": [
+      "spec/lib/mb/sound/arrangement/track_strip_spec.rb"
+    ],
+    "lib/mb/sound/sampler/instrument.rb": [
+      "spec/bin/synths/jungle_spec.rb",
+      "spec/lib/mb/sound/sampler_dc_spec.rb",
+      "spec/lib/mb/sound/sampler_piano_cost_spec.rb",
+      "spec/lib/mb/sound/sampler_reach_levels_spec.rb",
+      "spec/lib/mb/sound/sub_lane_spec.rb"
+    ],
+    "lib/mb/sound/sampler/kernel_ruby.rb": [
+      "spec/lib/mb/sound/kernels_check_spec.rb",
+      "spec/lib/mb/sound/sampler_reach_levels_spec.rb"
+    ],
+    "lib/mb/sound/sampler/reach.rb": [
+      "spec/lib/mb/sound/sampler/kit_loading_spec.rb"
+    ],
+    "lib/mb/sound/sampler/sf2.rb": [
+      "spec/lib/mb/sound/sampler/kit_loading_spec.rb",
+      "spec/lib/mb/sound/sampler_piano_cost_spec.rb"
+    ],
+    "lib/mb/sound/sampler/sfz.rb": [
+      "spec/lib/mb/sound/sampler_graph_io_spec.rb"
+    ],
+    "lib/mb/sound/script_runner.rb": [
+      "spec/bin/effects/effect_midi_spec.rb",
+      "spec/bin/effects/tape_delay_spec.rb",
+      "spec/bin/graph_profile_spec.rb",
+      "spec/bin/info_spec.rb",
+      "spec/bin/script_ui_spec.rb",
+      "spec/lib/mb/sound/mix_report_spec.rb",
+      "spec/lib/mb/sound/reconnect_ports_spec.rb",
+      "spec/lib/mb/sound/script_take_spec.rb"
+    ],
+    "lib/mb/sound/script_runner/live_keys.rb": [
+      "spec/bin/effects/effect_midi_spec.rb"
+    ],
+    "lib/mb/sound/scripting_methods.rb": [
+      "spec/bin/preset_bench_spec.rb",
+      "spec/lib/mb/sound/script_take_spec.rb"
+    ],
+    "lib/mb/sound/sequence/clip.rb": [
+      "spec/bin/songs/generative_steer_spec.rb",
+      "spec/lib/mb/sound/generative/steer_timing_spec.rb",
+      "spec/lib/mb/sound/session/carry_spec.rb",
+      "spec/lib/mb/sound/session/known_bugs_spec.rb",
+      "spec/lib/mb/sound/session/retyped_line_spec.rb"
+    ],
+    "lib/mb/sound/sequence/control_lane.rb": [
+      "spec/lib/mb/sound/graph_io/number_only_spec.rb",
+      "spec/lib/mb/sound/session/cable_sleep_spec.rb"
+    ],
+    "lib/mb/sound/sequence/event.rb": [
+      "spec/lib/mb/sound/graph_io/number_only_spec.rb"
+    ],
+    "lib/mb/sound/sequence/node_duration.rb": [
+      "spec/lib/mb/sound/drums/dnb_kick_spec.rb"
+    ],
+    "lib/mb/sound/sequence/note_edit.rb": [
+      "spec/lib/mb/sound/take_spec.rb"
+    ],
+    "lib/mb/sound/sequence/tempo_node.rb": [
+      "spec/lib/mb/sound/graph_sweep_spec.rb",
+      "spec/lib/mb/sound/library/track_sound_spec.rb"
+    ],
+    "lib/mb/sound/sequence_methods.rb": [
+      "spec/lib/mb/sound/session_fuzz_spec.rb",
+      "spec/lib/mb/sound/synth_seek_spec.rb"
+    ],
+    "lib/mb/sound/session.rb": [
+      "spec/lib/mb/sound/arrangement/fx_knobs_spec.rb",
+      "spec/lib/mb/sound/dsl_spec.rb",
+      "spec/lib/mb/sound/help/guide_spec.rb",
+      "spec/lib/mb/sound/plan/rebuild_spec.rb",
+      "spec/lib/mb/sound/render_ends_spec.rb",
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb",
+      "spec/lib/mb/sound/session/container_ux_spec.rb",
+      "spec/lib/mb/sound/session/known_bugs_spec.rb",
+      "spec/lib/mb/sound/session/undo_line_spec.rb",
+      "spec/lib/mb/sound/session/warming_spec.rb",
+      "spec/lib/mb/sound/take_spec.rb"
+    ],
+    "lib/mb/sound/session/buses.rb": [
+      "spec/lib/mb/sound/graph_node/reverb_level_spec.rb",
+      "spec/lib/mb/sound/session/chain_sounds_spec.rb",
+      "spec/lib/mb/sound/session_fuzz_spec.rb",
+      "spec/lib/mb/sound/take_spec.rb"
+    ],
+    "lib/mb/sound/session/cable_rows.rb": [
+      "spec/lib/mb/sound/session/cable_save_spec.rb"
+    ],
+    "lib/mb/sound/session/carry.rb": [
+      "spec/lib/mb/sound/help/guide_spec.rb",
+      "spec/lib/mb/sound/midi/place_spec.rb",
+      "spec/lib/mb/sound/session/retyped_line_spec.rb",
+      "spec/lib/mb/sound/session/wire_shared_spec.rb",
+      "spec/lib/mb/sound/ui/design_armed_spec.rb"
+    ],
+    "lib/mb/sound/session/carry/matcher.rb": [
+      "spec/lib/mb/sound/session/carry_voices_spec.rb"
+    ],
+    "lib/mb/sound/session/carry/voice_changes.rb": [
+      "spec/lib/mb/sound/session/carry_voices_spec.rb"
+    ],
+    "lib/mb/sound/session/carry/voices.rb": [
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb",
+      "spec/lib/mb/sound/session/container_run_spec.rb",
+      "spec/lib/mb/sound/session/library_load_spec.rb",
+      "spec/lib/mb/sound/session_fuzz_spec.rb"
+    ],
+    "lib/mb/sound/session/changes.rb": [
+      "spec/lib/mb/sound/session/warming_spec.rb",
+      "spec/lib/mb/sound/surface/slots_spec.rb",
+      "spec/lib/mb/sound/take_spec.rb"
+    ],
+    "lib/mb/sound/session/clip_swaps.rb": [
+      "spec/lib/mb/sound/arrangement/one_synth_spec.rb",
+      "spec/lib/mb/sound/session/retyped_line_spec.rb",
+      "spec/lib/mb/sound/session_fuzz_spec.rb",
+      "spec/lib/mb/sound/ui/design_armed_spec.rb"
+    ],
+    "lib/mb/sound/session/container_printer.rb": [
+      "spec/lib/mb/sound/graph_io/read_back_spec.rb",
+      "spec/lib/mb/sound/session/effect_knob_edges_spec.rb",
+      "spec/lib/mb/sound/session/source_settings_spec.rb",
+      "spec/lib/mb/sound/session/typed_filter_save_spec.rb"
+    ],
+    "lib/mb/sound/session/containers.rb": [
+      "spec/lib/mb/sound/arrangement/bind_numbers_spec.rb",
+      "spec/lib/mb/sound/arrangement/track_knobs_spec.rb",
+      "spec/lib/mb/sound/demo_methods_spec.rb",
+      "spec/lib/mb/sound/graph_node/pitch_shifter_spec.rb",
+      "spec/lib/mb/sound/library/variants_sweep_spec.rb",
+      "spec/lib/mb/sound/session/cable_gate_spec.rb",
+      "spec/lib/mb/sound/session/cable_save_spec.rb",
+      "spec/lib/mb/sound/session/chain_sounds_spec.rb",
+      "spec/lib/mb/sound/session/kit_knobs_spec.rb",
+      "spec/lib/mb/sound/session/line_garbage_spec.rb",
+      "spec/lib/mb/sound/session/live_clip_spec.rb",
+      "spec/lib/mb/sound/session/shared_lane_spec.rb",
+      "spec/lib/mb/sound/session/swap_undo_spec.rb",
+      "spec/lib/mb/sound/session/with_routes_spec.rb",
+      "spec/lib/mb/sound/synth/growth_spec.rb"
+    ],
+    "lib/mb/sound/session/controller_layer.rb": [
+      "spec/lib/mb/sound/graph_io/read_back_spec.rb"
+    ],
+    "lib/mb/sound/session/cue.rb": [
+      "spec/lib/mb/sound/session/buses_spec.rb",
+      "spec/lib/mb/sound/session_fuzz_spec.rb"
+    ],
+    "lib/mb/sound/session/faders.rb": [
+      "spec/lib/mb/sound/arrangement/track_strip_spec.rb",
+      "spec/lib/mb/sound/session/buses_spec.rb",
+      "spec/lib/mb/sound/session/undo_line_spec.rb",
+      "spec/lib/mb/sound/session_fuzz_spec.rb",
+      "spec/lib/mb/sound/undo_fuzz_spec.rb"
+    ],
+    "lib/mb/sound/session/fades.rb": [
+      "spec/lib/mb/sound/take_spec.rb"
+    ],
+    "lib/mb/sound/session/hands.rb": [
+      "spec/lib/mb/sound/arrangement/keys_spec.rb",
+      "spec/lib/mb/sound/arrangement/one_synth_spec.rb",
+      "spec/lib/mb/sound/session/cable_sleep_spec.rb"
+    ],
+    "lib/mb/sound/session/hands/build.rb": [
+      "spec/lib/mb/sound/arrangement/one_synth_spec.rb"
+    ],
+    "lib/mb/sound/session/hands/port.rb": [
+      "spec/lib/mb/sound/arrangement/one_synth_spec.rb"
+    ],
+    "lib/mb/sound/session/holdings.rb": [
+      "spec/lib/mb/sound/graph_io/read_back_spec.rb"
+    ],
+    "lib/mb/sound/session/holds.rb": [
+      "spec/lib/mb/sound/session/buses_spec.rb"
+    ],
+    "lib/mb/sound/session/journal.rb": [
+      "spec/lib/mb/sound/session/strip_spec.rb"
+    ],
+    "lib/mb/sound/session/knobs.rb": [
+      "spec/lib/mb/sound/arrangement/track_knobs_spec.rb",
+      "spec/lib/mb/sound/graph_io/read_back_spec.rb",
+      "spec/lib/mb/sound/graph_io/saved_binds_spec.rb",
+      "spec/lib/mb/sound/session/cable_shared_source_spec.rb",
+      "spec/lib/mb/sound/session/container_ux_spec.rb",
+      "spec/lib/mb/sound/session/knob_walk_spec.rb",
+      "spec/lib/mb/sound/session/known_bugs_spec.rb",
+      "spec/lib/mb/sound/session/swap_waits_spec.rb",
+      "spec/lib/mb/sound/session/undo_line_spec.rb",
+      "spec/lib/mb/sound/take_spec.rb"
+    ],
+    "lib/mb/sound/session/lookup.rb": [
+      "spec/lib/mb/sound/arrangement/track_knobs_spec.rb",
+      "spec/lib/mb/sound/session/cable_save_spec.rb",
+      "spec/lib/mb/sound/session/declared_effects_spec.rb",
+      "spec/lib/mb/sound/session/knob_walk_spec.rb"
+    ],
+    "lib/mb/sound/session/master.rb": [
+      "spec/lib/mb/sound/demo_methods_spec.rb",
+      "spec/lib/mb/sound/mastering_spec.rb"
+    ],
+    "lib/mb/sound/session/midi_in.rb": [
+      "spec/lib/mb/sound/arrangement/instrument_swap_knobs_spec.rb",
+      "spec/lib/mb/sound/drive_mode_default_spec.rb"
+    ],
+    "lib/mb/sound/session/midi_input.rb": [
+      "spec/lib/mb/sound/arrangement/keys_spec.rb",
+      "spec/lib/mb/sound/midi/place_spec.rb"
+    ],
+    "lib/mb/sound/session/names.rb": [
+      "spec/lib/mb/sound/graph_io/read_back_spec.rb",
+      "spec/lib/mb/sound/session/name_spec.rb",
+      "spec/lib/mb/sound/surface/session_side_spec.rb"
+    ],
+    "lib/mb/sound/session/routes.rb": [
+      "spec/lib/mb/sound/graph_io/saved_binds_spec.rb"
+    ],
+    "lib/mb/sound/session/rows.rb": [
+      "spec/lib/mb/sound/demo_methods_spec.rb",
+      "spec/lib/mb/sound/session/known_bugs_spec.rb",
+      "spec/lib/mb/sound/take_spec.rb"
+    ],
+    "lib/mb/sound/session/safety_limiter.rb": [
+      "spec/lib/mb/sound/play_quiet_end_spec.rb"
+    ],
+    "lib/mb/sound/session/scheduler.rb": [
+      "spec/lib/mb/sound/graph_io_meta_spec.rb",
+      "spec/lib/mb/sound/take_spec.rb"
+    ],
+    "lib/mb/sound/session/set_clear.rb": [
+      "spec/lib/mb/sound/demo_methods_spec.rb"
+    ],
+    "lib/mb/sound/session/slots.rb": [
+      "spec/lib/mb/sound/session_fuzz_spec.rb"
+    ],
+    "lib/mb/sound/session/sound_edits.rb": [
+      "spec/lib/mb/sound/session/cable_chains_spec.rb",
+      "spec/lib/mb/sound/session/cable_save_spec.rb",
+      "spec/lib/mb/sound/session/chain_sounds_spec.rb",
+      "spec/lib/mb/sound/session/compare_save_spec.rb",
+      "spec/lib/mb/sound/session/container_run_spec.rb",
+      "spec/lib/mb/sound/session/containers_spec.rb",
+      "spec/lib/mb/sound/session/known_bugs_spec.rb",
+      "spec/lib/mb/sound/session/line_garbage_spec.rb",
+      "spec/lib/mb/sound/session/member_cables_spec.rb",
+      "spec/lib/mb/sound/session/wire_controllers_spec.rb",
+      "spec/lib/mb/sound/session/wire_shared_spec.rb",
+      "spec/lib/mb/sound/surface/session_side_spec.rb"
+    ],
+    "lib/mb/sound/session/sounds.rb": [
+      "spec/lib/mb/sound/session/cable_save_spec.rb",
+      "spec/lib/mb/sound/session/known_bugs_spec.rb",
+      "spec/lib/mb/sound/session/line_garbage_spec.rb"
+    ],
+    "lib/mb/sound/session/stems.rb": [
+      "spec/lib/mb/sound/render_ends_spec.rb"
+    ],
+    "lib/mb/sound/session/strip.rb": [
+      "spec/lib/mb/sound/demo_methods_spec.rb",
+      "spec/lib/mb/sound/session/cable_gate_spec.rb",
+      "spec/lib/mb/sound/session_fuzz_spec.rb"
+    ],
+    "lib/mb/sound/session/tails.rb": [
+      "spec/lib/mb/sound/play_quiet_end_spec.rb",
+      "spec/lib/mb/sound/render_ends_spec.rb",
+      "spec/lib/mb/sound/session/spill_spec.rb"
+    ],
+    "lib/mb/sound/session/tempo_changes.rb": [
+      "spec/lib/mb/sound/session_fuzz_spec.rb"
+    ],
+    "lib/mb/sound/session/track_keys.rb": [
+      "spec/lib/mb/sound/arrangement/one_synth_spec.rb"
+    ],
+    "lib/mb/sound/session/undo.rb": [
+      "spec/bin/songs/night_bus_set_spec.rb",
+      "spec/lib/mb/sound/session/changes_spec.rb",
+      "spec/lib/mb/sound/session/swap_waits_spec.rb",
+      "spec/lib/mb/sound/take/fresh_process_spec.rb",
+      "spec/lib/mb/sound/ui/design_armed_spec.rb"
+    ],
+    "lib/mb/sound/session/warming.rb": [
+      "spec/bin/audio_load_check_spec.rb",
+      "spec/bin/sound_exit_termios_spec.rb",
+      "spec/lib/mb/sound/demo_methods_spec.rb",
+      "spec/lib/mb/sound/session_fuzz_spec.rb"
+    ],
+    "lib/mb/sound/session/wire_text.rb": [
+      "spec/lib/mb/sound/session/cable_save_spec.rb"
+    ],
+    "lib/mb/sound/signal_events/detector.rb": [
+      "spec/lib/mb/sound/graph_node/setting_pairs/sources_2_spec.rb"
+    ],
+    "lib/mb/sound/signal_events/note_source.rb": [
+      "spec/lib/mb/sound/plot/graph_spec.rb"
+    ],
+    "lib/mb/sound/sq80.rb": [
+      "spec/lib/mb/sound/graph_sweep_spec.rb"
+    ],
+    "lib/mb/sound/sq80/voice.rb": [
+      "spec/lib/mb/sound/sq80_voice_spec.rb"
+    ],
+    "lib/mb/sound/sq80/waves.rb": [
+      "spec/lib/mb/sound/sq80_voice_spec.rb"
+    ],
+    "lib/mb/sound/sq80_methods.rb": [
+      "spec/lib/mb/sound/sq80_voice_spec.rb"
+    ],
+    "lib/mb/sound/starter.rb": [
+      "spec/lib/mb/sound/no_devices_spec.rb"
+    ],
+    "lib/mb/sound/surface/mapper.rb": [
+      "spec/lib/mb/sound/surface/design_container_spec.rb",
+      "spec/lib/mb/sound/surface/first_touch_spec.rb",
+      "spec/lib/mb/sound/surface/page_places_spec.rb",
+      "spec/lib/mb/sound/surface/session_side_spec.rb"
+    ],
+    "lib/mb/sound/surface/panel_map.rb": [
+      "spec/lib/mb/sound/surface/session_side_spec.rb"
+    ],
+    "lib/mb/sound/surface/session_side.rb": [
+      "spec/lib/mb/sound/arrangement/bind_numbers_spec.rb",
+      "spec/lib/mb/sound/surface/design_container_spec.rb",
+      "spec/lib/mb/sound/surface/first_touch_spec.rb",
+      "spec/lib/mb/sound/surface/page_places_spec.rb"
+    ],
+    "lib/mb/sound/surface_methods.rb": [
+      "spec/lib/mb/sound/surface/slots_spec.rb"
+    ],
+    "lib/mb/sound/synth.rb": [
+      "spec/lib/mb/sound/graph_node/setting_states_spec.rb",
+      "spec/lib/mb/sound/library/generators_endless_melodic_spec.rb",
+      "spec/lib/mb/sound/session/cable_chains_spec.rb",
+      "spec/lib/mb/sound/session/cable_controllers_spec.rb",
+      "spec/lib/mb/sound/session/container_run_spec.rb",
+      "spec/lib/mb/sound/session/wire_shared_spec.rb",
+      "spec/lib/mb/sound/sub_lane_spec.rb",
+      "spec/lib/mb/sound/synth/growth_spec.rb"
+    ],
+    "lib/mb/sound/sysex_methods.rb": [
+      "spec/bin/midi/sysex_spec.rb"
+    ],
+    "lib/mb/sound/take.rb": [
+      "spec/lib/mb/sound/arrangement/one_synth_spec.rb",
+      "spec/lib/mb/sound/playback_end_spec.rb",
+      "spec/lib/mb/sound/session/undo_line_spec.rb"
+    ],
+    "lib/mb/sound/take/output.rb": [
+      "spec/bin/sound_spec.rb"
+    ],
+    "lib/mb/sound/take/replay.rb": [
+      "spec/lib/mb/sound/drive_mode_default_spec.rb",
+      "spec/lib/mb/sound/script_take_spec.rb",
+      "spec/lib/mb/sound/take_spec.rb"
+    ],
+    "lib/mb/sound/tempo.rb": [
+      "spec/lib/mb/sound/sequence/time_math_guard_spec.rb"
+    ],
+    "lib/mb/sound/terminal_info.rb": [
+      "spec/bin/sound_short_play_spec.rb"
+    ],
+    "lib/mb/sound/tone.rb": [
+      "spec/bin/synths/init_voice_spec.rb",
+      "spec/lib/mb/sound/library/bad_numbers_sweep_spec.rb",
+      "spec/lib/mb/sound/plan/stream_restart_spec.rb",
+      "spec/lib/mb/sound/session/cable_gate_spec.rb",
+      "spec/lib/mb/sound/session/carry_kinds_spec.rb",
+      "spec/lib/mb/sound/session/carry_spec.rb",
+      "spec/lib/mb/sound/session/shared_lfo_spec.rb",
+      "spec/lib/mb/sound/session/source_settings_spec.rb"
+    ],
+    "lib/mb/sound/tone/state.rb": [
+      "spec/lib/mb/sound/kernels_check_spec.rb"
+    ],
+    "lib/mb/sound/tracker/player.rb": [
+      "spec/lib/mb/sound/tracker/set_spec.rb"
+    ],
+    "lib/mb/sound/tracker/song.rb": [
+      "spec/bin/play_spec.rb"
+    ],
+    "lib/mb/sound/transport_methods.rb": [
+      "spec/lib/mb/sound/arrangement/fx_spec.rb",
+      "spec/lib/mb/sound/take_spec.rb"
+    ],
+    "lib/mb/sound/ui.rb": [
+      "spec/bin/sound_ui_switch_spec.rb",
+      "spec/lib/mb/sound/arrangement/keys_spec.rb"
+    ],
+    "lib/mb/sound/ui/above_prompt.rb": [
+      "spec/bin/sound_above_prompt_spec.rb",
+      "spec/bin/sound_take_output_spec.rb"
+    ],
+    "lib/mb/sound/ui/band.rb": [
+      "spec/bin/sound_console_keys_spec.rb"
+    ],
+    "lib/mb/sound/ui/chart_worker.rb": [
+      "spec/lib/mb/sound/ui/live_threads_spec.rb"
+    ],
+    "lib/mb/sound/ui/console_keys.rb": [
+      "spec/bin/sound_console_keys_spec.rb",
+      "spec/bin/sound_exit_termios_spec.rb"
+    ],
+    "lib/mb/sound/ui/design.rb": [
+      "spec/lib/mb/sound/arrangement/keys_spec.rb",
+      "spec/lib/mb/sound/knobs_linux_test_session_spec.rb",
+      "spec/lib/mb/sound/session/chain_sounds_spec.rb",
+      "spec/lib/mb/sound/surface/session_side_spec.rb"
+    ],
+    "lib/mb/sound/ui/file_watch.rb": [
+      "spec/lib/mb/sound/ui/live_file_access_spec.rb"
+    ],
+    "lib/mb/sound/ui/follow.rb": [
+      "spec/bin/play_spec.rb",
+      "spec/lib/mb/sound/reconnect_ports_spec.rb"
+    ],
+    "lib/mb/sound/ui/inspect.rb": [
+      "spec/lib/mb/sound/arrangement/fx_spec.rb",
+      "spec/lib/mb/sound/session/effect_chains_spec.rb",
+      "spec/lib/mb/sound/surface/first_touch_spec.rb",
+      "spec/lib/mb/sound/surface/session_side_spec.rb"
+    ],
+    "lib/mb/sound/ui/inspect/bases.rb": [
+      "spec/lib/mb/sound/arrangement/fx_spec.rb",
+      "spec/lib/mb/sound/ui/design_armed_spec.rb"
+    ],
+    "lib/mb/sound/ui/inspect/classify.rb": [
+      "spec/lib/mb/sound/surface/session_side_spec.rb",
+      "spec/lib/mb/sound/ui/inspect_editability_spec.rb"
+    ],
+    "lib/mb/sound/ui/inspect/entries.rb": [
+      "spec/lib/mb/sound/arrangement/bind_numbers_spec.rb",
+      "spec/lib/mb/sound/arrangement/fx_spec.rb",
+      "spec/lib/mb/sound/surface/slots_spec.rb"
+    ],
+    "lib/mb/sound/ui/inspect/first_touch.rb": [
+      "spec/lib/mb/sound/arrangement/track_knobs_spec.rb"
+    ],
+    "lib/mb/sound/ui/inspect/settings.rb": [
+      "spec/lib/mb/sound/arrangement/bind_numbers_spec.rb",
+      "spec/lib/mb/sound/session/effect_chains_spec.rb",
+      "spec/lib/mb/sound/ui/inspect_presets_spec.rb"
+    ],
+    "lib/mb/sound/ui/inspect/slots.rb": [
+      "spec/lib/mb/sound/surface/page_places_spec.rb"
+    ],
+    "lib/mb/sound/ui/keyboard/link.rb": [
+      "spec/bin/alloc_audit_spec.rb",
+      "spec/bin/script_ui_spec.rb",
+      "spec/bin/sound_exit_termios_spec.rb"
+    ],
+    "lib/mb/sound/ui/messages.rb": [
+      "spec/bin/play_spec.rb"
+    ],
+    "lib/mb/sound/ui/midi_chart_panes.rb": [
+      "spec/bin/midi/midi_cc_chart_spec.rb",
+      "spec/bin/midi/midi_note_chart_spec.rb"
+    ],
+    "lib/mb/sound/ui/panes.rb": [
+      "spec/bin/play_spec.rb",
+      "spec/lib/mb/sound/reconnect_ports_spec.rb",
+      "spec/lib/mb/sound/ui/pane_keys_spec.rb"
+    ],
+    "lib/mb/sound/ui/patch_render.rb": [
+      "spec/lib/mb/sound/ui/live_threads_spec.rb"
+    ],
+    "lib/mb/sound/ui/perf.rb": [
+      "spec/bin/ui_bench_spec.rb"
+    ],
+    "lib/mb/sound/ui/player_panes.rb": [
+      "spec/bin/play_spec.rb"
+    ],
+    "lib/mb/sound/ui/poll.rb": [
+      "spec/bin/play_spec.rb"
+    ],
+    "lib/mb/sound/ui/session_panes.rb": [
+      "spec/bin/midi/midi_note_chart_spec.rb"
+    ],
+    "lib/mb/sound/ui/snapshot.rb": [
+      "spec/lib/mb/sound/kernels_check_spec.rb",
+      "spec/lib/mb/sound/reconnect_ports_spec.rb"
+    ],
+    "lib/mb/sound/ui/sound_panes.rb": [
+      "spec/lib/mb/sound/ui/inspect_presets_spec.rb",
+      "spec/lib/mb/sound/ui/live_threads_spec.rb"
+    ],
+    "lib/mb/sound/ui/switch.rb": [
+      "spec/bin/sound_ui_switch_spec.rb",
+      "spec/lib/mb/sound/ui/term_integration_spec.rb"
+    ],
+    "lib/mb/sound/ui/terminal_profile.rb": [
+      "spec/bin/ui_bench_spec.rb"
+    ],
+    "lib/mb/sound/ui/tiles.rb": [
+      "spec/bin/play_spec.rb",
+      "spec/bin/script_ui_spec.rb",
+      "spec/bin/sound_take_output_spec.rb",
+      "spec/bin/ui_bench_spec.rb",
+      "spec/lib/mb/sound/ui/pane_keys_spec.rb"
+    ],
+    "lib/mb/sound/ui/tone_cycle.rb": [
+      "spec/lib/mb/sound/ui/inspect_presets_spec.rb"
+    ],
+    "lib/mb/sound/unison/detune.rb": [
+      "spec/ext/mb/sound/fast_unison_spec.rb"
+    ],
+    "lib/mb/sound/wavetable.rb": [
+      "spec/lib/mb/sound/graph_sweep_spec.rb",
+      "spec/lib/mb/sound/kernels_check_spec.rb"
+    ],
+    "lib/mb/sound/wavetable/kernel_ruby.rb": [
+      "spec/lib/mb/sound/graph_sweep_spec.rb"
+    ],
+    "lib/mb/sound/wavetable/tools.rb": [
+      "spec/bin/make_wavetable_spec.rb"
+    ],
+    "lib/mb/sound/window.rb": [
+      "spec/bin/plot_windows_spec.rb"
+    ],
+    "lib/mb/sound/window_methods.rb": [
+      "spec/bin/play_noise_spec.rb"
+    ],
+    "lib/mb/sound/window_writer.rb": [
+      "spec/bin/play_noise_spec.rb"
+    ]
+  }
 }

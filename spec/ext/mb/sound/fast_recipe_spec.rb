@@ -3,14 +3,7 @@ require 'shellwords'
 RSpec.describe('MB::Sound::FastRecipe', :aggregate_failures) do
   let(:fast) { MB::Sound::FastRecipe }
 
-  it 'loads when the GC runs at every allocation' do
-    so = File.expand_path('../../../../lib/mb/sound/fast_recipe.so', __dir__)
-    code = 'GC.stress = true; require ARGV[0]; GC.stress = false; p MB::Sound::FastRecipe.respond_to?(:frame_binding)'
-    out = `ruby -e #{code.shellescape} #{so.shellescape} 2>&1`
-
-    expect($?).to be_success, out
-    expect(out.lines.last.to_s.strip).to eq('true'), out
-  end
+  include_examples 'loading under GC stress', 'fast_recipe', 'MB::Sound::FastRecipe.respond_to?(:frame_binding)', requires: []
 
   describe '.frame_binding' do
     it "returns the running block's Binding, which sees locals assigned later" do

@@ -84,16 +84,12 @@ module MB
           pieces((frame || @bends.to)..., unit: unit) { |_, _, pos, _| return pos }
         end
 
-        # What the song's seconds are read from after a seek (Bends).
-        def ruler(frame) = Bends::Ruler.new(@tempo_map, whole_notes_per_second, frame)
-
         # Where a tempo line for position +time+ counts from when it lands: its
         # own bar if a seek jumped over it (the tempo there is the one a song
         # played through has, also after a seek back), else no earlier than now.
         # The one place that says so.
         def tempo_from(time)
           return @position if time >= @position || @jumped.nil? || time < @jumped
-          @bends.resettle # (its past seconds are others now)
           time
         end
 
@@ -414,7 +410,10 @@ module MB
 
         # (see Places: what was played, then what comes)
         private def each_stretch(a, b)
-          return yield(a, b || a + 1, @position, 0r, Bends::Row.new(0, 0, 0r, @position, ruler(0).seconds(@position), 0r, nil, @generation, @meters, ruler(0), 0r, 0r, false)) if @bends.rows.empty?
+          if @bends.rows.empty?
+            row = Bends::Row.new(frame: 0, run: 0, odometer: 0r, pos: @position, step: 0r, tempo: [0, 0r, whole_notes_per_frame(@bends.rate)], meters: @meters, notes: 0r, bars: 0r, paused: false)
+            return yield(a, b || a + 1, @position, 0r, row)
+          end
 
           known = @bends.to
           @bends.each(a, b || known) { |from, to, row| yield from, to, row.pos_at(from), row.step, row }
@@ -435,8 +434,6 @@ module MB
             return if to >= b
           end
         end
-
-        private def bend_rate = @bends.rate
 
         # The index in @meters of the Meter in effect at +pos+ (a Rational).
         def meter_index(pos)

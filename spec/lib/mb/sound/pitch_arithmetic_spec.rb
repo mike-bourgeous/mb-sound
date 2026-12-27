@@ -120,10 +120,14 @@ RSpec.describe('Pitch arithmetic checks', :aggregate_failures) do
     expect(err.scan('warning:').length).to eq(1) # (another line)
   end
 
-  it 'warns and sums in live mode' do
+  it 'sums in live mode and says in one line what plays' do
     MB::Sound.live = true
     r = nil
-    expect { r = notes.hz + 150.hz }.to output(/ArgumentError: it.hz \+ 150.hz mixes two full-scale sines.*\(live mode: ignored\)/).to_stderr
+    expect { r = notes.hz + 150.hz }.to output(/\A\e\[33mit.hz \+ 150.hz plays two sines at once.*it\.freq \+ 150.*\n\z/).to_stderr
     expect(r).to be_a(MB::Sound::GraphNode::Mixer)
+    # (the maintainer, 2026-12-26: `play 144.hz + 123.hz` printed an
+    # ArgumentError, "(live mode: ignored)", and then played)
+    expect { r = 144.hz + 123.hz }.to output("\e[33m144.hz + 123.hz plays two sines at once, each at full scale; for 267 Hz write 267.hz\e[0m\n").to_stderr
+    expect(r.sample(480).abs.max).to be > 1.2
   end
 end

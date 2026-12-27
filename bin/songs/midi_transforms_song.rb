@@ -122,21 +122,21 @@ module MB::Sound
     bass = c[:bass].synth(voices: 6) { |v| transforms_pluck(v, cutoff: 160, decay: 0.35, level: 0.9) }
     strum = c[:chords2].stream.strum(1.n16, :alternate).synth(voices: 12) { |v| transforms_pad(v) }
 
-    master { |mix| mix.reverb(:hall, wet: -10.db).softclip(0.6, 0.98) }
+    master { |mix| mix.reverb(:hall, wet: -8.6.db).softclip(0.6, 0.98) }
 
     parts = { bloom: bloom, drums: drums, arp: arp, bass: bass, strum: strum }
     if part != :all
       bg part, parts.fetch(part), fade: 0
-      at_bar(9) { swap :arp, c[:chords] => c[:chords2] } if part == :arp
+      swap :arp, c[:chords] => c[:chords2], at: bar(9) if part == :arp
       return
     end
 
     bg :bloom, bloom, fade: 0
-    at_bar(3) { bg :drums, drums, fade: 0 }
+    bg :drums, drums, fade: 0, at: bar(3)
     at_bar(5) { bg :arp, arp, fade: 0; bg :bass, bass, fade: 0 }
     at_bar(9) { swap :arp, c[:chords] => c[:chords2]; stop :bloom, fade: 1 }
     at_bar(13) { stop :arp, fade: 1; bg :strum, strum, fade: 0 }
-    at_bar(15) { outro fade: 2 }
+    outro fade: 2, at: bar(15)
   end
 
   if main_script?(__FILE__)

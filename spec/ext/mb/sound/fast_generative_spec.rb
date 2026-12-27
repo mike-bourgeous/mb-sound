@@ -4,14 +4,8 @@ RSpec.describe('MB::Sound::FastGenerative', :aggregate_failures) do
   let(:fast) { MB::Sound::FastGenerative }
   let(:dice) { MB::Sound::Generative::Dice }
 
-  it 'loads when the GC runs at every allocation' do
-    so = File.expand_path('../../../../lib/mb/sound/fast_generative.so', __dir__)
-    code = 'GC.stress = true; require ARGV[0]; s = MB::Sound::FastGenerative.start(3); x = MB::Sound::FastGenerative.rand(s, :a, 2**70, 3r/4, "b"); GC.stress = false; p x.between?(0, 1)'
-    out = `ruby -e #{code.shellescape} #{so.shellescape} 2>&1`
-
-    expect($?).to be_success, out
-    expect(out.lines.last.to_s.strip).to eq('true'), out
-  end
+  include_examples 'loading under GC stress', 'fast_generative', 'x.between?(0, 1)', requires: [],
+    stressed: 's = MB::Sound::FastGenerative.start(3); x = MB::Sound::FastGenerative.rand(s, :a, 2**70, 3r/4, "b")'
 
   # Every kind of key, including the edges of 64-bit and fixnum ranges.
   KEYS = [

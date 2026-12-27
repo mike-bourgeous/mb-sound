@@ -76,14 +76,14 @@ module MB
         # one that was stopped, or a one-shot that is over.
         def resting?(name)
           return false unless one_synth? && @session.playing_after_queue?(name)
-          return true if @mutex.synchronize { @resting.key?(name) }
+          return true if @session.rest_after_queue(name)
           @session.keys_on?(name) && @session.clips_over_by?(name, nil)
         end
 
         # The silent clip that resting track +name+, whose clip is +clip+, is
         # rebuilt for (Arrangement#rebuild_track).
         def silent_clip(name, clip)
-          @mutex.synchronize { @resting[name] } || Session::Hands.rest_for(clip)
+          @session.rest_after_queue(name) || Session::Hands.rest_for(clip)
         end
 
         # The silent clip to check instrument +entry+ of resting track +name+
@@ -133,7 +133,7 @@ module MB
         # before an effect (KN4, arm-ringing-1).
         def rings_on?(name, time = nil)
           return false unless one_synth? && @session.playing_after_queue?(name) && !@session.keys_on?(name)
-          return false if @mutex.synchronize { @resting.key?(name) }
+          return false if @session.rest_after_queue(name)
           @session.clips_over_by?(name, time, keyed: true)
         end
 
@@ -154,28 +154,31 @@ module MB
         def rest_clip(name, time)
           tr = tracks[name]
           return nil unless one_synth? && tr&.patch? && @session.playing_after_queue?(name) && !keys_of(name).empty? && @session.hands?(name)&.ports?
-          return :rested if resting?(name)
-          before = undo_state
-          rest = Session::Hands.rest_for(tr.clip)
-          @session.swap(name, { tr.clip => rest }, start_time: early(tr, time || @session.now))
-          @mutex.synchronize { @resting[name] = rest }
-          @session.note_undo_extra(self, before, undo_state)
+          return :rested if resting?(name) || changed_nothing?
+          @session.swap(name, { tr.clip => Session::Hands.rest_for(tr.clip) }, start_time: early(tr, time || @session.now))
           :rested
         rescue ArgumentError
           nil # (nothing there plays the clip in a way swap finds)
         end
+
+        # True where a take's line replays that landed nothing more as it was
+        # played: a clip that a track wrongly counted as resting or playing,
+        # before 2026-12-26, was neither stopped nor started.
+        def changed_nothing? = (forced = Session.context&.forced) ? forced.first.nil? : false
 
         # The clip of track +name+, or nil.
         def clip_of(name) = @mutex.synchronize { @tracks[name]&.clip }
 
         # Runs the block, which resumes track +name+, and has it play its clip:
         # the synth kept for it, stopped or still ringing out, may be one that
-        # rested for the keys.  Returns the block's value.
+        # rested for the keys.  Returns the block's value, or nil where that is
+        # all there is to resume: the track has no clip.
         def wake_kept(name, time = nil)
           tr = tracks[name]
-          return yield unless one_synth? && tr&.clip && !@session.playing_after_queue?(name) && @session.rest_kept?(name)
+          return yield unless one_synth? && tr && !@session.playing_after_queue?(name) && @session.rest_kept?(name)
+          return nil if tr.clip.nil?
           swap = { Session::Hands.rest_for(tr.clip) => tr.clip }
-          ringing = @session.ringing?(name)
+          ringing = @session.ringing?(name) || @session.fading_out?(name)
           @session.swap(name, swap) unless ringing
           r = yield
           if ringing && r
@@ -213,7 +216,6 @@ module MB
 
         def init_one_synth
           @build_ahead = false
-          @resting = {} # ({ track name => the silent clip or kit its synth plays })
         end
 
         # Arms +tr+ (Recording#arm_now) on its one synth.
@@ -266,11 +268,11 @@ module MB
         # does: it rings out, keys still down on it included, and is kept (see the module's comment).
         def leave_rest(name, time)
           return unless keys_of(name).empty? && resting?(name)
-          # (not before a stop of its clip still waiting for its launch point)
+          # (not before what still waits for its launch point: a stop of its
+          # clip, an undo, its start)
           c = @session.last_queued(name)
-          time = MB::M.max(time, c.time) if c&.kind == :swap && c.time
+          time = MB::M.max(time, c.time) if c&.time
           @session.remove(name, ring: true, keys: true, time: time)
-          @mutex.synchronize { @resting.delete(name) }
           @session.forget_rests(READY)
         end
 
@@ -292,7 +294,6 @@ module MB
             @session.add(graph, name: name, start_time: time, fade: 0, spill: rings && :release, description: rest_text(tr), warm: rest_warm(tr), clip: rest, container: @session.container?(name)&.take_in!)
             note_copy_build(name, tr.build_rev)
           end
-          @mutex.synchronize { @resting[name] = rest }
           nil
         rescue StandardError, ScriptError => e
           where = patch_line(tr.patch, e)
@@ -413,7 +414,8 @@ module MB
         # clip swapped in where its synth can play it, else its patch built
         # for it.
         def wake(tr, value, musical, fade)
-          rest = @mutex.synchronize { @resting.delete(tr.name) }
+          return nil if changed_nothing?
+          rest = @session.rest_after_queue(tr.name)
           rest ||= tr.clip if @session.keys_on?(tr.name) # (a one-shot that is over: the keys down play on)
           new_rows = value.is_a?(Sequence::Kit) ? !rest.is_a?(Sequence::Kit) || new_rows?(rest, value) : rest.is_a?(Sequence::Kit)
           return start_track(tr, value, musical, fade) if rest.nil? || new_rows || !swappable?(tr, value)
@@ -428,7 +430,6 @@ module MB
         # Brings the arm states in line with the players (#sync_arms): the
         # keys play an armed track while its synth is there.
         def sync_keys
-          @mutex.synchronize { @resting.keys }.each { |n| @mutex.synchronize { @resting.delete(n) } unless @session.playing_after_queue?(n) }
           keys_without_track unless lent_keys.empty?
           arms.each do |name, arm|
             next if keys_away?(name, arm)

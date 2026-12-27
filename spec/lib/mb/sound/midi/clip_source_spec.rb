@@ -329,4 +329,16 @@ RSpec.describe(MB::Sound::MIDI::ClipSource) do
       expect(src.chase.generation).to eq(src.generation)
     end
   end
+
+  # (see granular_spec: a name and a start in either order made shapes of their own)
+  it 'keeps one instance variable order through naming, starting, and reading (no shape variations)' do
+    clip = MB::Sound::C4.n8.loop
+    a, b, c = Array.new(3) { described_class.new(clip, transport: transport) }
+    before = a.instance_variables
+    b.named('b').start_at(0)
+    c.start_at(0)
+    c.named('c').read(0, 1)
+    expect(b.instance_variables).to eq(before)
+    expect(c.instance_variables).to eq(before)
+  end
 end

@@ -31,6 +31,35 @@ module MB
           input.filter(f)
         end
 
+        # The calls that are echoes when they have +:feedback+ (.unsaid_dry?).
+        ECHO_CALLS = %i[delay feedback_delay].freeze
+
+        # True for the options of a #delay that is an echo (its +feedback+
+        # given, a number that may be 0 or a node) and doesn't say how much
+        # of the dry sound it plays: .echo_dry then.  (A +mix+ says.)
+        def self.echo?(feedback: nil, dry: nil, mix: nil, **)
+          dry.nil? && mix.nil? && !feedback.nil? && feedback != false
+        end
+
+        # True if call +name+ with keywords +kwargs+ takes .echo_dry.
+        def self.unsaid_dry?(name, kwargs) = ECHO_CALLS.include?(name) && echo?(**kwargs)
+
+        # The dry level of an echo that doesn't say: 1 (0 until set format
+        # 51), but 0 inside .with_echo_dry(0), while a take from before
+        # replays (Session#echo_dry), and in what that take defined
+        # (Session::Container#echo_dry).  Documents from before say it
+        # themselves once loaded (GraphIO::Loader#old_delay_arguments).
+        def self.echo_dry
+          given = Thread.current[:mb_sound_echo_dry]
+          return given if given
+          return 1 unless defined?(MB::Sound::Session)
+          MB::Sound::Session::Container.current&.echo_dry || MB::Sound::Session.context&.session.then { |s| s.echo_dry if s.respond_to?(:echo_dry) } || 1
+        end
+
+        # Gives echoes made in the block without a +:dry+ the level +dry+.
+        # Returns the block's value.
+        def self.with_echo_dry(dry, &) = MB::Sound::Internal.with_local(:mb_sound_echo_dry, dry, &)
+
         # Seconds of buffer for delays of +times+ (numbers, lengths; a node's
         # isn't known), at least +least+.
         def self.room(times, least)
@@ -134,7 +163,8 @@ module MB
         end
 
         # #delay with a feedback insert block (see #delay).
-        def feedback_delay(time = nil, seconds: nil, smooth: nil, smoothing: nil, max_delay: 1.0, feedback: false, dry: 0, wet: 1, interpolation: MB::Sound::DelayLine::DEFAULT_INTERPOLATION, &insert)
+        def feedback_delay(time = nil, seconds: nil, smooth: nil, smoothing: nil, max_delay: 1.0, feedback: false, dry: nil, wet: 1, interpolation: MB::Sound::DelayLine::DEFAULT_INTERPOLATION, &insert)
+          dry = DelayMethods.echo?(feedback: feedback) ? DelayMethods.echo_dry : 0 if dry.nil?
           DelayMethods.echo(
             self, DelayMethods.seconds_keyword(time, seconds), smooth: DelayMethods.smooth_keyword(smooth, smoothing, true),
             max_delay: max_delay, feedback: feedback, dry: dry, wet: wet, interpolation: interpolation, &insert
@@ -457,7 +487,11 @@ module MB
         end
         alias multitap_delay multitap
 
-        # Appends a reverb to this node (see GraphNode::Reverb).  Named presets
+        # Adds a reverb beside the dry sound, as loud; mix: 1 is only the reverb.
+        # (See GraphNode::Reverb.)  <tt>mix: 0.2</tt> is
+        # less of it; <tt>mix: 1</tt> (or <tt>dry: 0</tt>) is only the reverb, what a
+        # send wants: <tt>bus(:verb) { |s| s.reverb(:hall, mix: 1) }</tt>, or the bus
+        # plays the dry sound a second time.  Named presets
         # change default parameters, but you can override any of the preset's
         # parameters.
         #
@@ -465,8 +499,7 @@ module MB
         # the outputs are broken out as a multichannel input to the Reverb.
         #
         # Presets: :room, :hall, :stadium, :space, :default (the classic
-        # presets, as they sounded in 2026-01, except :room's wet now at 0 dB
-        # and :hall's compact loops, 2026-10-10), plus the room-size presets
+        # presets), plus the room-size presets
         # :plate, :shimmer, :grit, :lofi, :gated, :drone, and with frequency
         # shifts :spin, :rise, :fall.  See Reverb.presets.
         #
@@ -482,8 +515,13 @@ module MB
         # - layout: +:channels:+, +:stages:+, +:diffusion_range:+,
         #   +:feedback_range:+, +:feedback_gain:+ or +:decay:+, +:seed:+,
         #   +:loop_extra:+, +:feedback_enabled:+, +:predelay:+
-        # - mix: +:wet:+, +:dry:+, +:mix:+, +:extra_time:+ (silence added to
-        #   inputs so the tail rings out)
+        # - mix: +:mix:+ (0 dry to 1 all reverb), or +:wet:+ and +:dry:+.
+        #   A wet level of 1 is as loud as the dry sound, from every preset
+        #   and at every decay time (Reverb::Makeup), so on a bus (mix: 1) a
+        #   send says how loud the reverb is.  Without them both are 1.
+        #   (Sets and takes from before 2026-12-25 keep the levels they
+        #   had.)  +:extra_time:+ is
+        #   silence added to inputs so the tail rings out
         # - modulation: +:modulation:+ (alias +:mod:+; feedback lines) and
         #   +:diffusion_modulation:+ (alias +:diffusion_mod:+): true, a
         #   preset name (:subtle, :lush, :chorus, :seasick), a depth, or a

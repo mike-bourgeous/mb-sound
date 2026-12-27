@@ -78,7 +78,7 @@ module MB
             # one its keys play goes on, and hears the new clip)
             raise ClipsOver, "#{name.inspect}'s clip has ended (only its tail is ringing), so a swap would never be heard: start it again with `bg #{name.inspect}, ...`"
           end
-          change(:swap, name, time, data: { clip: clip_label(clips) }) { |t|
+          change(:swap, name, time, data: { clip: clip_label(clips) }, rest: rest_in(planned.map(&:last))) { |t|
             swap_now(name, clips, stopped ? nil : t, plan)
           }
 
@@ -174,6 +174,13 @@ module MB
               !nodes.empty? && nodes.all? { |n| player ? n.over_by?(time) : n.over_from_by?(start.time, time) }
             }
           }
+        end
+
+        # Raises unless +clips+ are old => new pairs of Clips (or Kits, or
+        # Hashes of Clips), whoever plays them.
+        def check_swap_pairs(clips)
+          swap_mapping(clips)
+          nil
         end
 
         private

@@ -283,6 +283,21 @@ module MB
       # (Loader#old_legato_arguments), so they play as saved and save again in the new
       # form.
       #
+      # Format 50 (2026-12-25; the maintainer: "I do think it's worth
+      # normalizing the wet level across reverb presets"): a reverb's
+      # `mix:` and `wet:` count from the dry sound's own loudness
+      # (GraphNode::Reverb::Makeup), and a `mix:` takes the place of the
+      # preset's own balance.  Older documents' reverbs keep the levels they
+      # had, and when saved again the `graph` line says which sounds do:
+      # `reverbs: { pad: 49 }` (GraphNode::Reverb::OldLevels).
+      #
+      # Format 51 (2026-12-26; the maintainer: "Delay was originally a pure
+      # primitive with no mix or feedback, but now that it's a full effect,
+      # dry on by default makes sense"): a `delay` with `feedback:` plays the
+      # note it repeats too unless given `dry:` or `mix:`.  Older documents'
+      # load with `dry: 0`, the echoes alone they had, and save again with it
+      # (Loader#old_delay_arguments).
+      #
       # Format 53 (his pick, 2026-12-19: point curves as a Hash of x to
       # value): curves drawn by their points, `Curve[0 => 0, 0.2 => 1, 1 =>
       # 0]`, wherever a curve goes, and tremolo's drawn shapes as the same
@@ -340,7 +355,9 @@ module MB
         47 => :pictures,
         48 => :spectral_shimmer,
         49 => :touching_strikes,
-        53 => :point_curves, # (50 to 52 are other branches')
+        50 => :even_reverbs,
+        51 => :echoes_keep_dry,
+        53 => :point_curves, # (52 is unused)
       }.freeze
       FORMAT = FORMATS.keys.max
 
@@ -486,7 +503,7 @@ module MB
         # Knobs that COMPARE has at their definition are written as the
         # edits it put aside (GraphNode::Knob.as_edited): a save keeps what
         # was made, not what is listened to just then.
-        def dump(graph, **options) = GraphNode::Knob.as_edited { dump_text(graph, **options) }
+        def dump(graph, **options) = GraphNode::Knob.as_edited { GraphNode::Reverb::OldLevels.in_document { dump_text(graph, **options) } }
 
         private def dump_text(graph, name: nil, kind: nil, inputs: {}, params: {}, options: {}, from: nil, meta: {}, assets: nil, stand_ins: nil, without: nil, leave_out: false, left_out: nil)
           # (values that set a set up save as that set: Tracker::Set)
@@ -882,14 +899,11 @@ module MB
           @rack_documents[rack] = doc
         end
 
-        # mb-sound's version, with the git commit when the library is a
-        # checkout (read from git's files: saving a document while a set
-        # plays must not start a process; see Internal.main_checkout).
+        # mb-sound's version, with the commit it was loaded from when the
+        # library is a checkout (Internal::LOADED_COMMIT).
         def library_version
           @library_version ||= begin
-            root = File.expand_path('../..', __dir__)
-            head = File.join(root, '..', '.git')
-            commit = File.exist?(head) ? Internal.git_head(root) : nil
+            commit = Internal::LOADED_COMMIT&.slice(0, 7)
             commit ? "#{MB::Sound::VERSION} (#{commit})" : MB::Sound::VERSION
           end
         end

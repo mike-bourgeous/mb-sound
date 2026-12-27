@@ -32,10 +32,11 @@ module MB
     #   inside `module MB::Sound`.  Lookups inside other classes and modules
     #   raise NameError as before.  (`Object.const_get(:C4)` also resolves,
     #   since Ruby can't tell it from a top-level lookup.)
-    # - Helpers of the file's own: `def tune(a, b)` at the top level doesn't
-    #   replace the command of that name (it is a method of Object, which
-    #   Ruby looks at after this module), so it says so when it is defined
-    #   (Words).  `def self.tune` does replace it.
+    # - Helpers of the file's own: `def tune(a, b)` at the top level takes the
+    #   place of the command of that name for the program's top level, as it
+    #   does for any method Ruby has there, and says so when it is defined
+    #   (Words); the command is `MB::Sound.tune` then, or `super` inside the
+    #   def.  mb-sound itself goes on calling its own.
     # - The end of the program: when the file's code finishes normally
     #   while the background Session still has something playing or queued
     #   (`bg`, `track`, `start`), the program waits for it to end, as
@@ -50,7 +51,7 @@ module MB
     # See design/notes/scripts.md.
     module DSL
       @wait_at_exit = true
-      @noted_words = {} # (see .note_own_word)
+      @own_words = {} # (see .take_own_word)
 
       class << self
         # True (default) to wait for background playback when the program
@@ -75,6 +76,8 @@ module MB
         def refresh!
           added = commands - instance_methods(false) - private_instance_methods(false)
           added.each { |name| define_forwarder(name) }
+          own = Object.private_instance_methods(false)
+          added.each { |name| take_own_word(name) if own.include?(name) } # (in a file required before, or a def older than the command)
           added
         end
 
@@ -94,7 +97,6 @@ module MB
           refresh!
           main = TOPLEVEL_BINDING.receiver
           main.extend(self)
-          Object.private_instance_methods(false).each { |name| note_own_word(name) } # (files required before)
           Object.singleton_class.prepend(Words) unless Object.singleton_class.include?(Words)
           Object.singleton_class.prepend(Constants) unless Object.singleton_class.include?(Constants)
           ExitClose.register(ExitWait, first: true)
@@ -105,19 +107,43 @@ module MB
           main
         end
 
-        # Prints one line for +name+, just defined at the top level of a file
-        # of the program's own, if it is one of these commands: calls there
-        # get the command (carols-fixes-1: five of six musicians got "wrong
-        # number of arguments" from ours at a line calling their own helper).
-        def note_own_word(name)
-          return unless method_defined?(name) && !@noted_words.key?(name)
+        # Lets +name+, just defined at the top level of a file of the
+        # program's own, win over the command of that name, and prints one
+        # line saying so the first time (the maintainer, 2026-12-26; five of
+        # six musicians got "wrong number of arguments" from ours at a line
+        # calling their own helper).  The def is a method of Object, which
+        # Ruby looks at after this module; it becomes one of the top-level
+        # object's own, looked at before it, so `super` in it is the command.
+        def take_own_word(name)
+          return unless method_defined?(name)
 
-          file, line = Object.instance_method(name).source_location
+          own = Object.instance_method(name)
+          file, line = own.source_location
           return if file.nil? || library_file?(file)
 
-          @noted_words[name] = true
-          warn "#{File.basename(file)}:#{line}: `#{name}` is also a word of mb-sound's, and calling it here gets mb-sound's, not this def: " \
-            "give yours another name, or write `def self.#{name}` to use yours"
+          Internal::ForwardCommands.keep(name) # (the library's blocks go on calling its own)
+          main = TOPLEVEL_BINDING.receiver
+          theirs = main.singleton_methods(false).include?(name)
+          return if theirs && !@own_words[name] # (`def self.tune`: already theirs)
+
+          first = !@own_words.key?(name)
+          main.singleton_class.send(:remove_method, name) if theirs # (no "method redefined" with -w)
+          main.define_singleton_method(name, own)
+          @own_words[name] = true
+          return unless first
+
+          warn "#{File.basename(file)}:#{line}: `#{name}` is also a word of mb-sound's; from here on it is yours " \
+            "(mb-sound's: `MB::Sound.#{name}`, or `super` inside yours)"
+        end
+
+        # The top-level def of +name+ is gone (`undef tune`): the name is the
+        # command again.
+        def give_back_word(name)
+          return unless @own_words[name]
+          @own_words[name] = false # (said once: not again for another def)
+          Internal::ForwardCommands.release(name)
+          main = TOPLEVEL_BINDING.receiver
+          main.singleton_class.send(:remove_method, name) if main.singleton_methods(false).include?(name)
         end
 
         # True if +file+ is a library's (Ruby's, a gem's, mb-sound's), not the
@@ -136,13 +162,23 @@ module MB
       end
 
       # Prepended to Object's singleton class: hears of every method the
-      # program's files define at the top level (see DSL.note_own_word).
+      # program's files define at the top level (see DSL.take_own_word).
       module Words
         private
 
         def method_added(name)
           super
-          MB::Sound::DSL.note_own_word(name) if equal?(Object) # (every class inherits this)
+          MB::Sound::DSL.take_own_word(name) if equal?(Object) # (every class inherits this)
+        end
+
+        def method_removed(name)
+          super
+          MB::Sound::DSL.give_back_word(name) if equal?(Object)
+        end
+
+        def method_undefined(name)
+          super
+          MB::Sound::DSL.give_back_word(name) if equal?(Object)
         end
       end
 
@@ -183,7 +219,7 @@ module MB
 
           list = names.map(&:inspect).join(', ')
           "#{File.basename($PROGRAM_NAME)}: #{list} #{names.length == 1 ? 'plays a looping clip' : 'play looping clips'}, so this plays until Ctrl-C " \
-            "(`.repeat(4)` instead of `.loop`, `.until(8.bars)`, or a scheduled stop: `at_bar(9) { stop #{names.first.inspect} }`)"
+            "(`.repeat(4)` instead of `.loop`, `.until(8.bars)`, or a stop to come: `stop #{names.first.inspect}, at: bar(9)`)"
         end
       end
 

@@ -25,7 +25,7 @@
 # A riff to try swapping in bin/sound.rb (from a live test; the FM pitch,
 # filter, and ratcheted amp envelopes, and the delay, all follow the swaps):
 #     s = seq(A3, C3, G3, D3).n1.loop
-#     master { |*c| c.reverb(:hall) }
+#     master { |*c| c.reverb(:hall, wet: -18.6.db) }
 #     bg :riff, s.then { |riff| (riff.tone.triangle.log_fm(2 * riff.env(0.0, 0.5, 0, 0.5)).at(1).filter(:lowpass, quality: 4, cutoff: 250 + riff.env(0.001, 0.5, 0, 0.5) * 4000).softclip(0.1, 0.5) * riff.ratchet(4).env(0.001, 0.5, 0, 0.5)).delay(0.375, feedback: -2.db, dry: 1, wet: -5.db) }
 #     swap :riff, s.stretch(2).transpose(5)
 #     swap :riff, s.stretch(4).transpose(7)
@@ -80,11 +80,11 @@ module MB::Sound
     bg :bass, bass, fade: 0
     bg :drums, kick + snare + hats, fade: 0
 
-    at_bar(5) { swap :bass, bass_b }
-    at_bar(7) { swap :drums, beat_a => beat_b }
-    at_bar(9) { swap :pad, chords_b }
-    at_bar(11) { swap :bass, bass_a.reverse }
-    at_bar(13) { swap :bass, bass_a.permute(seed: 2) }
+    swap :bass, bass_b, at: bar(5)
+    swap :drums, beat_a => beat_b, at: bar(7)
+    swap :pad, chords_b, at: bar(9)
+    swap :bass, bass_a.reverse, at: bar(11)
+    swap :bass, bass_a.permute(seed: 2), at: bar(13)
 
     at_bar(15) do
       swap :bass, bass_a

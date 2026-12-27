@@ -429,6 +429,27 @@ RSpec.describe(MB::Sound::UI::PatchRender, :aggregate_failures) do
     end
   end
 
+  # (the review of carols-answers-1: the preview of a track from an old take
+  # had the dry note that its track leaves out)
+  it "previews an old take's echo as its track plays it" do
+    out = MB::Sound::Sampler::CaptureOutput.new(channels: 2)
+    @session = MB::Sound::Session.new(output: out, realtime: false)
+    peaks = [0, nil].map { |dry|
+      @session.echo_dry = dry
+      name = dry ? :old : :new
+      MB::Sound::Session.with_context(session: @session) do
+        MB::Sound.module_eval("track(#{name.inspect}) { |c| c.synth(voices: 1) { |v| (v.hz.sine * v.amp_env).delay(2, feedback: 0.1) } }; bg #{name.inspect}, seq(A2).n4.loop, on: :now")
+      end
+      @session.echo_dry = nil
+      4.times { @session.process_buffer }
+      src = source_of(@session, name)
+      expect(src.echo_dry).to eq(dry)
+      pr.render(job_for(@session, 1, source: src)).peak
+    }
+    expect(peaks[0]).to be < -80
+    expect(peaks[1]).to be > -40
+  end
+
   describe 'the pane' do
     def draw(snap, state, w: 60, h: 10)
       grid = MB::Term::Cells.new(w, h)

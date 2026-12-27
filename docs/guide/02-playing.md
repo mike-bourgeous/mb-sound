@@ -7,8 +7,18 @@ at once.
 ## In the background
 
 `play` waits until its sound ends.  `bg` starts a sound and gives you the
-prompt back right away, so you can keep building while it plays.  Give it
-a name first:
+prompt back right away, so you can keep building while it plays.
+
+`play` is for listening to one thing: it goes straight to your speakers
+(or your headphones, if your output has a CUE; chapter 7), and no
+recording of the mix has it.  The master gain and effects don't touch it
+either, so you can pull the mix down and still listen to something new.  A
+sound file plays as loud as it was recorded, and any other sound as loud as
+it would be in the mix with the master gain where it starts.
+`preview_gain -6.db` turns down only what you `play`, and `preview_gain
+0.db` puts it back.
+
+`bg` sounds are the mix.  Give it a name first:
 
 <!-- check: bars=2 -->
 ```ruby
@@ -75,8 +85,8 @@ silence a part and bring it back; `solo :bass` plays it alone until
 level :drums, -4.db, over: 2
 ```
 
-Everything you hear goes through the master: it sits 10 dB down, so a few
-parts at full level add up without distorting.  `master_gain -6.db` moves
+The mix goes through the master (what you `play` doesn't): it sits 10 dB
+down, so a few parts at full level add up without distorting.  `master_gain -6.db` moves
 it.  If the whole set is too loud or quiet in your speakers, use
 `help.level` instead: it changes only what you hear, never what you
 record.

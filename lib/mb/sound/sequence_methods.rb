@@ -394,12 +394,11 @@ module MB
       # last.  A looping one ends, and starts again, at its last time, on the
       # value it began with.
       #
-      # A tween is where the song is (Sequence::Tween): a tempo change or an
-      # `accel` in the middle of a step speeds it up as it does the notes, it
-      # stands while the song is paused, and a seek finds the value that
-      # belongs there.  Steps or times that are all seconds stay seconds
-      # whatever the tempo does (a list with bars in it too counts in bars,
-      # its seconds taken at the tempo where the line ran).
+      # In bars a tween follows the song, also when you seek; in seconds it runs
+      # by the time played since it began (Sequence::Tween).  So `accel` speeds
+      # up one in bars as it does the notes, and a pause stops both.  (A list
+      # with bars in it counts in bars, its seconds taken at the tempo where the
+      # line ran.)
       #
       # `.clocked(x)` puts it on a clock instead (GraphNode#clocked): a tempo
       # of its own, a ratio of the song's, seconds for the whole of it, or a

@@ -606,7 +606,7 @@ RSpec.describe(MB::Sound::Form) do
           e = MB::Sound.seek(:top, at: MB::Sound.bar(3, beat: 4)) # inside a buffer at both sizes
           expect(e.to_s).to eq('seek :top lands 3:4 (queued)')
           step.(list[(k += 1) % list.length]) while frames < 3 * bar
-          u = MB::Sound.undo(at: MB::Sound.bar(1, beat: 3), on: :now) # back to bar 3 beat 4, in b's pass
+          u = s2.undo(at: MB::Sound.bar(1, beat: 3), on: :now).first # back to bar 3 beat 4, in b's pass
           expect(u.to_s).to start_with('undo seek :top')
           step.(list[(k += 1) % list.length]) while frames < 5 * bar
         }
@@ -1120,8 +1120,9 @@ RSpec.describe(MB::Sound::Form) do
       setup_scenes(:a, :b)
       flow { a 2; b 2 }
       run(bar / 2)
-      expect { within { MB::Sound.outro(fade: 1, in: 1.bar) } }.to output(/outro|stop :all: the flow ends at 2:3 too/).to_stdout
-      data = run_bars(4)
+      expect { within { MB::Sound.outro(fade: 1, in: 1.bar) } }.to output(/outro: the flow ends at 2:3 too/).to_stdout
+      data = nil
+      expect { data = run_bars(4) }.not_to output(/the flow ends/).to_stdout # (once)
       expect(changes(data).map(&:last).uniq).not_to include(50) # (b never came in)
       expect(set.playback.history).to eq([:a])
       expect(set.playback.ended?).to eq(true)

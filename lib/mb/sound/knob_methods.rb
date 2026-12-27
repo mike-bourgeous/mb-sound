@@ -62,12 +62,20 @@ module MB
       # settings, :"lead/lp4/cutoff"): :all lists them, which the first
       # zoom (the panel) leaves out; a section lists everything under it.
       #
+      # A Regexp, or part of a name, finds knobs among all of them, inner
+      # numbers too (or among one sound's, its name first).
+      #
       #     knobs :lead
       #     knobs :lead, :all
       #     knobs :all
       #     knobs :"lead/filter"
+      #     knobs /voices/
+      #     knobs :cutoff
+      #     knobs :lead, /attack|release/
       def knobs(name = nil, zoom = nil)
         session = Session.current
+        name, zoom = zoom, name if name.is_a?(Regexp) # (`knobs /voices/, :lead` too)
+        return knobs_matching(zoom, name) unless Session::Knobs::ZOOMS.include?(zoom)
         if zoom.nil? && name == :all && !session.knobs.key?(:all) && !session.arrangement.tracks.key?(:all) && !session.container?(:all)
           name = nil
           zoom = :all
@@ -98,17 +106,52 @@ module MB
           raise ArgumentError, "knobs #{name.to_sym.inspect}: #{name.to_sym.inspect} has no knobs (its code declares no param, " \
                                "and no number in it is one a knob turns yet)"
         end
+        found = matching_knobs(name.to_s)
+        # (the short ending of a longer path, as turn takes it: "lead/voices"
+        # for :"lead/synth/voices")
+        found = session.knob_info(:all).slice(session.path_ending(path)&.to_sym) if found.empty?
+        return found unless found.empty?
+
         owners = info.keys.filter_map { |k| n = Session::Name[k]; n.owner unless n.plain? }.uniq
         raise ArgumentError, "knobs #{name.to_sym.inspect}: no knobs under #{name.to_sym.inspect}#{GraphIO.suggest(name.to_sym.inspect, owners.map(&:inspect))} (knobs lists them all)"
       end
+
+      # Every knob, inner numbers too, whose name matches +pattern+ (#knobs),
+      # among those of the sound or section +under+ (nil or :all: anywhere).
+      # Raises if there is none.
+      def knobs_matching(pattern, under = nil)
+        under = nil if under == :all
+        # (a sound that isn't there says so, as `knobs :led, :all` does)
+        found = matching_knobs(pattern, under && knobs(under, :all))
+        return found unless found.empty?
+
+        where = under ? " under #{under.to_sym.inspect}" : ''
+        raise ArgumentError, "knobs: no knob#{where} matches #{pattern.inspect} (knobs #{under ? "#{under.to_sym.inspect}, " : ''}:all lists them)"
+      end
+      private :knobs_matching
+
+      # The rows of +info+ (Session#knob_info; every knob by default) whose
+      # names match +pattern+: a Regexp, or part of a name in either case.
+      def matching_knobs(pattern, info = nil)
+        raise ArgumentError, "knobs takes a sound's name, :all, a Regexp, or part of a name (got #{pattern.inspect})" unless [Regexp, String, Symbol].any? { |c| pattern.is_a?(c) }
+
+        info ||= Session.current.knob_info(:all)
+        part = pattern.to_s.downcase
+        info.select { |k, _| pattern.is_a?(Regexp) ? pattern.match?(k.to_s) : k.to_s.downcase.include?(part) }
+      end
+      private :matching_knobs
 
       # Turns knob +name+ (see Session::Knobs#turn): to a number (right
       # away with a short glide, or at a launch point: +on:+, +in:+,
       # +at:+), over +over:+ (bars or beats: it is there on that bar whatever
       # the tempo does on the way; `10.seconds` takes ten seconds) shaped by
       # +curve:+ (from where it is, or +from:+ a value), or following a node
-      # or another knob's name until it is turned again.  Returns the change's journal entry.  Also available
-      # as #move.
+      # or another knob's name until it is turned again: a number takes the
+      # LFO off, and so does `undo`.  Returns the change's journal entry.
+      # Also available as #move.
+      #
+      #     turn :cut, 0.2.hz.lfo.at(400..2000)    # the LFO moves it
+      #     turn :cut, 800                         # and is off again
       #
       # Keyframes move it through values at times after the launch point
       # (0, note lengths, Lengths, or bars), joined by a monotone cubic in
@@ -155,11 +198,39 @@ module MB
         end
         name = knob_name(name)
         group = Session.current.racks.knob_group?(name) # (every instance's knob; see Session::Knobs#turn)
-        session_command(name, label: "turn #{name.inspect}", kind: :turn, all: group, knobs: true) { |session, time|
+        still = follow.nil? && (value.nil? || value.is_a?(Numeric)) ? nil : still_text(name)
+        result = session_command(name, label: "turn #{name.inspect}", kind: :turn, all: group, knobs: true) { |session, time|
           session.turn(name, value, at: point, over: over, curve: curve, from: from, follow: follow, smooth: smooth, start_time: point.given? ? nil : time, **keys)
         }
+        follow_note(name, still, value, follow, result) if still
+        result
       end
       private :turn_command
+
+      # Knob +name+'s value as `turn` takes it (nil: no such knob).
+      def still_text(name)
+        k = Session.current.knob_called(name)
+        k.typed_text(MB::M.sigfigs(k.stepped_value(k.latest_value), 4)) if k && k.latest_value.is_a?(Numeric)
+      end
+      private :still_text
+
+      # A dim line after the session's first turn of a knob to an LFO, another
+      # node, or a knob, saying how to take it off again (the maintainer,
+      # 2026-12-26, who tried `unwire`): +still+ is where the knob was.
+      def follow_note(name, still, value, follow, result)
+        source = follow.nil? ? value : follow
+        # (a Pitch, `turn :cut, 800.hz`, is a number here)
+        moves = source.is_a?(Symbol) || (source.respond_to?(:sample) && !source.is_a?(Pitch))
+        return unless MB::Sound.live? && result.is_a?(Session::Journal::Entry) && moves
+
+        session = Session.current
+        # (nor a set as it loads, whose lines he didn't just type)
+        return if Session::Knobs::FOLLOW_NOTED[session] || Session.context&.replaying? || Arrangement::TrackKnobs.loading?
+
+        Session::Knobs::FOLLOW_NOTED[session] = true
+        $stdout.puts "\e[2mturn #{name.inspect}, #{still} takes #{source.is_a?(Symbol) ? source.inspect : 'this'} off again (so does undo)\e[0m"
+      end
+      private :follow_note
 
       # A parameter of the sound a track's code builds (live knobs M1a):
       # its front panel, as a graph document's `param` lines are (and with

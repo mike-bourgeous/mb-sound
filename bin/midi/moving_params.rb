@@ -58,7 +58,7 @@ module MB::Sound
     bpm 108
     riff = params_riff
     pluck = proc { |v| params_pluck(v) }
-    master { |mix| mix.reverb(:room, wet: -14.db).softclip(0.6, 0.98) }
+    master { |mix| mix.reverb(:room, wet: -19.1.db).softclip(0.6, 0.98) }
 
     parts = {
       cc_feel: -> {

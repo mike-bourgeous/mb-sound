@@ -162,8 +162,15 @@ module MB
         # call is recorded on the bundle it returned) gives that bundle's
         # call, and a unison's mixer its unison call (sound-design-nav-1;
         # GraphNode::ChannelGroup#bundle, ChannelMixer::Unison#recipe_bundle).
+        #
+        # A channel taken out of a bundle is recorded as `bundle[1]` (an
+        # effect's output in `fx` on a stereo sound; Recipe.note_elements):
+        # what made it is the bundle's call, if that is recorded.
         def call_of(node)
-          own_call_of(node) || bundle_call_of(node)
+          own = own_call_of(node)
+          return own if own && own.name != :[]
+
+          bundle_call_of(node) || own
         end
 
         # True if +node+ has a recorded call of its own (not its bundle's).
@@ -987,13 +994,18 @@ module MB
         # gatherer's NodeInfo#link) when known: a library effect's node is
         # refused at once (LibraryEffect), its calls having no keys.
         def insert_bind(session, track, roots, node, param, all: nil, link: nil)
-          if link
-            f = (session.arrangement.tracks[track]&.fx || [])[link - 1]
-            raise LibraryEffect, "#{param} is a library effect's own setting in the track's fx: its declared params are what turns" if f && !Fx.block?(f)
-          end
+          raise LibraryEffect, "#{param} is a library effect's own setting in the track's fx: its declared params are what turns" if library_insert?(session.arrangement.tracks[track], link)
+
           t = target(roots, node, param, all: all)
           raise LibraryEffect, "#{param} is a library effect's own setting in the track's fx: its declared params are what turns" unless link_of(t)
           [line(track, t), insert_knob_name(track, t, session), knob_ranged(t)]
+        end
+
+        # True if effect number +link+ (from 1; nil for none) of Track
+        # +track+'s chain is a library effect or a rack, not a block.
+        def library_insert?(track, link)
+          f = link && (track&.fx || [])[link - 1]
+          !f.nil? && !Fx.block?(f)
         end
 
         # Runs the block with graph documents' params bound to knob names

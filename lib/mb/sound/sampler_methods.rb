@@ -282,6 +282,16 @@ module MB
       end
       alias soundfont sf2
 
+      # Lists the SoundFonts installed here (the folders Sampler::FontPath
+      # searches), each with its size and folder; #sf2 loads one by its name.
+      # Returns their names, an Array of what to give #sf2.
+      #
+      #     soundfonts                        # what is here
+      #     sf2(soundfonts.first).presets     # the sounds in the first one
+      def soundfonts
+        Sampler::FontPath::Listing.new(Sampler::FontPath.installed, Sampler::FontPath.dirs)
+      end
+
       # A chop pattern for +slices+ (see Sample::Slices#chop), or of a
       # drummer (a grid or drum clip: Sequence::Chop, Clip#chop), in the
       # same steps.  +reverse+ and +pitch+ are for drummers (Sequence::Chop).

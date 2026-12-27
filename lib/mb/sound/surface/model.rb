@@ -425,6 +425,7 @@ module MB
             elsif !@firsts.empty? && @firsts.any? { |_, i| i == id }
               @firsts.clear # (a second value from one of them: a hand, not a report)
             end
+            from = @shown[id]
             @values[id] = value.to_f.clamp(0.0, 1.0)
             @shown[id] = @values[id]
             @last_input[id] = now
@@ -439,7 +440,7 @@ module MB
               @snapshot_values += 1
               return nil
             end
-            Event.new(type: :move, control: c, value: @values[id], raw: raw, time: now, shift: shift)
+            Event.new(type: :move, control: c, value: @values[id], raw: raw, time: now, shift: shift, from: from)
           when :step
             return nil unless c
             @quiet_until[id] = now + @quiet

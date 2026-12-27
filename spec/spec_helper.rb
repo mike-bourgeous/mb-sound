@@ -133,6 +133,7 @@ require_relative 'support/render_window_song'
 require_relative 'support/clip_node_reference'
 require_relative 'support/plan_helpers'
 require_relative 'support/kernel_helpers'
+require_relative 'support/gc_stress_load' # (the C extensions' shared example)
 require_relative 'support/env_restore' # (OUTPUT_TYPE and friends put back after every example)
 # Specs never open a real sound card: OUTPUT_TYPE=null unless set, and a
 # stream on one raises (MB_SOUND_SPEC_DEVICES=1 allows them; ux-friction-12)

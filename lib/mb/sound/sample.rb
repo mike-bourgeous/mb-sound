@@ -47,7 +47,11 @@ module MB
           @tables = {}
           @edits = {}
           @mutex = Mutex.new
+          @from_file = false
         end
+
+        # True if this audio was read from a file (Sample.from_file).
+        attr_accessor :from_file
 
         # The Sample made by an edit (see Sample#edit) of this audio named
         # by +key+, made by the block the first time (so the same edit of
@@ -173,7 +177,7 @@ module MB
           meta = info.empty? ? loop_metadata(real.to_s, tags, channels, found: found) : { provenance: saved_provenance(info) }
           # (the file's own provenance as meta[:source]: Sample::Source)
           settings = Source.add(meta.merge(info).merge(options), real.to_s, tags, found)
-          new(channels, name: File.basename(path), file: options.empty? ? File.expand_path(real.to_s) : nil, **settings)
+          new(channels, name: File.basename(path), file: options.empty? ? File.expand_path(real.to_s) : nil, **settings).tap { |s| s.audio.from_file = true }
         end
 
         # Sample options from a file's loop metadata (Sample::LoopInfo),
@@ -1893,6 +1897,12 @@ module MB
       # the start), or itself.
       def origin
         @lineage ? @lineage[0].origin : self
+      end
+
+      # True if this sample's audio, or the audio it was cut or edited from,
+      # was read from a file, whatever options it was read with.
+      def from_file?
+        origin.audio.from_file
       end
 
       def to_s

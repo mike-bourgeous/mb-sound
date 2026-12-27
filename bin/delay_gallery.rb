@@ -51,8 +51,8 @@ CASES = {
   multitap_frac: -> { source.multitap(samples(480.25), samples(960.5), samples(1440.75)).to_a.sum * 0.5 },
   multitap_modulated: -> { source.multitap(0.5.hz.lfo.at(0.001..0.005), 0.7.hz.lfo.at(0.002..0.006)).to_a.sum * 0.5 },
   multitap_stereo: -> { source.multitap(0.01, samples(733.3)).to_a },
-  reverb_hall: -> { source.reverb(:hall) },
-  reverb_room_size: -> { source.reverb(room_size: 0.5, decay: 2, seed: 1) },
+  reverb_hall: -> { source.reverb(:hall, wet: -18.6.db) },
+  reverb_room_size: -> { source.reverb(room_size: 0.5, decay: 2, seed: 1, wet: 3.7.db) },
 }
 
 MB::Sound.script(

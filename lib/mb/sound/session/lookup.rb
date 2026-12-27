@@ -552,6 +552,10 @@ module MB
           name = Container.normal(path).to_sym
           k = knob_called(name) || param_knob?(name) or return
 
+          if k.mode == :follow && k.cables.empty?
+            raise ArgumentError, "#{k.name.inspect} is a parameter, not a cable; it follows what `turn` gave it until you turn it to a number " \
+                                 "(turn #{k.name.inspect}, #{k.typed_text(MB::M.sigfigs(k.stepped_value(k.latest_value), 4))}) or undo"
+          end
           raise ArgumentError, "#{k.name.inspect} is a parameter, not a cable; #{k.cables.empty? ? 'it has no cables' : "its cables: #{cable_list(k)} (name one: unwire #{Name.join(k.name, k.cables.first.name).inspect})"}"
         end
 

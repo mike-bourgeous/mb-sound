@@ -76,17 +76,17 @@ module MB::Sound
     cutoff = 120 + 1800 * bass.env(0.002, 0.18, 0.15, 0.08, curve: :snappy)
     bass_synth = bass_osc.filter(:lowpass, cutoff: cutoff, quality: 3) * bass.amp_env(0.003, 0.2, 0.7, 0.08) * 0.44
 
-    master { |mix| mix.reverb(:hall, wet: -14.db).softclip(0.6, 0.98) }
+    master { |mix| mix.reverb(:hall, wet: -12.6.db).softclip(0.6, 0.98) }
 
     bg :pad, pad, fade: 0 if part == :all || part == :pad
     if part == :all || part == :bass
       if part == :bass
         bg :bass, bass_synth, fade: 0
       else
-        at_bar(2) { bg :bass, bass_synth, fade: 0 }
+        bg :bass, bass_synth, fade: 0, at: bar(2)
       end
     end
-    at_bar(7) { outro fade: 2 }
+    outro fade: 2, at: bar(7)
   end
 
   if main_script?(__FILE__)

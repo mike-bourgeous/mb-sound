@@ -463,6 +463,10 @@ RSpec.describe(MB::Sound::Session::Warming) do
     s&.close
   end
 
+  # Skipped only at the counts, after the runs they come from: those still
+  # check that the songs play, and count for the coverage.
+  no_counts = 'YJIT compiles 12 times fewer blocks under coverage (its line and branch events), so the counts mean nothing'
+
   # The point of it (dropouts-2): with YJIT, a new bus's landing buffer
   # compiled ~60 ms of code on the render thread (offline, 256 frames).
   # Measured in a subprocess with YJIT (specs run without it) as YJIT's
@@ -535,6 +539,7 @@ RSpec.describe(MB::Sound::Session::Warming) do
       out.scan(/worst (\d+)/).map { |(n)| Integer(n) }
     }
     puts "cold #{cold} warm #{warm}" if ENV['SHOW_COUNTS']
+    skip no_counts if Coverage.running?
     expect(cold.first).to be > 800 # (the case is the one that dropped)
     expect(warm.max).to be < 200
   end
@@ -585,6 +590,7 @@ RSpec.describe(MB::Sound::Session::Warming) do
       Integer(out[/worst (\d+)/, 1])
     }
     puts "cold #{cold} warm #{warm}" if ENV['SHOW_COUNTS']
+    skip no_counts if Coverage.running?
     expect(cold).to be > 800 # (the case is the one that dropped)
     expect(warm).to be < 300
   end

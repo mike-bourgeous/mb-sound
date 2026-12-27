@@ -88,6 +88,7 @@ module MB
             # a bare `unsolo` printed "#<unsolo :strip landed ...>", naming
             # the change's subject, which read as a scene :strip)
             what = if kind == :key then "key #{data.values_at(:root, :mode).compact.map(&:to_s).join(' ')}"
+                   elsif kind == :line then data[:line] # (LaterLines)
                    elsif data.is_a?(Hash) && data[:all] then "#{kind} all"
                    else "#{kind} #{subject.inspect}"
                    end

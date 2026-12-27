@@ -317,7 +317,7 @@ RSpec.describe(MB::Sound::Filter::Delay, :aggregate_failures) do
     end
 
     it 'feeds back the delayed signal through a feedback loop (GraphNode#delay)' do
-      g = arr(impulse).delay(4.samples, smooth: false, feedback: -0.5)
+      g = arr(impulse).delay(4.samples, smooth: false, feedback: -0.5, dry: 0)
       expect(g.graph).to include(an_instance_of(MB::Sound::GraphNode::FeedbackLoop))
       expect(g.sample(12).to_a).to eq([0, 0, 0, 0, 1, 0, 0, 0, -0.5, 0, 0, 0])
     end

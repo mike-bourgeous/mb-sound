@@ -75,7 +75,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `ease/shape_curve(curve, range:, edges:, ...)` Shapes this signal through a tweening curve
 - `aease/ashape_curve(curve, ...)` The plain (exact) version of #ease, for control signals
 - `shape_db(points, negative:, interpolation:, ...)` Shapes every sample through a transfer curve drawn in dB (DbShaper)
-- `ashape_db(points, ...)` The plain (exact, aliasing) version of #shape_db, for control signals
+- `ashape_db(points, ...)` The plain (exact) version of #shape_db, for control signals
 - `chebyshev(*amounts, ...)` Waveshaping by harmonic amounts (Chebyshev polynomials)
 - `sample_hold/sah(trigger, range:, seed:)` Samples and holds this node at each rising edge of trigger (SampleHold)
 - `torn_woofer/blown_speaker(preset, seed:, only:, ...)` A damaged speaker whose cone motion drives flaps, rub, pops (TornWoofer)
@@ -83,14 +83,14 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 
 ### Delays, reverb, chorus, tremolo, feedback
 
-- `delay(time, seconds:, smooth:, ..., &block)` This node's echoes alone, time late; `dry: 1` keeps the node too
+- `delay(time, seconds:, smooth:, ..., &block)` Echoes after this node with `feedback:`; without, it is late
 - `feedback_delay(time, seconds:, smooth:, ..., &block)` #delay with a feedback insert block (see #delay)
 - `multitap/multitap_delay(*delays, name:, initial_buffer:, ...)` A multi-tap delay: one output per delay time, as a channel bundle
 - `haas(time, side:, level:)` A Haas (precedence effect) widener: one side delayed a few milliseconds
 - `ping_pong/pingpong(time, feedback:, spread:, ...)` A ping-pong delay: echoes alternate left and right (GraphNode::DelayNetwork)
 - `dual_delay/stereo_delay(left, right, feedback:, level:, ...)` A dual delay: two delay lines with their own times, feedback, and cuts
 - `tape_echo(preset, seed:, ...)` A tape echo (GraphNode::TapeEcho): repeats run through a tape sim each pass
-- `reverb(preset, output_channels:, ...)` Appends a reverb to this node (see GraphNode::Reverb)
+- `reverb(preset, output_channels:, ...)` Adds a reverb beside the dry sound, as loud; mix: 1 is only the reverb
 - `convolve/ir(impulse, mix:, wet:, ...)` Convolves this signal with an impulse response (convolution reverb)
 - `chorus/juno_chorus(mode, ...)` Appends a Juno-60-style stereo chorus (see Chorus), returning a stereo bundle
 - `phaser(preset_or_rate, ...)` A phaser (GraphNode::Phaser): moving notches from LFO-swept allpass stages
@@ -138,7 +138,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 ### Time, length, and units
 
 - `until/for(length)` Returns a node that plays this node for length, then ends, cutting it off
-- `clocked(clock)` Puts a tween on a clock: a tempo, a ratio, seconds, or a named clock
+- `clocked(clock)` Puts a tween on a clock: tempo, ratio, seconds, or name
 - `and_then(*sources)` Plays sources (other graph nodes) after this node runs out of data
 - `ringdown` Plays this node, then silence forever so effects ring out (Ringdown)
 - `sounding(hold:, fade:)` A gate that is 1 while this node makes sound (GraphNode::Sounding)
@@ -211,7 +211,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `:sq80` SQ-80 voice and patches: sq80 sq80_patches sq80_env
 - `:sampler` Sampler: bounce, slice, chop: bounce capture_audio chop sampler sfz breakbeat regions
 - `:trackers` Tracker modules: MOD, 669, S3M, XM, IT: mod_import tracker_import mod_samples
-- `:soundfonts` SoundFonts (.sf2): sf2 soundfont
+- `:soundfonts` SoundFonts (.sf2): soundfonts sf2 soundfont
 - `:loops` Loop files and tempo-following loops: loops .follow
 - `:granular` Grains and spectral stretch: .grains .stretch
 - `:signal_events` Signal events: moments of a waveform
@@ -242,7 +242,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 ### Perform
 
 - `:knobs` Knobs and snapshots: knob knobs turn link links snap snaps recall xfade learn unlearn assign unassign smooth_gesture
-- `:mixing` Levels, mute, solo, master: level pan key_level mute unmute solo unsolo mutes master master_gain monitor_gain
+- `:mixing` Levels, mute, solo, master: level pan key_level mute unmute solo unsolo mutes master master_gain monitor_gain preview_gain
 - `:mastering` Mastering presets and loudness targets: masters master render
 - `:buses` Buses, sends, sidechains: bus unbus buses feed unfeed routes sidechain sidechains
 - `:cue` CUE: audition in the phones, then launch: cue launch uncue cues cue_output cue_mix

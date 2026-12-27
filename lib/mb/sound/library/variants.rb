@@ -32,9 +32,10 @@ module MB
         def with(entry, settings)
           return entry if settings.empty?
           return KitEntry.with(entry, settings) if entry.kind == :kit
+          return effect_with(entry, settings) if entry.family == :reverb && entry.kind == :effect
           unless entry.kind == :instrument
             raise ArgumentError, "#{entry.head_path}.with: #{entry.label} is #{entry.kind == :effect ? 'an effect' : "a #{entry.kind}"}; " \
-                                 'with gives an instrument or a kit its settings for now (an effect takes them where it is used: sig.reverb(:hall, mix: 0.3))'
+                                 'with gives an instrument, a kit, or a reverb its settings for now (an effect takes them where it is used: sig.reverb(:hall, mix: 0.3))'
           end
 
           panel = entry.copy(given: {}).params
@@ -55,6 +56,27 @@ module MB
             end
           }
           entry.copy(given: Library.deep_freeze(KitEntry.merge(entry.given, given)))
+        end
+
+        # Reverb +entry+ with +settings+ (#reverb's options, plain values) on
+        # top of the preset's: `fx :pad, L.fx.hall.with(decay: 3)`.  Its knobs
+        # on a track start where they say.
+        def effect_with(entry, settings)
+          own = GraphNode::Reverb::OldLevels::OWN
+          bad = settings.keys - GraphNode::Reverb::OPTIONS - (settings[:makeup].equal?(own) ? [:makeup] : [])
+          raise ArgumentError, "#{entry.head_path} has no setting #{bad[0].inspect}#{Library.suggest(bad[0], GraphNode::Reverb::OPTIONS)}" unless bad.empty?
+          settings.each { |k, v|
+            next if v.equal?(own) || MB::Sound::RubyValue.text(v)
+            raise ArgumentError, "#{entry.head_path}.with(#{k}: ...) takes a plain value (3, -6.db, 250.ms; got #{v.inspect}); a signal goes in a block: fx :track, ->(s) { s.reverb(#{entry.name.inspect}, #{k}: ...) }"
+          }
+          given = entry.given.merge(settings)
+          base = entry.given.empty? ? entry.settings : Library.index.lookup(:reverb, entry.name, note: false)&.settings || entry.settings
+          if given[:makeup].equal?(own) && !base.key?(:makeup) && entry.shelf&.shipped?
+            base = GraphNode::Reverb.old_levels(entry.name, base)
+          elsif given.key?(:mix) && ![base, given].any? { |s| s[:makeup].equal?(own) }
+            base = base.except(:wet, :dry) # (a mix takes the place of the preset's balance)
+          end
+          entry.copy(given: Library.deep_freeze(given), settings: base.merge(given))
         end
 
         # +settings+ with each path in it (`'filter/drive': 2`, as the
@@ -174,6 +196,7 @@ module MB
         # (Session::Container#override), which places them as cells.
         # Raises ArgumentError for named nodes' values outside a track.
         def prepare(entry, kwargs)
+          return entry.given.merge(kwargs) if entry.kind == :effect
           panel, inner = split(entry)
           unless panel.empty?
             free = panel.reject { |k, _| kwargs.key?(k) }

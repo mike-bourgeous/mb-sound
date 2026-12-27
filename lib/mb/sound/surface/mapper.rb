@@ -369,7 +369,7 @@ module MB
         end
 
         # What encoder 8 turns in a track focus, in words ("phones", "cue
-        # mix", "master gain").
+        # mix", "preview gain", "master gain").
         def master_encoder_name = master_encoder.to_s.tr('_', ' ')
 
         # The encoder bound now on column +n+ (a SessionSide::Binding), or
@@ -448,6 +448,7 @@ module MB
           @taps = []
           @last_state = -Float::INFINITY
           @user_held = {}
+          @together = nil # (knobs that one hand moved together: #turn_joints)
           @message = nil
           @messages = []
           @out = out
@@ -565,8 +566,13 @@ module MB
               if (v = @pending.delete(k))
                 side_preview(k, v)
               end
-              enqueue { commit(k) }
             end
+            if @together && (all = @together & due).length > 1
+              @together = nil
+              due -= all
+              enqueue { commit_together(all) }
+            end
+            due.each { |k| enqueue { commit(k) } }
           end
           follow_faders(now)
           level_let_go(now) if @level_hand
@@ -928,7 +934,10 @@ module MB
               return unless move_place(was, [pi, sub], key = page_key(p, sub), lost)
 
               @subs[pi] = lost || key
-              list[sub]&.bindings&.each_with_index { |b, k| faders[k + 1] = encoders[k + 1] = b }
+              if (c = list[sub])
+                c.bindings.each_with_index { |b, k| faders[k + 1] = b }
+                (c.encoders || c.bindings).each_with_index { |b, k| encoders[k + 1] = b }
+              end
             else
               label = ->(k) { Session::Name[k].leaf.to_s }
               p.faders.each { |n, k| faders[n] = SessionSide::Binding.new(knob: k, label: label.(k), param: nil) }
@@ -1175,10 +1184,11 @@ module MB
         end
 
         # What encoder 8 shows in a track focus: MIX page 2 the cue mix,
-        # page 4 the master gain, else the phones.
+        # page 3 the preview gain, page 4 the master gain, else the phones.
         def master_encoder_position
           case master_encoder
           when :cue_mix then @side.position(:cue_mix)
+          when :preview_gain then @side.preview_gain_position
           when :master_gain then @side.master_gain_position
           else @side.position(:phones)
           end
@@ -1187,7 +1197,7 @@ module MB
         def master_encoder
           return :phones unless @focus.name == :mix
 
-          { 1 => :cue_mix, 3 => :master_gain }.fetch(@page_index, :phones)
+          { 1 => :cue_mix, 2 => :preview_gain, 3 => :master_gain }.fetch(@page_index, :phones)
         end
 
         # The controller layer's hooks (live knobs M2; SurfaceMethods
@@ -1229,6 +1239,7 @@ module MB
         def move(e)
           c = e.control
           n = c.index
+          return turn_joints(e) if c.encoder? && e.shift && joints?
           # (a fader moved under SHIFT is where the hand left it: #shift_up)
           @shift_at[c.id] = e.value if n != 8 && @shift_at&.key?(c.id)
           if n == 8 && c.encoder? && e.shift
@@ -1237,7 +1248,7 @@ module MB
             return
           end
           @enc8 = e.value if n == 8 && c.encoder?
-          return master(c, e.value) if n == 8 && @focus.tracks?
+          return master(c, e.value, e.from) if n == 8 && @focus.tracks?
           return level_turn(e) if n == 8 && c.fader? && level_move?(e)
 
           b = @lock.synchronize { (c.fader? ? @bindings[:faders] : @bindings[:encoders])[n] }
@@ -1264,13 +1275,34 @@ module MB
           end
           # (the column's other control on the same param follows: a ring at
           # once, a motor fader once the encoder is still: #follow_faders)
-          if !@focus.tracks? && !@mod # (a track focus's encoder is another param; MOD's a cable)
+          if !@focus.tracks? && !@mod && !joints? # (a track focus's encoder is another param; MOD's a cable, a curve's its joint)
             if c.fader?
               @model.set(ENCODER_IDS[n], e.value)
             else
               @lock.synchronize { @follow[n] = [t, e.value] }
             end
           end
+        end
+
+        # True where DESIGN shows a drawn curve's points: the encoders are the
+        # joints between them.
+        public def joints? = !@focus.tracks? && !@mod && !columns_page&.encoders.nil?
+
+        # SHIFT + an encoder on a curve's page: every joint of the page goes where
+        # this one does, in one gesture (one undo step).
+        def turn_joints(e)
+          list = @lock.synchronize { @bindings[:encoders].values }.filter_map(&:knob)
+          return if list.empty?
+          @lost = nil
+          t = e.time || @clock.call
+          list.each { |k| preview(k, e.value, t) }
+          @lock.synchronize do
+            list.each { |k| @gestures[k] = @touched[k] = t }
+            @together = list
+            @gesture_due = t + GAP if t + GAP < @gesture_due
+          end
+          b = @lock.synchronize { @bindings[:encoders] }
+          b.each_key { |n| @model.set(ENCODER_IDS[n], e.value) unless n == e.control.index }
         end
 
         # A move of a param no knob drives yet (SessionSide::Binding#bind):
@@ -1455,7 +1487,8 @@ module MB
           nil
         end
 
-        def master(c, v)
+        # +from+: what the control showed before this move.
+        def master(c, v, from = nil)
           if c.fader?
             @side.level_position = v
             @dim = nil
@@ -1463,10 +1496,22 @@ module MB
             return
           end
           case @focus.tracks? ? master_encoder : :phones
-          when :master_gain then @side.master_gain_position = v
+          when :preview_gain, :master_gain then master_gain_turn(v, from)
           when :cue_mix then @side.preview(:cue_mix, v) if @side.position(:cue_mix)
           else @side.preview(:phones, v) if @side.position(:phones)
           end
+        end
+
+        # A gain on encoder 8, by as much as the encoder turned from where it
+        # is: what the unit shows can be another page's value, or older than
+        # a gain typed in the console, and taking it as the gain jumped the
+        # speakers (up to 30 dB; #poll_master puts the ring right after).
+        def master_gain_turn(v, from)
+          at = master_encoder_position
+          to = (at + v - (from || v)).clamp(0.0, 1.0)
+          return if to == at
+
+          master_encoder == :preview_gain ? @side.preview_gain_position = to : @side.master_gain_position = to
         end
 
         # SHIFT + encoder 8: the tempo by the encoder's change (0.1 BPM per
@@ -2067,10 +2112,24 @@ module MB
           @level_text = @side.level_text if @side.respond_to?(:level_text)
           return unless @focus.tracks? # (DESIGN's fader 8 is a column's)
 
+          poll_master_encoder
+
           v = @side.level_position
           return if v.nil? || ((@model.value(:fader8) || -1) - v).abs <= 0.5 / 1024
 
           @model.set(:fader8, v)
+        end
+
+        # Encoder 8 follows a gain it turns, whatever set it (Model#set waits
+        # for a hand).
+        def poll_master_encoder
+          return unless %i[preview_gain master_gain].include?(master_encoder)
+
+          v = master_encoder_position
+          return if v.nil? || ((@model.value(:encoder8) || -1) - v).abs <= 0.5 / 1024
+
+          @enc8 = v
+          @model.set(:encoder8, v)
         end
 
         # One console line per listening-level gesture (fader 8), GAP after
@@ -2206,6 +2265,14 @@ module MB
           @side.commit(knob)
         rescue StandardError => e
           say_error(knob, e)
+          nil
+        end
+
+        # The end of one gesture of several knobs (#turn_joints).
+        def commit_together(knobs)
+          @side.commit_together(knobs)
+        rescue StandardError => e
+          say_error(knobs.first, e)
           nil
         end
 

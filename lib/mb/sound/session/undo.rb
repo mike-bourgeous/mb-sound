@@ -56,7 +56,10 @@ module MB
 
         # A graph a cancelled change would have started (see
         # #restore_superseded), standing in for a Player in a PlayerState.
-        PendingGraph = Data.define(:input, :description, :timeline_nodes, :container)
+        PendingGraph = Data.define(:input, :description, :timeline_nodes, :container) do
+          # (a rebuild of a track: in the mix, never a `play` beside it; Aside)
+          def aside = nil
+        end
 
         # How undo snapshots and restores one subject type: +snapshot+ and
         # +restore+ name Session methods, called as
@@ -121,14 +124,16 @@ module MB
         # cancelled (a step that undid queued changes, a `cancel queued:`,
         # or a command that superseded or dropped queued changes of earlier
         # commands), which reverting the step issues again.  +audition+ is true
-        # for the steps a foreground `play` makes (see #note_audition).
-        Step = Struct.new(:label, :changes, :extras, :cancelled, :line, :audition, keyword_init: true) do
+        # for the steps a foreground `play` makes (see #note_audition).  +waited+
+        # is true for one that puts back a line `undo` took back, which was no
+        # step (LaterLines); +order+ is its place among what was typed.
+        Step = Struct.new(:label, :changes, :extras, :cancelled, :line, :audition, :waited, :order, keyword_init: true) do
           # The label and where the step's changes land, e.g. "go :drop
           # lands 9:1".
           def to_s
             stamps = changes.map { |c| c.lands || c.entry&.lands }.compact
             where = stamps.empty? ? '' : " lands #{stamps.min_by { |st| st.pos || 0 }}"
-            where = ' (cancelled)' if stamps.empty? && cancelled
+            where = ' (cancelled)' if stamps.empty? && (cancelled || waited)
             "#{label}#{where}"
           end
 
@@ -144,6 +149,12 @@ module MB
         # The undo steps, oldest first.
         def undo_steps
           @undo_lock.synchronize { @undo_stack.dup }
+        end
+
+        # What `changes` lists: the undo steps, and after them the lines that
+        # wait for their bar, which `undo` takes back too.
+        def undo_list
+          undo_steps + later_lines.sort_by(&:seq).map { |l| Step.new(label: "#{l.label} lands #{l.lands}", changes: [], extras: []) }
         end
 
         # The redo steps, most recently undone last.
@@ -284,22 +295,25 @@ module MB
           return if source == :undo
 
           @undo_lock.synchronize {
-            @undo_stack << Step.new(label: label, changes: changes, extras: extras, cancelled: cancelled, line: changes.first&.entry&.line, audition: Session.context&.audition)
-            @redo_stack.clear
+            @undo_stack << Step.new(label: label, changes: changes, extras: extras, cancelled: cancelled, line: changes.first&.entry&.line, audition: Session.context&.audition,
+                                    order: @journal.last_seq)
+            @redo_stack.clear unless landing_line? # (nobody typed anything then)
           }
           prune_steps
         end
 
-        # Drops the oldest steps beyond UNDO_LIMIT or RETIRED_GRAPH_LIMIT.
+        # Drops the oldest steps beyond UNDO_LIMIT or RETIRED_GRAPH_LIMIT, never
+        # the newest, whatever it holds (an `outro` that canceled nine parts).
         def prune_steps
           live = live_inputs
           @undo_lock.synchronize {
             [@undo_stack, @redo_stack].each do |stack|
               stack.shift while stack.length > UNDO_LIMIT
             end
-            while retired_inputs(@undo_stack + @redo_stack, live).length > RETIRED_GRAPH_LIMIT
-              stack = @undo_stack.empty? ? @redo_stack : @undo_stack
-              break if stack.empty?
+            newest = [@redo_stack.last, @undo_stack.last].compact.max_by { |st| st.order || 0 }
+            limit = MB::M.max(RETIRED_GRAPH_LIMIT, retired_inputs([newest].compact, live).length)
+            while retired_inputs(@undo_stack + @redo_stack, live).length > limit
+              stack = [@undo_stack, @redo_stack].find { |l| !l.empty? && !l.first.equal?(newest) } or break
               stack.shift
             end
             @undo_inputs = held_inputs(@undo_stack + @redo_stack).freeze
@@ -336,20 +350,38 @@ module MB
 
         # Pops up to +count+ steps from +from+, launches the state from
         # before each one (cancelling changes that haven't landed), and
-        # pushes the steps that do the reverse onto +to+.
+        # pushes the steps that do the reverse onto +to+.  An `undo` first takes
+        # back a line that waits for its bar, if that was typed last (LaterLines).
         def shift_steps(from, to, verb, count, at, start_time)
           reverses = []
           count.times do
-            sink_left_turns if from.equal?(@undo_stack)
+            undoes = from.equal?(@undo_stack)
+            if undoes && (l = last_typed_line)
+              reverse = Step.new(label: "undo #{l.label}", changes: [], extras: [[Cancels::Step.new(self, [l].select(&:take_out)), true, false]], waited: true, line: Take.current_line_id)
+              @undo_lock.synchronize { to << reverse }
+              reverses << reverse
+              next
+            end
+            sink_left_turns if undoes
             step = @undo_lock.synchronize { from.pop }
             break if step.nil?
 
             reverse = revert_step(step, verb, at, start_time)
-            @undo_lock.synchronize { to << reverse }
+            reverse.order = @journal.last_seq
+            # (a line that waits again is no undo step)
+            @undo_lock.synchronize { to << reverse } unless step.waited
             reverses << reverse
           end
           prune_steps
           reverses.empty? ? nil : reverses
+        end
+
+        # The line that waits and was typed after everything the undo list has, or
+        # nil.  In a scheduled block, none is.
+        def last_typed_line
+          return nil if Session.context&.source == :schedule
+          l = @render_lock.synchronize { @later_lines.max_by(&:seq) } or return nil
+          l if @undo_lock.synchronize { @undo_stack.all? { |st| (st.order || 0) < l.seq } }
         end
 
         # Puts the turns and cable edits at the top of the undo list that were made
@@ -451,7 +483,7 @@ module MB
                  end
 
           restores = []
-          reissues = step.cancelled ? step.cancelled.dup : []
+          reissues = issued_again(step)
           Session.with_perform(source: :undo) do
             # The newest carrying rebuild (a redefinition) the step
             # superseded, for each player name
@@ -546,7 +578,7 @@ module MB
           follows = c.follows && current_issue(c.follows)
           c.cable.prepare!(locked: method(:with_render_lock), again: true) if c.cable&.member? && !c.cable.attached?
           c.reissued = change(c.kind, c.subject, time, data: c.entry.data, undoes: c.seq, starts: c.starts, graph: c.graph, split: c.split, spill: c.spill,
-                              follows: follows, knob: c.knob, restores: c.restores, &c.action)
+                              follows: follows, knob: c.knob, restores: c.restores, rest: c.rest, &c.action)
           c.reissued.carries = c.carries
           c.reissued.clip = c.clip
           c.reissued.container = c.container
@@ -596,7 +628,8 @@ module MB
           look_at_drones(subject.name) if spill
           # (+graph+: kept in step with shared nodes while it waits, see
           # Strip#catch_up_waiting)
-          change(:restore, subject.name, time, data: {}, undoes: (original || superseded).seq, starts: state.player.timeline_nodes, graph: superseded.graph) { |t|
+          change(:restore, subject.name, time, data: {}, undoes: (original || superseded).seq, starts: state.player.timeline_nodes, graph: superseded.graph,
+                 rest: rest_in_state(state)) { |t|
             restore_player(subject.name, state, t, spill: spill)
           }.tap { |c| c.container = superseded.container }
         end
@@ -671,7 +704,11 @@ module MB
           spill = !!first.spill
           look_at_drones(subject.name) if spill
           sound = later ? later.container : state.player&.container if known && swaps
-          c = change(:restore, subject.name, time, data: {}, undoes: first.seq, starts: (state.player.timeline_nodes if known && swaps && state.player)) { |t|
+          # (+first+ may not have landed: a replay's lines run ahead)
+          rest = if known then rest_in_state(swaps ? state : changed_state(list), all: state)
+                 else @render_lock.synchronize { rest_before(subject.name, first) } || false
+                 end
+          c = change(:restore, subject.name, time, data: {}, undoes: first.seq, starts: (state.player.timeline_nodes if known && swaps && state.player), rest: rest) { |t|
             state = changed_state(list) || first.before
             restore_player(subject.name, state, t, spill: spill, graph: changed_graph?(list) && !later&.lands)
             list = first = state = later = nil # (this change stays in the redo list: no more graphs with it than #held_inputs counts)
@@ -703,6 +740,14 @@ module MB
             st.stopped = nil if after.stopped.equal?(before.stopped)
             st.clips = before.clips.reject { |n, clip| after.clips[n].equal?(clip) }
           }
+        end
+
+        # What Change#rest is for a change that puts back PlayerState +state+: the
+        # silent clip its player's sources play, false for another or none, nil
+        # where it touches no clip.  +all+: the whole state it is a part of.
+        def rest_in_state(state, all: state)
+          return nil if state.nil? || (state.clips.empty? && !state.equal?(all))
+          rest_in(all.clips.select { |n, _| n.port }.values)
         end
 
         # The start of a graph that waited as change +original+ landed
@@ -750,7 +795,7 @@ module MB
                 # the fade)
                 old = state.player
                 unless revive_ringing(name, time, input: old.input) || revive_fading(name, nil, input: old.input)
-                  start_player(name: name, input: old.input, description: old.description, timeline_nodes: old.timeline_nodes, start: time, fade: declick, container: old.container)
+                  start_player(name: name, input: old.input, description: old.description, timeline_nodes: old.timeline_nodes, start: time, fade: declick, container: old.container, aside: old.aside)
                   # (a held track's clip comes back with its next note)
                   old.timeline_nodes.each { |n| n.join_in(at_start: true) if n.is_a?(MIDI::ClipSource) || n.is_a?(MIDI::Transform::Place) } unless @held_tracks.include?(name) || struck?(old.input)
                 end

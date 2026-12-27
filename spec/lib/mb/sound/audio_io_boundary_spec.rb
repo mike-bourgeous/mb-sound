@@ -10,7 +10,7 @@ require_relative '../../../support/boundary_check'
 module AudioIOBoundary
   FILES = (
     %w[array_input background_output concealment device_input device_output exit_close ffmpeg_input ffmpeg_log ffmpeg_output
-       input_buffer_wrapper output_buffer_wrapper io_base io_input io_output jack null_input null_output device_output/queue_rule reconnector].map { |f| "mb/sound/#{f}.rb" } +
+       input_buffer_wrapper output_buffer_wrapper io_base io_input io_output jack null_input null_output device_output/queue_rule device_output/dropout_log reconnector].map { |f| "mb/sound/#{f}.rb" } +
     %w[event event_log source file_source live_source input output connection_wait ports virtual_input midi_file control_map realtime_reader tempo_map bridge].map { |f| "mb/sound/midi/#{f}.rb" }
   ).freeze
 

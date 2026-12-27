@@ -49,8 +49,9 @@ module MB
         # cap fade begins (nil for Master::MAX_TAIL_SECONDS, Float::INFINITY
         # for none; see #end_after).  +keys+: the keys still down play on until
         # they are let go (Arrangement::OneSynth#leave_rest), and +cap_from+ is
-        # the session frame the tail counts from then.
-        Ring = Struct.new(:stop_frame, :quiet, :sources, :capped, :active, :choke, :spill, :max_tail, :keys, :cap_from, :holds, :stay, keyword_init: true)
+        # the session frame the tail counts from then.  +hush+: a play's
+        # PlaybackEnd::Quiet (#ring_over?), which is gone when it ends.
+        Ring = Struct.new(:stop_frame, :quiet, :sources, :capped, :active, :choke, :spill, :max_tail, :keys, :cap_from, :holds, :stay, :hush, keyword_init: true)
 
         # Ends the players named +name+ once every node of +nodes+ (nodes
         # with #ended?: a file's GraphNode::Ringdown, a Synth playing a MIDI
@@ -67,7 +68,11 @@ module MB
         # leaving the end to the render's own limit, as Library::Bench's
         # effect renders do) and is kept stopped when it sleeps.  Returns
         # the number of players marked.
-        def end_after(name, nodes, max_tail: Master::MAX_TAIL_SECONDS)
+        #
+        # +hush+ (a PlaybackEnd::Quiet, a play's) says how long is quiet
+        # enough and asks what its effects still hold; the player is then
+        # gone, as one whose graph ended, not kept for #resume.
+        def end_after(name, nodes, max_tail: Master::MAX_TAIL_SECONDS, hush: nil)
           nodes = nodes.to_a
           return 0 if nodes.empty?
           raise ArgumentError, "end_after needs nodes with #ended? (got #{nodes.reject { |n| n.respond_to?(:ended?) }.map(&:class).uniq.join(', ')})" unless nodes.all? { |n| n.respond_to?(:ended?) }
@@ -77,7 +82,7 @@ module MB
           @render_lock.synchronize {
             @mutex.synchronize {
               list = @players.each_value.select { |p| p.name == name && p.ring.nil? }
-              list.each { |p| p.ends_after = nodes.dup.freeze; p.ends_tail = tail }
+              list.each { |p| p.ends_after = nodes.dup.freeze; p.ends_tail = tail; p.ends_quiet = hush }
               list.length
             }
           }
@@ -137,13 +142,37 @@ module MB
         # frame +frame+, returning its QuietRun.  Quiet means below
         # QuietRun::QUIET in the mix, after the master gain (as the
         # script's ring-down measured it before, on the mix).
+        #
+        # A play's is quiet at that level before any gain: it goes beside the
+        # mix, whatever the master is at.
         def start_quiet_ring(p, frame)
-          g = @master_gain.to_f
+          hush = p.ends_quiet
+          g = hush ? 1 : @master_gain.to_f
           loud = g > 0 && g != 1 ? QuietRun.float_at_least(QuietRun::QUIET / g) : QuietRun::QUIET_LOUD
-          quiet = QuietRun.new((RING_QUIET_SECONDS * output.sample_rate).round, loud: loud, from: frame)
-          p.ring = Ring.new(stop_frame: frame, quiet: quiet, sources: [], capped: false, active: true, choke: false, spill: false, max_tail: p.ends_tail)
+          quiet = QuietRun.new(((hush&.seconds || RING_QUIET_SECONDS) * output.sample_rate).round, loud: loud, from: frame)
+          p.ring = Ring.new(stop_frame: frame, quiet: quiet, sources: [], capped: false, active: true, choke: false, spill: false, max_tail: p.ends_tail, hush: hush)
           p.ends_after = nil
           quiet
+        end
+
+        # True if ringing player +p+ is over at session frame +frame+, where its
+        # quiet stretch completes: always, but for a play (Ring#hush) whose
+        # delays still hold a sound to come, which listens for as long again.
+        def ring_over?(p, frame)
+          hush = p.ring.hush
+          return true if hush.nil? || hush.empty?
+
+          p.ring.quiet.reset(frame)
+          false
+        end
+
+        # Ends ringing player +p+ at session frame +frame+: kept stopped, or gone
+        # (Ring#hush).
+        def ring_slept(p, frame, rate)
+          return retire(p, at: frame) if p.ring.hush
+
+          note_rung_out(p, frame, rate)
+          retire(p, keep: true, at: frame)
         end
 
         # Silences a ringing player's clips at its stop time, in the buffer

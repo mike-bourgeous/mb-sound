@@ -51,7 +51,7 @@ module MB
         include SampleRateHelper
         include OctaveRange
         # (its antialiasing state moves to a rebuilt shaper: #carry_adopt)
-        node_traits memory: :short, carry: :adopt
+        node_traits memory: :short, carry: :adopt, slept: :slept
 
         # Declared parameters (live knobs M5; GraphNode::Declared), each from
         # the next block on: the ends of the input and output ranges, and what
@@ -74,8 +74,11 @@ module MB
         param :cycles, -> { (0.5..12.0).at(3.0) }, role: :shape, deliver: true, pace: CURVE_PACE, place: [:cycles], description: 'How often the curve swings',
           read: -> { @curve_options[:cycles]&.to_f }, write: ->(v) { turn_curve(:cycles, v) }
         option :edges, ->(node) { node.edge_choices }, role: :shape, description: 'What the curve does past its ends', read: -> { @edges unless @whole_call }, write: ->(e) { @edges = e; refresh }
-        option :symmetric, [false, true], role: :shape, description: 'The same curve below zero, upside down', read: -> { @symmetric unless @whole_call }, write: ->(on) { @symmetric = on; refresh }
+        option :symmetric, [false, true], role: :shape, description: 'The same curve below zero, upside down', read: -> { @symmetric unless @whole_call || @below }, write: ->(on) { @symmetric = on; refresh }
         option :antialias, [true, false], role: :tone, place: { nil => :antialias, aease: nil, ashape_curve: nil }, description: 'Antialiased (half a sample late), or plain', read: -> { @antialias unless @whole_call }, write: ->(on) { @antialias = on; refresh }
+        # (the points of a drawn curve, each move faded over #fade_length)
+        MB::Sound::Curve::Handles.declare(self, :curve)
+        exempt :points, 'what its points are, where its call draws the curve another way (Curve#lfo, MapNode)'
         exempt :range, :input, :output, 'their ends: in_low, in_high, out_low, out_high'
         exempt :written, 'how the call said its curve'
         exempt :branch, 'its source, as the cable that makes it reads it (MapNode)'
@@ -118,14 +121,23 @@ module MB
         # +input+ (nil for the curve's own) to +output+ (Ranges; a number n
         # means 0..n) with +edges+ (see the class description).  +branch+ is
         # +source+'s sampler where the caller has one, and +reading+ how the
-        # curve reads it (a Curve::Reading::Signal).
-        def initialize(source, curve:, input: nil, output: nil, edges: :clamp, symmetric: false, antialias: true, written: nil, branch: nil, reading: nil)
+        # curve reads it (a Curve::Reading::Signal).  +points+ is the curve's
+        # points where they turn (Curve::Handles) and a Proc that reads the curve
+        # they make as +reading+ does; false: they don't turn here.
+        def initialize(source, curve:, input: nil, output: nil, edges: :clamp, symmetric: false, antialias: true, written: nil, branch: nil, reading: nil, points: nil)
           @source = branch || source.get_sampler
           @reads_real = !branch.nil? # (a cable reads a complex source's real part: MapNode)
           @sample_rate = @source.sample_rate
           @curve = curve.is_a?(MB::Sound::Curve) ? curve : MB::Sound::Curve.from(curve)
           raise ArgumentError, 'A curve shaper needs a curve' if @curve.nil?
-          @reading = reading || MB::Sound::Curve::Reading.signal(@curve, source, input: input, call: antialias ? :ease : :aease)
+          given = @curve
+          read = ->(c) { MB::Sound::Curve::Reading.signal(c, source, input: input, call: antialias ? :ease : :aease) }
+          @reading = reading || read.(@curve)
+          points = [MB::Sound::Curve::Handles.for(given), read] if points.nil? && reading.nil? && given.points
+          (@handles, @shared), @redraw = points
+          @seen = 0        # (Handles#turns at the last #redraw)
+          @left = 0        # (samples of a fade from @was to come)
+          @was = nil       # (what the curve was: #look)
           @curve = @reading.curve
           input = @reading.input
           @convert = !@reading.convert.nil?
@@ -146,14 +158,15 @@ module MB
           @steady_in = nil
           @symmetric = !!symmetric
           @antialias = !!antialias
-          if symmetric && input.nil? && @curve.domain.begin != 0
+          @below = input.nil? && @curve.domain.begin < 0
+          if symmetric && @below
             raise ArgumentError, "A symmetric curve shaper reads a curve from 0 up (this one starts at #{@curve.domain.begin}; in: gives another range)"
           end
           @input = input ? CurveShaper.range(input, 'input') : CurveShaper.own_input(@curve)
+          @stretched = !input.nil? # (over a range of its own, whatever its x)
           # (a phase goes round: what joins the points sees the first after the last)
-          if @curve.points && @curve.through? && (@edges == :wrap || (@input == (0.0..1.0) && CurveShaper.phase?(source)))
-            @curve = @curve.closed
-          end
+          @phase = @curve.points && CurveShaper.phase?(source)
+          @curve = @curve.closed if @curve.points && @curve.through? && (@edges == :wrap || (@phase && @input == (0.0..1.0)))
           @code_input = @input
           @output = CurveShaper.range(output || (0.0..1.0), 'output')
 
@@ -190,8 +203,85 @@ module MB
           return if lo == x.begin && hi == x.end
           hi = lo + [lo.abs, 1.0].max * 1e-6 if i < 2 && lo == hi
           i < 2 ? @input = lo..hi : @output = lo..hi
+          @stretched = true if i < 2
           refresh
         end
+
+        # The points of its drawn curve (Curve::Handles), or nil (none, or
+        # another node's: a unison's copies follow the first).
+        def curve_handles = (@handles unless @shared)
+
+        # Samples over which it fades from what the curve was before a point
+        # moved, and from one curve to the next at least.
+        def fade_length = (0.01 * @sample_rate).round
+
+        # What #refresh works out, and the antialiasing state.
+        LOOK = %i[@curve @whole @plain_curve @plain_lo @plain_scale @in_lo @in_scale @out_lo @out_scale @params @ease_kind @state].freeze
+        private_constant :LOOK
+
+        def look = LOOK.map { |iv| instance_variable_get(iv) }
+        def look=(values)
+          LOOK.each_with_index { |iv, i| instance_variable_set(iv, values[i]) }
+        end
+        private :look, :look=
+
+        # (NodeTraits: a voice that slept) What turned meanwhile is there from the
+        # next sample, with no fade from what played before.
+        def slept(_frames)
+          @played = false
+          @was = nil
+          @left = 0
+        end
+
+        # The curve its points make now, before a block: faded to, unless
+        # nothing has played yet.
+        def follow_points
+          first = !@played
+          @played = true
+          return if @left > 0 || @seen == @handles.turns
+          @seen = @handles.turns
+          was = look
+          r = @redraw.(@handles.curve)
+          curve = r.is_a?(MB::Sound::Curve) ? r : r.curve
+          round = @edges == :wrap || (@phase && (@stretched ? @input : CurveShaper.own_input(curve)) == (0.0..1.0))
+          curve = curve.closed if curve.points && curve.through? && round
+          @curve = curve
+          @input = CurveShaper.own_input(curve) unless @stretched
+          refresh
+          # (the state's inputs are in shares of the range)
+          lo, scale = was.values_at(5, 6)
+          @state = @state.each_with_index.map { |x, i| i < 3 ? (x / scale + lo - @in_lo) * @in_scale : x } unless lo == @in_lo && scale == @in_scale
+          return if first
+          @state = @state.dup
+          @was = was
+          @left = fade_length
+        end
+        private :follow_points
+
+        # Adds what the curve was to +out+ (the samples it makes of +data+ now),
+        # over the rest of the fade.
+        def fade_points(out, data)
+          now = look
+          self.look = @was
+          before = Numo::SFloat.zeros(data.length)
+          before[0..] = data
+          if @antialias
+            @reading.convert!(before) if @convert
+            p = @params
+            before = Kernels.shape_curve(before.inplace!, p[:form], p[:coeffs], p[:ti], p[:tfl], p[:tfr], p[:map], p[:edges], @symmetric, @state).not_inplace!
+          else
+            before[0..] = plain(data)
+          end
+          @was = look
+          n = fade_length
+          part = ((Numo::SFloat.new(data.length).seq + (n - @left + 1)) / n).clip(0, 1)
+          @left -= data.length
+          @was = nil if @left <= 0
+          self.look = now
+          out[0..] = before + (out - before) * part
+          out
+        end
+        private :fade_points
 
         # Another curve (a name, a Curve), from the next block on.
         def curve=(curve)
@@ -233,6 +323,8 @@ module MB
         # Call +c+ with its ranges and curve, for printing
         # (Session::Container): `ease(:sine, in: -1.0..1.0)`.
         def print_setting_call(c, values)
+          c = print_points(c, values) || c
+          return c if c.name == :lfo
           return nil unless %i[ease shape_curve aease ashape_curve].include?(c.name)
           kwargs = c.kwargs.dup
           %i[in out].each { |k|
@@ -255,6 +347,15 @@ module MB
           args = [values[:curve], *args.drop(1)] if values[:curve] && values[:curve] != (args[0] || :smoothstep)
           c.dup.tap { |d| d.args = args; d.kwargs = kwargs }
         end
+
+        # Call +c+ with its drawn curve as +values+ have its points.
+        def print_points(c, values)
+          return nil if @handles.nil?
+          curve = @handles.printed(values, :curve)
+          return c.dup.tap { |d| d.receiver = curve } if c.name == :lfo && c.receiver.is_a?(MB::Sound::Curve)
+          c.dup.tap { |d| d.args = [curve, *c.args.drop(1)] } if c.args[0].is_a?(MB::Sound::Curve)
+        end
+        private :print_points
 
         # (a builder's settings are its own to show, chebyshev's amounts)
         def param_info = @follows ? super.except(*@follows[0].map(&:setting)).freeze : super
@@ -333,6 +434,7 @@ module MB
 
         def sample(count)
           follow_settings(count) if @follows
+          follow_points if @handles
           data = @source.sample(count)
           return nil if data.nil?
           if data.is_a?(Numo::SComplex) || data.is_a?(Numo::DComplex)
@@ -349,12 +451,13 @@ module MB
             # returned while it lasts, instead of shaping every sample again
             # (fuse-more-1: plain shapers on note values ran per voice per
             # buffer through Numo)
-            if @steady_in.match?(data)
+            if @left <= 0 && @steady_in.match?(data)
               return @steady_out if @steady_out
 
               plain_into(@buf, data)
               return @steady_out = @buf.dup.freeze
             end
+            return fade_points(@buf.tap { |b| plain_into(b, data) }, data) if @left > 0
             @steady_in.set(data)
             @steady_out = nil
 
@@ -365,7 +468,8 @@ module MB
           @buf[0..] = data unless MB::Sound::Kernels.copy(@buf, data)
           @reading.convert!(@buf) if @convert
           p = @params
-          Kernels.shape_curve(@buf.inplace!, p[:form], p[:coeffs], p[:ti], p[:tfl], p[:tfr], p[:map], p[:edges], @symmetric, @state).not_inplace!
+          out = Kernels.shape_curve(@buf.inplace!, p[:form], p[:coeffs], p[:ti], p[:tfl], p[:tfr], p[:map], p[:edges], @symmetric, @state).not_inplace!
+          @left > 0 ? fade_points(out, data) : out
         end
 
         # True once where the knob it reads has another range or scale now.

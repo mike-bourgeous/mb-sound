@@ -210,6 +210,9 @@ module MB
           first = missing.first
           armed = missing.select { |n| arms.key?(n) }
           return "; #{armed.map(&:inspect).join(', ')} #{armed.length == 1 ? 'is' : 'are'} armed from the keyboard: disarm #{armed.map(&:inspect).join(', ')} takes the keys off" unless armed.empty?
+          if (k = @session.knob_called(first)) && k.mode == :follow
+            return "; it follows what `turn` gave it until you turn it to a number (turn #{k.name.inspect}, #{k.typed_text(MB::M.sigfigs(k.stepped_value(k.latest_value), 4))}) or undo"
+          end
           return Form.suggest(first, tracks.keys) unless tracks.key?(first) || first.to_s.empty?
           Form.suggest(first, wired.keys)
         end
