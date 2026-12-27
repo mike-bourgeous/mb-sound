@@ -120,6 +120,9 @@ module MB
             @kept_out.clear
             silent = @clip_held || (@mode == :hands && !@down.empty?)
             @kept_out.update(sounding) if silent
+            # (a key that the clip holds too is one note, and stays one)
+            both = silent || @mode == :all ? NONE : @down.keys & sounding.keys
+            both.each { |k| @joined[k] = true }
             # (nil while there is nothing to keep apart, as #merge has it)
             @clip = @down.empty? && !@clip_held ? nil : (silent ? {} : sounding.dup)
             now = @hands.player_frame
@@ -127,7 +130,8 @@ module MB
               ago = frame && now ? Rational(now - frame, @hands.sample_rate.to_i) : KEYS_BEFORE
               MIDI::Event.note_on(n, velocity, channel: ch, time: time - MB::M.max(ago, 0))
             }
-            (down + (silent ? [] : events)).sort_by.with_index { |e, i| [e.time, i] }
+            list = (down + (silent ? [] : events)).sort_by.with_index { |e, i| [e.time, i] }
+            both.empty? || @mode == :out ? list : as_one(list, both)
           end
 
           # Seconds before the landing that #past has a key begin whose time isn't
@@ -235,6 +239,20 @@ module MB
               end
             }
             out
+          end
+
+          # The events +list+ of the clip and the keys with the notes +both+ have
+          # as #mix plays them: a strike ends the one before, and the note ends
+          # once nothing holds it.
+          def as_one(list, both)
+            holds = both.to_h { |k| [k, 0] }
+            list.flat_map { |e|
+              n = holds[k = [e.channel, e.note]] if e.note?
+              next [e] if n.nil?
+              holds[k] = e.note_on? ? n + 1 : n - 1
+              next n > 1 ? [] : [e] unless e.note_on?
+              n > 0 ? [MIDI::Event.note_off(e.note, channel: e.channel, time: e.time), e] : [e]
+            }
           end
 
           def turn_clip(time, out)

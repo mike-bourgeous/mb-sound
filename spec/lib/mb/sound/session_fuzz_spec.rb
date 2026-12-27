@@ -529,6 +529,17 @@ RSpec.describe('session fuzzing') do
         'at_bar(3, beat: 2) { after(in: 1/7r) { stop :t2, fade: 0 } }',
       ], 3,
     ],
+    # (held-twice-1: the rebuilt synth struck a note again that the clip and
+    # the wire both held, for the one frame a Float seek had it land early)
+    'a rebuild one frame before a note that the clip and a wire hold ends (seed 80)' => [
+      :carry, ['bpm 150'], [
+        'track(:t3, q: 1/2r) { |clip| clip.synth(voices: 2) { |v| v.hz.saw * v.amp_env(0.002, 0.05, 0.6, 0.02) } * 0.3 }',
+        'scene :s1, t3: seq(G4.n16, B4.n16, D5.n8).loop',
+        'at_bar(1) { go :s1, on: :now }',
+        'at_bar(1, beat: 4) { wire :t3, seq(C4, E4, G4).n8.loop.stream.transpose(7) }',
+        'at_bar(2) { seek 1, 3.6 }',
+      ], 2,
+    ],
   }.each do |name, (relation, header, lines, bars)|
     it "holds #{relation} for #{name}" do
       expect(SessionFuzz.check(relation, SessionFuzz::Song.new(header: header, lines: lines, bars: bars))).to be_nil
