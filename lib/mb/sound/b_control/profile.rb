@@ -445,7 +445,21 @@ module MB
 
         # Sends the base preset to the working preset through +link+
         # (Surface::Link) with the reply handshake.  Returns the status line.
+        # Where a reply is missing after others came, all of it goes once more: a
+        # message is lost while the sound card's output reopens (his take of
+        # 2026-12-27: `learn` switched the latency 4 s into the setup).
         def upload(link, preset = base_preset)
+          status = send_preset(link, preset)
+          return @uploaded = upload_result(status, preset) unless (lost = status[/no reply to message (\d+)/, 1]) && lost != '1'
+
+          again = send_preset(link, preset)
+          @uploaded = upload_result(again, preset)
+          @uploaded += " (sent twice: message #{lost} got no reply the first time)" if again.start_with?('sysex: sent')
+          @uploaded
+        end
+
+        # One go of #upload's; its status.
+        def send_preset(link, preset)
           lines = []
           send = MIDI::SysExSend.new(preset.messages, output: link.sysex_output, to: link.output.connected_to,
                                      handshake: Handshake, input: link.sysex_input, thread: false, out: ->(l) { lines << l })
@@ -453,8 +467,9 @@ module MB
           # upload's or a read's)
           @sysex_lock.synchronize { send.run }
           @unit_rings = send.status.start_with?('sysex: sent') ? preset.elements(:encoder).to_h { |e| [e.number, e[:mode].to_s] } : {}
-          @uploaded = upload_result(send.status, preset)
+          send.status
         end
+        private :send_preset
 
         # What an upload's +status+ line means for the unit, in words: as
         # is when every line was acknowledged; otherwise which line stopped
