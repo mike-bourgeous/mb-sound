@@ -3750,7 +3750,9 @@ module MB
         wavetable synth's display moves: an oscillator's cycle with its
         pulse width and wavetable scan, a filter's response at the cutoff
         an LFO or envelope moves it to, an LFO's shape with a marker at its
-        phase, an envelope's playhead; an oscillator with no cheap cycle
+        phase, an envelope's playhead, a clip's or softclip's curve with a
+        mark at how hard it is driven, the last seconds of a glide, a
+        drift, or a sample and hold; an oscillator with no cheap cycle
         (FM, sync, noise) shows one period of the voice's output.
 
         A track `design` opens is live all the way in: every number its

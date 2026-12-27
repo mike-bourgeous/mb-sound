@@ -56,6 +56,9 @@ module MB
         # The random range (random mode).
         attr_reader :range
 
+        # The value held now (nil before the first buffer).
+        def value_now = @held
+
         def initialize(source, trigger, range: -1.0..1.0, seed: nil, sample_rate: nil)
           raise ArgumentError, "Trigger must be a graph node (got #{trigger.inspect})" unless trigger.respond_to?(:sample)
           raise ArgumentError, "Source must be nil or a graph node (got #{source.inspect})" unless source.nil? || source.respond_to?(:sample)

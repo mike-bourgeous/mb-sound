@@ -105,6 +105,41 @@ RSpec.describe('wave display budgets', :aggregate_failures) do
     expect_within(t, 0.35)
   end
 
+  # (measured 2026-12-27 on the Mac: see design/notes/sound_design_ui.md)
+  {
+    'how hard a shaper is driven' => [-> { 110.hz.saw.softclip(0.25, 0.8) }, 1, ->(n, k) { n.plan_state[4] = -0.1; n.plan_state[5] = 0.3 + (k % 50) / 10.0 }],
+    'twelve voices of a drift' => [-> { MB::Sound.drift(2) }, 12, ->(n, k) { n.sample(1) if k % 7 == 0 }],
+  }.each do |what, (make, voices, move)|
+    it "draws #{what} allocating nothing, in a fraction of a millisecond, and publishes it in microseconds" do
+      nodes = Array.new(voices) { make.call.tap { |n| n.sample(64) } }
+      kind = wv.moving_kind(nodes[0])
+      wv.attach_drive(nodes[0]) if kind == :shaper
+      tap = wv::Tap.new
+      watch = nodes.flat_map { |n| wv::KEYS[kind].map { |k| [n, k].freeze } }.freeze
+      tap.watch = watch
+      view = (kind == :shaper ? wv::ShaperDisplay : wv::HistoryDisplay).new(48000)
+      view.nodes = nodes
+      target = wv::Target.new(label: 'row', kind: kind, watch: watch, keys: wv::KEYS[kind], view: view)
+      row = Struct.new(:label).new('row')
+      grid = MB::Sound::Plot::Text::NativeCells.new(60, 12)
+      k = 0
+      moving = -> { k += 1; nodes.each { |n| move.(n, k) } }
+      publish = -> { tap.publish(256) }
+      draw = lambda {
+        tap.feed(watch, view)
+        pic = wv.picture(target, nil, row, 60)
+        MB::Sound::Plot::Wave.draw(grid, pic.data, x: 0, y: 1, w: 60, h: 11, lo: pic.lo, hi: pic.hi, fg: 0xffffff, mark: pic.mark, mark_fg: 0x808080)
+      }
+      frame = -> { moving.(); 3.times { publish.() }; draw.() }
+      50.times { frame.() }
+      expect_within(timed(200) { frame.() }, 0.25)
+      expect_within(timed(200) { publish.() }, 0.05)
+      m = AllocationBudget.measure(buffers: 80, &frame)
+      base = AllocationBudget.measure(buffers: 80) { moving.(); 3.times { nil } }
+      expect(m.objects_per_buffer - base.objects_per_buffer).to be <= 0.2, m.report
+    end
+  end
+
   # The live preview pane's frame for +node+ (a Tone or four-pole) whose
   # watched values move every frame (+values+ gives them for frame k,
   # written straight into the tap's newest slot, as Tap#publish writes

@@ -99,6 +99,9 @@ module MB
         # The random seed.
         attr_reader :seed
 
+        # The range its points lie in (Floats).
+        attr_reader :range
+
         # Creates a drift (see the class description).
         def initialize(rate = 0.2, range: -1.0..1.0, smooth: :cubic, walk: nil, hold: nil, jitter: nil, from: nil, seed: nil, sample_rate: 48000)
           init_rate(rate, 'Drift')
@@ -206,6 +209,16 @@ module MB
           @rng[0..] = snapshot[:rng]
           @state = snapshot[:state].dup
           @held_inputs.replace(snapshot[:held]) if snapshot[:held]
+        end
+
+        # Where the line is now (the next sample's value), for a display
+        # (UI::WaveView): reads the state, allocating nothing.
+        def value_now
+          st = @state
+          t = st[0]
+          hold = st[5] # (NaN before the first sample)
+          t = t < hold ? 0.0 : (t - hold) / (1.0 - hold) if hold > 0
+          @range.begin + (@range.end - @range.begin) * Drift.point_at(@mode, t, st[1], st[2], st[3], st[4], @table)
         end
 
         def sources
@@ -378,6 +391,22 @@ module MB
         # Phases this close below 1 count as reaching it (DRIFT_EDGE).
         EDGE = 1e-9
 
+        # The line at +t+ (0..1) of a step between points +p1+ and +p2+, by
+        # +mode+ (see .process_ruby).
+        def self.point_at(mode, t, p0, p1, p2, p3, table)
+          case mode
+          when 0 then p1
+          when 1 then p1 + (p2 - p1) * t
+          when 2 then p1 + (p2 - p1) * ((1.0 - Math.cos(Math::PI * t)) * 0.5)
+          when CURVE_MODE then p1 + (p2 - p1) * MB::Sound::Curve.lookup_ruby(table, t)
+          else
+            t2 = t * t
+            t3 = t2 * t
+            s = 1.0 - t
+            (s * s * s * p0 + (3.0 * t3 - 6.0 * t2 + 4.0) * p1 + (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) * p2 + t3 * p3) / 6.0
+          end
+        end
+
         # The exact Ruby mirror of MB::Sound::FastTexture.drift (same
         # arguments and state; see ext/mb/sound/fast_texture/fast_texture.c).
         def self.process_ruby(out, rate, state, rng, sample_rate, lo, hi, mode, walk, table, hold_lo, hold_hi, hold_kind, jitter)
@@ -410,17 +439,7 @@ module MB
 
             t = phase
             t = t < hold ? 0.0 : (t - hold) / (1.0 - hold) if hold > 0
-            y = case mode
-                when 0 then p1
-                when 1 then p1 + (p2 - p1) * t
-                when 2 then p1 + (p2 - p1) * ((1.0 - Math.cos(Math::PI * t)) * 0.5)
-                when 4 then p1 + (p2 - p1) * MB::Sound::Curve.lookup_ruby(table, t)
-                else
-                  t2 = t * t
-                  t3 = t2 * t
-                  s = 1.0 - t
-                  (s * s * s * p0 + (3.0 * t3 - 6.0 * t2 + 4.0) * p1 + (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) * p2 + t3 * p3) / 6.0
-                end
+            y = point_at(mode, t, p0, p1, p2, p3, table)
             out[i] = lo + span * y
 
             d = inc * speed

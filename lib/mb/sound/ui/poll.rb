@@ -162,8 +162,9 @@ module MB
             editor: needs&.include?(:edit) ? editor_info(s, arr) : nil
           )
           # (live wave displays: the node the preview shows, watched by the
-          # render thread's tap; off by default, ui-wave-perf-1)
-          WaveView.watch_for(s, @inspector, info) if WaveView.live? && info
+          # render thread's tap; off by default, ui-wave-perf-1; the last one
+          # let go once it is off or no pane shows the row)
+          WaveView.watch_for(s, @inspector, info) if (WaveView.live? && info) || WaveView.target
           [slow, knobs.to_a.freeze]
         end
 
