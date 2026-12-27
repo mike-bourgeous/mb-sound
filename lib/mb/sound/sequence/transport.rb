@@ -414,7 +414,7 @@ module MB
 
         # (see Places: what was played, then what comes)
         private def each_stretch(a, b)
-          return yield(a, b || a + 1, @position, 0r, Bends::Row.new(0, 0, 0r, @position, ruler(0).seconds(@position), 0r, nil, @generation, @meters, ruler(0))) if @bends.rows.empty?
+          return yield(a, b || a + 1, @position, 0r, Bends::Row.new(0, 0, 0r, @position, ruler(0).seconds(@position), 0r, nil, @generation, @meters, ruler(0), 0r, 0r, false)) if @bends.rows.empty?
 
           known = @bends.to
           @bends.each(a, b || known) { |from, to, row| yield from, to, row.pos_at(from), row.step, row }

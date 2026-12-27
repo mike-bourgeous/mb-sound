@@ -114,15 +114,21 @@ module MB
         # The length in whole notes (a Rational).
         attr_reader :whole_notes
 
+        # The number of bars it was written as (`8.bars`: 8), or nil: a move
+        # counts those bars whatever their meter (BarMove), other lengths their
+        # whole notes.
+        attr_reader :in_bars
+
         # Creates a Duration of +whole_notes+ (converted to a Rational; Floats
         # are rationalized as in .rational).  +:label+ is used by #to_s
         # instead of the default description (e.g. "2 bars").
-        def initialize(whole_notes, label: nil)
+        def initialize(whole_notes, label: nil, in_bars: nil)
           unless whole_notes.is_a?(Numeric) && whole_notes.real? && !(whole_notes.is_a?(Float) && !whole_notes.finite?)
             raise ArgumentError, "Duration must be a finite real number of whole notes (got #{whole_notes.inspect})"
           end
           @whole_notes = Duration.rational(whole_notes)
           @label = label
+          @in_bars = in_bars && Duration.rational(in_bars)
         end
 
         # Returns this Duration, raising ArgumentError with one line if it is

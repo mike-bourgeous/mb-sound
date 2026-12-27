@@ -24,13 +24,30 @@ module MB
         # tempo point in effect ([run frame, odometer, whole notes per frame],
         # one Array for all rows of a tempo), +generation+ the seek it follows,
         # +meters+ the meter map there was, and +ruler+ the Ruler its seconds
-        # count from (one for all rows until a seek).
-        Row = Struct.new(:frame, :run, :odometer, :pos, :seconds, :step, :tempo, :generation, :meters, :ruler) do
+        # count from (one for all rows until a seek).  +notes+ and +bars+ are
+        # what a move in bars counts (BarMove): whole notes and bars run, which
+        # no seek takes back and only a +paused+ timeline stops (one that stands
+        # because nothing plays lets them run on at its tempo).
+        Row = Struct.new(:frame, :run, :odometer, :pos, :seconds, :step, :tempo, :generation, :meters, :ruler, :notes, :bars, :paused) do
           def moves? = step != 0
           def pos_at(frame) = pos + (frame - self.frame) * step
           def run_at(frame) = moves? ? run + (frame - self.frame) : run
           def seconds_at(frame, rate) = moves? ? seconds + (frame - self.frame) / rate : seconds
+
+          # The whole notes a frame that moves in bars count, at +rate+ frames a
+          # second.
+          def pace(rate) = paused ? 0r : tempo&.last || ruler.pace / rate
+
+          # Whole notes and bars run at +frame+.
+          def run_on(frame, rate)
+            n = (frame - self.frame) * pace(rate)
+            [notes + n, bars + (moves? ? Bends.bar_at(meters, pos + n) - Bends.bar_at(meters, pos) : n / Bends.meter_at(meters, pos).bar_length)]
+          end
         end
+
+        # The entry of meter map +meters+ in effect at +pos+, and the bar there.
+        def self.meter_at(meters, pos) = meters.reverse_each.find { |m| m.pos <= pos } || meters[0]
+        def self.bar_at(meters, pos) = (m = meter_at(meters, pos)) && m.bar + (pos - m.pos) / m.bar_length
 
         # The seconds of the song by tempo map +map+ (nil: +pace+ whole notes a
         # second), as it was at frame +frame+: after a seek the song is where a
@@ -63,20 +80,23 @@ module MB
 
         # Notes that +count+ frames from +frame+ start at +pos+ with
         # +per_frame+ whole notes a frame, +moving+ or standing, with meter map
-        # +meters+.  The block gives the Ruler of +frame+, asked after a seek.
-        def note(frame, count, run, odometer, pos, per_frame, moving, generation, rate, meters)
+        # +meters+; +paused+ if `pause` holds it.  The block gives the Ruler of
+        # +frame+, asked after a seek.
+        def note(frame, count, run, odometer, pos, per_frame, moving, generation, rate, meters, paused: false)
           last = @rows.last
+          notes, bars = last && frame < last.frame ? last.run_on(@to, @rate) : [0r, 0r]
           clear && last = nil if last && frame < last.frame
           @to = frame + count
           @rate = rate if @rate != rate
-          return if last && !@resettle && pos.equal?(@expects) && last.moves? == moving && last.generation == generation && last.tempo[2] == per_frame && last.meters.equal?(meters)
+          return if last && !@resettle && pos.equal?(@expects) && last.moves? == moving && last.paused == paused && last.generation == generation && last.tempo[2] == per_frame && last.meters.equal?(meters)
 
           tempo = last && last.tempo[2] == per_frame ? last.tempo : [run, odometer, per_frame].freeze
           ruler = last.nil? || last.generation != generation || @resettle ? yield(frame).freeze : last.ruler
           seconds = ruler.equal?(last&.ruler) ? last.seconds_at(frame, @rate) : ruler.seconds(pos).to_r
+          notes, bars = last.run_on(frame, @rate) if last
           @resettle = false
           @rows.pop if last && last.frame == frame
-          @rows << Row.new(frame, run, odometer, pos, seconds, moving ? per_frame : 0r, tempo, generation, meters, ruler).freeze
+          @rows << Row.new(frame, run, odometer, pos, seconds, moving ? per_frame : 0r, tempo, generation, meters, ruler, notes, bars, paused).freeze
           @rows.shift while @rows.length > LIMIT
         end
 
@@ -180,14 +200,15 @@ module MB
       # yields its straight stretches from #each_stretch(a, b) as [from, to,
       # position, step, row].
       module Places
-        UNITS = %i[whole_notes bars seconds run].freeze
+        UNITS = %i[whole_notes bars seconds run notes_run bars_run].freeze
 
         # The timeline between +frames+ (a Range of session frames, a...b) as
         # straight lines: yields from, to, the position at from, and the step
         # per frame for each (0 while it stands), or returns them as an Array.
         # +unit+ is what positions are in: whole notes, bars (9 is the start of
         # bar 9, through the meter map), the song's seconds, or run frames
-        # (frames in which it moved: what a Clock counts).  With +since+ (whole
+        # (frames in which it moved: what a Clock counts), or whole notes or
+        # bars run (what a move counts: BarMove, Bends::Row).  With +since+ (whole
         # notes) seconds count from that place, 0 there.  Frames still
         # to come are foretold from the tempo map; see Transport#position.
         def pieces(frames, unit: :whole_notes, since: nil, &block)
@@ -200,6 +221,15 @@ module MB
             when :run then yield from, to, row.run_at(from), step == 0 ? 0r : 1r
             when :seconds
               yield from, to, row.seconds_at(from, bend_rate) - (since.nil? ? 0r : bends.seconds_at(since, row)), step == 0 ? 0r : 1 / bend_rate
+            when :notes_run, :bars_run
+              notes, bars = row.run_on(from, bend_rate) unless row.moves?
+              if row.moves? && unit == :bars_run
+                bar_pieces(row.meters, from, to, pos, step, row.bars - Bends.bar_at(row.meters, row.pos), &block)
+              elsif unit == :bars_run
+                yield from, to, bars, row.pace(bend_rate) / Bends.meter_at(row.meters, row.pos).bar_length
+              else
+                yield from, to, notes || row.notes + pos - row.pos, row.moves? ? step : row.pace(bend_rate)
+              end
             else bar_pieces(row.meters, from, to, pos, step, &block)
             end
           end
@@ -207,15 +237,16 @@ module MB
 
         private
 
-        # A stretch in bars, split where the meter changes (+list+).
-        def bar_pieces(list, from, to, pos, step)
+        # A stretch in bars, split where the meter changes (+list+), +more+
+        # bars on.
+        def bar_pieces(list, from, to, pos, step, more = 0)
           i = list.rindex { |m| m.pos <= pos } || 0
           while from < to
             m = list[i]
             nxt = list[i + 1]
             e = nxt && step > 0 ? from + (nxt.pos - pos) / step : to
             e = to if e > to
-            yield from, e, m.bar + (pos - m.pos) / m.bar_length, step / m.bar_length if e > from
+            yield from, e, more + m.bar + (pos - m.pos) / m.bar_length, step / m.bar_length if e > from
             pos += (e - from) * step
             from = e
             i += 1

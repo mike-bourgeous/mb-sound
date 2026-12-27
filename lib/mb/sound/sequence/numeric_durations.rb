@@ -15,7 +15,7 @@ module MB
         # Returns a Duration of this many bars, using the bar length of the
         # current transport (see Sequence.current_transport).
         def bars
-          Duration.new(Duration.rational(self) * Sequence.current_transport.bar_length, label: "#{self} #{self.abs == 1 ? 'bar' : 'bars'}")
+          Duration.new(Duration.rational(self) * Sequence.current_transport.bar_length, label: "#{self} #{self.abs == 1 ? 'bar' : 'bars'}", in_bars: self)
         end
         alias bar bars
 
