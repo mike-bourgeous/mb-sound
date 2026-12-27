@@ -1715,11 +1715,10 @@ module MB
         bar(8, beat: 4)` is that beat exactly, `in: 2.bars` that long from
         now, `on: :beat` the next beat.  Without one, a new part starts at
         the next bar.  A line that acts on what plays (`resume`, `undo`,
-        `outro`, `swap :x, old => new`, `untrack`) looks at it half a
-        bar before it lands, and waits in the queue until then; `undo`
-        takes it back.  What you type in that last half bar it doesn't
-        know: a part started then plays on after an `outro`, and `undo at:
-        bar(9)` undoes the change before it.
+        `outro`, `swap :x, old => new`, `untrack`) looks at it when it
+        lands, not when you type it: `undo at: bar(9)` undoes what you
+        heard last by then.  Until then it waits in the queue; `undo`
+        takes it back.  A line whose bar has passed is left out.
 
         Blocks on the timeline are for several changes at one bar, repeats,
         and code that looks at that moment.  `at_bar`, `after`, `every`, and
