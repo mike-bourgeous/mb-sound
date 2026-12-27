@@ -214,7 +214,7 @@ module MB
         # anything reads the timeline: notes where it bends (Sequence::Bends).
         def note_bend(count, per_sample)
           t = @transport
-          t.bends.note(@frame, count, @run_frame, @odometer, t.position, per_sample, @span.moving, t.generation, clock_rate, t.meters) { |frame| t.ruler(frame) }
+          t.bends.note(@frame, count, @run_frame, @odometer, t.position, per_sample, @span.moving, clock_rate, t.meters)
         end
 
         # Then, with the knobs moved: moves variable-speed clocks' cells over

@@ -347,9 +347,9 @@ module MB
         `tween([300.hz, 3000.hz], over: 8.bars)`.  Or give each value its
         time, as in `turn`: `tween(0 => 300.hz, 8 => 3000.hz, 12 =>
         800.hz)` in bars (or lengths) from the start, or the song's bar
-        numbers, `tween(bar(1) => 300.hz, bar(33) => 3000.hz)`.  A tween
-        is where the song is, through `accel`, `pause`, and `seek`; steps
-        in seconds (`tween([0, 1], 10.seconds)`) stay seconds.  A curve
+        numbers, `tween(bar(1) => 300.hz, bar(33) => 3000.hz)`.  In bars it
+        follows the song, also when you seek; in seconds (`tween([0, 1],
+        10.seconds)`) it runs by the time played.  A curve
         drawn in bars is one too: `tween(Curve[0 => 200.hz, 8 => 4000.hz])`.
         `.clocked(x)` puts it on a clock instead, as it does a clip
         (`help :clocks`): `tween([0, 1], 8.bars, loop: true).clocked(:tide)`.

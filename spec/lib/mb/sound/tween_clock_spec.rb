@@ -134,7 +134,7 @@ RSpec.describe 'Tweens that keep time' do
         at = s.transport.position.to_f
         expect(s.process_buffer[0][0]).to be_within(2e-4).of(MB::M.clamp((at - from) * scale, 0, 0.8))
       }
-      [rise, 'tween([0.0, 0.8], 8.bars, curve: :linear, loop: true)', 'tween([0.0, 0.8], 16.seconds, curve: :linear)'].each do |form|
+      [rise, 'tween([0.0, 0.8], 8.bars, curve: :linear, loop: true)'].each do |form|
         s = session
         run(s, "bg :song, 0.constant, on: :now; bus(:fx) { |b| b * 0 + #{form} }; bg :x, 0.001.constant, on: :now, fade: 0, to: :fx")
         60.times { s.process_buffer }
@@ -277,7 +277,9 @@ RSpec.describe 'Tweens that keep time' do
   end
 
   describe 'in seconds' do
-    it 'stays in seconds when all of its lengths are, and seeks through the tempo map' do
+    # The maintainer's rule, 2026-12-27: in bars a tween follows the song, also
+    # when it seeks; in seconds it runs by the time played since it began.
+    it 'runs by the time played, whatever the tempo does' do
       {
         'tween([0.0, 0.8, 0.3], 2.seconds, curve: :linear)' => [[0, 0.0], [2, 0.8], [4, 0.3]],
         'tween(0 => 0.0, 1500.ms => 0.8, 4.seconds => 0.3, curve: :linear)' => [[0, 0.0], [1.5, 0.8], [4, 0.3]],
@@ -292,27 +294,26 @@ RSpec.describe 'Tweens that keep time' do
         }
         expect(outs[1]).to eq(outs[0]), form
       end
+    end
 
-      through = ->(t, _s) { t.position(unit: :seconds).to_f }
-      script = [[60_000, 'bg :x, tween([0.0, 0.8, 0.3], 5.seconds, curve: :linear), on: :now, fade: 0'], [60_000, 'tempo 60'], [20_000, 'seek 1.3'], [20_000, 'seek 2.5']]
-      expect(follow(800, script, [[0, 0.0], [5, 0.8], [10, 0.3]], through)[1]).to be < 1e-4
+    # (what is typed while each plays, at a buffer's edge)
+    moves = [[60_000, nil], [30_000, 'tempo 60'], [20_000, 'seek 7'], [20_000, 'seek 1.3'], [20_000, 'pause'], [20_000, 'seek 2; unpause'], [30_000, 'bpm 170'], [30_000, 'seek 2; accel 190, over: 1'], [30_000, 'rewind']]
+    loop2 = 'tween([0.0, 0.8], 1.5.seconds, curve: :linear, loop: true)'
+    {
+      'as it is' => ['bg :x, tween([0.0, 0.8, 0.3], 3.seconds, curve: :linear), on: :now, fade: 0', [[0, 0.0], [3, 0.8], [6, 0.3]]],
+      'looping' => ["bg :x, #{loop2}, on: :now, fade: 0", (0..5).map { |i| [i * 1.5, i.even? ? 0.0 : 0.8] }],
+      'in a bus chain' => ["bus(:fx) { |b| b * 0 + #{loop2} }; bg :x, 0.001.constant, on: :now, fade: 0, to: :fx", (0..5).map { |i| [i * 1.5, i.even? ? 0.0 : 0.8] }],
+      'as a knob follows it' => ["knob :k, 0.0, range: 0..1, smooth: 0; bg :x, knob(:k) * 1 + tween([0.0], 1.bar), on: :now, fade: 0; turn :k, #{loop2}", (0..5).map { |i| [i * 1.5, i.even? ? 0.0 : 0.8] }],
+    }.each do |name, (code, points)|
+      it "runs by the time played #{name}, through tempos, pauses, and seeks both ways" do
+        [800, 1023].each { |size| expect(follow(size, [[0, nil], [800, code], *moves], points, SECONDS)[1]).to be < 2e-5, size.to_s } # (0.8 in 1.5 s is 1.1e-5 a sample)
+      end
     end
 
     it 'counts in bars, as one ruler, where bars and seconds are mixed' do
       out, worst = follow(800, [[300_000, 'at_bar(1.3) { tempo 77 }; bg :x, tween(0 => 0.0, 1 => 0.8, 4.seconds => 0.3, curve: :linear), on: :now, fade: 0']], [[0, 0.0], [1, 0.8], [2, 0.3]], BARS)
       expect(worst).to be < 1e-4
       expect(out[-1]).to be_within(1e-6).of(0.3)
-    end
-
-    it 'gives the seconds between places through steps, ramps, and seeks back' do
-      map = MB::Sound::Sequence::TempoMap
-      t = map.constant(120).step(60, at: 1r)
-      expect(t.seconds_between(0r, 2r)).to eq(2 + 4)
-      expect(t.seconds_between(2r, 1/2r)).to eq(-5)
-      ramp = map.constant(120).ramp(240, at: 1r, length: 2r)
-      # (the integral of 240 / bpm over the ramp: 2 * 240 / 120 * ln 2)
-      expect(ramp.seconds_between(1r, 3r).to_f).to be_within(1e-6).of(4 * Math.log(2))
-      expect((ramp.seconds_between(0r, 1.7r) + ramp.seconds_between(1.7r, 4r)).to_f).to be_within(1e-6).of(2 + 4 * Math.log(2) + 1)
     end
   end
 
@@ -408,7 +409,7 @@ RSpec.describe 'Tweens that keep time' do
       form, place = [
         [list.(->(x) { x.to_f.to_s }), BARS],
         [list.(->(x) { "bar(#{(x + 1).to_f})" }), BARS],
-        [list.(->(x) { "#{(x * 2).to_f}.seconds" }), ->(t, _s) { t.position(unit: :seconds).to_f / 2 }],
+        [list.(->(x) { "#{(x * 2).to_f}.seconds" }), ->(_t, s) { s.run_frame / 96_000.0 }],
         ["#{list.(->(x) { x.to_f.to_s })}.clocked(#{ratio}r)", ->(_t, s) { (s.odometer * ratio).to_f }],
       ].sample(random: r)
       moves = Array.new(5) {
@@ -419,16 +420,14 @@ RSpec.describe 'Tweens that keep time' do
       }
       script = [[r.rand(5..40) * 800, "bg :x, #{form}, on: :now, fade: 0"], *moves, [20_000, 'unpause']]
       [800, 256].each { |size|
-        # (a seek in seconds inside a ramp is within a part of a ramp's cell)
         worst = follow(size, script, points, place)[1]
-        expect(worst).to be < (form.include?('seconds') ? 3e-3 : 2e-4), "#{script.map(&:last).join('; ')} at #{size}: #{worst}"
+        expect(worst).to be < 2e-4, "#{script.map(&:last).join('; ')} at #{size}: #{worst}"
       }
     end
   end
 
-  # A tween keeps when it began, not that place in seconds or on a clock (the
-  # review of tween-clock-2: a number kept from one tempo map or clock was wrong
-  # in the next).
+  # A tween keeps when it began, not that place on a clock (the review of
+  # tween-clock-2: a number kept from one clock was wrong in the next).
   describe 'from when it began' do
     line = 'curve: :linear'
 
@@ -448,34 +447,6 @@ RSpec.describe 'Tweens that keep time' do
       end
       out = SpecBuffers.join(out)
       at.map { |t| out[(t * 48_000).round].to_f }
-    end
-
-    # (at 0.428 for 0.108, or at its first value for seconds)
-    {
-      'tempo' => { 6 => 'tempo 60', 8 => 'seek 3' },
-      'bpm' => { 6 => 'bpm 60', 8 => 'seek 3' },
-      'a faster bpm' => { 6 => 'bpm 180', 8 => 'seek 3' },
-      'a rewind' => { 6 => 'tempo 60', 8 => 'rewind; seek 3' },
-      'an undone tempo' => { 5 => 'tempo 90', 6 => 'undo', 8 => 'seek 3' },
-    }.each do |name, script|
-      it "in seconds, is at its start where a seek goes back to that, past #{name}" do
-        tween = "tween([0.1, 0.9], 10.seconds, #{line})"
-        [800, 367].each do |size|
-          got = values({ 0 => "at_bar(3) { bg :x, #{tween} * 1, on: :now, fade: 0 }", **script }, [4.1, 7.9, 8.1, 9, 11], size: size)
-          expect(got).to match([0.108, 0.412, 0.108, 0.18, 0.34].map { |v| a_value_within(2e-3).of(v) })
-        end
-      end
-    end
-
-    it 'in seconds, goes on when the tempo lines that a seek jumped over land late (as live)' do
-      s = session
-      run(s, 'bg :song, 0.constant, on: :now, fade: 0')
-      20.times { s.process_buffer }
-      run(s, "seek 9; bg :x, tween([0.0, 0.8], 8.seconds, #{line}) * 1, on: :now, fade: 0")
-      before = 5.times.map { s.process_buffer[0][-1] }.last
-      MB::Sound::Session.with_context(session: s) { s.change_tempo_map(60, start_time: 2r) }
-      expect(s.process_buffer[0][-1]).to be_within(0.012).of(before) # (0.1 s played at 120 are 0.2 s at 60; it was at its end)
-      expect(60.times.map { s.process_buffer[0][-1] }.last).to be_within(0.012).of(before + 0.1)
     end
 
     typed = ->(form) { "track(:x, seq(A3).n1.loop) { |c| c.trigger * 0 + #{form} }" }
@@ -529,16 +500,83 @@ RSpec.describe 'Tweens that keep time' do
       end
     end
 
-    # The song's seconds from +a+ to +b+ whole notes, added up in small steps
-    # from the tempo at each (not by the code under test).
-    def seconds(map, a, b, bpm)
-      n = 4000
-      h = (b - a) / n.to_f
-      n.times.sum { |i| h * 240 / (map ? map.bpm_at((a + (i + 0.5) * h).to_r).to_f : bpm) }
+    # What the log of the clock forgets (4,096 rows: 68 s of a tempo that never
+    # rests), nothing guesses (the second read of tween-clock-2: a tween in
+    # seconds jumped by 16 s, one on a clock went from 0.170 to 0.093).
+    describe 'in a song whose tempo never rests' do
+      restless = 'knob :pace, 170, range: 60..200, smooth: 0; tempo :pace; turn :pace, 1.bar.lfo.at(150..190)'
+      typed = ->(form) { "track(:x, seq(A3).n1.loop) { |c| c.trigger * 0 + #{form} }" }
+
+      # The value after each buffer of +seconds+ of session +s+.
+      def ends(s, seconds) = Array.new((seconds * 60).round) { s.process_buffer[0][-1] }
+
+      it 'runs evenly for 100 seconds in seconds', render_budget: { seconds: 110, reason: 'longer than the log' } do
+        s = session
+        run(s, "#{restless}; bg :song, 0.constant, on: :now")
+        ends(s, 5)
+        run(s, 'bg :x, tween([0.0, 1.0], 100.seconds, curve: :linear) * 1, on: :now, fade: 0')
+        got = ends(s, 100)
+        expect(s.transport.bends).to be_forgot
+        got.each_with_index { |v, i| expect(v).to be_within(1e-6).of((i + 1) / 6000.0) }
+      end
+
+      {
+        'in seconds' => ['', 'tween([0.0, 1.0], 200.seconds, curve: :linear)', nil],
+        'in bars' => ['', 'tween([0.0, 1.0], 200.bars, curve: :linear)', nil],
+        'on a clock that has a length' => ['', 'tween([0.0, 1.0], 8.bars, curve: :linear).clocked(200.seconds)', nil],
+        'on a clock that has a ratio' => ['', 'tween([0.0, 1.0], 200.bars, curve: :linear).clocked(5/4r)', nil],
+        'on another ratio' => ['', 'tween([0.0, 1.0], 200.bars, curve: :linear).clocked(5/4r)', '4/3r'],
+        'on a clock with a knob for its speed' => ['knob :flow, 1.0, range: 0..2, smooth: 0; clock :tide, 200.seconds, speed: :flow; at_bar(9) { turn :flow, 0.2 }; ',
+                                                   'tween([0.0, 1.0], 8.bars, curve: :linear).clocked(:tide)', nil],
+      }.each do |name, (setup, form, forgets)|
+        it "#{forgets ? 'begins again, and says so,' : 'goes on'} when its line is typed again after 90 s #{name}", render_budget: { seconds: 100, reason: 'longer than the log' } do
+          s = session
+          run(s, "#{restless}; #{setup}bg :song, 0.constant, on: :now; #{typed.(form)}; bg :x, on: :now, fade: 0")
+          before = ends(s, 90)
+          step = before[-1] - before[-2]
+          said = nil
+          again = -> { run(s, typed.("#{forgets ? form.sub('5/4r', forgets) : form} * 1.0")) && said = ends(s, 3) }
+          if forgets then expect(&again).to output(/\AA tween on #{Regexp.escape(forgets)} begins again: [^\n]*\n\z/).to_stderr
+          else expect(&again).not_to output(/begins again/).to_stderr
+          end
+          # (a line typed lands at the next bar)
+          at = said.each_index.min_by { |i| (i == 0 ? 0 : said[i] - said[i - 1]) }
+          if forgets
+            expect(said[at - 1]).to be > before[-1]
+            expect(said[at]).to be_between(0, 1.5 * step)
+          else
+            expect(said[0] - before[-1]).to be_within(step * 0.3).of(step)
+            said.each_cons(2) { |a, b| expect(b - a).to be_within(step * 0.3).of(step) }
+          end
+        end
+      end
+
+      it 'begins again when the line of a clock with a knob for its speed is typed again' do
+        s = session
+        run(s, 'knob :flow, 1.0, range: 0..2, smooth: 0; clock :tide, 40.seconds, speed: :flow; bg :song, 0.constant, on: :now; bg :x, tween([0.0, 1.0], 1.bar, curve: :linear).clocked(:tide), on: :now, fade: 0')
+        ends(s, 5)
+        run(s, 'turn :flow, 0.25')
+        expect(ends(s, 4)[-1]).to be_within(1e-3).of(0.15)
+        got = nil
+        expect { run(s, 'clock :tide, 40.seconds, speed: :flow') and got = ends(s, 4) }.to output(/\AA tween on :tide begins again: [^\n]*\n\z/).to_stderr
+        expect(got[0]).to be < 1e-3
+        expect(got[-1]).to be_within(1e-3).of(0.025)
+      end
     end
 
-    # Launched in the middle of random songs: the seconds since, with what a
-    # seek changes about them, or the clock's.
+    it 'reads a list of rows that another thread drops from' do
+      stub_const('MB::Sound::Sequence::Bends::LIMIT', 8)
+      bends = MB::Sound::Sequence::Bends.new
+      meters = MB::Sound::Sequence.transport.meters
+      row = ->(i) { bends.note(i * 100, 100, i * 100, 0r, Rational(i), Rational(i + 1, 100), true, 48_000r, meters) }
+      8.times(&row)
+      seen = []
+      bends.each(350, 800) { |_, _, r| (8..30).each(&row) if seen.empty?; seen << r.pos }
+      expect(seen).to eq([3, 4, 5, 6, 7])
+    end
+
+    # Launched in the middle of random songs: the seconds played since, or the
+    # clock's.
     (ENV['SLOW'] ? 1..60 : 1..6).each do |seed|
       it "holds in random songs, launched on the way (seed #{seed})" do
         r = Random.new(seed)
@@ -551,28 +589,26 @@ RSpec.describe 'Tweens that keep time' do
         said = []
         launched = false
         began = nil # (where it did; launched in a pause, where the song goes on)
-        since = 0.0 # (seconds from there; below 0 before it)
+        since = 0.0 # (seconds from there)
         moves.each do |move|
           move ||= ["tempo #{r.rand(60..190)}", "tempo #{r.rand(60..190)}, over: #{[0.5, 1, 2].sample(random: r)}", "bpm #{r.rand(60..190)}", "seek #{r.rand(1.0..6.0).round(2)}", 'rewind', 'pause', 'unpause'].sample(random: r)
           run(s, move)
           said << move
           launched ||= move == code
-          r.rand(3..40).times do |i|
+          r.rand(3..40).times do
             was = s.run_frame
             here = s.transport.position.to_f
-            jumped = i == 0 && move.start_with?('seek', 'rewind') && began && !clocked
-            since = nil if jumped
             b = s.process_buffer[0]
             ran = (s.run_frame - was) / 48_000.0
             began, since = here, 0.0 if launched && began.nil? && ran > 0
             next if began.nil?
-            since = since.nil? ? seconds(s.transport.tempo_map, began, s.transport.position.to_f, s.transport.bpm.to_f) : since + ran
-            # (a graph waits, silent, before its start: on a clock it begins again there)
+            since += ran
+            # (a graph waits, silent, before its start, and begins again there)
             waits = s.transport.position.to_f <= began + 1e-9
-            began = launched = nil if waits && clocked
+            began = launched = nil if waits
             next if waits
             want = 0.1 + 0.8 * (since / length).clamp(0, 1)
-            expect(b[-1]).to be_within(4e-3).of(want), "#{said.join('; ')}: #{b[-1]} for #{want} at #{s.transport.position.to_f}"
+            expect(b[-1]).to be_within(1e-5).of(want), "#{said.join('; ')}: #{b[-1]} for #{want} at #{s.transport.position.to_f}"
           end
         end
       end
