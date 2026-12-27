@@ -1804,7 +1804,7 @@ module MB
         OLD_DRIVE_CALLS = %i[lp4 four_pole lowpass4 diode diode_ladder].freeze
 
         # Keywords for a tremolo whose drawn shape is rows of points, as
-        # documents before format 52 wrote it: the curve it is (so it saves
+        # documents before format 53 wrote it: the curve it is (so it saves
         # again as that).  In a document of any age: rows mean nothing else.
         def old_shape_arguments(node, name, kwargs)
           return kwargs unless %i[tremolo trem amplitude_modulation].include?(name)

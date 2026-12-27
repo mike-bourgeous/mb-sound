@@ -327,7 +327,7 @@ RSpec.describe(MB::Sound::GraphNode::Tremolo, :aggregate_failures) do
       expect { 1.constant.tremolo(1, shape: MB::Sound::Curve[0 => 1], seam: 2) }.to raise_error(ArgumentError, /seam/)
     end
 
-    # (documents and takes from before format 52, and what he typed then)
+    # (documents and takes from before format 53, and what he typed then)
     it 'reads a shape as rows of points as the curve it is, says so once a line, and saves it as the curve' do
       rows = [[0, 1], [0.3, -1], [0.3, 0.5], [1, -0.2]]
       drawn = MB::Sound::Curve[0 => 1, 0.3 => [-1, 0.5], 1 => -0.2]
