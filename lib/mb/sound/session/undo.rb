@@ -56,7 +56,8 @@ module MB
 
         # A graph a cancelled change would have started (see
         # #restore_superseded), standing in for a Player in a PlayerState.
-        PendingGraph = Data.define(:input, :description, :timeline_nodes, :container) do
+        # +entry+ is that of the player it would have replaced (Session::Player).
+        PendingGraph = Data.define(:input, :description, :timeline_nodes, :container, :entry) do
           # (a rebuild of a track: in the mix, never a `play` beside it; Aside)
           def aside = nil
         end
@@ -656,7 +657,8 @@ module MB
         # they are).  For #restore_superseded, and as Change#base of a
         # rebuild that follows +c+ (Session#add): the state it replaces.
         def pending_state(c, flags: nil)
-          graph = PendingGraph.new(input: c.graph, description: c.entry.data[:description], timeline_nodes: c.starts || [], container: c.container)
+          graph = PendingGraph.new(input: c.graph, description: c.entry.data[:description], timeline_nodes: c.starts || [], container: c.container,
+                                   entry: (c.base.player&.entry if c.base.is_a?(PlayerState)))
           clips = graph.timeline_nodes.grep(MIDI::ClipSource).to_h { |n| [n, n.ring_clip || n.pending_clip || n.clip] }.compare_by_identity
           PlayerState.new(player: graph, stopped: nil, clips: clips, muted: flags&.muted, soloed: flags&.soloed)
         end
@@ -812,7 +814,14 @@ module MB
                 # the fade)
                 old = state.player
                 unless revive_ringing(name, time, input: old.input) || revive_fading(name, nil, input: old.input)
-                  start_player(name: name, input: old.input, description: old.description, timeline_nodes: old.timeline_nodes, start: time, fade: declick, container: old.container, aside: old.aside)
+                  # (in the fade-in that both play in, it goes on along it)
+                  along = current&.entry == old.entry && !old.entry.nil?
+                  start_player(name: name, input: old.input, description: old.description, timeline_nodes: old.timeline_nodes, start: time, fade: (declick unless along), container: old.container, aside: old.aside)
+                  if along
+                    q = @players[@next_serial]
+                    copy_player_fields(q, current, Session::CARRIED_FADE_FIELDS)
+                    q.swap_in = declick
+                  end
                   # (a held track's clip comes back with its next note)
                   old.timeline_nodes.each { |n| n.join_in(at_start: true) if n.is_a?(MIDI::ClipSource) || n.is_a?(MIDI::Transform::Place) } unless @held_tracks.include?(name) || struck?(old.input)
                 end
