@@ -206,6 +206,12 @@ module MB
         @start_tracks = nil # (#start_tracks: a loaded set's `playing` line)
         @captures = nil # (Recording: name => clip)
         @capture_names = nil # (Recording#capture_into: names queued captures took)
+        @built = nil # (#start_track: track name => the graph built last)
+        @last_form = nil # (#build_form)
+        @design_previews = nil # (Recording: name => [clip, text])
+        @bind_refusal = nil # (LiteralBinding)
+        @probe = nil # (PatchCheck)
+        @insert_spec_cache = @player_documents = @written_values = @preset_values = nil # (TrackKnobs)
       end
 
       # Calls +block+ with each Form #play_form is about to start, before
