@@ -157,6 +157,7 @@ module MB
               all.grep(MIDI::ClipSource).each do |x|
                 next if seen[x.__id__]
                 next unless clip.nil? || track_clip?(x, clip) # (a clip of the patch's own took the melody's)
+                next if clip.is_a?(Sequence::Kit) && row_of(x) != row_of(first)
                 seen[x.__id__] = true
                 pairs << [first, x]
               end
@@ -277,6 +278,13 @@ module MB
           own = track_clips(clip)
           source.clip.lineage.any? { |c| own.any? { |x| x.equal?(c) } }
         end
+
+        # The name of the kit row that clip source +source+ was made for; nil for
+        # the silent row of a drum that only the keys play (Drums.rows_for_keys).
+        # (An armed kit whose grid had one row was rebuilt with a source for
+        # every drum, and all of them took that row's clip: each hit played the
+        # whole kit, 14 dB louder.)
+        def row_of(source) = source.written_clip.lineage.filter_map { |c| Sequence::Kit.row_name(c) }.first
 
         # A track's clip, or its kit's rows.
         def track_clips(clip) = clip.is_a?(Sequence::Kit) ? clip.rows.values : [clip]
