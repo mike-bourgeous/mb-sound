@@ -271,6 +271,16 @@ RSpec.describe('ordinary lines that went wrong', :aggregate_failures) do
     3.times { ['undo on: :now', 'redo! on: :now'].each { |l| type(s, l, 0.12); expect(rms(0.03)).to be > was * 0.3 } }
   end
 
+  it 'goes on in a held chord where a line is typed after an undo in the middle of it' do
+    s = session
+    type(s, 'track(:x, seq([C3, E3, G3]).n1.loop) { |c| c.synth(voices: 4) { |v| v.hz.saw.lp4(300) * v.amp_env } * 0.3 }; bg :x', 1)
+    type(s, 'track(:x) { |c| c.synth(voices: 4) { |v| v.hz.saw.lp4(600) * v.amp_env } * 0.3 }', 1.1)
+    type(s, 'undo on: :now', 0.3)
+    was = rms(0.1)
+    type(s, 'track(:x, on: :now) { |c| c.synth(voices: 4) { |v| v.hz.saw.lp4(500) * v.amp_env } * 0.3 }', 0.3)
+    expect(rms(0.1)).to be > was * 0.5
+  end
+
   it "doesn't strike a pluck in the middle of its note" do
     s = session
     type(s, 'track :x, events([0r, 4r, 57, 0.8], length: 4r, loop: true), L.inst.nylon_pluck', 0)
