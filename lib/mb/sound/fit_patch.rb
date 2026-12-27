@@ -264,15 +264,16 @@ module MB
       # as .declare takes them) to +path+ (default: .dir/NAME.mbg.rb,
       # replacing an older fit of that name) and its version (.write),
       # checks that it loads and plays a block, and returns a Patch.
-      # +file:+ false writes only the version (see .write).
-      def save(name, code, params, path: nil, description: nil, match: nil, file: true)
+      # +file:+ false writes only the version, and +fresh:+ writes over a
+      # file that can't be read (see .write).
+      def save(name, code, params, path: nil, description: nil, match: nil, file: true, fresh: false)
         name = name.to_sym
         raise Error, "fit_patch takes a name for the patch (a Symbol like :kick_fit), got #{name.inspect}" unless name.to_s.match?(/\A[a-z_][a-z0-9_]*\z/)
         params = declare(params)
         raise Error, "fit_patch #{name}: give the fitted numbers as knobs (tune: (30.0..110.0).at(51.3), ...)" if params.empty?
         text, sites, missing, skipped, params = document(code, params, name: name, description: description, match: match)
         check(name, text)
-        path, version, entry = write(name, text, path: path, file: file)
+        path, version, entry = write(name, text, path: path, file: file, fresh: fresh)
         Patch.new(name: name, path: path, version: version, entry: entry, params: params.reject { |k, _| missing.include?(k) }.freeze, sites: sites,
                   missing: missing, skipped: skipped, text: text.freeze)
       end
@@ -289,12 +290,12 @@ module MB
       # isn't a graph document played from a `midi` notes input with
       # params.  Returns a Patch (no sites: its params were params
       # already).
-      def adopt(name, source, path: nil, file: true)
+      def adopt(name, source, path: nil, file: true, fresh: false)
         name = name.to_sym
         raise Error, "fit_patch takes a name for the patch (a Symbol like :kick_fit), got #{name.inspect}" unless name.to_s.match?(/\A[a-z_][a-z0-9_]*\z/)
         text, params = adopted(name, source)
         check(name, text)
-        path, version, entry = write(name, text, path: path, file: file)
+        path, version, entry = write(name, text, path: path, file: file, fresh: fresh)
         Patch.new(name: name, path: path, version: version, entry: entry, params: params, sites: [].freeze, missing: [].freeze,
                   skipped: {}.freeze, text: text.freeze)
       end
@@ -384,13 +385,22 @@ module MB
       # its lineage (InstrumentPatch.same_instrument?: a new version of the
       # same fit is the same instrument, so turned knobs carry).
       #
+      # What the file held goes to versions/ first (.keep).  One that can't
+      # be read is written over only when +fresh+: otherwise this raises
+      # Error (.readable!), and a take's replay leaves the file alone.
+      #
       # +file:+ false writes only the version (a take's replay of a save:
       # his file stays as it is).
-      def write(name, text, path: nil, file: true)
+      def write(name, text, path: nil, file: true, fresh: false)
         path = path_of(name, path)
         if file
+          readable!(name, path) unless fresh
+          file = !unreadable(path) if Session.context&.replaying?
+        end
+        if file
+          keep(name, path, text)
           FileUtils.mkdir_p(File.dirname(path))
-          File.write(path, text)
+          Internal.replace_file(path, text)
         end
         version = version_path(text, name)
         entry = Library.document_entry(version, Library.session_shelf)
@@ -398,8 +408,39 @@ module MB
         [path, version, entry]
       end
 
+      # Why the fit's document at +path+ can't be read, or nil (also when
+      # there is none).
+      def unreadable(path) = Internal.unreadable(path) { GraphIO.parse(path).declarations }
+
+      # Raises Error, naming the file, what is wrong, and what to do
+      # (+instead+), when fit +name+'s document at +path+ can't be read.
+      # The take's line keeps that, so its replay stops where the line did
+      # and nowhere else, whatever the file holds by then.
+      def readable!(name, path, instead: 'mend it, rename it, or give the fit another name')
+        if Session.context&.replaying?
+          return unless Take.replay_choice(:fit, name.to_sym) == :unreadable
+          raise Error, "fit #{name}: its file couldn't be read when the take was played, so this line did nothing"
+        end
+        return unless unreadable(path)
+        Take.note_choice(:fit, name.to_sym, :unreadable)
+        Internal.readable!(path, instead: instead, error: Error) { GraphIO.parse(path).declarations }
+      end
+
+      # Puts what fit +name+'s file at +path+ holds in versions/ before
+      # +text+ takes its place, saying so when no copy was there: an edit by
+      # hand has no other.
+      def keep(name, path, text)
+        return unless File.file?(path)
+        old = File.read(path)
+        copy = version_file(old, name)
+        return if old == text || (File.file?(copy) && File.read(copy) == old)
+        puts "what #{File.basename(path)} held is in #{version_path(old, name)}"
+      end
+
       # The time document +text+'s tunings were saved (its header's
-      # `tuned:`, written by HandTune.save_fit; tuner-fixes-1), or nil.
+      # `tuned:`, written by HandTune.save_fit; tuner-fixes-1), or nil (also
+      # for text that can't be read: ask .readable! before writing a file on
+      # its word).
       def tuned_at(text)
         GraphIO.parse(text.to_s).header[:tuned]
       rescue StandardError
@@ -568,12 +609,21 @@ module MB
       # if it isn't there yet.  The same text, the same path (Take::Reader
       # renders a take's start and end from the versions its lines made).
       def version_path(text, name)
-        digest = Digest::SHA256.hexdigest(text)[0, 12]
-        path = File.join(dir, 'versions', "#{name}-#{digest}#{GraphIO::EXTENSION}")
+        path = version_file(text, name)
         return path if File.file?(path) && File.read(path) == text
         FileUtils.mkdir_p(File.dirname(path))
-        File.write(path, text)
-        path
+        Internal.replace_file(path, text)
+      end
+
+      # Where .version_path keeps document +text+ of fit +name+.
+      def version_file(text, name) = File.join(dir, 'versions', "#{name}-#{Digest::SHA256.hexdigest(text)[0, 12]}#{GraphIO::EXTENSION}")
+
+      # Moves fit +name+'s file at +path+, edited and never loaded, to
+      # PATH.unloaded, which holds the last such edits (versions/ all of
+      # them).  Returns that path.
+      def set_aside(name, path)
+        version_path(File.read(path), name)
+        "#{path}.unloaded".tap { |aside| File.rename(path, aside) }
       end
 
       # Notes the check plays at once (a kit voice answers only its own

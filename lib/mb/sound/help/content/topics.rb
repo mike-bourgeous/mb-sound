@@ -3983,6 +3983,8 @@ module MB
         instead of writing the fit's numbers over them; `tune ..., fresh:
         true` starts from the fit's numbers again (your saved file stays in
         tmp/fits/versions/).  E only reloads the file after you edit it.
+        With a typo in it, or saved by a newer mb-sound, the file is never
+        written over: the command says what is wrong and stops.
         Every save is kept: `save_fit :kick, note: 'darker'` adds why,
         `fit_saves :kick` (Y) lists them newest first, and `restore_fit
         :kick, 2` plays save 2 again, knobs and all, as one undo step.
