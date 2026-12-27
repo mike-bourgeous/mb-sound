@@ -199,6 +199,32 @@ RSpec.describe 'a session at the control surface', :aggregate_failures, render_b
 
   # (what its code leaves out can't be a knob: the page had a wet and a
   # longest time that left at the first touch)
+  # His line, 2026-12-27: `bg L.gen.blur_line` (a player without a name: 1)
+  # with the unit on said "surface: NoMethodError: undefined method 'to_sym'
+  # for an instance of Integer", and `clear_set` said it again.
+  %i[design perform mix].each do |focus|
+    it "has every control moved in #{focus.to_s.upcase} beside a player without a name, and says no error" do
+      r.type 'disarm :lead; clear_set'
+      r.kronos
+      r.here { r.mapper.focus = focus unless r.mapper.focus.name == focus }
+      keys = r.model.controls.values.select { |c| c.kind == :button }.map(&:id) - %i[lower8]
+      ['bg L.gen.blur_line', 'bg C3.saw.lp4(500).at(-20.db)'].each do |line|
+        r.type line, 2.5
+        keys.each do |k|
+          r.tap(k)
+          r.here { r.mapper.focus = focus unless r.mapper.focus.name == focus }
+        end
+        r.faders((1..7).to_h { |n| [n, 0.6] }, wait: 0.6)
+        (1..7).each { |n| r.here { r.model.input(:"encoder#{n}", :value, 0.6) } }
+        r.sliders
+        r.run(0.6)
+        r.type 'clear_set', 1.0
+      end
+      expect(r.said.grep(/Error|to_sym/)).to eq([])
+      expect(r.said.grep(/has no name/).any?).to be(focus == :design)
+    end
+  end
+
   it "offers none of the numbers inside a rack in `fx`" do
     r.type 'track :lead, :init; fx :lead, (rack(:echo, in: :audio) { |sig| sig.delay(0.2, feedback: 0.3) })', 2.6
     expect(r.pages.map(&:first)).not_to include('TRACK FX')

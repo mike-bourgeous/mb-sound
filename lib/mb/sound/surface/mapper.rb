@@ -506,7 +506,7 @@ module MB
         def track=(track)
           @fixed_track = !track.nil?
           @fixed_seen = false
-          @track = track&.to_sym
+          @track = track && Session::Name[track].symbol
           enqueue { refresh }
         end
 
@@ -625,7 +625,7 @@ module MB
 
         # True while DESIGN shows track +name+ (UI::Design.designing?: a
         # rebuild there lands on the next beat).
-        def designing?(name) = !@focus.tracks? && !name.nil? && @track == name.to_sym
+        def designing?(name) = !@focus.tracks? && !name.nil? && @track == Session::Name[name].symbol
 
         # What keyboards' knobs and sliders hold (Controls::Layer#
         # column_lines), for the panel map.
@@ -2196,6 +2196,8 @@ module MB
 
         # A focus key's action on a designed track (see CONTAINER_ACTIONS).
         def act_container(action, control, track)
+          return refuse(:key, "player #{track} has no name, so no settings of its own to compare, revert, or keep (track :x, ... gives a sound one)") if track.is_a?(Integer)
+
           case action
           when :revert, :reset
             b = @lock.synchronize { (action == :reset ? @bindings[:encoders] : @bindings[:faders])[control.index] }
