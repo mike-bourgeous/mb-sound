@@ -133,9 +133,37 @@ RSpec.describe('UI wiring pane', :aggregate_failures) do
       in_set { MB::Sound.turn(cut, 0.5.hz.sine.at(300..900)) }
       expect(row('cutoff').to_f).to be_between(290, 910)
       in_set { MB::Sound.undo; MB::Sound.wire(cut, 0.5.hz.lfo, 1.oct) }
-      expect(row('cutoff').to_f).not_to eq(35)
+      expect(row('cutoff')).to match(/\A[\d.]+ Hz\z/).and satisfy { |t| t != '35 Hz' }
       in_set { MB::Sound.unwire(cut) }
       expect(row('cutoff')).to eq('35 Hz')
+    end
+
+    it "shows an effect's setting once it turned, at once, and as before until then" do
+      in_set do
+        MB::Sound.track(:saw) { |c| c.synth(voices: 1) { |v| (v.hz.saw.lp4(900, drive: 1) * v.amp_env(0, 0.02, 0, 0.1)).delay(0.3, feedback: 0.4, dry: 1).compress(threshold: -20.db) } }
+      end
+      130.times { @session.process_buffer }
+      part = ->(name) { boxes.parts.find { |p| p.name.include?(name) }.rows.to_h }
+      expect(part.('delay').keys - ['out']).to eq(['time'])
+      expect(part.('compress')).to be_empty
+      in_set { MB::Sound.turn(:'saw/delay/delay', 0.15) }
+      expect(part.('delay')['delay']).to match(/0.15/)
+      [3, 6].each do |drive|
+        in_set { MB::Sound.turn(:'saw/lp4/drive', drive) }
+        expect(part.('lp4')['drive'].to_f).to eq(drive) # (a copy built in a scope at the turn before said that one)
+      end
+    end
+
+    it "shows an LFO on a knob of the set's that the voice reads, taken once" do
+      in_set do
+        MB::Sound.track(:saw) { |c| c.synth(voices: 1) { |v| v.hz.saw.lp4(MB::Sound.knob(:cut)) * v.amp_env } }
+      end
+      130.times { @session.process_buffer }
+      expect(row('cutoff')).to eq('cut 2400')
+      in_set { MB::Sound.wire(:cut, 0.5.hz.lfo, 1.oct) }
+      with_lfo = boxes
+      expect(with_lfo.parts.flat_map(&:rows).to_h['cutoff']).to match(/\Acut \d+/).and satisfy { |t| t != 'cut 2400' }
+      expect(boxes).to equal(with_lfo)
     end
 
     it 'leaves the boxes as they were for what was not turned' do

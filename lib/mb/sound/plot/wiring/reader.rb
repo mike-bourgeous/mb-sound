@@ -477,7 +477,10 @@ module MB
                 next if (tone && s.name == :frequency) || (s.name == :phase && s.value == '0') || s.value == '…'
                 next if s.name.match?(/\Ah\d+\z/) # (a Chebyshev shaper's fifteen harmonics: its curve shows them)
 
-                rows << [s.name == :constant ? (n.is_a?(GraphNode::Mixer) ? 'plus' : 'by') : s.name.to_s, s.value.to_s]
+                text = section_text(source_named(n, s.name), s.name)
+                next if text == :written
+
+                rows << [s.name == :constant ? (n.is_a?(GraphNode::Mixer) ? 'plus' : 'by') : s.name.to_s, text || s.value.to_s]
                 next
               end
               hits = sources_of(w.from)
@@ -495,7 +498,10 @@ module MB
               cutoff = wave if s.name == :cutoff
               pitch = wave if tone && s.name == :frequency && !hits.empty?
               hits.each { |h, _, _, fb| @cables << Cable.new(from: @pos[h], to: @pos[i], row: rows.length, type: :control, feedback: fb) }
-              rows << [s.name.to_s, knob_text(@nodes[w.from], s.name) || range_text(wave, hits.empty?)]
+              text = hits.empty? ? section_text(@nodes[w.from], s.name) : nil
+              next if text == :written
+
+              rows << [s.name.to_s, text || knob_text(@nodes[w.from], s.name) || range_text(wave, hits.empty?)]
             end
             { index: i, node: n, kind: bends?(n) && @ins[i].length == 1 ? :shaper : kind_of(n), rows: rows, wave: heard_of(n)[0], copies: heard_of(n).drop(1), rate: @rate * (@rates[n] || 1), input: tone ? nil : input, cutoff: cutoff, pitch: pitch }
           end
@@ -508,6 +514,35 @@ module MB
               else "×#{Wiring.number(gain + 0.0)}" # (turned over, or nothing)
               end
             [level, (format('%+.3g', offset) if offset.abs > 1e-6)].compact.join(' ').then { |t| t unless t.empty? }
+          end
+
+          # What +n+ reads as +name+: its own, or its first output's (a
+          # compressor's).
+          def source_named(n, name)
+            [n, *(n.outputs.first(1) if n.is_a?(GraphNode::MultiOutput))].each do |x|
+              src = x.respond_to?(:sources) && x.sources[name]
+              return src if src
+            end
+            nil
+          end
+
+          # What an effect's own setting says (a BuilderSection's, a node of its
+          # own where a track builds it): :written for a number as the code has
+          # it, which no box says for an effect built elsewhere either; the
+          # knob's value once it turned; the length of a time in beats.  Its
+          # wave is not what the effect read: that reads the knob itself.  Nil
+          # for anything else.
+          def section_text(n, name)
+            n = GraphNode.climb_tee_tree(n) if n.is_a?(GraphNode)
+            n = GraphNode.climb_tee_tree(n.reads) while n.is_a?(GraphNode::FromHeld) && n.reads
+            return unless n.is_a?(GraphNode::BuilderSection::Setting)
+
+            v = n.declared_value
+            return "#{Wiring.number(MB::Sound::Length.seconds(v, sample_rate: @rate))} ♪" if v.is_a?(MB::Sound::Sequence::Duration)
+            v = GraphNode.climb_tee_tree(v)
+            v = v.knob if v.is_a?(GraphNode::Knob::Reader)
+            return :written if v.is_a?(Numeric)
+            return knob_text(v, name) if v.is_a?(GraphNode::Knob)
           end
 
           # A setting a knob gives: the knob's name and value, or the value with
@@ -595,7 +630,9 @@ module MB
             return nil unless d[:kind] == :delay
 
             f = d[:node].is_a?(Filter::SampleWrapper) ? d[:node].base_filter : d[:node]
-            f.delay.is_a?(Numeric) && f.delay > 0 ? (f.delay * @rate).round : nil
+            delay = f.delay.is_a?(GraphNode) ? GraphNode.climb_tee_tree(f.delay) : f.delay
+            delay = delay.held_number if delay.is_a?(GraphNode::BuilderSection::Setting) && delay.declared_value.is_a?(Numeric)
+            delay.is_a?(Numeric) && delay > 0 ? (delay * @rate).round : nil
           end
 
           # --- The window --------------------------------------------------

@@ -140,8 +140,8 @@ module MB
         # +drive_mode+ and +echo_dry+ the track's (Session::Container's).
         # +cells+: the numbers its code wrote are knobs (the track's
         # Container is #inner), so the copy's are too (.voice_of).
-        # +wired+: { knob name => what its readers hear now } for the track's
-        # knobs that a live cable moves or that follow a signal (`wire
+        # +wired+: { knob name => what its readers hear now } for the knobs
+        # of the track, or that its code reads, that a live cable moves or that follow a signal (`wire
         # :"bell/cutoff", lfo`), which the copy hasn't: its picture is of the
         # moment it was taken, when the LFO was put on or something else turned
         # (never one after another as it moves: a reading costs a third of a
@@ -593,6 +593,10 @@ module MB
             src = job.source
             synth = src.synth
             scope = nil
+            # (a copy whose numbers are knobs has a scope of its own: they are
+            # read as it is built, and a kept scope's are still where the copy
+            # before left them; an lp4 said the drive of the turn before)
+            scopes = nil if src.cells
             Internal.strictly do
               Internal.with_private_rng(synth.seed || 0) do
                 slack(src.frames, pace)
@@ -1336,7 +1340,7 @@ module MB
           def self.values_read(source, knobs, read)
             own = "#{source.track}/"
             wired = source.wired || {}
-            read.map { |n| knobs.find { |k| k.name == n }&.value } + knobs.filter_map { |k| k.value if k.name.start_with?(own) && !wired.key?(k.name) } + wired.keys
+            read.map { |n| wired.key?(n) ? nil : knobs.find { |k| k.name == n }&.value } + knobs.filter_map { |k| k.value if k.name.start_with?(own) && !wired.key?(k.name) } + wired.keys
           end
 
           # Job#knobs for +knobs+ (KnobValues): what each holds, or what a live

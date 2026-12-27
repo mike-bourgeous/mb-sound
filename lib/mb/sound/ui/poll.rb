@@ -257,16 +257,17 @@ module MB
                                   words: "#{name} #{info.code}".freeze, live: walk[:live], frames: (walk[:frames] ||= -> { s.frames_rendered }),
                                   thread: (walk[:thread] ||= -> { s.render_thread }), drive_mode: s.container?(name)&.drive_mode || s.drive_mode,
                                   echo_dry: s.container?(name)&.echo_dry || s.echo_dry, cells: !!s.container?(name)&.inner,
-                                  wired: wired_knobs(s, name))
+                                  wired: wired_knobs(s, name, info.knobs))
         rescue StandardError => e
           warn_once(e)
           nil
         end
 
-        # PatchRender::Source#wired for track +name+, or nil.
-        def wired_knobs(s, name)
+        # PatchRender::Source#wired for track +name+, whose code
+        # reads the knobs +read+ (names), or nil.
+        def wired_knobs(s, name, read)
           own = "#{name}/"
-          found = s.knobs.filter_map { |n, k| [n, k.heard] if n.start_with?(own) && (!k.cables.empty? || k.following) }
+          found = s.knobs.filter_map { |n, k| [n, k.heard] if (n.start_with?(own) || read.include?(n)) && (!k.cables.empty? || k.following) }
           found.to_h.freeze unless found.empty?
         end
 
