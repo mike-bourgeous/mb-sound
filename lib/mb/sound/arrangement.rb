@@ -508,6 +508,8 @@ module MB
       # The undo participant of #untrack: puts track +name+ back (a Track)
       # or takes it out (nil), its name claimed or freed.
       class TrackRemoval
+        attr_reader :name
+
         def initialize(arrangement, session, name)
           @arrangement = arrangement
           @session = session

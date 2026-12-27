@@ -136,13 +136,13 @@ module MB
           shown = version_flip(name)
           mark = undo_steps.last
           was = shown && mark.equal?(shown.mark) ? shown.texts[shown.side] : version_text(name)
-          louder, match = version_loudness(name, side, shown, match)
-          trim = match && louder ? louder * (side == :before ? -1 : 1) : 0
+          # (measured before the switch only where it needs it: it takes a while)
+          measured = version_loudness(name, side, shown, match) if match || (match.nil? && @version_loud[name]&.match)
           shares = version_shares?(base, name)
           # (the notes that sound go on where they can: #goes_on?)
           build = heard && (!graph || shares && goes_on?(step, name))
           step.changes.reject! { |c| player_change_of?(c, name) } if build || !heard
-          @version_trims[name] = trim < 0 ? 10**(trim / 20.0) : 1.0
+          trim_version(name, side, step, measured)
           # (all it changes is one step of its own, also in a scheduled block)
           group = Undo::CommandGroup.new(self)
           back = Session.with_context_fields(command: group) {
@@ -153,13 +153,14 @@ module MB
           }
           back.changes = group.changes
           back.extras += group.extras
+          louder, match = measured || version_loudness(name, side, shown, match)
           is = version_text(name)
           mine, other = Versions.differences(is, was)
           sides = ->(a, b) { side == :before ? { before: a, after: b } : { before: b, after: a } }
           keep_flip(name, base, back) { |last| Flip.new(name: name, side: side, **sides.(mine, other), texts: sides.(is, was), mark: last, louder: louder, match: match) }
           @arrangement&.sync_arms
           @arrangement&.restart_lent
-          flip = version_flip(name)
+          flip = version_flip(name) or return "compare #{name.inspect}, :before: #{side.to_s.upcase} is heard"
           "compare #{name.inspect}: #{flip}; #{heard ? flip.loudness : 'from its next start'}"
         end
 
@@ -185,7 +186,7 @@ module MB
         def version_saved(names = nil)
           heard = @version_shown.select { |n, f| f.side == :before && (names.nil? || names.include?(n)) }
           return nil if heard.empty?
-          "It has what you hear of #{heard.keys.map(&:inspect).join(' and ')}: the version before the last line (compare #{heard.keys[0].inspect}, :before plays the one after)"
+          "It has what you hear of #{heard.keys.map(&:inspect).join(' and ')}: the version before the last line (compare #{heard.keys[0].inspect}, :before plays the one after)#{', not as turned down to match' if heard.any? { |n, _| @version_trims.key?(n) }}"
         end
 
         # What texts +a+ and +b+ (as `ruby` prints them) have that the other
@@ -204,6 +205,7 @@ module MB
 
         # (see .differences: of one line each)
         def self.differing(a, b)
+          return [a, b] if [a, b].any? { |l| l.start_with?('turn ', 'wire ') }
           a, b = [a, b].map { |l| l.scan(/\.?[[:alpha:]_]\w*[?!]?|\d[\d_.]*|\s+|[^\w\s]/) }
           from = a.zip(b).take_while { |x, y| x == y }.length
           rest = [a.length, b.length].min - from
@@ -239,7 +241,7 @@ module MB
           @version_loud = {} # ({ name => Loud })
           @version_shown = {}.freeze # ({ name => Flip }; replaced, never changed)
           @version_ears = nil # ({ graph input => Ear }, by identity; replaced, never changed; nil for none)
-          @version_trims = {} # ({ name => the gain of its player that starts next })
+          @version_trims = {} # ({ name => Trim })
         end
 
         # Drops what is kept of comparisons that are over (their undo steps went, or
@@ -276,17 +278,42 @@ module MB
           [louder, loud.match]
         end
 
-        # The gain of the version of +name+ whose graph starts next (Player#trim),
-        # once, or nil for none: called as it starts (Session#start_player).
-        def take_version_trim(name) = @version_trims.delete(name)&.then { |g| g if g < 1 }
+        # A version that is turned down to match the other: its +gain+, the graph
+        # +input+ it plays (nil: one built for it) and the track's build revision
+        # +rev+, which every graph built of it has, and the graph that is the
+        # +other+ version's.
+        Trim = Data.define(:gain, :input, :rev, :other)
 
-        # Gives the gain that waits to the player of +name+ where the flip has
-        # landed without starting one (its graph still rang out, and plays on).
+        # The gain of a graph that starts as +name+ (Player#trim), or nil: each
+        # one of the version that is turned down has it while the two are compared
+        # (`stop`, `resume`, and `bg` too).
+        def version_trim(name, input)
+          t = @version_trims[name] or return nil
+          return nil if input.equal?(t.other)
+          t.gain if input.equal?(t.input) || (t.rev && @arrangement&.tracks&.[](name)&.build_rev == t.rev)
+        end
+
+        # Has the version of +name+ that a flip to +side+ (the undo of +step+) goes to
+        # turned down where it is the louder one of two that match (+measured+:
+        # #version_loudness).
+        def trim_version(name, side, step, measured)
+          louder, match = measured
+          @version_trims.delete(name)
+          db = match && louder ? louder * (side == :before ? -1 : 1) : 0
+          return unless db < 0
+          here = @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? }&.input }
+          goes = step.changes.select { |c| player_change_of?(c, name) }.min_by(&:seq)
+          rev = step.extras.find { |p, *| p.is_a?(TrackBack) }&.[](1)&.build_rev
+          @version_trims[name] = Trim.new(gain: 10**(db / 20.0), input: goes && player_input(goes.before), rev: rev, other: here)
+        end
+
+        # Gives the player of +name+ the gain of the version it plays, where the
+        # flip landed without starting one (its graph still rang out, and plays on).
         def settle_version_trim(name)
           @render_lock.synchronize {
-            next if queued_start(name) || !@version_trims.key?(name)
-            gain = take_version_trim(name)
-            @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? } }&.trim = gain
+            next if queued_start(name)
+            p = @mutex.synchronize { @players.each_value.find { |x| x.name == name && x.current? } } or next
+            p.trim = version_trim(name, p.input)
           }
         end
 
@@ -311,15 +338,34 @@ module MB
           ''
         end
 
-        # The newest step on the undo list that changed what +name+ is, or nil.
-        def newest_version_step(name) = @undo_lock.synchronize { @undo_stack.reverse_each.find { |st| version_change?(st, name) } }
+        # The newest step on the undo list that changed what +name+ is, or nil: a
+        # track's patch, graph, or effects, or the graph of a named player that is
+        # no track.  Where the name came or went (`untrack`, `clear_set`, a `stop`
+        # of a player), what it was before that isn't this sound.
+        def newest_version_step(name)
+          steps = undo_steps.reverse
+          return newest_player_step(name, steps) unless @arrangement&.tracks&.key?(name)
+          steps.each do |st|
+            return nil if st.extras.any? { |p, *| p.is_a?(SetClear::SetSwap) || (p.is_a?(Arrangement::TrackRemoval) && p.name == name) }
+            track_states(st, name).each do |was, is|
+              return nil if was.nil? || is.nil?
+              return st if was.build_rev != is.build_rev || !was.graph.equal?(is.graph)
+            end
+          end
+          nil
+        end
 
-        # True if +step+ changed what sound +name+ is: a track's patch, graph, or
-        # effects, or the graph of a named player that is no track.
-        def version_change?(step, name)
-          tracks = track_states(step, name)
-          return tracks.any? { |was, is| was && is && (was.build_rev != is.build_rev || !was.graph.equal?(is.graph)) } if tracks.any? || @arrangement&.tracks&.key?(name)
-          version_graph?(step, name)
+        def newest_player_step(name, steps)
+          here = @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? }&.input } or return nil
+          steps.each do |st|
+            c = st.changes.find { |x| player_change_of?(x, name) && x.before.is_a?(Undo::PlayerState) } or next
+            was = c.before.player&.input
+            next if was.equal?(here)
+            # (a `resume` brings the same graph back)
+            next if was.nil? && c.before.stopped&.input.equal?(here)
+            return was && st
+          end
+          nil
         end
 
         # True if +step+ gave player +name+ another graph in place of the one that
@@ -330,7 +376,7 @@ module MB
 
         def player_input(state) = state.is_a?(Undo::PlayerState) ? state.player&.input : nil
 
-        def player_change_of?(c, name) = c.subject == name && !knob_change?(c) && !cable_change?(c)
+        def player_change_of?(c, name) = c.subject == name && snapshot_subject(c).is_a?(Undo::PlayerSubject)
 
         # Track +name+ around +step+: [[before, after], ...] (Arrangement::Track).
         def track_states(step, name)
@@ -351,7 +397,9 @@ module MB
           since = steps_after(base)
           last = from.changes.map(&:seq).max || from.order || 0
           turns = since.flat_map(&:changes).select { |c| c.seq > last && version_turn?(c, name, shares) }
-          extras = shares ? since.flat_map(&:extras).select { |p, *| sound_extra?(p, name) } : []
+          sound = container?(name)
+          whole = from.extras.any? { |p, *| sound && p.equal?(sound.sound_step) }
+          extras = shares ? since.flat_map(&:extras).select { |p, *| sound_extra?(p, name) && !(whole && p.equal?(sound)) } : []
           tr = @arrangement&.tracks&.[](name)
           own = from.extras.filter_map { |p, before, after|
             if p.equal?(@arrangement) || p.is_a?(TrackBack)
@@ -359,6 +407,7 @@ module MB
               # (a clip launched since plays on in both)
               before = before.dup.tap { |t| t.clip = tr.clip; t.laid_by = tr.laid_by } if before.clip.equal?(after.clip)
               [TrackBack.new(@arrangement, name), before, tr.dup]
+            elsif sound && p.equal?(sound.sound_step) then [p, before, sound.sound_state] # (with what `update!` wrote since)
             else [p, before, after]
             end
           }
@@ -437,7 +486,10 @@ module MB
             # (turns of numbers the two share were undone with it; those of another
             # instrument stay where `undo` finds them)
             gone = [base, *(since if shares)]
-            @undo_lock.synchronize { @undo_stack.reject! { |st| gone.any? { |x| x.equal?(st) } } }
+            @undo_lock.synchronize {
+              @undo_stack.reject! { |st| gone.any? { |x| x.equal?(st) } }
+              @redo_stack.clear # (what was undone while the other was heard had that one in it)
+            }
             @versions_left[name] = Left.new(base: newest_version_step(name), step: back, flip: yield(undo_steps.last), turns: since)
           else
             # (the turns made on it before come after it again, each its own step)

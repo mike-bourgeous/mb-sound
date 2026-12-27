@@ -328,6 +328,92 @@ RSpec.describe(MB::Sound::Session::Versions, :aggregate_failures) do
     end
   end
 
+  # (what the review of before-1 found)
+
+  it 'has nothing to redo after a flip back, and goes on flipping' do
+    two("track(:lead, #{held}) { |c| #{dark} }", "track(:lead) { |c| #{light} }")
+    type('track(:bass, seq(C2).n1.loop) { |c| c.tone.sine }; bg :bass', 1)
+    type('compare :lead, :before')
+    type('track(:bass) { |c| c.tone.square }', 1)
+    type('undo')
+    type('compare :lead, :before')
+    expect(type('redo!')).to start_with("\n")
+    expect(MB::Sound::RecipeMethods::Named.text(:lead, @s)).to include('lp4(6000)')
+    expect(type('compare :lead, :before')).to include('BEFORE is heard')
+  end
+
+  it 'plays an effect on and off for a key held down, until it is let go' do
+    session
+    ev = MB::Sound::MIDI::Event
+    @s.midi_in('K').input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.parse([0x90, 60, 100], time: 0.5r), ev.parse([0x80, 60, 0], time: 6r), realtime: true))
+    type('bg :clock, 0.constant, on: :now', 0)
+    type("track(:lead) { |c| #{light} }", 0)
+    type("arm :lead, input: 'K'", 0.5)
+    type('fx :lead, ->(s) { s.hp1(500) }, on: :now', 0.5)
+    was = level
+    4.times { type('compare :lead, :before', 0.3); expect(level).to be_within(8).of(was) }
+    2.times { type('undo on: :now', 0.1); type('redo! on: :now', 0.1); expect(level).to be_within(8).of(was) }
+    type('nil', 2)
+    expect(level).to be < -80
+  end
+
+  it 'sounds in the note in which an undo, a redo, or a line came too' do
+    two("track(:lead, #{held}) { |c| #{dark} }", "track(:lead) { |c| #{light} }")
+    type('undo on: :now', 0.05)
+    type('redo! on: :now', 0.05)
+    2.times { type('compare :lead, :before', 0.07); expect(level(0.04)).to be > -20 }
+    type('undo on: :now', 0.05)
+    type("track(:lead, on: :now) { |c| #{format(voice, 900)} }", 0.07)
+    expect(level(0.04)).to be > -20
+  end
+
+  it 'stays matched through a stop, and until the next line' do
+    two("track(:lead, #{held}) { |c| #{dark} }", "track(:lead) { |c| (#{dark}) * 0.25 }")
+    3.times { type('compare :lead, :before, match: true', 1) }
+    quiet = level(0.5)
+    ['stop :lead', 'resume :lead', 'stop :lead', 'bg :lead'].each { |l| type(l, 1) }
+    expect(level(0.5)).to be_within(3).of(quiet) # (another part of the bar)
+    type("track(:lead) { |c| #{dark} }", 1.5)
+    expect(level(0.5)).to be > quiet + 9
+  end
+
+  it "doesn't take what had the name before for this sound" do
+    two("track(:lead, #{held}) { |c| #{dark} }", "track(:lead) { |c| #{light} }")
+    type('untrack :lead', 0.5)
+    type("track(:lead, #{held}) { |c| #{format(voice, 900)} }; bg :lead", 1)
+    expect(type('compare :lead, :before')).to include('nothing to compare')
+    ['bg :wah, 110.hz.saw', 'bg :wah, 220.hz.saw', 'stop :wah'].each { |l| type(l, 1) }
+    expect(type('compare :wah, :before')).to include('nothing to compare')
+    type('bg :wah, 330.hz.saw', 1)
+    expect(type('compare :wah, :before')).to include('nothing to compare')
+  end
+
+  it 'keeps the definition of each through update!' do
+    two("track(:lead, #{held}) { |c| #{dark} }", "track(:lead) { |c| #{light} }")
+    type('turn :"lead/lp4/cutoff", 3000')
+    type('update! :lead')
+    type('compare :lead, :before')
+    type('revert :lead')
+    expect(cutoff).to eq(300)
+    type('undo; compare :lead, :before')
+    type('revert :lead')
+    expect(cutoff).to eq(3000)
+  end
+
+  it "plays each with its line's sends" do
+    session
+    type('bus(:rev) { |b| b * 0.5 }', 0)
+    type("track(:lead, #{held}) { |c| #{dark} }", 0)
+    type('bg :lead', 1)
+    type("track(:lead, send: { rev: 0.5 }) { |c| #{light} }", 1.3)
+    sends = -> { @s.routes[:lead][:send].to_h.keys }
+    expect(sends.()).to eq([:rev])
+    type('compare :lead, :before')
+    expect(sends.()).to eq([])
+    type('compare :lead, :before')
+    expect(sends.()).to eq([:rev])
+  end
+
   # Random lines on one track, and flips between them.  Wherever it is typed, a
   # flip and the one after it change nothing: the knobs, cables, patch, and undo
   # list are what they were.
@@ -373,7 +459,7 @@ RSpec.describe(MB::Sound::Session::Versions, :aggregate_failures) do
       expect(diff('v.saw.lp4(300) * v.env(1)', 'v.saw.diode(2500) * v.env(1)')).to eq(['lp4(300)', 'diode(2500)'])
       expect(diff('track(:a, x) { |c| c.y }', 'track(:a, x, fx: :hall) { |c| c.y }')).to eq(['nothing more', 'fx: :hall'])
       expect(diff('track :a, x, :acid', 'track :a, x, :house_bass')).to eq(%w[acid house_bass])
-      expect(diff("a.lp4(1)\nturn :b, 2", "a.lp4(3)\nturn :b, 4")).to eq(['lp4(1); 2', 'lp4(3); 4'])
+      expect(diff("a.lp4(1)\nturn :b, 2", "a.lp4(3)\nturn :b, 4")).to eq(['lp4(1); turn :b, 2', 'lp4(3); turn :b, 4'])
       expect(diff('v.x(0.1, 0.2)', 'v.x(0.1, 0.3)')).to eq(['x(0.1, 0.2)', 'x(0.1, 0.3)'])
       expect(diff('a', 'a')).to eq(['nothing more', 'nothing more'])
     end

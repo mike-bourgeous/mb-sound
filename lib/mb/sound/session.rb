@@ -2625,7 +2625,7 @@ module MB
           carried: carried,
           clip: clip,
           container: container,
-          trim: take_version_trim(name)
+          trim: version_trim(name, input)
         )
         @midi_export&.player_started(@players[@next_serial])
 
