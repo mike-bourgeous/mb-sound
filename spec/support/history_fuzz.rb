@@ -2,7 +2,8 @@
 # sound (spec/lib/mb/sound/history_fuzz_spec.rb).  A history is a list of
 # console lines (a new instrument, kit, or patch block, the same line
 # again, turns typed and by hand, live cables, `update!`, `revert`, refused
-# lines, `undo`, `redo!`, `untrack`, stops and starts), some typed inside
+# lines, `undo`, `redo!`, `untrack`, stops and starts, turns in bars and
+# tempos), some typed inside
 # the bar another line waits for.
 #
 # What should be there afterward comes from a small model (Model) rather
@@ -84,7 +85,7 @@ module HistoryFuzz
   BUILD_KNOBS = %i[x/sync x/tune].freeze
 
   # How often each is drawn.
-  OPS = { swap: 7, again: 2, turn: 5, hand: 3, undo: 6, redo: 4, wire: 3, unwire: 1, mute: 1, update: 1, revert: 1, refuse: 2, untrack: 1, stop: 2, send: 2, arm: 4 }.freeze
+  OPS = { swap: 7, again: 2, turn: 5, hand: 3, undo: 6, redo: 4, wire: 3, unwire: 1, mute: 1, update: 1, revert: 1, refuse: 2, untrack: 1, stop: 2, send: 2, arm: 4, tempo: 2 }.freeze
 
   # A bar is 30 buffers of 800 frames at BPM.
   BPM = 480
@@ -612,7 +613,10 @@ module HistoryFuzz
       # a number that a waiting undo brings back)
       back = s.queued.any? { |e| e.kind == :restore && e.subject == n }
       both = [on, *([m.sound, m.heard] unless back)].uniq(&:__id__).select { |x| on.kin?(x) || x.keeps?(on, n) }.map(&:values)
+      # (a turn in bars, where it has time to arrive)
+      text += ', over: 1/2r' if st.op == :turn && st.gap >= BAR && z > 0.6 && !BUILD_KNOBS.include?(n)
       ["turn #{n.inspect}, #{text}", -> { m.set(both, n, v, hand: (on if st.op == :hand)) }]
+    when :tempo then ["tempo #{pick([440, 470, 500, 520], x)}#{', over: 1/2r' if y < 0.5}", -> { m.step(-> {}, -> {}) }]
     when :wire
       m.sound or return nil
       names = fresh(m.sound.key)[:knobs].select { |_, k| k[:type] == :number && k[:from].is_a?(Float) && k[:kind] != :panel || k[:kind] == :panel && k[:to].is_a?(Float) }.keys

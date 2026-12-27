@@ -76,6 +76,10 @@ module UndoFuzz
   }.freeze
   KNOBS = %w[level level pan cutoff cutoff lp4/cutoff fx/lp4/cutoff].freeze
 
+  # Tempos that a line sets while moves in bars go on (near BPM: #settle counts
+  # its bars).
+  TEMPOS = [BPM * 9 / 10, BPM * 11 / 10, BPM].freeze
+
   # { kind of line => ->(rng, name) a line } (+name+ :x or :y)
   LINES = {
     # (tried in an instrument's place: the next `sound` has its clip again)
@@ -83,7 +87,7 @@ module UndoFuzz
     track: ->(r, n) { SOUNDS.sample(random: r).call(n, RIFFS[n.to_sym].sample(random: r), UndoFuzz.options(r)) },
     sound: ->(r, n) { "track :#{n}, #{['L.inst.acid', 'L.inst.house_bass', 'L.inst.sine_sub'].sample(random: r)}" },
     bg: ->(r, n) { ["bg :#{n}", "bg :#{n}, #{RIFFS[n.to_sym].sample(random: r)}", "bg :#{n}, #{RIFFS[n.to_sym].sample(random: r)}, on: :now"].sample(random: r) },
-    stop: ->(r, n) { ["stop :#{n}, fade: 0", "stop :#{n}, fade: 0.25", "stop :#{n}, ring: true"].sample(random: r) },
+    stop: ->(r, n) { ["stop :#{n}, fade: 0", "stop :#{n}, fade: 0.25", "stop :#{n}, fade: 1", "stop :#{n}, ring: true"].sample(random: r) },
     fx: ->(r, n) { "fx :#{n}, #{['->(s) { s.lp4(1200) }', '->(s) { s.delay(0.05, feedback: 0.2, wet: 0.4) }', '->(s) { s * 0.6 }', ':off'].sample(random: r)}" },
     bus: ->(r, _) { ['bus(:verb) { |b| b.lp4(2000) }', 'bus(:verb) { |b| b * 0.5 }', 'bus(:dub) { |b| b.delay(0.05, wet: 0.5) }', 'bus(:dub, to: :verb) { |b| b * 0.8 }', 'bus :verb, to: :master'].sample(random: r) },
     unbus: ->(r, _) { "unbus :#{%w[verb dub].sample(random: r)}" },
@@ -93,9 +97,10 @@ module UndoFuzz
     cable: ->(r, n) { "#{%w[mute unmute unwire].sample(random: r)} :\"#{n}/#{%w[level pan cutoff].sample(random: r)}/lfo\"" },
     send_name: ->(r, n) { ["mute :\"#{n}>verb\"", "unmute :\"#{n}>verb\"", "unwire :\"#{n}>verb\"", "turn :\"#{n}>verb\", 0.3"].sample(random: r) },
     turn: ->(r, n) {
-      v = ['0.7', '900.hz', '0.2', '1.bars.lfo.at(0.2..0.9)', '0.5, over: 0.5'].sample(random: r)
+      v = ['0.7', '900.hz', '0.2', '1.bars.lfo.at(0.2..0.9)', '0.5, over: 0.5', '0.3, over: 1'].sample(random: r)
       "turn :\"#{n}/#{KNOBS.sample(random: r)}\", #{v}"
     },
+    tempo: ->(r, _) { ["tempo #{TEMPOS.sample(random: r)}", "tempo #{TEMPOS.sample(random: r)}, over: 0.5"].sample(random: r) },
     voices: ->(r, n) { "turn :\"#{n}/voices\", #{['1', '2', '6', '12', '1.bars.lfo.at(2..5)'].sample(random: r)}" },
     level: ->(r, n) { ["level :#{n}, -9.db", "pan :#{n}, 0.4", "level :#{n}, 1.bars.lfo.at(0.2..0.9)"].sample(random: r) },
     link: ->(r, _) { ['link :"x/level", :"y/level"', 'link :"x/cutoff", :"y/cutoff"', 'turn :"y/level", 0.6'].sample(random: r) },
@@ -217,7 +222,7 @@ module UndoFuzz
       @session&.close
       MB::Sound::Session.instance_variable_set(:@default, default)
       MB::Sound.live = live
-      @session&.transport&.bpm = @was_bpm if @was_bpm
+      @session&.transport&.reset_tempo(@was_bpm) if @was_bpm
       MB::Sound.rewind
     end
 
