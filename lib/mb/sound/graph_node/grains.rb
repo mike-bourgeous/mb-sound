@@ -28,6 +28,11 @@ module MB
 
         # Settings (GraphNode::Declared): each grain reads them as it starts.
         include Declared
+
+        # (it's no GraphNode, its outputs are: what naming, recipes,
+        # and #config set later has one order here too)
+        IvarPreset.declare(self, :@graph_node_name, :@named, :@graph_recipe, :@config_a4)
+        IvarPreset.attach(self)
         {
           density: [-> { (0.5.hz..500.0.hz).at(20.0.hz) }, :time, 'Grains a second'],
           size: [-> { (0.001.seconds..2.0.seconds).at(0.1.seconds) }, :time, "A grain's length"],

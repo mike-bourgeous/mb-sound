@@ -102,6 +102,9 @@ module MB
           # Set later by Source, TimelineNode, and the methods below (here so
           # every source has one instance variable layout; see
           # GraphNode::IvarPreset)
+          @graph_node_name = @feedback_sources = nil
+          @named = nil
+          @timeline_origin = nil
           @position = nil
           @generation = nil
           @jump_pending = nil

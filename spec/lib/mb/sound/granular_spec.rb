@@ -162,4 +162,17 @@ RSpec.describe(MB::Sound::GraphNode::Grains, :aggregate_failures) do
     expect(core(ramp.grains).carry_fits?(core(noise.grains))).to eq(true) # (the same length and channels)
     expect(core(ones.grains).carry_fits?(core(a))).to eq(false)
   end
+
+  # (spec:quick failed on Ruby's "reached 8 shape variations" once other files
+  # shared a process: names, recipes, and the tuning's cache came in any order)
+  it 'keeps one instance variable order through naming and playing (no shape variations)' do
+    plain, named, played = Array.new(3) { core(noise.grains(density: 100)) }
+    before = plain.instance_variables
+    named.named('g')
+    played.outputs.each { |o| o.sample(800) }
+    played.named('h')
+    expect(MB::Sound::GraphNode::Grains.new(noise).instance_variables).to eq(before)
+    expect(named.instance_variables).to eq(before)
+    expect(played.instance_variables).to eq(before)
+  end
 end
