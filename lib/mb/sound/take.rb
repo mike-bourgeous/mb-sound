@@ -1061,8 +1061,10 @@ module MB
       def dropouts_header(out)
         out << "  # Dropouts (DeviceOutput::DropoutLog): `# dropout at <seconds since the take began, as typed\n"
         out << "  # at>: <likely cause>` under the line it came after: gc (garbage collection), render\n"
-        out << "  # (computing the sound took too long), waiting (Ruby or a lock held by another thread, or the\n"
-        out << "  # system), os_wake (the sound thread woke late), unknown.  `dropouts` watches closer.\n"
+        out << "  # (computing the sound took too long), gvl (another thread computed meanwhile, probably\n"
+        out << "  # holding Ruby's lock), os_wake (the sound thread woke late), waiting (nothing computed: a\n"
+        out << "  # lock, the system, or a pause between sounds), unknown.  The times are since the queue was\n"
+        out << "  # last full.  `dropouts` watches closer.\n"
       end
 
       # Writes (and takes from +drops+) the dropouts before +upto+, when the

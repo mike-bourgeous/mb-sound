@@ -371,8 +371,9 @@ module MB
           @playback.write(data)
         end
         follow_period if @jack && FastAudio.jack_period_changes != @period_changes
-        adapt(entered, frames) if @adaptive
+        # (before #adapt, which may lengthen the queue that ran dry)
         @dropout_log.wrote(entered, clock, @playback.underruns, @playback.queue_limit / @device_rate.to_f)
+        adapt(entered, frames) if @adaptive
         warn_repeats if !Jack.audio_repeats_reported && @playback.repeated != 0
         frames
       end
@@ -385,6 +386,7 @@ module MB
       # concealed (see Concealment).  Writing more clears the mark.  Session
       # calls it before closing; call it when pausing writes on purpose.
       def end_stream
+        @dropout_log.pause
         @playback.end_stream
         nil
       end

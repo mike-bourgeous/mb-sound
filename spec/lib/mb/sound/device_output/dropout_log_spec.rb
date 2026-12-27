@@ -14,13 +14,14 @@ RSpec.describe(MB::Sound::DeviceOutput::DropoutLog, :aggregate_failures) do
   end
 
   it 'names the likely cause from where the time went' do
-    q = { queue: 0.05 }
+    q = { room: 0.05 }
     {
-      gc: { away: 0.06, inside: 0.001, gc: 0.04, cpu: 0.055 },
-      render: { away: 0.06, inside: 0.001, gc: 0.004, cpu: 0.055 },
-      waiting: { away: 0.06, inside: 0.001, gc: 0.0, cpu: 0.005 },
-      os_wake: { away: 0.002, inside: 0.07, gc: 0.0, cpu: 0.002 },
-      unknown: { away: 0.004, inside: 0.002, gc: 0.004, cpu: 0.004 },
+      gc: { away: 0.06, inside: 0.001, gc: 0.04, cpu: 0.055, others: 0.0 },
+      render: { away: 0.06, inside: 0.001, gc: 0.004, cpu: 0.055, others: 0.03 },
+      gvl: { away: 0.002, inside: 0.07, gc: 0.0, cpu: 0.002, others: 0.068 },
+      waiting: { away: 0.06, inside: 0.001, gc: 0.0, cpu: 0.005, others: 0.001 },
+      os_wake: { away: 0.002, inside: 0.07, gc: 0.0, cpu: 0.002, others: 0.001 },
+      unknown: { away: 0.004, inside: 0.002, gc: 0.004, cpu: 0.004, others: 0.0 },
     }.each { |cause, t| expect(described_class.cause(**t, **q)).to eq(cause) }
   end
 
@@ -30,10 +31,52 @@ RSpec.describe(MB::Sound::DeviceOutput::DropoutLog, :aggregate_failures) do
     log.wrote(10.005, 10.006, 2, 0.05)
     log.wrote(10.106, 10.107, 4, 0.05)
     log.wrote(20.0, 20.001, 5, 0.05)  # (ten seconds later: a new sound)
+    log.pause
+    log.wrote(20.7, 20.701, 6, 0.05)  # (the sound before ended on purpose)
     expect(entries.map { |e| [e.at, e.count] }).to eq([[10.107, 2]])
     expect(entries[0].away).to be_within(1e-9).of(0.1)
-    expect(entries[0].text(10.0)).to match(/\A2 dropouts at 0\.11 s: \w+ \(100 ms between two writes, 1 ms in the write; GC \d+ ms, computing \d+ ms; queue 50 ms\)\z/)
+    expect(entries[0].text(10.0)).to match(/\A2 dropouts at 0\.11 s: \w+ \(100 ms outside of writes, 1 ms in them; GC \d+ ms, computing \d+ ms, other threads \d+ ms; queue 50 ms\)\z/)
     expect(described_class.since(11.0)).to eq([])
+  end
+
+  it 'counts from when the queue was last full, or ran dry' do
+    log = described_class.new
+    t = 10.0
+    log.wrote(t, t + 0.005, 0, 0.05) # (waited for room: full)
+    5.times { |i| log.wrote(t + 0.018 * (i + 1), t + 0.018 * (i + 1) + 0.00001, i == 4 ? 1 : 0, 0.05) }
+    log.wrote(t + 0.108, t + 0.10801, 2, 0.05)
+    expect(entries.map { |e| (e.away * 1000).round }).to eq([85, 18])
+  end
+
+  describe 'of a real output' do
+    let(:out) { MB::Sound::DeviceOutput.new(backends: [:null], profile: :default) }
+    let(:block) { [Numo::SFloat.zeros(480)] * 2 }
+
+    after { out.close }
+
+    def spin(seconds)
+      t = Process.clock_gettime(Process::CLOCK_THREAD_CPUTIME_ID)
+      nil while Process.clock_gettime(Process::CLOCK_THREAD_CPUTIME_ID) - t < seconds
+    end
+
+    # (each buffer a little too slow, none late by itself: the review of
+    # ui-waves-2 found them all unknown)
+    it 'blames rendering when every buffer takes too long, against the queue that ran dry' do
+      10.times { out.write(block) }
+      queue = out.queue_limit / out.sample_rate
+      expect { 60.times { (spin(0.014); out.write(block)) if entries.length < 3 } }.to output(/raising the output queue/).to_stderr
+      expect(entries.length).to be >= 1
+      expect(entries.map(&:cause).uniq).to eq([:render]), entries.map { |e| e.text(e.at) }.join("\n")
+      expect(entries[0].queue).to be_within(1e-3).of(queue)
+    end
+
+    it 'takes no marked end for a dropout' do
+      10.times { out.write(block) }
+      out.end_stream
+      sleep 0.3
+      out.write(block)
+      expect(entries).to eq([])
+    end
   end
 
   it 'sees a collection as the cause' do
@@ -59,7 +102,7 @@ RSpec.describe(MB::Sound::DeviceOutput::DropoutLog, :aggregate_failures) do
     allow(MB::U).to receive(:clock_now) { clock[0] }
     session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), channels: 2, buffer_size: 800, realtime: false)
     take = MB::Sound::Take.new(session: session)
-    e = ->(at, cause) { described_class.add(described_class::Entry.new(at: at, count: 1, cause: cause, away: 0.07, inside: 0.0, gc: 0.05, cpu: 0.06, queue: 0.05)) }
+    e = ->(at, cause) { described_class.add(described_class::Entry.new(at: at, count: 1, cause: cause, away: 0.07, inside: 0.0, gc: 0.05, cpu: 0.06, others: 0.0, queue: 0.05)) }
     e.(999.0, :render) # (before the take)
     clock[0] = 1001.0
     take.line('1 + 1', binding)
