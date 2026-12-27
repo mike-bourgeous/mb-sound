@@ -29,8 +29,9 @@ require 'stringio'
 # Some lines are typed right before the next, inside the bar they wait for:
 # nothing is noted between.
 #
-# Some lines have a bar to come (.timed): `undo in: 1`, `redo! in: 1`, `resume`,
-# `untrack`, `unbus`, and an `outro` that is canceled, put back, and taken back.
+# Some lines have a bar to come (.timed): `resume`, `untrack`, `unbus`, `outro`,
+# and one that is canceled, put back, and taken back; and blocks wait for bars
+# far off, which `cancel` and `outro` take out.
 #
 # KNOWN lists what isn't a fault, or is one that is written down.
 module UndoFuzz
@@ -46,7 +47,7 @@ module UndoFuzz
   SETUP = 8
   # Marks a line typed right before the next one, in a failure's lines.
   QUICK = ' # (quick)'
-  # Ends an undo or redo! with a bar to come.
+  # Ends a line with a bar to come.
   TIMED = ' in: 1'.freeze
   # The part of a level that may differ (free oscillators beat).
   LEVEL_TOLERANCE = 0.25
@@ -117,7 +118,7 @@ module UndoFuzz
 
   # Kinds of line whose first word of a thing (a new track, scene, bus, knob, or
   # snapshot) is no step: `untrack` and its like take that back.
-  DEFINES = %i[track sound plain bus scene knob snap master].freeze
+  DEFINES = %i[track sound plain bus scene knob snap master block].freeze
 
   # (the lines whose name says that only the rest of the session is odd after)
   Known = Data.define(:why, :relation, :applies) do
@@ -132,7 +133,7 @@ module UndoFuzz
     # (known-bugs.md, "mute on a send while a line that drops it waits")
     Known.new('a send muted while its line waits', :code, ->(f) { f.detail.match?(/mute :"[xy]>/) && f.lines.any? { |l| l.end_with?(QUICK) } }),
     # (known-bugs.md, "`redo!` of a line that makes a trigger track plain")
-    Known.new("redo! without a trigger track's sends", nil, ->(f) { f.word.start_with?('redo!') && f.detail.match?(/send|routes/) && f.lines.any?(/trigger: true/) }),
+    Known.new("redo! without a trigger track's sends", nil, ->(f) { f.word == 'redo!' && f.detail.match?(/send|routes/) && f.lines.any?(/trigger: true/) }),
     # (known-bugs.md, "a line that gives a track lead: while its `bg` waits")
     Known.new('a lead: given while a start waits', nil, ->(f) {
       f.lines.each_cons(2).any? { |a, b| a.end_with?(QUICK) && a.match?(/\A(bg|go) /) && b.match?(/\Atrack.*, lead: 1/) }
@@ -141,6 +142,10 @@ module UndoFuzz
     # cutoff is heard before it is seen)
     Known.new('a linked cutoff after several steps', nil, ->(f) {
       f.lines.any?(%r{\Alink :"x/cutoff"}) && f.lines.count { |l| l.match?(/\A(undo|redo)/) } > 1 && f.detail.match?(%r{cutoff|\Achannel \d: level})
+    }),
+    # (known-bugs.md, "a knob's curve is gone after two undos over a waiting line")
+    Known.new('a curve lost under a waiting line of the same instrument', :code, ->(f) {
+      f.detail.match?(/\Agone: knob [^|]*curve: :exp/) && f.lines.each_cons(2).any? { |a, b| a.end_with?(QUICK) && a.match?(/\Atrack .*L\.inst\./) && b.start_with?('bg ') }
     }),
   ].freeze
 
@@ -171,13 +176,15 @@ module UndoFuzz
     words.each_with_index.flat_map { |(kind, line), i|
       line = "#{line}, in: 1" if %i[untrack unbus].include?(kind) && rng.rand < 0.6
       more = []
-      if i >= SETUP && rng.rand < 0.25
+      if i >= SETUP && rng.rand < 0.4
         n = %w[x y].sample(random: rng)
-        more = [[:resume, "resume :#{n}, fade: 0, in: 1"], [:outro, 'outro fade: 0, in: 1'], [:cancel, OUTRO_AND_BACK]].sample(random: rng).then { |x| [x] }
+        more = [[:resume, "resume :#{n}, fade: 0, in: 1"], [:outro, 'outro fade: 0, in: 1'], [:cancel, OUTRO_AND_BACK], *BLOCKS.map { |b| [:block, b] }, [:cancel, 'cancel']].sample(random: rng).then { |x| [x] }
       end
       more << [kind, line]
     }
   end
+
+  BLOCKS = ['at_bar(900) { nil }', 'every(700) { nil }', 'at_marker(:later) { nil }'].freeze
 
   # An outro that waits, canceled, waiting again, and taken back: nothing.
   OUTRO_AND_BACK = 'outro at: bar(999); cancel queued: :all, kind: :outro; undo; undo'.freeze
@@ -250,7 +257,7 @@ module UndoFuzz
       settle
       note_look
       words.each_with_index do |(kind, line), i|
-        next(step(line, timed: line.end_with?(TIMED))) if %i[undo redo].include?(kind)
+        next(step(line)) if %i[undo redo].include?(kind)
 
         next(line(kind, line.delete_suffix(QUICK), quick: line.end_with?(QUICK))) if @as_typed
 
@@ -309,22 +316,20 @@ module UndoFuzz
         say('undo')
         fail!(:step, 'undo', 'a line that waits', "#{depth} steps, then #{@session.undo_steps.length}") unless @session.undo_steps.length == depth
       end
-      @session.instance_variable_get(:@redo_stack).reject! { |st| st.lines || st.put_back }
+      @session.instance_variable_get(:@redo_stack).reject! { |st| st.waited || st.label.include?('queued: :all') }
     end
 
-    def step(word, timed: !@as_typed && @rng.rand < 0.3)
-      word = "#{word.delete_suffix(TIMED)}#{TIMED}" if timed
+    def step(word)
       from = @session.undo_steps.length
-      undoes = word.start_with?('undo')
-      return if (undoes ? @session.undo_steps : @session.redo_steps).empty?
+      return if (word == 'undo' ? @session.undo_steps : @session.redo_steps).empty?
 
-      line = undoes ? @lines[from] : @lines[from + 1]
+      line = word == 'undo' ? @lines[from] : @lines[from + 1]
       @typed << word
       error = say(word)
       fail!(:raised, word, line, "#{error.class}: #{error.message.lines.first(3).join}") if error
       settle
       depth = @session.undo_steps.length
-      fail!(:step, word, line, "#{from} steps, then #{depth}") unless depth == from + (undoes ? -1 : 1)
+      fail!(:step, word, line, "#{from} steps, then #{depth}") unless depth == from + (word == 'undo' ? -1 : 1)
       @counts[word.to_sym] += 1
       note_clips(anew: true)
       # (what was defined since goes with an undo to before it, and no step has it)
@@ -463,7 +468,7 @@ module UndoFuzz
       # to play isn't there: only one that says something is noted)
       knobs = s.knobs.reject { |n, k| (k.cables.empty? && k.mode != :follow) && at_rest?(n, k) }.to_h { |n, k| [n, [value_of(k), k.cables.map { |c| [c.name, c.muted?, c.amount_text] }]] }
       { muted: strip[:muted].sort, soloed: strip[:soloed].sort, held: s.held_tracks.sort, routes: s.routes.reject { |_, x| x == { to: :master, send: {} } }, bus_sends: s.bus_sends, buses: s.bus_definitions.select { |_, (block, to)| block || to != :master }.keys.sort,
-        links: s.links, scene: s.arrangement.current_scene, scenes: s.arrangement.scenes.keys }.merge(knobs)
+        links: s.links, waits: s.scheduled.map(&:to_s) + s.markers.waits.map(&:to_s), scene: s.arrangement.current_scene, scenes: s.arrangement.scenes.keys }.merge(knobs)
     end
 
     def at_rest?(name, k)

@@ -25,6 +25,7 @@ require_relative 'session/clip_swaps'
 require_relative 'session/scheduler'
 require_relative 'session/later_lines'
 require_relative 'session/line_builds'
+require_relative 'session/cancels'
 require_relative 'session/gain_changes'
 require_relative 'session/graph_view'
 require_relative 'session/knobs'
@@ -131,6 +132,7 @@ module MB
       include Seeks
       include LaterLines
       include LineBuilds
+      include Cancels
       include GainChanges
       include GraphView
       include Knobs
@@ -1345,13 +1347,6 @@ module MB
         return unless @realtime && !@closed
         output
         start_thread
-      end
-
-      # Removes scheduled blocks (Scheduler::Handles or ids; every block
-      # scheduled with ScheduleMethods if none are given).  Returns the
-      # Handles that were cancelled.
-      def cancel(*ids)
-        @scheduler.cancel(*ids)
       end
 
       # The Scheduler::Handles of blocks that haven't run yet (and repeating

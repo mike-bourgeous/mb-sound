@@ -74,7 +74,7 @@ module MB
         # Undo subjects: a bus's chain, and one send of a player name.
         BusSubject = Data.define(:name)
         SendSubject = Data.define(:name, :bus)
-        Undo.subject BusSubject, snapshot: :bus_undo_snapshot, restore: :restore_bus_change, build: :build_bus_restore
+        Undo.subject BusSubject, snapshot: :bus_undo_snapshot, restore: :restore_bus_change
         Undo.subject SendSubject, snapshot: :send_undo_snapshot, restore: :restore_send_change
         Undo.claim :bus_undo_subject, order: 20
 
@@ -1703,21 +1703,11 @@ module MB
           BusState.new(block: b&.block, description: chain&.description || 'bypass', to: bus_out(subject.name), sound: chain&.container, builds: build_numbers(subject.name))
         end
 
-        # The bus chain from before +original+, built anew.
-        def build_bus_restore(subject, original)
-          build_bus_state(subject.name, original.before)
-        end
-
-        def build_bus_state(name, state)
-          with_build_numbers(state&.builds) { build_master(state&.block, description: state&.description, label: name.to_s, sound: state&.sound) }.tap { |chain|
-            prepare_bus_chain(name, chain)
-          }
-        end
-
         # Rebuilds the bus chain from before +original+ at +time+.
         def restore_bus_change(subject, original, time)
           state = original.before
-          chain = restore_build(subject, original)
+          chain = with_build_numbers(state&.builds) { build_master(state&.block, description: state&.description, label: subject.name.to_s, sound: state&.sound) }
+          prepare_bus_chain(subject.name, chain)
           change(:bus, subject.name, time, data: { description: state&.description, to: state&.to || :master }, undoes: original.seq, graph: chain.chain_graph) { |t|
             next unless @mutex.synchronize { @buses.key?(subject.name) } # (an undone `unbus` that couldn't bring it back)
 

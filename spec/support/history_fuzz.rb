@@ -27,8 +27,8 @@
 # - :replayed the take's lines, replayed, end the same
 # - :raised   a line that should work does
 #
-# Some of `undo`, `redo!`, and the stops are typed with a time (TIMED), and one
-# line more before they land: they do at their bar what the model says then.
+# Some stops are an `outro` with a bar to come (TIMED), and one line more is
+# typed before it lands: it does at its bar what the model says then.
 #
 # What is known not to hold is in KNOWN.
 #
@@ -537,7 +537,7 @@ module HistoryFuzz
   LOST = 'out of reach while it plays'.freeze
 
   # Lines and the same with a bar to come (Session::LaterLines).
-  TIMED = { 'undo' => 'undo in: 1', 'redo!' => 'redo! in: 1', 'stop :x, at: :now' => 'outro in: 1, fade: 0' }.freeze
+  TIMED = { 'stop :x, at: :now' => 'outro in: 1, fade: 0' }.freeze
 
   # Knobs of a voice that a switch read as it builds has on one side only: the
   # track keeps both sides' (turning it back finds them), a fresh one has the

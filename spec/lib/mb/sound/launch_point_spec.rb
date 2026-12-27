@@ -258,7 +258,7 @@ RSpec.describe(MB::Sound::LaunchPoint) do
       expect(first_change(data)).to eq(24001)
       expect(data[24000 + 240]).to eq(0)
 
-      within { MB::Sound.undo(on: 1.n8) }
+      within { session.undo(on: 1.n8) }
       # 3 bars now: on the grid already, so it lands right away
       data = run(800)
       expect(data[0]).to eq(0)

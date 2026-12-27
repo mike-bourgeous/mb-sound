@@ -667,13 +667,12 @@ module MB
 
       # Undoes the last change (a command, scene launch, mute, ...; or the
       # last +count+) by launching the state from before it, at the next bar
-      # by default (+on: :now+ for right away; +on:+, +in:+, and +at:+ as in
-      # LaunchPoint).  An undo of a turn (or of several knob changes, a
-      # recall, an xfade) lands at once unless given a point, so it never
-      # lands a bar later over what your hands did since.  Changes that haven't landed
-      # yet are cancelled instead.  With a bar to come (`undo at: bar(3)`) it
-      # undoes the last change of then, so what waits for bar 2 is heard
-      # (Session::LaterLines; an undo before then takes it back).  Undo is itself undoable with #redo!.
+      # by default (+on: :now+ for right away).  An undo of a turn (or of
+      # several knob changes, a recall, an xfade) lands at once, so it never
+      # lands a bar later over what your hands did since.  Changes that haven't
+      # landed yet, and lines that wait for their bar, are cancelled instead.
+      # It takes no bar (`at_bar(9) { undo }` does).  Undo is itself undoable
+      # with #redo!.
       # Returns what was undone and where it lands.  Also available as
       # #undo_change.
       #
@@ -681,9 +680,7 @@ module MB
       # an undo right after them undoes nothing and says so (unlearn or
       # unassign takes one back); the next undo reaches the change before.
       def undo(count = 1, at: nil, on: nil, in: nil)
-        point = LaunchPoint.of(binding) or return nil
-        waits = later_line(:undo, :last, point, label: "undo#{" #{count}" if count != 1}", default: Session.current.undo_default, needs: ->(l) { Session.current.step_needs(:undo, count, l) }) { undo(count, on: :now) }
-        return waits if waits
+        point = undo_point('undo', binding) or return nil
         skipped = Session.current.binding_changes_since_undo
         unless skipped.empty?
           before = Session.current.undo_steps.last
@@ -700,9 +697,7 @@ module MB
       # Redoes the last undone change (see #undo).  (`redo` is a Ruby
       # keyword.)  Also available as #redo_change.
       def redo!(count = 1, at: nil, on: nil, in: nil)
-        point = LaunchPoint.of(binding) or return nil
-        waits = later_line(:redo!, :last, point, label: "redo!#{" #{count}" if count != 1}", default: Session.current.undo_default(:redo), needs: ->(l) { Session.current.step_needs(:redo, count, l) }) { redo!(count, on: :now) }
-        return waits if waits
+        point = undo_point('redo!', binding) or return nil
         steps = Session.current.redo(count, at: point)
         steps && (steps.length == 1 ? steps.first : steps)
       end
@@ -723,6 +718,15 @@ module MB
       end
 
       private
+
+      # The launch point of an `undo` or `redo!` (+word+): now, or none.  What one
+      # with a bar to come would undo, nobody can tell (his answer, 2026-12-26).
+      # A take from before replays the one it has.
+      def undo_point(word, b)
+        point = LaunchPoint.of(b) or return nil
+        return point if !point.given? || (point.on == :now && point.at.nil? && point.offset.nil?) || Session.current.old_points
+        MB::Sound.live_error(ArgumentError.new("#{word} takes no bar, only on: :now (at_bar(9) { #{word} } does it at bar 9)"))
+      end
 
       # A `track` line with launch point +point+: the block defines the track,
       # which starts there unless it plays (or waits to) by then.

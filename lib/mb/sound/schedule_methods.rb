@@ -167,7 +167,8 @@ module MB
       # Cancels scheduled blocks (handles returned by #at_bar, #after,
       # #every, FormMethods#at_marker, or their ids; every block they
       # scheduled if none are given).  Returns the handles cancelled.
-      # `handle.cancel` works too:
+      # `handle.cancel` works too.  One undo step: undo puts back those whose time
+      # is still to come (Session::Cancels).
       #
       #     ticks = every(1.n4) { bg :tick, click }
       #     ticks.cancel        # or: cancel ticks, or cancel (everything)
@@ -178,20 +179,13 @@ module MB
       # changes still waiting to land for it instead (+kind:+ narrows them:
       # :stop, :scene, :knob, ...; `changes` and the queue pane show both):
       # `cancel queued: :bass, kind: :stop` keeps the bass playing.  One undo
-      # step (undo queues them again).  The set's own changes (a song
+      # step.  The set's own changes (a song
       # form's next section, scene blocks) stay: steer the form (goto,
       # skip, loop!).  Returns the cancelled journal entries.
       def cancel(*schedules, queued: nil, kind: nil)
         if queued.nil?
           raise ArgumentError, 'cancel kind: goes with queued: (cancel queued: :bass, kind: :stop)' if kind
-          session = Session.current
-          # Everything: scheduled blocks and at_marker blocks still waiting
-          # for their markers (gen-ux-1)
-          return session.cancel + session.markers.cancel_waits if schedules.empty?
-
-          waits, handles = schedules.partition { |x| x.is_a?(Session::Markers::Wait) }
-          waits.each(&:cancel)
-          return (handles.empty? ? [] : session.cancel(*handles)) + waits
+          return Session.current.cancel(*schedules)
         end
         raise ArgumentError, 'cancel takes schedule handles or queued:, not both' unless schedules.empty?
 

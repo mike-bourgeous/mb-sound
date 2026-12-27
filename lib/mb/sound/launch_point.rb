@@ -36,7 +36,7 @@ module MB
     # otherwise"): #bg, #swap, #resume, and #master align to :now if nothing
     # plays, else :bar; Set tracks to their +q:+ (else the scene's, else the
     # set's #quant); mutes and solos don't align (right away, or exactly at
-    # +in:+); #undo aligns to :bar.  +on:+ given with +at:+ aligns forward
+    # +in:+); undo (which takes no bar) aligns to :bar.  +on:+ given with +at:+ aligns forward
     # from there.  Errors go through MB::Sound.live_error, so a live set skips the
     # command with a warning.
     #

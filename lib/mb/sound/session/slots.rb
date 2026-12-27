@@ -11,12 +11,12 @@ module MB
         # Undo subject of a slot swap (subject: the slot name given to
         # #swap_slot, one slot or a group).
         SlotSubject = Data.define(:name)
-        Undo.subject SlotSubject, snapshot: :slot_undo_snapshot, restore: :restore_slot_change, build: :build_slot_restore
+        Undo.subject SlotSubject, snapshot: :slot_undo_snapshot, restore: :restore_slot_change
 
         # Undo subject of the instance swaps of a re-defined named rack
         # (subject: the rack's name; see #swap_rack_instances).
         RackSubject = Data.define(:name)
-        Undo.subject RackSubject, snapshot: :rack_undo_snapshot, restore: :restore_rack_change, build: :build_rack_restore
+        Undo.subject RackSubject, snapshot: :rack_undo_snapshot, restore: :restore_rack_change
 
         # What a slot swap's undo puts back: [Slot, content] pairs (content:
         # the Proc or Rack that built the content playing before).
@@ -375,18 +375,6 @@ module MB
           SlotState.new(contents: racks.slots_for(subject.name).map { |s| [s, s.latest.block] })
         end
 
-        # The contents of the slots from before +original+, built anew.
-        def build_slot_restore(_subject, original)
-          state = original.before
-          state.contents.map { |s, content| [s, build_slot_content(s, content)] } if state.is_a?(SlotState)
-        end
-
-        # The rack's instances from before +original+, built anew.
-        def build_rack_restore(_subject, original)
-          state = original.before
-          state.contents.filter_map { |sl, applied| applied && [sl, build_instance_content(sl, applied)] } if state.is_a?(SlotState)
-        end
-
         # Puts the slots back to their contents before +original+ at
         # +time+ (rebuilt from what built them) by a cut: undo goes straight
         # back, without the swap's handover (racks-r3-2, the maintainer:
@@ -394,7 +382,7 @@ module MB
         def restore_slot_change(subject, original, time)
           state = original.before
           return nil unless state.is_a?(SlotState)
-          built = restore_build(subject, original)
+          built = state.contents.map { |s, content| [s, build_slot_content(s, content)] }
           desc = "swap #{subject.name.inspect} -> #{built.first&.last&.description}"
           change(:slot, subject.name, time, data: { description: desc, fade: 0 }, undoes: original.seq, graph: SlotGraph.new(built.map(&:last), nil)) { |_t|
             land_slot_swap(built, :cut, nil)
@@ -417,7 +405,7 @@ module MB
         def restore_rack_change(subject, original, time)
           state = original.before
           return nil unless state.is_a?(SlotState)
-          built = restore_build(subject, original)
+          built = state.contents.filter_map { |sl, applied| applied && [sl, build_instance_content(sl, applied)] }
           desc = "rack #{subject.name.inspect} -> #{built.length} instance#{'s' if built.length != 1}"
           change(:rack, subject.name, time, data: { description: desc, fade: 0 }, undoes: original.seq, graph: SlotGraph.new(built.map(&:last), nil)) { |_t|
             land_slot_swap(built, :cut, nil)

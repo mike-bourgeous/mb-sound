@@ -374,17 +374,11 @@ module MB
         point = LaunchPoint.of(binding) or return nil
         fade = PlaybackMethods.fade_over(:stop, fade, over)
         names = names.map { |n| player_name(n) }
-        if names == [:all] && (waits = later_line(:stop, :all, point) { stop(:all, fade: fade, ring: ring) })
-          flow_end_note(waits, 'stop :all')
-          return waits
-        end
+        return end_all(:stop, fade, point, ring: ring) if names == [:all]
         session_command(names, label: "stop #{names.map(&:inspect).join(', ')}".strip, kind: :stop, all: true) { |session, time|
           time = session.send(:launch_time, point, [], default: nil) if point.given?
           if names.empty?
             [session.remove_last(fade: fade, time: time, ring: ring)].compact.tap { PlaybackMethods.still_recording(session) }
-          elsif names == [:all]
-            end_flow(session, time, 'stop :all')
-            session.remove(fade: fade, time: time, ring: ring).tap { PlaybackMethods.still_recording(session) }
           else
             # (a track his keys play: its clip stops, and its synth plays on)
             rested = names.select { |n| n.is_a?(Symbol) && session.arrangement.rest_clip(n, time) }
@@ -446,16 +440,39 @@ module MB
       # not its length).  A flow playing
       # ends at the same point (no section begins after it; as `stop
       # :all`).  With a bar to come it fades what plays there, parts that
-      # started since included (Session::LaterLines).  #fadeout without names
-      # does the same.  Returns the journal entries, as #stop (its own one
+      # started since included (Session::LaterLines).  Typed at the console, it
+      # also cancels all that waits there: blocks (`at_bar`, `every`), and lines
+      # with +at:+ or +in:+; one in a song or a scheduled block doesn't.  Undo
+      # brings back the sound and what is still to come (Session::Cancels).
+      # #fadeout without names does the same.  Returns the journal entries, as #stop (its own one
       # while it waits for its bar).  See #stop, and #panic to stop
       # everything right away.
       def outro(fade: nil, over: nil, at: nil, on: nil, in: nil)
         point = LaunchPoint.of(binding) or return nil
-        fade = PlaybackMethods.fade_over(:outro, fade, over)
-        waits = later_line(:outro, :all, point, label: 'outro') { stop(:all, fade: fade) } or return stop(:all, fade: fade, at: point)
-        flow_end_note(waits, 'outro')
-        waits
+        end_all(:outro, PlaybackMethods.fade_over(:outro, fade, over), point, clears: PlaybackMethods.typed?(caller_locations(1, 1).first))
+      end
+
+      # True for a command called from +caller+ in a line typed at the console
+      # (or replayed), not in a file, a song called from the console, or a
+      # scheduled block.
+      def self.typed?(caller)
+        ArrangementMethods.console_line? && caller.absolute_path.nil?
+      end
+
+      # Ends all that plays, and the flow, at +point+ (`stop :all`, `outro`).  With
+      # +clears+ (a typed `outro`) all that waits is canceled there too
+      # (Session::Cancels; not in a take from before).
+      private def end_all(word, fade, point, ring: false, clears: false)
+        label = word == :outro ? 'outro' : 'stop :all'
+        waits = later_line(word, :all, point, label: label, on: clears) { end_all(word, fade, LaunchPoint::NONE, ring: ring, clears: clears) }
+        return flow_end_note(waits, label) if waits
+        session_command([:all], label: 'stop :all', kind: :stop, all: true) { |session, time|
+          time = session.send(:launch_time, point, [], default: nil) if point.given?
+          n = clears && !session.old_points ? session.cancel_all : 0
+          puts "\e[2moutro: canceled #{n} waiting line#{'s' unless n == 1} or block#{'s' unless n == 1}\e[0m" if n > 0
+          end_flow(session, time, 'stop :all')
+          session.remove(fade: fade, time: time, ring: ring).tap { PlaybackMethods.still_recording(session) }
+        }
       end
 
       # Fades out and stops the named tracks or players (+names+, as #stop
@@ -484,7 +501,7 @@ module MB
       def fadeout(*names, fade: nil, over: nil, at: nil, on: nil, in: nil)
         point = LaunchPoint.of(binding) or return nil
         fade = PlaybackMethods.fade_over(:fadeout, fade, over)
-        return outro(fade: fade, at: point) if names.empty?
+        return end_all(:outro, fade, point, clears: PlaybackMethods.typed?(caller_locations(1, 1).first)) if names.empty?
         stop(*names, fade: fade, at: point)
       end
 
@@ -517,7 +534,7 @@ module MB
         names = names.map { |n| player_name(n) }
         return resume(at: point, fade: fade) if names.empty?
         waits = later_line(:fadein, names.first, point, default: :auto, label: "fadein #{names.map(&:inspect).join(', ')}",
-                           needs: ->(_l) { names.flat_map { |n| Session.current.arrangement.start_needs(n) } }) { fadein(*names, fade: fade) }
+                           needs: -> { names.flat_map { |n| Session.current.arrangement.start_needs(n) } }) { fadein(*names, fade: fade) }
         return waits || nil unless waits.nil?
 
         one = ->(name) {
@@ -604,11 +621,11 @@ module MB
       end
 
       # Says of +entry+, an `outro` or `stop :all` (+what+) that waits for its
-      # bar, that the playing flow ends there too.
+      # bar, that the playing flow ends there too.  Returns +entry+.
       private def flow_end_note(entry, what)
         pb = Session.current.arrangement.playback
-        return if pb.nil? || pb.ended? || Session.context&.batch
-        puts "\e[2m#{what}: the flow ends at #{entry.lands} too\e[0m"
+        puts "\e[2m#{what}: the flow ends at #{entry.lands} too\e[0m" unless pb.nil? || pb.ended? || Session.context&.batch
+        entry
       end
 
       # The one line #panic prints: players stopped, changes cancelled, and
@@ -1977,6 +1994,12 @@ module MB
           puts MixReport.last unless mastering[:defer_report]
         end
 
+        # (each was said at its bar; the file is whole, but not the song as written)
+        unless session.failed_lines.empty?
+          n = session.failed_lines.length
+          MB::Sound.live_error(Session::LaterLines::Failed.new("#{n} line#{'s' unless n == 1} of the song failed: #{session.failed_lines.join('; ')}"))
+        end
+
         grid_out[:grid] = recorder.grid(frames) if recorder && !interrupted
         midi_export&.finish(session.frame - (hold.trimmed || 0)) unless interrupted
 
@@ -2142,9 +2165,9 @@ module MB
       # command again without its point, which looks at what plays there.
       # +default+ is the command's own alignment (Session#launch_time).  Returns
       # its journal entry; nil for a line to run now: one without a bar to come,
-      # or with +on:+ alone (`undo on: :bar` is `undo`); or false for a typo, said.
-      def later_line(word, subject, point, default: nil, **options, &line)
-        return nil if (point.at.nil? && point.offset.nil?) || point.on == :clip # (the clips playing now)
+      # or with +on:+ alone (unless +on+ is true); or false for a typo, said.
+      def later_line(word, subject, point, default: nil, on: false, **options, &line)
+        return nil if (point.at.nil? && point.offset.nil? && !(on && point.on)) || point.on == :clip # (the clips playing now)
         session = Session.current
         time = session.send(:launch_time, point, [], default: default)
         return nil if time.nil? || time <= session.now

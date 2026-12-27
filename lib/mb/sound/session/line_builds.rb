@@ -4,14 +4,12 @@ module MB
   module Sound
     class Session
       # What a line with a bar to come (LaterLines) builds, built ahead of its
-      # bar: the chain that `undo at: bar(9)` brings back to a bus or the master,
-      # the rack slot's content, the graph of a track that `fadein :pad, at:
-      # bar(9)` plays anew.  Measured in a set of 12 tracks at 256 frames
-      # (5.3 ms a buffer): 4-31 ms, so on the render thread a dropout; what a
-      # line does without a build takes 0.4-1.2 ms.
+      # bar: the graph of a track that `fadein :pad, at: bar(9)` plays anew.  In a
+      # set of 12 tracks at 256 frames (5.3 ms a buffer) that took 25-38 ms, a
+      # dropout on the render thread; what a line does without it, 0.4-1.9 ms.
       #
-      # A line that may build has +needs+: a Proc taking the line and giving a Need
-      # for each graph, with things as they are now.  From NEAR its bar on, the scheduler thread
+      # A line that may build has +needs+: a Proc giving a Need for each graph,
+      # with things as they are now.  From NEAR its bar on, the scheduler thread
       # builds them, and again when they change (another line typed since).  At
       # the bar the render thread asks once more: with all of them there it runs
       # the line, whose builds find them (#built); else it tries again a span
@@ -21,8 +19,8 @@ module MB
       # builds it and when.
       module LineBuilds
         # A graph to build: +key+ says what it is ([a name, what it was built
-        # from, ...], numbers and Strings), +build+ makes
-        # it, for a start at the time it is given (whole notes).
+        # from, ...], numbers and Strings), +build+ makes it,
+        # for a start at the time it is given (whole notes).
         Need = Struct.new(:key, :build)
 
         # How far ahead (bars) of its bar a line's graphs are built.
@@ -43,38 +41,14 @@ module MB
           warm_graph(name, ready.nodes, copy, time, found: ready.found) unless @render_lock.mon_owned?
         end
 
-        # The Needs of undoing or redoing (+verb+) the last +count+ steps that have
-        # landed when line +l+ does.  (@render_lock held)
-        def step_needs(verb, count, l)
-          steps = verb == :undo ? undo_steps : redo_steps
-          Array.new(count) { (i = landed_step(steps, l)) && steps.delete_at(i) }.compact.flat_map { |st| step_builds(st) }
-        end
-
         private
 
         # What line +l+ needs as things are now.  (@render_lock held)  An error
         # here is the line's own, told where it lands.
         def needs_of(l)
-          Session.with_context(session: self) { l.needs.call(l) }
+          Session.with_context(session: self) { l.needs.call }
         rescue StandardError
           []
-        end
-
-        def step_builds(step)
-          list = step.changes.map { |c| current_issue(c) }.select { |c| c.before && c.entry&.status != :cancelled && snapshot?(c) }
-          list.group_by { |c| snapshot_subject(c) }.filter_map { |subject, cs|
-            next if subject.is_a?(Undo::PlayerSubject)
-            build = Undo.subject_kind(subject).build or next
-            first = cs.min_by(&:seq)
-            Need.new([build.to_s, subject.to_h.values.join('/'), first.seq], ->(_time) { __send__(build, subject, first) })
-          }
-        end
-
-        # What the undo of +original+ builds for +subject+ (its subject type's
-        # +build+: Undo.subject).
-        def restore_build(subject, original)
-          build = Undo.subject_kind(subject).build
-          built([build.to_s, subject.to_h.values.join('/'), original.seq]) { __send__(build, subject, original) }
         end
 
         # Has the scheduler thread build what the lines near their bar need

@@ -2,11 +2,11 @@ module MB
   module Sound
     class Session
       # Lines that look at what plays, given a bar to come: `resume :kick, at:
-      # bar(21)`, `undo at: bar(3)`, `outro at: bar(33)`, `swap :drums, b => a,
+      # bar(21)`, `outro at: bar(33)`, `swap :drums, b => a,
       # at: bar(9)`, `untrack :clap, at: bar(9)`.  They decide when they land,
       # not when they're typed (his answer, 2026-12-26): when they were typed,
-      # the kick still played, the change to undo hadn't been heard, a part
-      # added later wasn't there to fade, and `b` still waited for its bar.
+      # the kick still played, a part added later wasn't there to fade, and
+      # `b` still waited for its bar.  (`undo` and `redo!` take no bar.)
       #
       # Such a line isn't a change yet, nor an undo step: what it does isn't
       # known.  So the Session keeps it in a list of its own (#later_lines), beside
@@ -20,13 +20,14 @@ module MB
       # - `changes`, the queue pane, and `cancel queued:` show and take it with
       #   what waits in the queue (Changes#queued, #cancel_changes);
       # - a plain `undo` takes it back if it was typed last, and `redo!` lets it
-      #   wait again (Undo#shift_steps); it never clears the redo list;
-      # - an `undo` or `redo!` with a time takes the newest step that has
-      #   landed, never one that waits;
+      #   wait again (Undo#shift_steps); neither waiting nor landing clears the
+      #   redo list;
+      # - an `outro` typed at the console cancels it with all else that waits
+      #   (Cancels);
       # - the clock runs for a line that may start something (KEEP_TIME), as for
       #   a queued start; not for one that only ends things.
       #
-      # The render thread never waits for a lock here: a line that reads the
+      # The render thread never waits for a lock here: a line that ends the
       # playing form takes its lock if it is free (Seeks#try_form), else tries
       # again a span later, and the journal says how late it was (:late_line).
       # Nor does it build a graph: see LineBuilds.
@@ -36,21 +37,25 @@ module MB
         # there.  +seq+ is its place among all changes, in the order typed, and
         # +lands+ the Stamp of its time.  +needs+, +built+, +building+, and
         # +looked+ are LineBuilds'.
-        Line = Struct.new(:seq, :word, :subject, :time, :label, :run, :lands, :due_frame, :needs, :built, :building, :looked, keyword_init: true) do
+        Line = Struct.new(:seq, :word, :subject, :time, :label, :run, :lands, :due_frame, :needs, :built, :building, :looked, :session, keyword_init: true) do
+          # (Cancels)
+          def take_out = session.with_render_lock { session.send(:drop_lines, [self]).any? }
+          def put_back = session.with_render_lock { session.send(:wait_again, self) }
+
           # True if it may start something, so the timeline moves on to it.
           def keeps_time? = KEEP_TIME.include?(word)
 
-          # True if it reads or ends the playing form.
-          def form? = FORM_WORDS.include?(word)
+          # True if it ends the playing form.
+          def form? = ENDS.include?(word)
         end
 
+        # Raised at the end of a render some of whose lines failed at their bar.
+        class Failed < RuntimeError; end
+
         # Words that may start something where nothing plays.
-        KEEP_TIME = %i[resume fadein undo redo!].freeze
+        KEEP_TIME = %i[resume fadein].freeze
 
-        # Words that read or end the playing form (Form::Playback).
-        FORM_WORDS = %i[outro stop undo redo!].freeze
-
-        # Those of them that end it.
+        # Words that end the playing form (Form::Playback).
         ENDS = %i[outro stop].freeze
 
         # A line this late (ms) says so on the console; the journal has the others.
@@ -77,6 +82,10 @@ module MB
           @journal[l.seq]
         end
 
+        # The lines that went wrong at their bar, with their errors: a render
+        # ends with them (PlaybackMethods#render).
+        attr_reader :failed_lines
+
         # True while a line that waited runs, on this thread.
         def landing_line? = !@landing_line.nil? && @render_lock.mon_owned?
 
@@ -85,6 +94,7 @@ module MB
         def init_lines
           @later_lines = []
           @landing_line = nil
+          @failed_lines = []
           @line_tried_frame = nil # (one try per span for a busy form)
         end
 
@@ -92,21 +102,28 @@ module MB
         def wait_line(word, subject, time, label, run, needs)
           raise IOError, 'Session is closed' if @closed
 
-          l = Line.new(seq: @journal.next_seq, word: word, subject: subject, time: time, label: label, run: run, lands: stamp(time), needs: needs)
+          l = Line.new(seq: @journal.next_seq, word: word, subject: subject, time: time, label: label, run: run, lands: stamp(time), needs: needs, session: self)
           context = Session.context
           @journal.add(Journal::Entry.new(
             seq: l.seq, kind: :line, subject: subject, issued: Stamp.at(now_unlocked(@transport.position), @transport, frame: @frame), commits: nil,
             lands: l.lands, status: :queued, source: context ? context.source_for(self) : :console, line: Take.current_line_id,
             data: { word: word, line: label }.freeze, undoes: nil
           ))
-          @later_lines.insert(@later_lines.index { |x| x.time > time } || @later_lines.length, l)
+          insert_line(l)
+        end
+
+        def insert_line(l)
+          @later_lines.insert(@later_lines.index { |x| x.time > l.time || (x.time == l.time && x.seq > l.seq) } || @later_lines.length, l)
           l
         end
 
-        # The canceled line +l+ waits again, for its own time or, if that has
-        # passed, for +time+ (undo, redo).
-        def wait_again(l, time)
-          @render_lock.synchronize { wait_line(l.word, l.subject, l.time > now ? l.time : time.call, l.label, l.run, l.needs) }
+        # The canceled line +l+ waits again.  False if its time has passed.
+        # (@render_lock held)
+        def wait_again(l)
+          return false if l.time < now
+          (e = @journal[l.seq]) && @journal.add(e.with(status: :queued))
+          insert_line(l)
+          true
         end
 
         # Takes +list+ out before it lands.  Returns the lines that waited.
@@ -147,7 +164,7 @@ module MB
             end
             begin
               # (a section that begins at its bar never plays)
-              pb.end_at(l.time, ahead: true) if pb && !pb.ended? && ENDS.include?(l.word)
+              pb.end_at(l.time, ahead: true) if pb && !pb.ended?
               case land_before(l)
               when :moved then return true
               when :wait then return any
@@ -203,12 +220,12 @@ module MB
           error = nil
           begin
             Session.with_context_fields(session: self, time: l.time, source: :schedule, batch: nil, command: nil, take_line: nil, forced: nil, now: nil) {
-              # (an undo is no step; the rest is one, under the line's name)
-              %i[undo redo!].include?(l.word) ? l.run.call : command(l.label) { l.run.call }
+              Internal.strictly { command(l.label) { l.run.call } }
             }
           rescue StandardError, ScriptError => e
             error = e.message.to_s
-            warn "#{l.label}, at #{lands}: #{error}"
+            @failed_lines << "#{l.label}, at #{lands}: #{error}"
+            warn @failed_lines.last
           end
           @change_landed_frame = @frame if @frame > @change_landed_frame
           @journal.note_landed(l.seq, commits: here, lands: lands, error: error)

@@ -298,18 +298,14 @@ module MB
         # form's launches, scene blocks) stay: steer the form instead.
         # Returns [cancelled entries, kept set entries].
         def cancel_queued(subject, kind: nil, label: 'cancel')
-          lines = nil
-          cancelled, kept = @render_lock.synchronize {
-            list = @changes.select { |c| c.subject == subject && (kind.nil? || c.kind == kind) }
-            lines = drop_lines(@later_lines.select { |l| l.subject == subject && (kind.nil? || l.word == kind) })
-            own, mine = list.partition { |c| c.entry&.source == :set }
+          list, own, lines = @render_lock.synchronize {
+            own, list = @changes.select { |c| c.subject == subject && (kind.nil? || c.kind == kind) }.partition { |c| c.entry&.source == :set }
             # (what lands with a start goes with it)
-            mine += @changes.select { |c| landing?(c) && mine.any? { |x| x.equal?(c.follows) } }
-            drop_queued(mine)
-            [mine, own]
+            list += @changes.select { |c| landing?(c) && list.any? { |x| x.equal?(c.follows) } }
+            [list, own, @later_lines.select { |l| l.subject == subject && (kind.nil? || l.word == kind) }]
           }
-          push_step(label, [], [], cancelled: cancelled, lines: lines) unless cancelled.empty? && lines.empty?
-          [cancelled.reject { |c| landing?(c) && c.subject != subject }.map(&:entry) + lines.map { |l| @journal[l.seq] }, kept.map(&:entry)]
+          lines, = cancel_waiting(label, lines, list)
+          [list.reject { |c| landing?(c) && c.subject != subject }.map(&:entry) + lines.map { |l| @journal[l.seq] }, own.map(&:entry)]
         end
 
         # Takes +list+ out of the queue, canceled: every cancel passes here

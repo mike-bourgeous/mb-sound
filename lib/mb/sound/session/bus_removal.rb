@@ -14,7 +14,7 @@ module MB
       module BusRemoval
         # Undo: whether bus +name+ is there, and what it was.
         BusPresenceSubject = Data.define(:name)
-        Undo.subject BusPresenceSubject, snapshot: :bus_presence_snapshot, restore: :restore_bus_presence, build: :build_bus_presence
+        Undo.subject BusPresenceSubject, snapshot: :bus_presence_snapshot, restore: :restore_bus_presence
 
         # A bus as it was: +state+ its Buses::BusState, +definition+ what the
         # set saves of it (Session#bus_definitions), +rows+ its own rows (a
@@ -188,11 +188,6 @@ module MB
                    fed: @mutex.synchronize { @bus_defs.select { |_, (_, to, _)| to == name }.keys })
         end
 
-        # The chain of the bus that comes back (nil: it goes out).
-        def build_bus_presence(subject, original)
-          original.before && build_bus_state(subject.name, original.before.state)
-        end
-
         # Brings the bus back as it was before +original+ (with its chain built
         # anew, silent until something feeds it), or takes it out again.
         def restore_bus_presence(subject, original, time)
@@ -206,7 +201,8 @@ module MB
           unless [nil, :bus].include?(@names.kind(name))
             warn "undo: bus #{name.inspect} can't come back while a #{@names.kind(name)} has its name"
           end
-          chain = restore_build(subject, original)
+          chain = with_build_numbers(kept.state.builds) { build_master(kept.state.block, description: kept.state.description, label: name.to_s, sound: kept.state.sound) }
+          prepare_bus_chain(name, chain)
           change(:unbus, name, time, undoes: original.seq, graph: chain.chain_graph) { |t|
             next unless [nil, :bus].include?(@names.kind(name)) # (something else took the name meanwhile)
 

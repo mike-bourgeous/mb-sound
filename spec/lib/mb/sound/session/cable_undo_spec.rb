@@ -45,6 +45,9 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
     listed
   end
 
+  # (what a take from before, or a block, has: a typed one takes no bar)
+  def undo_waits(**point) = run { MB::Sound::Session.current.undo(**(point.empty? ? { on: :bar } : point)) }
+
   def redo!
     run { redo! }
     listed
@@ -193,7 +196,7 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
     s = started
     s.wire_param(path, :velocity, 1.oct)
     s.unwire_param(:"#{path}/velocity")
-    run { undo on: :bar }
+    undo_waits
     expect(listed).to eq([:'velocity waits'])
     run { redo! }
     expect(listed).to eq([])
@@ -206,20 +209,20 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
     s = started
     s.wire_param(path, :velocity, 1.oct)
     s.unwire_param(:"#{path}/velocity")
-    run { undo on: :bar }
+    undo_waits
     expect(listed).to eq([:'velocity waits'])
     expect(undo).to eq([])
     expect(s.queued).to be_empty
     expect(redo!).to eq([:velocity])
     expect(redo!).to eq([])
-    2.times { run { undo on: :bar } }
+    2.times { undo_waits }
     blocks(200)
     expect(listed).to eq([])
     # (at bars of their own: each at its own)
     2.times { redo! }
-    run { undo on: :bar }
+    undo_waits
     bar = (s.now / 1r).floor + 3
-    run { undo at: bar(bar + 1) }
+    undo_waits(at: MB::Sound.bar(bar + 1))
     blocks(200)
     expect(listed).to eq([:velocity])
     blocks(400)
@@ -233,8 +236,8 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
       s.wire_param(path, :velocity, 1.oct)
       s.unwire_param(:"#{path}/velocity")
       s.wire_param(path, :velocity, 300)
-      run { undo on: first }
-      run { undo on: second }
+      undo_waits(on: first)
+      undo_waits(on: second)
       blocks(200)
       k = s.knob_named(path)
       expect(k.cables.map { |c| [c.name, c.curve] }).to eq([[:velocity, :pitch]]), "#{first}, #{second}: #{listed}"
@@ -248,13 +251,13 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
     %i[now bar after].each do |at|
       s = started
       s.wire_param(path, :velocity, 1.oct)
-      run { undo on: :bar }
+      undo_waits
       run { mute :"lead/lp4/cutoff/velocity" }
       if at == :after
         blocks(200)
         undo
       else
-        run { undo on: at }
+        undo_waits(on: at)
         expect(listed).to eq([at == :now ? :velocity : :'velocity muted'])
         blocks(200)
       end
@@ -267,7 +270,7 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
     s = started
     s.wire_param(path, :velocity, 1.oct)
     run { mute :"lead/lp4/cutoff/velocity" }
-    run { undo on: :bar }
+    undo_waits
     s.unwire_param(:"#{path}/velocity")
     blocks(200)
     expect(listed).to eq([])
@@ -287,10 +290,10 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
       expect(s.queued.map { |e| e.lands.pos }.uniq.length).to eq(1)
       blocks(200)
       expect(state.()).to eq([[:'velocity muted'], 'F# major'])
-      run { undo on: on }
+      undo_waits(on: on)
       blocks(200)
       expect(state.()).to eq(lines[0].equal?(mute_cable) ? [[:'velocity muted'], 'C major'] : [[:velocity], 'F# major'])
-      run { undo on: on }
+      undo_waits(on: on)
       blocks(200)
       expect(state.()).to eq([[:velocity], 'C major'])
       2.times { run { redo! } }
@@ -307,7 +310,7 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
     run { mute :"lead/lp4/cutoff/velocity" }
     s.unwire_param(:"#{path}/velocity")
     3.times do
-      2.times { run { undo on: :bar } }
+      2.times { undo_waits }
       expect(readers(s)).to be <= places
       run { redo! 2 }
       expect([listed, readers(s)]).to eq([[], 0])
@@ -319,7 +322,7 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
     s.wire_param(path, :velocity, 300, start_time: 2r)
     expect(s.wire_param(path, :velocity, 1.oct)).to eq(:"#{path}/velocity[1]")
     s.unwire_param(:"#{path}/velocity[1]")
-    run { undo on: :bar }
+    undo_waits
     expect(s.wire_param(path, :velocity, 2.oct)).to eq(:"#{path}/velocity[2]")
     blocks(400)
     expect(listed.sort).to eq(%i[velocity velocity[1] velocity[2]])

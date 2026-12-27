@@ -113,12 +113,16 @@ module MB
             @scheduler.stamp(@entry.time)
           end
 
-          # Cancels the block (if it hasn't run yet).  Returns self, which
-          # then prints as cancelled.
+          # Cancels the block (if it hasn't run yet), one undo step.  Returns
+          # self, which then prints as cancelled.
           def cancel
-            @scheduler.cancel(self)
+            @scheduler.session.cancel(self)
             self
           end
+
+          # (Cancels)
+          def take_out = @scheduler.take_out(@entry)
+          def put_back = @scheduler.put_back(@entry)
 
           # E.g. "at_bar 9 runs 9:1", "every 4 bars runs next 4:1",
           # "after 2 ran 3:1", "at_bar 9 cancelled".
@@ -322,19 +326,22 @@ module MB
           Handle.new(self, entry)
         end
 
-        # See Session#cancel.  +ids+ are Handles or ids; with none, cancels
-        # every :user block.  Returns the Handles cancelled.
-        def cancel(*ids)
-          entries = @mutex.synchronize {
-            list =
-              if ids.empty?
-                @entries.values.select { |e| e.owner == :user }
-              else
-                ids.filter_map { |i| @entries[i.is_a?(Handle) ? i.id : i] }
-              end
-            list.each { |e| cancel_entry(e) }
+        attr_reader :session
+
+        # Cancels block +e+ if it waits (see Cancels).
+        def take_out(e) = @mutex.synchronize { @entries[e.id].equal?(e) && !!cancel_entry(e) }
+
+        # Has the canceled block +e+ wait again, a repeating one from its next
+        # turn on.  False if its time has passed.
+        def put_back(e)
+          now = @session.now
+          @mutex.synchronize {
+            e.time += ((now - e.time) / e.period).ceil * e.period if e.period && e.time < now
+            next false if e.time < now
+            e.status = :pending
+            @entries[e.id] = e
+            true
           }
-          entries.map { |e| Handle.new(self, e) }
         end
 
         # The id given last (0 before any).
@@ -676,7 +683,8 @@ module MB
               @handed.reject! { |item| item[0].equal?(entry) && item[1] == time }
               @handed_cv.broadcast
             end
-            next true if entry.status == :cancelled
+            # (or ran: one canceled and put back was handed over twice)
+            next true if entry.status == :cancelled || (entry.period.nil? && entry.status != :due)
             entry.status = :running unless entry.period
             false
           }

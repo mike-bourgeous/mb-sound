@@ -32,7 +32,7 @@ module MB
         # Undo subject of the master chain's changes (subject :master): its
         # Undo::MasterState.
         MasterSubject = Data.define
-        Undo.subject MasterSubject, snapshot: :master_undo_snapshot, restore: :restore_master_change, symbol: :master, build: :build_master_restore
+        Undo.subject MasterSubject, snapshot: :master_undo_snapshot, restore: :restore_master_change, symbol: :master
 
         # A master effects chain.  +nodes+ has one node per channel (nil for
         # a bypass chain, which passes the mix through).  +mode+ is how it
@@ -347,16 +347,10 @@ module MB
           Undo::MasterState.new(block: chain&.block, description: chain&.description || 'bypass', preset: chain&.preset, sound: chain&.container, builds: build_numbers(ChainSounds::MASTER))
         end
 
-        # The chain from before +original+, built anew.
-        def build_master_restore(_subject, original)
-          state = original.before
-          state.is_a?(Undo::MasterState) ? with_build_numbers(state.builds) { build_master(state.block, description: state.description, preset: state.preset, sound: state.sound) } : nil
-        end
-
         # Rebuilds the chain from before +original+ and starts it at +time+.
-        def restore_master_change(subject, original, time)
+        def restore_master_change(_subject, original, time)
           state = original.before
-          chain = restore_build(subject, original)
+          chain = state.is_a?(Undo::MasterState) ? with_build_numbers(state.builds) { build_master(state.block, description: state.description, preset: state.preset, sound: state.sound) } : nil
           adopt_knobs(chain.nodes) if chain && !chain.bypass? # (as #master does)
           change(:restore, :master, time, data: { description: state&.description }, undoes: original.seq, graph: chain&.chain_graph) { |t|
             if chain.nil?
