@@ -322,7 +322,7 @@ module MB
         # (their knobs are a mono voice's, and those of what the code said)
         def shown_retrigger
           return super if @strikes.nil?
-          @retrigger == :add ? nil : strike_depth(as_code: true).to_f
+          strike_depth(as_code: true).to_f
         end
 
         def shown_legato

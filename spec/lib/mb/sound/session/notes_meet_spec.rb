@@ -233,6 +233,23 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
     end
   end
 
+  # (it had no knob, as no number means :add: an older set's turn of a piano's
+  # was lost; format38_names_spec)
+  it "shows an adding envelope's retrigger as 0, and adds again when it comes back" do
+    s = session
+    run(s, "track(:x, #{line}) { |c| c.synth(voices: 2, retrigger: :add) { |v| v.hz.saw * v.amp_env(0.001, 0.2, 0.5, 0.01) } }; bg :x")
+    levels(s, 1)
+    k = s.knob_named(:'x/amp_env/retrigger')
+    modes = -> { s.instance_variable_get(:@players).values.flat_map { |pl| pl.input.nodes.flat_map(&:graph) }.grep(MB::Sound::Notes::NoteEnvelope).map(&:retrigger_mode).uniq }
+    expect(modes.()).to eq([:add])
+    expect(k.latest_value).to eq(0)
+    [[1, 1.0], [0, :add]].each do |to, mode|
+      run(s, "turn :'x/amp_env/retrigger', #{to}")
+      levels(s, 1)
+      expect(modes.()).to eq([mode])
+    end
+  end
+
   # (history fuzz, seed 1932: the sustain's cell still had the last code's 0
   # when the new envelope was first asked, so it struck its joined notes)
   it "goes by the new line's sustain when a pluck is typed again as a held sound" do

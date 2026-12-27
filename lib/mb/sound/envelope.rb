@@ -1791,8 +1791,9 @@ module MB
       # Whether the kernel drops to zero at every strike (its FLAG_ZERO).
       def from_zero? = @retrigger == 1
 
-      # #retrigger and #legato as they play, for their knobs (nil: none).
-      def shown_retrigger = @retrigger == :add ? nil : @retrigger.to_f
+      # #retrigger and #legato as they play, for their knobs (:add starts from
+      # where it is, as 0 does; its knob turned away and back is :add again).
+      def shown_retrigger = @retrigger == :add ? 0.0 : @retrigger.to_f
       def shown_legato = !!@legato
 
       # Forgets the cached kernel arguments after a parameter change.

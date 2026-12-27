@@ -10,16 +10,17 @@ module MB
 
       private
 
-      # Setting +name+ as its knob reads it: +given+, or where that is nil what
-      # the rule comes to, +shown+, remembered from the first time.
+      # Setting +name+ as its knob reads it: +given+, or where that is nil, or
+      # a word no knob has (an envelope's :add), what it comes to, +shown+,
+      # remembered from the first time with what it stood for.
       def unsaid(name, given, shown)
-        return given unless given.nil?
-        @unsaid = { **(@unsaid || {}), name => shown }.freeze unless @unsaid&.key?(name)
+        return given unless given.nil? || given == :add
+        @unsaid = { **(@unsaid || {}), name => [shown, given].freeze }.freeze unless @unsaid&.key?(name)
         shown
       end
 
       # Value +v+ of setting +name+'s knob as the setting is set to it.
-      def said(name, v) = @unsaid&.key?(name) && v == @unsaid[name] ? nil : v
+      def said(name, v) = @unsaid&.key?(name) && v == @unsaid[name][0] ? @unsaid[name][1] : v
     end
   end
 end
