@@ -187,11 +187,13 @@ module MB
                   next if asked
                   say "Ctrl-C: #{status(left, taken - first, now - started)}; another Ctrl-C gives up what is left"
                   asked = now
-                  say_at = now + AGAIN
                 elsif now >= say_at
                   say "#{status(left, taken - first, now - started)} (#{asked ? 'another Ctrl-C' : 'Ctrl-C twice'} gives up what is left)"
-                  say_at = now + AGAIN
+                else
+                  next
                 end
+                # (the next line's estimate is from here on: none while nothing moves)
+                first, started, say_at = taken, now, now + AGAIN
               end
             end
 
