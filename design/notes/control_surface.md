@@ -267,7 +267,7 @@ Layout picks he has not answered (built as the persona recommended; `layout-deci
 - Scenes beyond seven: SHIFT + upper N follows the bank (alternatives: always scenes 1-7; the flow's next section there).
 - Homes for undo (SHIFT + focus keys), PLAY on user bottom-left, SHIFT on the fourth user key, DIM on lower row 8, tempo on SHIFT + encoder 8, tap on SHIFT + push 8: the persona's.
 
-A keyboard's slider can't make a first touch.  A number without a knob is named as it is touched, so of two alike the name says which came first (`projects/live-knobs/names.md`, step 2, has the cases).  An effect's delay whose written numbers are all knobs counts as effect internals and its left-out ones lose their row (`Gatherer`).
+A keyboard's slider can't make a first touch.  A number without a knob is named as it is touched, so of two alike the name says which came first (`projects/live-knobs/names.md`, step 2, has the cases).
 
 Built choices waiting on him (REVIEW.md, Control surface):
 

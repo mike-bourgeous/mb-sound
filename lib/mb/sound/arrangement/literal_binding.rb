@@ -162,8 +162,15 @@ module MB
         # call is recorded on the bundle it returned) gives that bundle's
         # call, and a unison's mixer its unison call (sound-design-nav-1;
         # GraphNode::ChannelGroup#bundle, ChannelMixer::Unison#recipe_bundle).
+        #
+        # A channel taken out of a bundle is recorded as `bundle[1]` (an
+        # effect's output in `fx` on a stereo sound; Recipe.note_elements):
+        # what made it is the bundle's call, if that is recorded.
         def call_of(node)
-          own_call_of(node) || bundle_call_of(node)
+          own = own_call_of(node)
+          return own if own && own.name != :[]
+
+          bundle_call_of(node) || own
         end
 
         # True if +node+ has a recorded call of its own (not its bundle's).
