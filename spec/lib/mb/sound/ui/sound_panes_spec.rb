@@ -56,6 +56,13 @@ RSpec.describe('UI sound-design screen', :aggregate_failures) do
     expect(found).to eq([]), "class names in the sound panes: #{found.join(', ')}\n#{text.lines.grep(/\b(#{found.join('|')})\b/).first(5).join}"
   end
 
+  it 'flips the track between its last line and the one before with B, and says which is heard' do
+    flip = MB::Sound::Session::Versions::Flip.new(name: :bass, side: :before, before: 'lp4(300)', after: 'diode(2500)', texts: {}, mark: nil, louder: nil, match: false)
+    allow(MB::Sound::Session).to receive(:existing).and_return(instance_double(MB::Sound::Session, version_shown: flip, closed?: true))
+    expect(key(:inspector, { snap: snap }, :before).last.code).to eq("compare #{snap.inspector.track.inspect}, :before")
+    expect(draw(:inspector, snap)[1]).to eq('BEFORE is heard: lp4(300) (after: diode(2500))')
+  end
+
   describe 'the panes with fake data' do
     # (surface-design-params-1: a track's effect insert, `fx :bass, ...`)
     it "draws a track's effect insert as TRACK FX after the patch's FX, in the sections and the panel" do
