@@ -164,8 +164,9 @@ RSpec.describe 'a session at the control surface', :aggregate_failures, render_b
   end
 
   # (surface-columns-1: on a sound with an effect of its own, the delay's wet
-  # and longest time left the page once its two written numbers were knobs)
-  %w[funk_choir bamboo_flute].each do |name|
+  # and longest time left the page once its two written numbers were knobs; a
+  # stereo sound, dnb_pad, had no such page)
+  %w[funk_choir bamboo_flute dnb_pad].each do |name|
     it "keeps a delay's four columns in `fx` as they are turned one by one: #{name}" do
       r.type "track :lead, L.inst.#{name}", 2.6
       r.type 'fx :lead, ->(s) { s.delay(0.2, feedback: 0.3) }', 2.6
@@ -182,6 +183,18 @@ RSpec.describe 'a session at the control surface', :aggregate_failures, render_b
       r.type 'undo', 2.6
       expect(r.columns).to eq(was)
     end
+  end
+
+  it 'has a filter in `fx` on the faders of a stereo sound' do
+    r.type 'track :lead, L.inst.dnb_pad', 2.6
+    r.type 'fx :lead, ->(s) { s.lp4(800, resonance: 0.3) }', 2.6
+    _, i, j = r.pages.find { |t, *| t == 'TRACK FX' }
+    r.page!(i, j)
+    expect(bare(r.columns).compact).to eq(%w[fx/cutoff fx/resonance])
+    r.fader(1, 0.4)
+    r.bar
+    expect(position(r.columns[0])).to be_within(0.02).of(0.4)
+    expect(bare(r.columns).compact).to eq(%w[fx/cutoff fx/resonance])
   end
 
   it "has a bus's effects and the master's on the faders, the KRONOS staying with the track it plays" do
