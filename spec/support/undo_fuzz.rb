@@ -29,6 +29,9 @@ require 'stringio'
 # Some lines are typed right before the next, inside the bar they wait for:
 # nothing is noted between.
 #
+# Some lines have a bar to come (.timed): `undo in: 1`, `redo! in: 1`, `resume`,
+# `untrack`, `unbus`, and an `outro` that is canceled, put back, and taken back.
+#
 # KNOWN lists what isn't a fault, or is one that is written down.
 module UndoFuzz
   BPM = 480
@@ -43,6 +46,8 @@ module UndoFuzz
   SETUP = 8
   # Marks a line typed right before the next one, in a failure's lines.
   QUICK = ' # (quick)'
+  # Ends an undo or redo! with a bar to come.
+  TIMED = ' in: 1'.freeze
   # The part of a level that may differ (free oscillators beat).
   LEVEL_TOLERANCE = 0.25
 
@@ -127,7 +132,7 @@ module UndoFuzz
     # (known-bugs.md, "mute on a send while a line that drops it waits")
     Known.new('a send muted while its line waits', :code, ->(f) { f.detail.match?(/mute :"[xy]>/) && f.lines.any? { |l| l.end_with?(QUICK) } }),
     # (known-bugs.md, "`redo!` of a line that makes a trigger track plain")
-    Known.new("redo! without a trigger track's sends", nil, ->(f) { f.word == 'redo!' && f.detail.match?(/send|routes/) && f.lines.any?(/trigger: true/) }),
+    Known.new("redo! without a trigger track's sends", nil, ->(f) { f.word.start_with?('redo!') && f.detail.match?(/send|routes/) && f.lines.any?(/trigger: true/) }),
     # (known-bugs.md, "a line that gives a track lead: while its `bg` waits")
     Known.new('a lead: given while a start waits', nil, ->(f) {
       f.lines.each_cons(2).any? { |a, b| a.end_with?(QUICK) && a.match?(/\A(bg|go) /) && b.match?(/\Atrack.*, lead: 1/) }
@@ -159,9 +164,27 @@ module UndoFuzz
     }
   end
 
+  # +words+ with a bar to come here and there, drawn apart: without them history
+  # +seed+ is what it was before.
+  def timed(words, seed)
+    rng = Random.new(seed + 7)
+    words.each_with_index.flat_map { |(kind, line), i|
+      line = "#{line}, in: 1" if %i[untrack unbus].include?(kind) && rng.rand < 0.6
+      more = []
+      if i >= SETUP && rng.rand < 0.25
+        n = %w[x y].sample(random: rng)
+        more = [[:resume, "resume :#{n}, fade: 0, in: 1"], [:outro, 'outro fade: 0, in: 1'], [:cancel, OUTRO_AND_BACK]].sample(random: rng).then { |x| [x] }
+      end
+      more << [kind, line]
+    }
+  end
+
+  # An outro that waits, canceled, waiting again, and taken back: nothing.
+  OUTRO_AND_BACK = 'outro at: bar(999); cancel queued: :all, kind: :outro; undo; undo'.freeze
+
   # Runs history +seed+; returns its first Failure in a list, or none.
   def run_seed(seed, counts: Hash.new(0), known: false)
-    f = Run.new(words(seed), seed, counts: counts).failure
+    f = Run.new(timed(words(seed), seed), seed, counts: counts).failure
     return [] if f.nil?
     return [f] if known || (k = KNOWN.find { |x| x.match?(f) }).nil?
 
@@ -227,11 +250,13 @@ module UndoFuzz
       settle
       note_look
       words.each_with_index do |(kind, line), i|
-        next(step(line)) if %i[undo redo].include?(kind)
+        next(step(line, timed: line.end_with?(TIMED))) if %i[undo redo].include?(kind)
 
         next(line(kind, line.delete_suffix(QUICK), quick: line.end_with?(QUICK))) if @as_typed
 
-        line(kind, line, quick: i >= SETUP && @rng.rand < 0.2)
+        # (one with a bar to come is a step where it lands)
+        quick = i >= SETUP && @rng.rand < 0.2
+        line(kind, line, quick: quick && !line.end_with?(TIMED))
         next if i < SETUP
 
         back(1 + @rng.rand(3)) if @rng.rand < 0.35
@@ -254,6 +279,7 @@ module UndoFuzz
       @typed << "#{line}#{QUICK if quick}"
       error = say(line)
       settle unless quick
+      take_back_lines!
       depth = @session.undo_steps.length
       now = look unless quick
       keeps_clip!(line) unless error
@@ -275,17 +301,30 @@ module UndoFuzz
       (before + 1..depth).each { |k| @lines[k] = line }
     end
 
-    def step(word)
-      from = @session.undo_steps.length
-      return if (word == 'undo' ? @session.undo_steps : @session.redo_steps).empty?
+    # An outro waits on where nothing plays, since the clock stands: `undo` takes
+    # it back, and is no step.  Neither is a redo of one.
+    def take_back_lines!
+      depth = @session.undo_steps.length
+      until @session.later_lines.empty?
+        say('undo')
+        fail!(:step, 'undo', 'a line that waits', "#{depth} steps, then #{@session.undo_steps.length}") unless @session.undo_steps.length == depth
+      end
+      @session.instance_variable_get(:@redo_stack).reject! { |st| st.lines || st.put_back }
+    end
 
-      line = word == 'undo' ? @lines[from] : @lines[from + 1]
+    def step(word, timed: !@as_typed && @rng.rand < 0.3)
+      word = "#{word.delete_suffix(TIMED)}#{TIMED}" if timed
+      from = @session.undo_steps.length
+      undoes = word.start_with?('undo')
+      return if (undoes ? @session.undo_steps : @session.redo_steps).empty?
+
+      line = undoes ? @lines[from] : @lines[from + 1]
       @typed << word
       error = say(word)
       fail!(:raised, word, line, "#{error.class}: #{error.message.lines.first(3).join}") if error
       settle
       depth = @session.undo_steps.length
-      fail!(:step, word, line, "#{from} steps, then #{depth}") unless depth == from + (word == 'undo' ? -1 : 1)
+      fail!(:step, word, line, "#{from} steps, then #{depth}") unless depth == from + (undoes ? -1 : 1)
       @counts[word.to_sym] += 1
       note_clips(anew: true)
       # (what was defined since goes with an undo to before it, and no step has it)

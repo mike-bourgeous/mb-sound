@@ -353,6 +353,33 @@ RSpec.describe(MB::Sound::Session::LaterLines, :aggregate_failures) do
       expect(live.process_buffer(256)[0][-1]).to be_within(1e-3).of(0.25)
     end
 
+    # (Form::Playback::Lock.check raises for a wait in the wrong order: spec_helper)
+    it 'runs every word over a playing flow without waiting for a lock' do
+      expect(MB::Sound::Form::Playback::Lock.check).to be_truthy
+      by_hand(live)
+      line(live) {
+        track(:x, seq(MB::Sound::C3, MB::Sound::E3).n8.loop) { |c| c.tone.at(0.1) }
+        track(:y, seq(MB::Sound::G3).n8.loop) { |c| c.tone.at(0.1) }
+        scene :one, x: :on, y: :off
+        scene :two, x: :on, y: :on
+        flow(warm_up: false) { one 2; two 2; one 2 }
+        bg :z, 0.1.constant, fade: 0
+        mute :z, on: :now
+        undo at: bar(2)
+        redo! at: bar(2, beat: 2)
+        stop :z, fade: 0, at: bar(2, beat: 3)
+        resume :z, fade: 0, at: bar(2, beat: 4)
+        stop :z, fade: 0, at: bar(3)
+        fadein :z, at: bar(3, beat: 2)
+        unplay :z, at: bar(4)
+        outro fade: 0, at: bar(5)
+      }
+      expect { 1000.times { live.process_buffer(256); sleep 0.0005 } }.not_to output.to_stderr
+      expect(live.journal.changes.select { |e| e.kind == :line }.map(&:status).uniq).to eq([:landed])
+      expect(live.arrangement.playback.ended?).to eq(true)
+      expect([live.idle?, live.arrangement.playback.history]).to eq([true, %i[one two]])
+    end
+
     it 'waits for a build that comes late, and says by how much' do
       by_hand(live)
       gate = Queue.new
@@ -363,7 +390,7 @@ RSpec.describe(MB::Sound::Session::LaterLines, :aggregate_failures) do
       expect(live.process_buffer(256)[0][-1]).to be_within(1e-3).of(0.125)
       gate << 1
       deadline = MB::U.clock_now + 10
-      (live.process_buffer(256); sleep 0.002) until live.later_lines.empty? || MB::U.clock_now > deadline
+      expect { (live.process_buffer(256); sleep 0.002) until live.later_lines.empty? || MB::U.clock_now > deadline }.to output(/undo landed \d+ ms late/).to_stderr
       20.times { live.process_buffer(256) }
       expect(live.process_buffer(256)[0][-1]).to be_within(1e-3).of(0.25)
       late = live.journal.changes.find { |e| e.kind == :late_line }
@@ -384,7 +411,7 @@ RSpec.describe(MB::Sound::Session::LaterLines, :aggregate_failures) do
       50.times { live.process_buffer(256) }
       expect(live.process_buffer(256)[0][-1]).to eq(0.5)
       free = true
-      live.process_buffer(256)
+      expect { live.process_buffer(256) }.to output(/outro landed 22 ms late/).to_stderr
       expect(live.process_buffer(256)[0][-1]).to eq(0)
       expect(live.journal.changes.find { |e| e.kind == :late_line }.data[:frames]).to eq(51 * 256 - 12000)
     end
@@ -412,6 +439,32 @@ RSpec.describe(MB::Sound::Session::LaterLines, :aggregate_failures) do
       new = [[0r, [0r], lines[0][2]], [0r, [4r], lines[1][2]], [0r, [7/4r], lines[2][2]]]
       expect(steps(replay(new, 6r, exact_points: true))[0..1]).to eq([[0.5, 84000], [0.75, 108000]])
       expect(MB::Sound::Take.new.send(:start_state)).to include(exact_points: true)
+    end
+
+    it 'keeps the lines with a bar to come, which decide again on their frames, at any buffer size' do
+      code = [
+        [0r, 'bg :a, 0.5.constant, fade: 0; bg :b, 0.25.constant, fade: 0'],
+        [1/8r, 'stop :b, fade: 0, at: bar(2); resume :b, fade: 0, at: bar(2, beat: 3)'],
+        [1/4r, 'undo at: bar(3)'],
+        [3/8r, 'bg :c, 0.125.constant, fade: 0, at: bar(3)'],
+        [5/4r, 'untrack :c, at: bar(4); redo! at: bar(3, beat: 3)'],
+        [7/4r, 'outro fade: 0, at: bar(5, beat: 2); bg :d, 0.0625.constant, fade: 0, at: bar(5, beat: 2)'],
+      ]
+      s.add_tap { |mix| (@live ||= []) << mix[0].dup }
+      take = MB::Sound::Take.new(session: s)
+      code.each { |at, text|
+        s.process_buffer(100) while s.transport.position < at
+        MB::Sound::Session.with_context(session: s) { take.line(text, MB::Sound::Take.console_binding) }
+      }
+      s.process_buffer(100) while s.transport.position < 9/2r
+      live = SpecBuffers.join(@live)[0...215_000]
+      expect(levels(live).map(&:first).uniq.length).to be > 3
+      r = take.replay
+      [[128], [256], [367], [800], [367, 368, 1]].each do |sizes|
+        heard = []
+        r.render(MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, finish: 9/2r, tail: nil, buffer_sizes: sizes) { |mix| heard << mix[0].dup }
+        expect(SpecBuffers.join(heard)[0...215_000]).to eq(live), "#{sizes} frames"
+      end
     end
 
     # (it made a change the take didn't have, and what followed took its landing)

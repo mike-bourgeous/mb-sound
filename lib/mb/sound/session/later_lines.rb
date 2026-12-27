@@ -53,6 +53,9 @@ module MB
         # Those of them that end it.
         ENDS = %i[outro stop].freeze
 
+        # A line this late (ms) says so on the console; the journal has the others.
+        LATE_MS = 20
+
         # The lines that wait, soonest first; those of one time in the order
         # typed.
         def later_lines = @render_lock.synchronize { @later_lines.dup }
@@ -189,7 +192,8 @@ module MB
           nil
         end
 
-        # Runs line +l+ on this frame.  One that raises is told once, and is gone; the sound goes on.
+        # Runs line +l+ on this frame.  One that raises is told once, and is
+        # gone; the sound goes on.
         def land_line(l)
           @later_lines.shift
           pos = @transport.position
@@ -208,10 +212,16 @@ module MB
           end
           @change_landed_frame = @frame if @frame > @change_landed_frame
           @journal.note_landed(l.seq, commits: here, lands: lands, error: error)
-          late = @frame - l.due_frame
-          @journal.note_entry(kind: :late_line, subject: l.subject, lands: lands, data: { frames: late, seq: l.seq, line: l.label }) if late > 0
+          note_late_line(l, lands) if @frame > l.due_frame
         ensure
           @landing_line = nil
+        end
+
+        def note_late_line(l, lands)
+          late = @frame - l.due_frame
+          @journal.note_entry(kind: :late_line, subject: l.subject, lands: lands, data: { frames: late, seq: l.seq, line: l.label })
+          ms = 1000.0 * late / output.sample_rate
+          warn "#{l.label} landed #{ms.round} ms late (what it needs wasn't ready at its bar)" if ms >= LATE_MS
         end
       end
     end

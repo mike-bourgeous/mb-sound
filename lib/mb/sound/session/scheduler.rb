@@ -32,7 +32,8 @@ module MB
         # :form (a song form's own blocks), :take (a take's replayed lines),
         # or :script (a script's end of --bars).  #cancel with no ids
         # cancels :user blocks; #reset everything but :take lines.
-        # +typed+ is its place in the order typed (Changes::Change).
+        # +typed+ is its place in the order typed (Changes::Change; nil for a
+        # take's line, whose changes are typed as it runs).
         # +label+ is the command for display (e.g. "at_bar 9"), +status+
         # :pending (waiting for its time), :due (handed to the runner),
         # :running, :ran, or :cancelled.  +held+ (a take's line typed while
@@ -310,7 +311,7 @@ module MB
               block: block,
               description: description || "bar #{@transport.bar_at(time).floor}",
               epoch: epoch,
-              typed: @session.journal.last_seq + 0.5,
+              typed: owner == :take ? nil : @session.journal.last_seq + 0.5,
               owner: owner,
               label: label,
               status: :pending,
