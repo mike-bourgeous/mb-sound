@@ -262,6 +262,15 @@ RSpec.describe('ordinary lines that went wrong', :aggregate_failures) do
     expect(ons.tally.select { |_, n| n > 1 }).to eq({})
   end
 
+  it 'strikes a held chord again where undo or redo! brings an echo back after it' do
+    s = session
+    type(s, 'track(:x, seq([C3, E3, G3]).n1.loop) { |c| c.synth(voices: 4) { |v| v.hz.saw.lp4(300) * v.amp_env(0.05, 0.1, 0.7, 0.2) } * 0.3 }; bg :x', 1)
+    type(s, 'fx :x, ->(s) { s.delay(0.2, feedback: 0.6, dry: 1) }', 1.1)
+    was = rms(0.1)
+    # (all inside one bar, whose chord started before them)
+    3.times { ['undo on: :now', 'redo! on: :now'].each { |l| type(s, l, 0.12); expect(rms(0.03)).to be > was * 0.3 } }
+  end
+
   it "doesn't strike a pluck in the middle of its note" do
     s = session
     type(s, 'track :x, events([0r, 4r, 57, 0.8], length: 4r, loop: true), L.inst.nylon_pluck', 0)

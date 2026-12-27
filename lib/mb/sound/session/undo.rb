@@ -562,7 +562,16 @@ module MB
         # in the middle of a note would be heard as a note that isn't there.
         STRUCK = [GraphNode::FeedbackLoop, GraphNode::Resonator, GraphNode::SamplerVoice, GraphNode::Grains].freeze
 
-        def struck?(input) = graph_node_set(input, GraphNode.structure_changes)[0].any? { |n| STRUCK.any? { |k| k === n } }
+        # (a feedback loop after the voices is an echo of theirs, a delay's or a
+        # tape's: `fx :lead` with one, undone and redone in a held chord, was
+        # silent until the next note)
+        def struck?(input)
+          nodes = graph_node_set(input, GraphNode.structure_changes)[0]
+          held = nodes.select { |n| STRUCK.any? { |k| k === n } }
+          return held.any? if held.none?(GraphNode::FeedbackLoop) || held.any? { |n| !n.is_a?(GraphNode::FeedbackLoop) }
+          synths = nodes.grep(Synth)
+          synths.empty? || synths.any? { |s| s.lane_graphs.any? { |g| g.any?(GraphNode::FeedbackLoop) } }
+        end
 
         # The change +c+ is now: itself, or the change an undo or redo
         # issued it again as (Change#reissued), and so on.
