@@ -620,6 +620,9 @@ module MB
               next unless call && n.voice.nil? && tr&.patch?
 
               twin = entry[:twins][i]
+              # (a number inside a rack or a library effect in `fx` is the
+              # effect's, left out or written: #insert_bind)
+              library = n.section == :track_fx && lb.library_insert?(tr, n.link)
               # (choices and flags the code wrote, and settings left at
               # their defaults: entries a later slice makes turnable live)
               taken = shown.keys | binds.keys | (entry[:shown][i]&.gone || [])
@@ -641,7 +644,7 @@ module MB
                 elsif lb.literal?(v) && !v.is_a?(Notes::NotePitch)
                   # (a number the code wrote that the row's node doesn't
                   # show: a compressor's threshold, kept by its outputs)
-                  e = default_entry(track, entry, cnode, n, name, v, all, call, kind: :written)
+                  e = default_entry(track, entry, cnode, n, name, v, all, call, kind: :written, library: library)
                   next if seen[e.id]
 
                   seen[e.id] = true
@@ -655,7 +658,7 @@ module MB
                   add.(structural_entry(n, name, v, :default, call))
                   next
                 end
-                e = default_entry(track, entry, cnode, n, name, v, all, call)
+                e = default_entry(track, entry, cnode, n, name, v, all, call, library: library)
                 next if seen[e.id]
 
                 seen[e.id] = true
@@ -781,10 +784,12 @@ module MB
           # row +n+ (node +obj+): bound while building (each turn rebuilds
           # the track, its state carried) through LiteralBinding's unwritten
           # slot, or :fixed with the reason it can't be.
-          def default_entry(track, entry, obj, n, name, v, all, call, kind: :default)
+          def default_entry(track, entry, obj, n, name, v, all, call, kind: :default, library: false)
             lb = Arrangement::LiteralBinding
             ranged, from = Param.value_range(name, v, method: call.written || call.name)
             param = Inspect::Entries.param_for(name, ranged)
+            raise lb::LibraryEffect, INSERT_UNBOUND if library
+
             t = lb.target(entry[:roots], obj, name, all: all)
             (entry[:entry_targets] ||= {})[[t.key, t.slot].freeze] = t
             kname, qualified = lb.knob_name(track, t, entry[:roots], all: all)
@@ -1420,12 +1425,12 @@ module MB
         # The detail of a knob param joined to a row (see .snapshot).
         KNOB = 'knob'.freeze
 
-        # True if +node+'s recorded call leaves a setting at its default
+        # True if +node+'s recorded call leaves a number at its default
         # (Gatherer#entries_of offers those).
         def left_out?(node)
           lb = Arrangement::LiteralBinding
           c = lb.call_of(node) or return false
-          (lb.dsl_defaults(c).keys - c.kwargs.keys - Gatherer::INTERNAL_SETTINGS).any?
+          lb.dsl_defaults(c).any? { |name, v| lb.literal?(v) && !(v.is_a?(Integer) && lb.count?(name, v)) && !c.kwargs.key?(name) && !Gatherer::INTERNAL_SETTINGS.include?(name) }
         rescue StandardError
           false
         end

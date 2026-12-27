@@ -994,13 +994,18 @@ module MB
         # gatherer's NodeInfo#link) when known: a library effect's node is
         # refused at once (LibraryEffect), its calls having no keys.
         def insert_bind(session, track, roots, node, param, all: nil, link: nil)
-          if link
-            f = (session.arrangement.tracks[track]&.fx || [])[link - 1]
-            raise LibraryEffect, "#{param} is a library effect's own setting in the track's fx: its declared params are what turns" if f && !Fx.block?(f)
-          end
+          raise LibraryEffect, "#{param} is a library effect's own setting in the track's fx: its declared params are what turns" if library_insert?(session.arrangement.tracks[track], link)
+
           t = target(roots, node, param, all: all)
           raise LibraryEffect, "#{param} is a library effect's own setting in the track's fx: its declared params are what turns" unless link_of(t)
           [line(track, t), insert_knob_name(track, t, session), knob_ranged(t)]
+        end
+
+        # True if effect number +link+ (from 1; nil for none) of Track
+        # +track+'s chain is a library effect or a rack, not a block.
+        def library_insert?(track, link)
+          f = link && (track&.fx || [])[link - 1]
+          !f.nil? && !Fx.block?(f)
         end
 
         # Runs the block with graph documents' params bound to knob names

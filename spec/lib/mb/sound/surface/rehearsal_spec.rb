@@ -197,6 +197,15 @@ RSpec.describe 'a session at the control surface', :aggregate_failures, render_b
     expect(bare(r.columns).compact).to eq(%w[fx/cutoff fx/resonance])
   end
 
+  # (what its code leaves out can't be a knob: the page had a wet and a
+  # longest time that left at the first touch)
+  it "offers none of the numbers inside a rack in `fx`" do
+    r.type 'track :lead, :init; fx :lead, (rack(:echo, in: :audio) { |sig| sig.delay(0.2, feedback: 0.3) })', 2.6
+    expect(r.pages.map(&:first)).not_to include('TRACK FX')
+    r.type 'track :lead, L.inst.dnb_pad', 2.6
+    expect(r.pages.map(&:first)).not_to include('TRACK FX')
+  end
+
   it "has a bus's effects and the master's on the faders, the KRONOS staying with the track it plays" do
     r.type 'bus(:verb) { |s| s.reverb(:hall, mix: 1) }', 2.6
     r.type 'feed :lead, :verb, -12.db'
