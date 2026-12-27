@@ -765,11 +765,14 @@ module MB
           @past ||= begin
             @carried_moved = false
             @key_chains = nil
-            events = @ring_clip ? [] : past_events(time, seconds)
-            sounding = events.each_with_object({}) { |e, by|
+            sounding = {}
+            # (as #balance: the end of a note that a swap or a seek landed in,
+            # which never began, is left out)
+            events = (@ring_clip ? [] : past_events(time, seconds)).select { |e|
               key = [e.channel, e.note]
-              n = (by[key] || 0) + (e.note_on? ? 1 : -1)
-              n > 0 ? by[key] = n : by.delete(key)
+              n = (sounding[key] || 0) + (e.note_on? ? 1 : -1)
+              n > 0 ? sounding[key] = n : sounding.delete(key)
+              n >= 0
             }
             @carried_sounding = sounding.dup
             @port ? @port.past(events, sounding, time) : events

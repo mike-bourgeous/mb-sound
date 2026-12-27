@@ -36,7 +36,11 @@ RSpec.describe('Rebuilds of a note that the clip and the keys both hold', :aggre
 
   def level(out, at) = Math.sqrt((out[(at * 48_000).to_i...(at * 48_000).to_i + 4800]**2).mean)
 
+  # Every note that began has ended (the clip plays rests by then).
+  def expect_ended(out, what = nil) = expect(out[-4800..].abs.max).to(be < 1e-3, "#{what}: a note stays on")
+
   fx = 'fx :x, ->(s) { s * 1 }, on: :now'
+  rests = 'bg :x, seq(R).n1.loop, on: :now'
   arm = 'arm :x'
   tone = ->(voices) { "track(:x) { |c| c.synth(voices: #{voices}) { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.4, 0.05) } }" }
   gates = ->(voices = 8) { "track(:x) { |c| c.synth(voices: #{voices}) { |v| v.gate } }" }
@@ -64,10 +68,12 @@ RSpec.describe('Rebuilds of a note that the clip and the keys both hold', :aggre
   cases.each do |what, (clip, keys, at)|
     it "play on as if nothing was rebuilt: #{what}" do
       [2, 8].each do |voices|
-        lines = { 0 => [tone.(voices), clip, arm] }
-        plain = render(lines, keys: keys, seconds: 3.5)
+        lines = { 0 => [tone.(voices), clip, arm], 3.5 => rests }
+        plain = render(lines, keys: keys, seconds: 4)
         expect(plain.abs.max).to be > 0.1
-        expect((render(lines.merge(at.to_h { |t| [t, fx] }), keys: keys, seconds: 3.5) - plain).abs.max).to be < 1e-6, "voices: #{voices}"
+        got = render(lines.merge(at.to_h { |t| [t, fx] }), keys: keys, seconds: 4)
+        expect((got - plain).abs.max).to be < 1e-6, "voices: #{voices}"
+        expect_ended(got, "voices: #{voices}")
       end
     end
   end
@@ -99,20 +105,24 @@ RSpec.describe('Rebuilds of a note that the clip and the keys both hold', :aggre
   }.each do |what, line|
     it "hold one voice until both let go: #{what}" do
       { 1.4 => whole, 1.7 => half }.each do |off, clip|
-        lines = { 0 => [gates.(), clip, arm] }
+        lines = { 0 => [gates.(), clip, arm], 2.6 => rests }
         keys = [[60, 0.3, off]]
         plain = tenths(render(lines, keys: keys))
         expect(plain.max).to eq(1)
-        expect(tenths(render(lines.merge(0.9 => line.sub('CLIP', clip[/seq.*loop/])), keys: keys))).to eq(plain), clip
+        got = render(lines.merge(0.9 => line.sub('CLIP', clip[/seq.*loop/])), keys: keys)
+        expect(tenths(got)).to eq(plain), clip
+        expect_ended(got, clip)
       end
     end
   end
 
   it 'hold one voice through an undo and a redo' do
-    lines = { 0 => [gates.(), whole, arm] }
+    lines = { 0 => [gates.(), whole, arm], 2.6 => rests }
     keys = [[60, 0.3, 1.7]]
     plain = tenths(render(lines, keys: keys))
-    expect(tenths(render(lines.merge(0.6 => fx, 0.9 => 'undo on: :now', 1.2 => 'redo! on: :now'), keys: keys)).max).to eq(1)
+    redone = render(lines.merge(0.6 => fx, 0.9 => 'undo on: :now', 1.2 => 'redo! on: :now'), keys: keys)
+    expect(tenths(redone).max).to eq(1)
+    expect_ended(redone)
     expect(tenths(render(lines.merge(0.6 => fx, 0.9 => 'undo on: :now'), keys: keys)).last(10)).to eq(plain.last(10))
   end
 
@@ -122,6 +132,25 @@ RSpec.describe('Rebuilds of a note that the clip and the keys both hold', :aggre
       keys = [[60, 0.3, 1.4]]
       held = lines.merge(steps.select { |_, l| l != fx })
       expect(tenths(render(lines.merge(steps), keys: keys))).to eq(tenths(render(held, keys: keys)))
+    end
+  end
+
+  # (a stream that looks back, an echo, was given the end of the clip's note
+  # that the swap or the seek landed in, without its start: the count of what
+  # held the note was one short from there, and it never ended)
+  {
+    'a clip was swapped in' => { 0 => ['bg :x, seq(E4.n1).loop, on: :now', arm], 0.25 => 'bg :x, seq(C4.n4.dotted, R.n8).loop, on: :now' },
+    'a seek landed' => { 0 => ['bg :x, seq(C4.n4.dotted, R.n8).loop, on: :now', arm], 0.2 => 'seek 1, 2.5' },
+  }.each do |what, start|
+    it "end every note under an echo, wherever the rebuild lands after #{what} in the middle of the clip's",
+       render_budget: { seconds: 170, reason: '25 songs of 6 s, a rebuild at another time in each (6 of them in the everyday run)' } do
+      patch = 'track(:x) { |c| c.stream.echo(1.n4, 3).synth(voices: 8) { |v| v.gate * v.velocity } }'
+      lines = { 0 => [] }.merge(start, { 3.5 => rests }).then { |l| l.merge(0 => [patch, *l[0]]) }
+      keys = [[60, 1.2, 2.4]]
+      expect_ended(render(lines, keys: keys, seconds: 6), 'without a rebuild')
+      SlowTier.slow_tier((66..160).step(4).to_a.rotate(6), keep: 5).each { |b|
+        expect_ended(render(lines.merge(b / 60.0 => fx), keys: keys, seconds: 6), "a rebuild at #{(b / 60.0).round(2)}")
+      }
     end
   end
 
