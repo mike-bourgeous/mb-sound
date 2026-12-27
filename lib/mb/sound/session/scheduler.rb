@@ -33,13 +33,16 @@ module MB
         # or :script (a script's end of --bars).  #cancel with no ids
         # cancels :user blocks; #reset everything but :take lines.
         # +typed+ is its place in the order typed (Changes::Change; nil for a
-        # take's line, whose changes are typed as it runs).
+        # take's line, whose changes are typed as it runs).  +turn+ is the
+        # thread that builds it now, +dropped+ true once somebody else canceled
+        # it meanwhile, and +gone+ the timeline's generation when it was canceled
+        # (#take_out).
         # +label+ is the command for display (e.g. "at_bar 9"), +status+
         # :pending (waiting for its time), :due (handed to the runner),
         # :running, :ran, or :cancelled.  +held+ (a take's line typed while
         # the transport was paused; Session::TransportPause) is the frames
         # into the pause where it runs: only then, while paused.
-        Entry = Struct.new(:id, :time, :period, :block, :description, :epoch, :owner, :label, :status, :exact, :held, :typed, keyword_init: true)
+        Entry = Struct.new(:id, :time, :period, :block, :description, :epoch, :owner, :label, :status, :exact, :held, :typed, :turn, :dropped, :gone, keyword_init: true)
 
         # A printable handle for a scheduled block, returned by
         # ScheduleMethods#at_bar, #after, #every (and Session#schedule):
@@ -328,17 +331,28 @@ module MB
 
         attr_reader :session
 
-        # Cancels block +e+ if it waits (see Cancels).
-        def take_out(e) = @mutex.synchronize { @entries[e.id].equal?(e) && !!cancel_entry(e) }
+        # Cancels block +e+ if it waits (see Cancels), or still builds: what it
+        # built is dropped (#run), but for what a block that cancels itself does.
+        def take_out(e)
+          @mutex.synchronize {
+            own = e.turn.equal?(Thread.current)
+            next false if !@entries[e.id].equal?(e) || (e.status == :running && (own || e.turn.nil?))
+            e.dropped = !e.turn.nil? && !own
+            e.gone = @transport.generation
+            !!cancel_entry(e)
+          }
+        end
 
-        # Has the canceled block +e+ wait again, a repeating one from its next
-        # turn on.  False if its time has passed.
+        # Has the canceled block +e+ wait again (or go on building), a repeating
+        # one from its next turn on.  False if its time has passed.
         def put_back(e)
           now = @session.now
           @mutex.synchronize {
-            e.time += ((now - e.time) / e.period).ceil * e.period if e.period && e.time < now
+            next true unless e.status == :cancelled
+            e.time = now + (e.time - now) % e.period if e.period && (e.time < now || e.gone != @transport.generation)
             next false if e.time < now
-            e.status = :pending
+            e.dropped = false
+            e.status = e.turn && e.period.nil? ? :running : :pending
             @entries[e.id] = e
             true
           }
@@ -686,6 +700,7 @@ module MB
             # (or ran: one canceled and put back was handed over twice)
             next true if entry.status == :cancelled || (entry.period.nil? && entry.status != :due)
             entry.status = :running unless entry.period
+            entry.turn = Thread.current
             false
           }
 
@@ -707,8 +722,10 @@ module MB
             end
           ensure
             note_duration(MB::U.clock_now - started)
+            dropped = @mutex.synchronize { entry.turn = nil; entry.dropped }
           end
 
+          return if dropped
           if deadline && (pos = @transport.position) >= deadline && @session.epoch != epoch
             # (a seek or a new form moved the timeline past the block while it
             # ran: that isn't late, and "2117 ms after its time" was the jump.

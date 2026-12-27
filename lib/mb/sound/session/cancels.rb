@@ -38,9 +38,10 @@ module MB
         end
 
         # Takes out those of +items+ that wait, and the queued +changes+, in the
-        # running command or as one labeled +label+.  Returns both.
+        # running command or as one labeled +label+.  Returns both.  In a scheduled
+        # block it is no undo step: nobody typed it then.
         def cancel_waiting(label, items, changes = [])
-          command(label) {
+          out = -> {
             @render_lock.synchronize {
               drop_queued(changes)
               changes.each { |c| note_command_cancel(c) }
@@ -49,6 +50,7 @@ module MB
             # (in a take from before, a `cancel` was no step)
             note_undo_extra(Step.new(self, items), true, false) unless old_points || items.empty? && changes.empty?
           }
+          landing_line? || Session.context&.source != :schedule ? command(label, &out) : unkept_command(&out)
           [items, changes]
         end
 

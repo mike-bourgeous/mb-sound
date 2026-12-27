@@ -299,16 +299,18 @@ module MB
           prune_steps
         end
 
-        # Drops the oldest steps beyond UNDO_LIMIT or RETIRED_GRAPH_LIMIT.
+        # Drops the oldest steps beyond UNDO_LIMIT or RETIRED_GRAPH_LIMIT, never
+        # the newest, whatever it holds (an `outro` that canceled nine parts).
         def prune_steps
           live = live_inputs
           @undo_lock.synchronize {
             [@undo_stack, @redo_stack].each do |stack|
               stack.shift while stack.length > UNDO_LIMIT
             end
-            while retired_inputs(@undo_stack + @redo_stack, live).length > RETIRED_GRAPH_LIMIT
-              stack = @undo_stack.empty? ? @redo_stack : @undo_stack
-              break if stack.empty?
+            newest = [@redo_stack.last, @undo_stack.last].compact.max_by { |st| st.order || 0 }
+            limit = MB::M.max(RETIRED_GRAPH_LIMIT, retired_inputs([newest].compact, live).length)
+            while retired_inputs(@undo_stack + @redo_stack, live).length > limit
+              stack = [@undo_stack, @redo_stack].find { |l| !l.empty? && !l.first.equal?(newest) } or break
               stack.shift
             end
             @undo_inputs = held_inputs(@undo_stack + @redo_stack).freeze

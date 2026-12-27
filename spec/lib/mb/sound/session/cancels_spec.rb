@@ -83,6 +83,103 @@ RSpec.describe(MB::Sound::Session::Cancels, :aggregate_failures) do
     expect(s.players.keys).to eq([:a])
   end
 
+  it 'counts a repeating block from now after a rewind' do
+    type('$n = []; every(1) { $n << 1 }')
+    run(10.2)
+    type('cancel; rewind')
+    run(1.2)
+    type('undo')
+    expect(waits).to eq(['every 1 runs next 3:1'])
+    n = $n.length
+    run(3)
+    expect($n.length - n).to be_between(3, 4)
+  end
+
+  it 'is no step in a scheduled block, whose cancel nobody typed' do
+    type('$c = 0; $h = every(1) { $c += 1; $h.cancel if $c == 3 }; at_bar(9) { nil }')
+    type('mute :a, on: :now')
+    type('undo on: :now')
+    type('after(1) { cancel queued: :c }; bg :c, 0.1.constant, at: bar(9); bg :b, 0.25.constant, fade: 0, at: bar(2)')
+    steps = s.undo_steps.map(&:label)
+    run(5)
+    expect($c).to eq(3)
+    expect(s.undo_steps.map(&:label)).to eq(steps)
+    type('undo on: :now')
+    run(1)
+    expect([s.players.keys, waits]).to eq([[:a], ['at_bar 9 runs 9:1']])
+  end
+
+  it 'keeps the newest step, however many parts an outro canceled' do
+    (1..10).each { |i| type("bg :p#{i}, 0.01.constant, fade: 0, at: bar(5)") }
+    type('at_bar(4) { nil }')
+    type('outro fade: 0')
+    run(0.5)
+    expect(s.undo_steps.map(&:label)).to end_with('stop :all')
+    type('undo on: :now')
+    expect(s.queued.length).to eq(10)
+    expect(s.scheduled.length).to eq(1)
+    type('redo! on: :now')
+    expect(waits).to eq([])
+  end
+
+  it 'says what works for a name' do
+    expect { type('cancel :kick') }.to raise_error(ArgumentError, /not :kick; cancel queued: :kick takes back what waits for it/)
+  end
+
+  # A block builds up to half a bar early, on the scheduler's thread.
+  describe 'a block that is building, live' do
+    let(:live) {
+      MB::Sound::Session.new(
+        master_gain: 1, output: MB::Sound::NullOutput.new(channels: 1, sleep: true), channels: 1, buffer_size: 800, realtime: true, raise_errors: true,
+        transport: MB::Sound::Sequence::Transport.new(bpm: 240)
+      )
+    }
+
+    after { live.close }
+
+    def wait_for(what)
+      ends = MB::U.clock_now + 20
+      sleep 0.002 until yield || MB::U.clock_now > ends
+      expect(yield).to be_truthy, what
+    end
+
+    # Cancels a block with +lines+ while it builds; [how often it ran, whether
+    # :b came in].
+    def canceled(lines)
+      $building, $go, $ran = Queue.new, Queue.new, 0
+      type('bg :a, 0.1.constant, fade: 0; at_bar(2) { $ran += 1; $building << 1; $go.pop(timeout: 20) if $ran == 1; bg :b, 0.2.constant, fade: 0 }', live)
+      expect($building.pop(timeout: 20)).to eq(1)
+      lines.each { |l| type(l, live) }
+      $go << 1
+      wait_for('bar 3') { live.transport.position > 1.3 || live.idle? }
+      [$ran, live.players.key?(:b), live.undo_steps.map(&:label).count('bar 2')]
+    end
+
+    it 'comes in no more after cancel' do
+      expect(canceled(['cancel'])).to eq([1, false, 0])
+    end
+
+    it 'comes in no more after an outro' do
+      expect { expect(canceled(['outro fade: 0'])).to eq([1, false, 0]) }.to output(/canceled 1 waiting line or block/).to_stdout
+    end
+
+    it 'comes in once where undo comes right after' do
+      expect(canceled(%w[cancel undo])).to eq([1, true, 1])
+    end
+
+    it 'comes in once where the undo comes before it is canceled again and put back' do
+      expect(canceled(%w[cancel undo redo! undo])).to eq([1, true, 1])
+    end
+  end
+
+  it 'leaves a block that cancels itself its commands, and runs it once' do
+    type('at_bar(2) { cancel; bg :b, 0.25.constant, fade: 0 }')
+    run(0.75)
+    type('undo; redo!')
+    run(2)
+    expect([s.players.keys, s.undo_steps.map(&:label).count('bar 2')]).to eq([%i[a b], 1])
+  end
+
   it 'was no step in a take from before' do
     s.old_points = true
     type('at_bar(3) { }; mute :a, on: :now; cancel')

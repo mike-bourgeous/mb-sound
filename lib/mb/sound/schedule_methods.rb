@@ -185,6 +185,9 @@ module MB
       def cancel(*schedules, queued: nil, kind: nil)
         if queued.nil?
           raise ArgumentError, 'cancel kind: goes with queued: (cancel queued: :bass, kind: :stop)' if kind
+          if (name = schedules.find { |x| !x.is_a?(Integer) && !x.respond_to?(:take_out) })
+            return MB::Sound.live_error(ArgumentError.new("cancel takes blocks' handles, not #{name.inspect}; cancel queued: #{name.inspect} takes back what waits for it"))
+          end
           return Session.current.cancel(*schedules)
         end
         raise ArgumentError, 'cancel takes schedule handles or queued:, not both' unless schedules.empty?
