@@ -72,9 +72,10 @@ module MB
         # A pair of outputs (`-34.db => [-38.db, -12.db]`) is a vertical step
         # (two points at one input, for curves that take steps; Hash keys
         # can't repeat).  +what+ names the method in errors.
-        def self.point_rows(points, more, what)
+        def self.point_rows(points, more, what, interpolation: nil)
           if points.is_a?(MB::Sound::Curve)
             raise ArgumentError, "Give #{what} a curve or points, not both" unless more.empty?
+            raise ArgumentError, "#{what}'s interpolation: is for points; a curve says itself how it goes between its own: Curve[..., curve: :through]" unless interpolation.nil? || interpolation == :linear
             return MB::Sound::Curve::Reading.levels(points, what)
           end
           rows = points.is_a?(Hash) ? points.to_a : points.to_a
@@ -444,7 +445,7 @@ module MB
             raise ArgumentError, 'Give compand points or a block, not both' if points || !more_points.empty?
             Dynamics::Transfer.from_block(over, step: step, &block)
           end
-          rows = curve ? nil : DynamicsMethods.point_rows(points, more_points, 'compand')
+          rows = curve ? nil : DynamicsMethods.point_rows(points, more_points, 'compand', interpolation: interpolation)
 
           cells = EffectSection.new(DynamicsSettings::Compand, :compand, self)
           fixed = {

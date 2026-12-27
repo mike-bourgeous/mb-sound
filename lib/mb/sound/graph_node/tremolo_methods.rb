@@ -413,7 +413,7 @@ module MB
         def self.drawn_cycle(curve)
           whole = curve.fit? || curve.x_unit || curve.unit || curve.domain.begin < 0 || curve.domain.end > 1
           return MB::Sound::Curve::Reading.cycle(curve, call: :tremolo, at: :shape, values: -1.0..1.0) if whole
-          curve.shaped? && curve.domain.begin == 0 ? curve.cycle : curve # (a straight way back is .drawn_value's)
+          curve.shaped? ? curve.cycle : curve # (a straight way back is .drawn_value's)
         end
 
         # Checks drawn shape +curve+.

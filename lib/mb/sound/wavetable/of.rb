@@ -155,7 +155,7 @@ module MB
             end
             rows_of(Builder.spectra_from_harmonics(s))
           when Curve
-            [curve_spectrum(s, size)]
+            [curve_spectrum(s, size, call: :wavetable_of, at: index)]
           when Proc, Method
             cycle = Numo::DFloat.cast(Array.new(size) { |k| Float(s.call(k.to_f / size)) })
             rows_of(Builder.spectra_from_frames(cycle))
@@ -172,8 +172,8 @@ module MB
 
         # The spectrum of one cycle of +curve+ (see .from_curve), up to half of
         # +size+.
-        def curve_spectrum(curve, size)
-          c = Curve::Reading.cycle(curve, call: :wavetable, values: -1.0..1.0)
+        def curve_spectrum(curve, size, call: :wavetable, at: 0)
+          c = Curve::Reading.cycle(curve, call: call, at: at, values: -1.0..1.0)
           n = size * CURVE_FINER
           x = (Numo::DFloat.new(n).seq + 0.5) / n
           row = rows_of(Builder.spectra_from_frames(c.map(x)))[0][0..(size - 1) / 2]

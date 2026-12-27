@@ -887,6 +887,8 @@ module MB
           (f0, v0), segs = gesture.segments(kn.spec)
           if f0 == 0
             kn.set(v0, frame: frame, smooth: 0)
+          elsif gesture.curve == :step
+            kn.set(v0, frame: frame + f0)
           else
             # (from where the knob is to the first key)
             kn.ramp_to(v0, frames: f0, frame: frame + 1, curve: Gesture::SPECIAL_CURVES.include?(gesture.curve) ? nil : MB::Sound::Curve[gesture.curve])

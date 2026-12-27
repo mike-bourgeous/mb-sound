@@ -101,23 +101,25 @@ module MB
 
         # The curve through +points+ (a Hash of x to value, or [x, value]
         # rows); see the class description.  With +fit+ it is #fit's, and with
-        # +closed+ #closed's.
-        def initialize(points, curve: nil, fit: false, closed: false)
+        # +closed+ #closed's, +from+ the curve whose points these are: its
+        # numbers are kept (a note's is another frequency in another tuning).
+        def initialize(points, curve: nil, fit: false, closed: false, from: nil)
           raise ArgumentError, 'A drawn curve needs at least one point (Curve[0 => 0, 1 => 1])' if points.empty?
 
           # (what is made once it is asked for)
           @progress = @fitted = @closed = @cycle = @from_zero = @extents = @ends = @slopes = @value_tables = @integral_tables = nil
-          @x_unit, xs = Points.places(points.map(&:first))
+          @x_unit, xs = from ? from.numbers[0..1] : Points.places(points.map(&:first))
           @fit = fit
           @is_closed = closed
           read = points.zip(xs).map { |(x, v), n| [n, x, v] }
           read = read.each_with_index.sort_by { |(x, _, _), i| [x, i] }.map(&:first)
           read.each_cons(2) do |a, b|
             next unless a[0] == b[0]
-            raise ArgumentError, "A drawn curve has x #{a[1].inspect} twice (a jump there is #{a[1].inspect} => [arriving, leaving])"
+            raise ArgumentError, "A drawn curve has x #{Points.said(a[1])} twice (a jump there is #{Points.said(a[1])} => [arriving, leaving])"
           end
 
-          split = read.map { |_, _, v| Points.split(v) }
+          split = from ? from.numbers[2] : read.map { |_, _, v| Points.split(v) }
+          @numbers = [@x_unit, read.map(&:first).freeze, split.freeze].freeze
           @points = read.map { |_, x, v| [x, v.is_a?(Array) ? v.map { |e| Joiner.named(e) }.freeze : v].freeze }.freeze
           values = read.zip(split).map { |(x, _, _), (from, to, _)| [x, from, to] }
           units = values.flat_map { |_, a, b| [a[0], b[0]] }.uniq
@@ -321,7 +323,7 @@ module MB
         # way (Hz by octaves).
         #
         #     knob(:scrub).aease(Curve[0.bars => 200.hz, 8.bars => 6000.hz].fit)   # the sweep, by hand
-        def fit = @fit ? self : (@fitted ||= Points.new(@points, curve: @written_curve, fit: true))
+        def fit = @fit ? self : (@fitted ||= Points.new(@points, curve: @written_curve, fit: true, from: self))
 
         # True for #fit's.
         def fit? = @fit
@@ -329,21 +331,28 @@ module MB
         # This curve for what goes round and round over all of it: what joins
         # its points sees the first after the last.
         def closed
-          return self if @is_closed || @domain.begin != 0 || @domain.end == 0
-          @closed ||= Points.new(@points, curve: @written_curve, fit: @fit, closed: true)
+          return self if @is_closed || @domain.begin == @domain.end
+          @closed ||= Points.new(@points, curve: @written_curve, fit: @fit, closed: true, from: self)
         end
 
-        # This curve as one cycle, a phase from 0 to 1: one that ends before 1
-        # goes on from its last point (by that one's shape) to its first, at 1.
-        # Before a first point after 0 it has its value.  Its x are plain and
-        # within 0 to 1.
+        # This curve as one cycle, a phase from 0 to 1.  From its last point it
+        # goes on to its first, a cycle later: straight, across the wrap if the
+        # first is after 0, or by the last point's shape, which is there at 1 and
+        # stays until the first.  Its x are plain and within 0 to 1.
         def cycle
           return closed if @domain.end == 1 && @domain.begin == 0
           @cycle ||= begin
             drawn = redrawn { |x| x }
-            start = first_value
-            drawn.unshift([0.0, start]) if @domain.begin > 0
-            drawn << [1.0, start] if @domain.end < 1
+            first = @rows[0][1]
+            if @domain.begin > 0 && @kinds[-1].nil?
+              from = @rows[-1][2]
+              part = (1 - @domain.end) / (1 - @domain.end + @domain.begin)
+              first = @unit == :hz || @unit == :db ? from * (first / from)**part : from + (first - from) * part
+              drawn.unshift([0.0, [typed(first), :linear]])
+            elsif @domain.begin > 0
+              drawn.unshift([0.0, typed(first)])
+            end
+            drawn << [1.0, typed(first)] if @domain.end < 1
             Points.new(drawn, curve: @written_curve, closed: true)
           end
         end
@@ -373,15 +382,19 @@ module MB
         # octaves from C4, dB; plain x as they are).  With +round+ it goes from 0
         # to its last x again and again.
         def at(x, round: false)
-          x = place_of(x) unless x.is_a?(Numo::NArray) || (x.is_a?(Numeric) && !x.is_a?(Decibels))
+          x = x.is_a?(Array) ? Numo::DFloat.cast(x.map { |v| place_of(v) }) : place_of(x) unless x.is_a?(Numo::NArray) || (x.is_a?(Numeric) && !x.is_a?(Decibels))
           return x.is_a?(Numo::NArray) ? map(x) : call(x) unless round
 
           length = @domain.end
           if length <= 0 || @domain.begin < 0
             raise ArgumentError, "What goes round goes from 0 to a last x after it (this curve's go from #{@domain.begin} to #{length})"
           end
-          return from_zero.map((x = Numo::DFloat.cast(x) / length) - x.floor) if x.is_a?(Numo::NArray)
-          from_zero.call((x % length).to_f / length)
+          # (the remainder first: a place on a point stays on it)
+          return from_zero.call((x % length).to_f / length) unless x.is_a?(Numo::NArray)
+          x = Numo::DFloat.cast(x) % length
+          low = x.lt(0)
+          x[low] = x[low] + length if low.any?
+          from_zero.map(x / length)
         end
 
         # The rows of Dynamics::Transfer.points for a curve with levels both
@@ -505,12 +518,25 @@ module MB
           @unit == :hz ? number.hz : number
         end
 
+        # Number +n+ of #rows as a point's value in #unit.
+        def typed(n)
+          case @unit
+          when :hz then n.hz
+          when :db then (20 * Math.log10(n)).db
+          when :oct then n.oct
+          else n
+          end
+        end
+
         # The value its first point leaves from.
         def first_value
           v = redrawn { |x| x }[0][1]
           return v unless v.is_a?(Array)
           Points.shape?(v[-1]) || v.length == 3 ? v[-2] : v[-1]
         end
+
+        # Its x and values as .places and .split read them.
+        protected def numbers = @numbers
 
         # x value +x+ (`2.bars`, `C3`) as a number of what #x_unit counts.
         def place_of(x)

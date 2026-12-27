@@ -160,6 +160,20 @@ RSpec.describe(MB::Sound::Gesture, :aggregate_failures) do
       expect { described_class.from_hash({ 0 => [0, 1] }, per_sample: 1, rate: 1) }.to raise_error(ArgumentError, /point of a turn is a value, or a value with the shape/)
     end
 
+    it 'waits for a first key later on, as steps do, and takes :through for what it does unasked' do
+      ys = ['', '[0.5, :linear]'].map do |shaped|
+        s = new_session
+        MB::Sound::Session.with_context(session: s) do
+          MB::Sound.knob(:x, 0.3)
+          s.add(MB::Sound.knob(:x) * 1, name: :x)
+          MB::Sound.turn(:x, 1.n16 => (shaped.empty? ? 0.5 : [0.5, :linear]), 1.n8 => 0.9, curve: :step)
+        end
+        SpecBuffers.join(Array.new(10) { s.process_buffer[0].dup })
+      end
+      expect(ys.map { |y| y[5000].round(5) }).to eq([0.3, 0.3])
+      expect(described_class.new([[0, 0.1], [9, 0.5], [20, 1.0]], curve: :spline).curve).to be_nil
+    end
+
     it 'plays from turn, in the knob\'s units, the same at any buffer size' do
       runs = [800, 367].map do |size|
         s = new_session

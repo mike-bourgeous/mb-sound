@@ -59,6 +59,7 @@ module MB
           raise ArgumentError, "Gesture keys are [[frame, value], ...] with whole frames from 0 (got #{keys.inspect})"
         end
         raise ArgumentError, 'Gesture keys must rise' unless keys.each_cons(2).all? { |a, b| b[0] > a[0] }
+        curve = nil if Curve::Joiner.named(curve) == :through # (what it does unasked)
         Gesture.check_curve(curve)
         @keys = keys.map { |f, v| [f, v.to_f].freeze }.freeze
         @curve = curve
@@ -74,6 +75,8 @@ module MB
       def self.check_curve(curve)
         return if SPECIAL_CURVES.include?(curve)
         MB::Sound::Curve[curve]
+      rescue Curve::Misread
+        raise
       rescue ArgumentError => e
         raise ArgumentError, "A gesture's curve: is :linear, :step, or a Curve name (#{e.message})"
       end

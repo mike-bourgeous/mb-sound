@@ -129,6 +129,7 @@ module MB
           @curve = @reading.curve
           input = @reading.input
           @convert = !@reading.convert.nil?
+          @travel = @reading.travel
           @whole_call = @reading.whole # (a call that says all of it: no setting of this node's has a place there)
           if output && @curve.unit
             raise ArgumentError, "This curve gives #{MB::Sound::Curve::Points::UNITS[@curve.unit]} already (#{@curve.inspect}), so it takes no out: or range:"
@@ -340,6 +341,10 @@ module MB
           end
 
           @buf = Numo::SFloat.zeros(data.length) if @buf.nil? || @buf.length != data.length
+          if @convert && !(travel = @reading.travel).equal?(@travel)
+            @travel = travel
+            @steady_in.clear
+          end
           unless @antialias
             # A steady input (the same frozen buffer again with the same
             # generation, e.g. a held Notes value like v.velocity; see

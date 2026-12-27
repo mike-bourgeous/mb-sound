@@ -47,14 +47,14 @@ His rule, 2026-12-26: "For curves without units, the context can determine if it
 | Word | plain x | x with units | past the ends |
 |---|---|---|---|
 | `curve.lfo` | seconds | bars, note lengths, seconds | goes round |
-| `curve.lfo(rate)`, `wavetable(curve)` | a cycle, 0 to 1 | - | goes round; one that ends before 1 goes back to its first point |
+| `curve.lfo(rate)`, `wavetable(curve)` | a cycle, 0 to 1 | - | goes round; from its last point to its first a cycle later, straight, or by the last point's shape by the end of the cycle |
 | `tremolo(shape: curve)` | the same | - | the same |
 | `ease`, `aease`, `around(curve:)` | the signal's own numbers | notes, Hz, octaves from C4, read from `v.keytrack`, `v.freq`, `v.number`, or a knob in Hz or octaves | holds (`ease`: `edges:`) |
 | `compand`, `shape_db` | refused: a bare number there is a gain elsewhere | dB, both ways | goes on along its lines |
 | `Curve.from` (glides, fades, `curve:`) | over 0 to 1, whatever they are | - | - |
 
 - **Units of x** (`Points#x_unit`): `:bars` (whole notes inside), `:seconds`, `:key` (octaves from C4; Hz evenly in pitch), `:db`; one kind in a curve, with a plain 0 for the start of time or for C4 among octaves.
-- **`.fit`** (`Points#fit`) stretches x over all the place has: a cycle, a knob's range, an oscillator's swing, `in:` where that isn't known (`Reading.range_of`).  Values stay, but in a wave, a tremolo, and `Curve.from` they are stretched too, in their own unit's way (`Points#leveled`).  Where it can't help, the error names both sides.
+- **`.fit`** (`Points#fit`) stretches x over all the place has: a cycle, a knob's travel (in the knob's own scale, and over the range it has as it plays), an oscillator's swing, `in:` where that isn't known (`Reading.range_of`).  Values stay, but in a wave, a tremolo, and `Curve.from` they are stretched too, in their own unit's way (`Points#leveled`).  Where it can't help, the error names both sides.  A key is read from `v.keytrack`, `v.freq`, and `v.number` themselves, not from what a filter or a sum makes of them; Hz against C4 as it was tuned when the graph was built.
 - **The error** is a `Curve::Misread`, an ArgumentError with a `#hint`: the typed line with `.fit` after the curve (found with Prism; from the curve's own text where the line isn't known).  The console prints it dim under the error, `live_error` too, and a script's trace has it in brackets.
 - **A curve as a wave** (`Wavetable.from_curve`): the DC goes and it is leveled to the library saw's loudness, by 24 dB at most, in the oscillator and never in the curve; drawn 16 times finer than the table, so corners don't alias.  `Tone#lfo` refuses one: an LFO keeps its DC.
 - **An LFO in lengths** is on the tempo's own phase, as `1.bar.lfo` is.

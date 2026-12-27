@@ -68,6 +68,7 @@ RSpec.describe 'What reads a drawn curve', :aggregate_failures do
         line = "0.5.hz.phasor.aease(#{c.fit.to_ruby})"
         loaded = MB::Sound::GraphIO.load("graph #{MB::Sound::GraphIO::FORMAT}\n#{line}\n")
         expect(loaded.to_ruby).to include(line)
+        expect(MB::Sound::GraphIO.load(MB::Sound::GraphIO.dump(loaded)).to_ruby).to include(line)
       end
     end
 
@@ -90,7 +91,8 @@ RSpec.describe 'What reads a drawn curve', :aggregate_failures do
       [
         'knob(:scrub).aease(Curve[0.bars => 200.hz, 8.bars => 6000.hz])', '110.hz.wavetable(Curve[0 => 0, 4 => 1, 8 => 0])',
         '110.hz.wavetable(Curve[0 => 200.hz, 0.5 => 900.hz, 1 => 200.hz])', 'noise.tremolo(1.n4, shape: Curve[0 => 0, 1.bar => 0.5], depth: 0)', 'Curve[C2 => 0, C6 => 1].lfo', 'Curve[0 => 0, 8 => 1].lfo(2.hz)',
-        '1.hz.lfo.around(800.hz, 1.oct, curve: Curve[0 => 0, 1.bar => 0.5])', '110.hz.sine.ease(Curve[-60.db => 0, 0.db => 1])', '0.5.constant.ease(Curve[0 => 0, 1.bar => 1])',
+        '1.hz.lfo.around(800.hz, 1.oct, curve: Curve[0 => 0, 1.bar => 0.5])', '0.5.constant.aease(Curve[0 => 0, 1.bar => 1], in: 0..5)',
+        'noise.trem(1.n4, shape: Curve[0 => 0, 1.bar => 0.5])', 'noise.shape_curve(Curve[0 => 0, 1.bar => 0.5])', '110.hz.sine.ease(Curve[-60.db => 0, 0.db => 1])', '0.5.constant.ease(Curve[0 => 0, 1.bar => 1])',
       ].each do |code|
         error = (run(s, code); nil) rescue $!
         expect(error).to be_a(curve::Misread), code
@@ -108,6 +110,19 @@ RSpec.describe 'What reads a drawn curve', :aggregate_failures do
       error = (ruby('110.hz.wavetable(Curve[0 => 0, 2 => 1])') rescue $!)
       text = MB::Sound::ErrorFormat.console(error, color: true, code: code)
       expect(text.lines.last).to eq("\e[2mto stretch it over a cycle: bg :é, 110.hz.saw.lp4(110.hz.wavetable(wave.fit))\e[0m")
+      # (whatever stands for the curve)
+      { 'x.wavetable(true ? a : nil)' => '(true ? a : nil).fit', 'x.wavetable(a || b)' => '(a || b).fit', 'x.wavetable(a >> b)' => '(a >> b).fit',
+        'x.wavetable(Curve[0 => 0, 2 => 1])' => 'Curve[0 => 0, 2 => 1].fit', 'x.wavetable(@a)' => '@a.fit', 'x.wavetable(s.wave)' => 's.wave.fit' }.each do |line, fitted|
+        expect(error.hint(line)).to end_with("x.wavetable(#{fitted})")
+      end
+      expect(error.hint('x.wavetable(*a)')).to end_with('.wavetable(Curve[0 => 0, 2 => 1].fit)')
+      shape = (ruby('noise.tremolo(4, shape: Curve[0 => 0, 2 => 1])') rescue $!)
+      expect(shape.hint('shape = wave; noise.tremolo(4, shape:)')).to end_with('.tremolo(shape: Curve[0 => 0, 2 => 1].fit)')
+      second = (ruby('wavetable_of(:sine, Curve[0 => 0, 2 => 1])') rescue $!)
+      expect(second.hint('wavetable_of(:sine, wave)')).to end_with('wavetable_of(:sine, wave.fit)')
+      ['noise.tremolo(4, law: Curve[0 => 0, 1.bar => 1])', 'MB::Sound::Gesture.new([[0, 1], [9, 2]], shapes: [Curve[0 => 0, 1.bar => 1], nil])'].each do |line|
+        expect { ruby(line) }.to raise_error(curve::Misread), line
+      end
       # (not the line's: twice there, or somewhere else)
       ['110.hz.wavetable(a) + 220.hz.wavetable(b)', 'demo :x', "a = 1\nplay 110.hz.wavetable(a)", 'broken('].each do |other|
         expect(error.hint(other)).to end_with('wavetable(Curve[0 => 0, 2 => 1].fit)')
@@ -123,6 +138,8 @@ RSpec.describe 'What reads a drawn curve', :aggregate_failures do
 
     it 'says so where .fit cannot help, naming both' do
       {
+        '1.constant.around(0, 1, curve: Curve[0 => 0, 1.bar => 1])' => /bars.*around reads a signal, and \.fit can't tell how far/,
+        '1.constant.ease(Curve[0 => 0, 4 => 1].fit)' => /can't tell how far a signal goes/,
         '1.constant.ease(Curve[0 => 0, 1.bar => 1].fit)' => /bars.*ease can't tell how far a signal goes.*in: 0\.\.1/,
         'Curve[C2 => 0, C6 => 1].fit.lfo' => /notes.*lfo\(1\.bar\)/,
         '110.hz.wavetable(Curve[0 => 3.hz, 1 => 3.hz].fit)' => /flat/,
@@ -136,6 +153,12 @@ RSpec.describe 'What reads a drawn curve', :aggregate_failures do
       expect(run(s, 'knob(:scrub).aease(Curve[0.bars => 100.hz, 8.bars => 6400.hz].fit)').sample(1)[0]).to be_within(0.01).of(800)
       expect(input(-1, 0, 3).aease(ruby('Curve[0 => 0, 8.bars => 1].fit'), in: -1..3).sample(3).to_a).to eq([0, 0.25, 1])
       expect(ruby('1.hz.lfo.at(2..6).around(0, 1, curve: Curve[0 => 0, 8.bars => 1].fit)').sample(12_001)[12_000]).to be_within(1e-4).of(1)
+      # (a knob by its travel, and over the range it has by now)
+      run(s, 'knob :sweep, 632.4555, range: 20..20_000, curve: :exp; knob :low, 500, range: 0..1000, unit: "Hz"')
+      halves = %w[sweep low].map { |k| run(s, "knob(:#{k}).aease(Curve[0 => 0, 8.bars => 1].fit)") }
+      halves.each { |n| expect(n.sample(1)[0]).to be_within(1e-3).of(0.5) }
+      run(s, 'knob :low, 500, range: 0..2000, unit: "Hz"')
+      expect(halves[1].sample(1)[0]).to be_within(1e-3).of(0.25)
       # Hz by octaves
       c = ruby('Curve[0 => 100.hz, 1 => 400.hz, 2 => 1600.hz]').leveled(-1.0, 1.0)
       expect([0, 0.5, 0.75, 1].map { |x| c.(x).round(9) }).to eq([-1, 0, 0.5, 1])
@@ -169,8 +192,26 @@ RSpec.describe 'What reads a drawn curve', :aggregate_failures do
       expect(c.at(4 * 10**9 + 1, round: true)).to eq(1) # (a long song)
       loop = ruby('Curve[0 => 0, 1.n4 => 1, 1.n2 => [0, :hold]]')
       expect(['1.n2', '3.n4', '1.n1'].map { |t| loop.at(ruby(t), round: true) }).to eq([0, 1, 0])
+      # (on the points too, where arrays and numbers have to agree)
+      steps = ruby('Curve[0 => [0, :hold], 1.n8 => [1, :hold], 3.n8 => [2, :hold], 3.n4 => 0]')
+      grid = (-80..4000).map { |i| i / 8r }
+      expect(steps.at(Numo::DFloat.cast(grid), round: true).to_a).to eq(grid.map { |v| steps.at(v, round: true) })
+      expect(steps.at([ruby('1.n8'), ruby('1.n2')])).to eq(Numo::DFloat[1, 2])
       expect { ruby('Curve[-1 => 0, 1 => 1]').at(0, round: true) }.to raise_error(ArgumentError, /from 0 to a last x/)
     end
+  end
+
+  it 'keeps the notes and frequencies it was drawn with in another tuning, in every form of it' do
+    c = ruby('Curve[0 => [A4, :hold], 1 => A5]')
+    k = ruby('Curve[220.hz => 0, 880.hz => 1]')
+    domain = k.domain
+    MB::Sound.tuning(a4: 220)
+    forms = [c, c.fit, c.closed, c.cycle, c.progress]
+    expect(forms.map { |f| f.at(0).round(6) }).to all(eq(440))
+    expect(c.at(1, round: true).round(6)).to eq(440)
+    expect(k.fit.domain).to eq(domain)
+  ensure
+    MB::Sound.tuning(a4: 440)
   end
 
   describe 'a key' do
@@ -273,6 +314,13 @@ RSpec.describe 'What reads a drawn curve', :aggregate_failures do
       expect([straight.round(3), held]).to eq([0.5, 1])
       table = MB::Sound::GraphNode::TremoloMethods.drawn_table(ruby('Curve[0 => 0, 0.5 => [1, :hold]]'))
       expect(table.frames[0, 12_000]).to eq(1)
+      # (a first point after 0: straight across the wrap, or there by its end and waiting)
+      drawn = ->(text) { [ruby("Curve[#{text}].lfo(1.hz)").sample(48_000), MB::Sound::GraphNode::TremoloMethods.drawn_table(ruby("Curve[#{text}]")).frames[0, true]] }
+      { '0.25 => 1, 0.5 => -1' => [-1 / 3.0, 1 / 3.0], '0.25 => 1, 0.5 => [-1, :hold]' => [-1, 1] }.each do |text, want|
+        lfo, trem = drawn.(text)
+        expect([lfo[36_000], lfo[0]].map { |v| v.round(3) }).to eq(want.map { |v| v.round(3) }), text
+        expect([trem[12_000], trem[0]].map { |v| v.round(3) }).to eq(want.map { |v| v.round(3) }), text
+      end
     end
 
     it 'waits before a first point after 0, and prints, saves, and loads as typed' do
@@ -290,11 +338,10 @@ RSpec.describe 'What reads a drawn curve', :aggregate_failures do
   describe 'in a designed track' do
     it 'has no knobs that its line could not print, and prints a stretched one\'s range from what it had' do
       s = session
-      run(s, 'knob :hand, 50, range: 20..120')
-      run(s, 'track(:lead, seq(A2).n4.loop) { |c| c.synth(voices: 1) { |v| v.hz.saw.lp4(Curve[0 => 200.hz, 1 => 900.hz].lfo) * knob(:hand).aease(Curve[0 => 0, 2 => 1].fit) * v.amp_env } }; bg :lead, on: :now')
+      run(s, 'track(:lead, seq(A2).n4.loop) { |c| c.synth(voices: 1) { |v| v.hz.saw.lp4(Curve[0 => 200.hz, 1 => 900.hz].lfo) * 1.hz.lfo.at(20..120).aease(Curve[0 => 0, 2 => 1].fit) * v.amp_env } }; bg :lead, on: :now')
       run(s, 'design :lead')
       s.process_buffer
-      expect(s.knobs.keys.grep(/lfo/)).to be_empty
+      expect(s.knobs.keys.grep(/cutoff\/lfo/)).to be_empty
       high = s.knobs.keys.grep(/aease.*in_high/)
       expect(high.length).to eq(1)
       run(s, "turn #{high[0].inspect}, 100")
@@ -319,6 +366,12 @@ RSpec.describe 'What reads a drawn curve', :aggregate_failures do
       end
       step = ruby('0.05.constant.ashape_db(Curve[-60.db => -60.db, -20.db => [-20.db, -6.db], 0.db => -6.db])')
       expect(step.sample(1)[0]).to be_within(1e-4).of(0.05)
+    end
+
+    it 'leaves interpolation: to points' do
+      %w[compand shape_db].each do |name|
+        expect { ruby("noise.#{name}(Curve[-60.db => -60.db, 0.db => -12.db], interpolation: :cubic)") }.to raise_error(ArgumentError, /interpolation: is for points/)
+      end
     end
 
     it 'asks for units: a plain number there is a gain, or dB' do
@@ -356,6 +409,9 @@ RSpec.describe 'What reads a drawn curve', :aggregate_failures do
       expect(slopes.(line, 2)).to all(be_within(1e-3).of(0.3))
       jump = curve::Points.new({ 0 => 0, 1 => [1, 5], 2 => 6, 3 => 9 }, curve: :through)
       expect(slopes.(jump, 1)).to all(be_within(1e-3).of(1))
+      round = ruby('Curve[-1 => 0, 0 => 1, 1 => 0, curve: :through]').closed
+      expect(slopes.(round, 0)).to all(be_within(1e-3).of(0))
+      expect([(round.(-1 + 2e-6) - round.(-1 + 1e-6)) / 1e-6, (round.(1 - 1e-6) - round.(1 - 2e-6)) / 1e-6]).to all(be_within(1e-3).of(0))
       expect { curve.from(:through) }.to raise_error(ArgumentError, /joins the points of a drawn curve/)
     end
   end

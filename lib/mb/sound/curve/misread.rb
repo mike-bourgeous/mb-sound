@@ -10,11 +10,16 @@ module MB
       # prints dim on a line of its own (ErrorFormat.console,
       # LiveMethods#live_error).
       class Misread < ArgumentError
+        # Other names of the calls, which the typed line may have.
+        ALIASES = {
+          tremolo: %i[trem amplitude_modulation], ease: %i[shape_curve], aease: %i[ashape_curve], wavetable: %i[phase_table],
+        }.freeze
+
         # The call that refused the curve (`:aease`), or nil where one isn't
         # known.
         attr_reader :call
 
-        # +at+ says where in the call the curve is: 0 for its first argument, a
+        # +at+ says where in the call the curve is: a number for an argument, a
         # keyword (:shape), or :receiver.  +add+ is what the call needs besides
         # (`over: 8.bars`), and +over+ says what the curve would be stretched
         # over.
@@ -38,7 +43,8 @@ module MB
           text = "#{@curve.to_ruby || 'curve'}.fit"
           return text if @call.nil?
           return "#{text}.#{@call}(#{@add})" if @at == :receiver
-          "#{@call}(#{"#{@at}: " if @at.is_a?(Symbol)}#{[text, @add].compact.join(', ')})"
+          return text if @at.is_a?(Integer) && @at > 0
+          ".#{@call}(#{"#{@at}: " if @at.is_a?(Symbol)}#{[text, @add].compact.join(', ')})"
         end
 
         # +code+ with `.fit` after the curve in it, or nil where the call isn't
@@ -52,13 +58,13 @@ module MB
           calls = []
           todo = [parsed.value]
           while (node = todo.pop)
-            calls << node if node.is_a?(Prism::CallNode) && node.name == @call
+            calls << node if node.is_a?(Prism::CallNode) && (node.name == @call || ALIASES[@call]&.include?(node.name))
             todo.concat(node.compact_child_nodes)
           end
           return nil unless calls.length == 1 && (curve = curve_in(calls[0]))
 
           text = curve.slice
-          text = "(#{text})" if curve.is_a?(Prism::CallNode) && curve.receiver && curve.call_operator.nil? && curve.name != :[]
+          text = "(#{text})" unless plain?(curve)
           edits = [[curve.location, "#{text}.fit"]]
           if @add
             last = @at == :receiver ? nil : calls[0].arguments&.arguments&.last
@@ -81,12 +87,21 @@ module MB
 
         private
 
+        # True for code that `.fit` can follow as it is.
+        def plain?(node)
+          case node
+          when Prism::CallNode then node.receiver.nil? || !node.call_operator.nil? || node.name == :[]
+          when Prism::LocalVariableReadNode, Prism::InstanceVariableReadNode, Prism::GlobalVariableReadNode, Prism::ConstantReadNode, Prism::ParenthesesNode then true
+          end
+        end
+
         def curve_in(node)
           return node.receiver if @at == :receiver
           args = node.arguments&.arguments || []
-          return (args[0] unless args[0].nil? || args[0].is_a?(Prism::KeywordHashNode)) if @at == 0
+          return if args.any?(Prism::SplatNode)
+          return (args[@at] unless args[@at].is_a?(Prism::KeywordHashNode)) if @at.is_a?(Integer)
           pair = args.grep(Prism::KeywordHashNode).flat_map(&:elements).find { |e| e.is_a?(Prism::AssocNode) && e.key.is_a?(Prism::SymbolNode) && e.key.unescaped == @at.to_s }
-          pair&.value
+          pair.value unless pair.nil? || pair.value.is_a?(Prism::ImplicitNode)
         end
       end
     end

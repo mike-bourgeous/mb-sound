@@ -305,6 +305,7 @@ module MB
             width ? halves.map { |t| t && tabulate(t, width) } : halves
           }
           pos, neg = remake.(interpolation)
+          remake = nil if [points, negative].any?(MB::Sound::Curve) # (a curve says how it goes itself)
           if below == :line
             problem = [pos, neg].compact.lazy.map { |t| below_problem(t) }.find(&:itself)
             if problem
@@ -313,13 +314,13 @@ module MB
             end
           end
 
-          new(input, positive: pos, negative: neg, below: below, above: above, mix: mix, antialias: antialias, interpolation: interpolation, remake: remake)
+          new(input, positive: pos, negative: neg, below: below, above: above, mix: mix, antialias: antialias, interpolation: (interpolation if remake), remake: remake)
         end
 
         # A Dynamics::Transfer from compander-style +points+ and keyword
         # points +more+ (DynamicsMethods.point_rows), outputs free to fall.
         def self.transfer(points, more, interpolation)
-          rows = DynamicsMethods.point_rows(points, more, 'shape_db')
+          rows = DynamicsMethods.point_rows(points, more, 'shape_db', interpolation: interpolation)
           t = Dynamics::Transfer.points(rows, interpolation: interpolation, monotonic: false, steps: true)
           Dynamics::Transfer.new(t.segments, description: t.description.sub(/\Acompand /, ''))
         end

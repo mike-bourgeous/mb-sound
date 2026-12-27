@@ -28,10 +28,15 @@ module MB
         # A curve as a signal reads it (.signal): the curve, the input range it
         # is stretched over (nil: its own x), and how the signal's numbers become
         # its x: nil as they are, :hz octaves from C4 of a frequency, :number
-        # those of a note number.  +whole+ is Curve#lfo's, whose call says all
+        # those of a note number, or a knob's Spec holder (#spec), where in its
+        # travel it is, 0 to 1, whatever range it has by then.  +whole+ is Curve#lfo's, whose call says all
         # there is to set.
         Signal = Data.define(:curve, :input, :convert, :middle, :whole) do
           def initialize(curve:, input:, convert: nil, middle: nil, whole: false) = super
+
+          # What a knob's travel is over (nil for anything else), which a line may
+          # change under a held value.
+          def travel = (convert.spec if convert.respond_to?(:spec))
 
           # The x of signal values +x+ (a Numo::DFloat of the caller's, which it
           # overwrites).
@@ -44,6 +49,8 @@ module MB
             when :number
               x.inplace - 60.0
               x.inplace / 12.0
+            when nil
+            else x[0..] = convert.spec.position(Numo::DFloat.cast(x))
             end
             x
           end
@@ -52,28 +59,39 @@ module MB
         module_function
 
         # What is said of a curve that +reads+ can't read.
-        def refusal(curve, reads) = "This curve's x are #{READERS.fetch(curve.x_unit)}; #{reads}"
+        def refusal(curve, reads) = "This curve's x are #{READERS.fetch(curve.x_unit, 'plain numbers')}; #{reads}"
 
         # +curve+ as +source+ reads it in +call+ (:ease, :aease, :around; the
         # curve its argument +at+), +input+ the range given for it.
         def signal(curve, source, input: nil, call: :ease, at: 0)
-          return Signal.new(curve, input, nil, nil) if curve.points.nil?
+          return Signal.new(curve: curve, input: input) if curve.points.nil?
 
           node = GraphNode.climb_tee_tree(source)
           kind = kind_of(node)
           keyed = curve.x_unit == :key && !kind.nil?
           middle = Points.middle_c if kind == :hz
           if curve.fit?
+            # (a knob by its travel: all of the curve over all of the knob)
+            knob = knob_of(node)
+            return Signal.new(curve: curve.progress, input: 0.0..1.0, convert: knob) if knob && input.nil?
             range = input || range_of(node)
             return Signal.new(curve.progress, converted(range, kind == :hz ? :hz : nil, middle), (:hz if kind == :hz), middle) if range
-            unless keyed || curve.x_unit.nil?
+            unless keyed
               raise ArgumentError, "#{refusal(curve, "#{call} can't tell how far #{named(node)} goes, to stretch it over that")}#{'.  Say it: in: 0..1' if at == 0}"
             end
           elsif curve.x_unit && !keyed
-            raise Misread.new(refusal(curve, "#{call} reads #{named(node)}"), curve: curve, call: call, at: at,
-                              over: (r = range_of(node)) ? "#{named(node)} (#{number(r.begin)} to #{number(r.end)})" : 'the range given with it', add: ('in: 0..1' if r.nil? && at == 0))
+            what = refusal(curve, "#{call} reads #{named(node)}")
+            range = input.nil? ? range_of(node) : nil
+            if range.nil? && input.nil? && at != 0
+              raise ArgumentError, "#{what}, and .fit can't tell how far that goes, to stretch the curve over it"
+            end
+            over = if input then 'the range given'
+                   elsif range then "#{named(node)} (#{number(range.begin)} to #{number(range.end)})"
+                   else 'its range, which only you know'
+                   end
+            raise Misread.new(what, curve: curve, call: call, at: at, over: over, add: ('in: 0..1' if input.nil? && range.nil?))
           end
-          return Signal.new(curve, input, nil, nil) unless keyed
+          return Signal.new(curve: curve, input: input) unless keyed
 
           convert = kind unless kind == :key
           Signal.new(curve, converted(input, convert, middle), convert, middle)
@@ -106,6 +124,9 @@ module MB
           node.instance_variable_set(:@curve_kind, kind)
           node
         end
+
+        # The knob +node+ reads, or nil.
+        def knob_of(node) = node.is_a?(GraphNode::Knob) ? node : (node.knob if node.is_a?(GraphNode::Knob::Reader))
 
         # The range +node+ moves in, where it is known: a knob's, a phase's
         # cycle, an oscillator's, a velocity's or envelope's 0 to 1, or a cable's

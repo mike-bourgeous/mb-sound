@@ -182,6 +182,7 @@ module MB
       #     Curve[0 => 200.hz, 8.bars => 6000.hz].at(2.bars)       # => 468.069...
       #     Curve[0 => 0, 1.beat => 1].at(5.n8, round: true)       # => 0.5
       def at(x, round: false)
+        x = Numo::DFloat.cast(x) if x.is_a?(Array)
         x.is_a?(Numo::NArray) ? map_edges(x, round ? :wrap : :clamp) : map_edges(Numo::DFloat[x.to_f], round ? :wrap : :clamp)[0]
       end
 
