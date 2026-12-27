@@ -266,7 +266,7 @@ module MB
         # PatchRender::Source#wired for track +name+, or nil.
         def wired_knobs(s, name)
           own = "#{name}/"
-          found = s.knobs.filter_map { |n, k| [n, k.heard] if !k.cables.empty? && n.start_with?(own) }
+          found = s.knobs.filter_map { |n, k| [n, k.heard] if n.start_with?(own) && (!k.cables.empty? || k.following) }
           found.to_h.freeze unless found.empty?
         end
 

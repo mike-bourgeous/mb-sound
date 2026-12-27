@@ -140,9 +140,12 @@ module MB
         # +drive_mode+ and +echo_dry+ the track's (Session::Container's).
         # +cells+: the numbers its code wrote are knobs (the track's
         # Container is #inner), so the copy's are too (.voice_of).
-        # +wired+: { knob name => what its readers hear now } for the knobs a
-        # live cable moves (`wire :"bell/cutoff", lfo`), which the copy hasn't:
-        # its picture is of this moment, as for a knob that follows an LFO.
+        # +wired+: { knob name => what its readers hear now } for the track's
+        # knobs that a live cable moves or that follow a signal (`wire
+        # :"bell/cutoff", lfo`), which the copy hasn't: its picture is of the
+        # moment it was taken, when the LFO was put on or something else turned
+        # (never one after another as it moves: a reading costs a third of a
+        # second of a core).
         Source = Data.define(:track, :synth, :clip, :bpm, :bar_length, :key, :tuning, :channels, :note, :words, :live, :frames, :thread, :drive_mode, :echo_dry, :cells, :wired) do
           def initialize(words: nil, live: nil, synth: nil, frames: nil, thread: nil, drive_mode: nil, echo_dry: nil, cells: false, wired: nil, **rest) = super(words: words, live: live, synth: synth, frames: frames, thread: thread, drive_mode: drive_mode, echo_dry: echo_dry, cells: cells, wired: wired, **rest)
         end
@@ -1328,10 +1331,12 @@ module MB
 
           # The values of the knobs of +knobs+ (KnobValues) that move
           # +source+'s voice: those it names (+read+), then the track's own,
-          # which are the numbers its code wrote (:"bell/filter/cutoff").
+          # which are the numbers its code wrote (:"bell/filter/cutoff"), and
+          # which of those move by themselves (Source#wired).
           def self.values_read(source, knobs, read)
             own = "#{source.track}/"
-            read.map { |n| knobs.find { |k| k.name == n }&.value } + knobs.filter_map { |k| k.value if k.name.start_with?(own) } + (source.wired&.values || [])
+            wired = source.wired || {}
+            read.map { |n| knobs.find { |k| k.name == n }&.value } + knobs.filter_map { |k| k.value if k.name.start_with?(own) && !wired.key?(k.name) } + wired.keys
           end
 
           # Job#knobs for +knobs+ (KnobValues): what each holds, or what a live
