@@ -61,9 +61,9 @@ module MB
             return (value.to_f.round + (step <=> 0)).clamp(spec.range.begin, spec.range.end).to_f
           end
           if Param.ratio_kind?(param, spec, spec.respond_to?(:name) ? spec.name : nil) && (to = Param.key_step(value, step / STEP))
-            return Float(TurnGesture.number(spec.clamp(to)))
+            return Float(TurnGesture.number(spec.reached(to, from: value)))
           end
-          Float(TurnGesture.number(spec.clamp(spec.value((spec.position(value) + step).clamp(0.0, 1.0)))))
+          Float(TurnGesture.number(spec.reached(spec.value((spec.position(value) + step).clamp(0.0, 1.0)), from: value)))
         end
 
         # One press on a knob of tempo lengths (a Duration-typed knob: a
@@ -109,7 +109,9 @@ module MB
           g = (state[:gesture] ||= TurnGesture.new)
           out = g.turning? && g.knob != kn ? flush(state) : nil
           v = g.turning? ? g.value : (pending(state, kn) || k.value)
-          [*out, g.step(kn, v, KnobTurns.turned(k.spec, v, step), now)]
+          to = KnobTurns.turned(k.spec, v, step)
+          pv = g.step(kn, v, to, now)
+          [*out, k.spec.end?(to) ? pv.with(note: "#{kn} #{KnobTurns.value_text(k.spec, to)}, the end of its range") : pv]
         end
 
         # The picked knob back to its default (one `turn` line).

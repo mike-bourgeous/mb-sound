@@ -655,6 +655,9 @@ module MB
              Panes.fmt(value)).freeze
           end
 
+          # What a row says while a held key has its knob at an end.
+          END_TAIL = '  the end of its range'
+
           # The column of row +n+'s param +name+ on its section's pages ("5",
           # "2.5" on the second), as the faders and sliders have it; '' for
           # one that is on none.
@@ -717,7 +720,8 @@ module MB
               x += 1 + vw
               x = c.text(x + 1, y, more, :dim) unless more.empty?
               tail =
-                if masked then sel ? (pm[5] ||= "  #{masked}".freeze) : NOT_HEARD_TAIL
+                if turning && k.spec.end?(value) then END_TAIL
+                elsif masked then sel ? (pm[5] ||= "  #{masked}".freeze) : NOT_HEARD_TAIL
                 elsif direct then (pm[6] ||= "  #{kn}".freeze)
                 else (pm[7] ||= "  #{n.knob_of(name) ? 'via' : 'base'} #{kn}".freeze)
                 end
