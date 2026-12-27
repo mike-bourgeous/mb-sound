@@ -202,9 +202,14 @@ module MB
           end
         end
 
-        # Finishes every recording (when the Session closes).
+        # Finishes every recording (when the Session closes), and waits for
+        # those that stopped earlier to be written: at the program's exit Ruby
+        # ends the thread that waits for a recording's ffmpeg, and a recorder
+        # still writing then lost the end of its file and never let go.
         def close_recordings
           list = @recording_lock.synchronize { @recordings.dup.tap { @recordings.clear } }
+          stopped = @recording_lock.synchronize { @all_recordings.dup }
+          stopped.each(&:wait)
           caps = @recording_lock.synchronize { @captures.dup.tap { @captures.clear } }
           caps.each(&:wait)
           list.each(&:wait)

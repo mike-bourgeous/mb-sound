@@ -31,6 +31,23 @@ RSpec.describe(MB::Sound::Session::AudioRecording) do
     end
   end
 
+  # (its thread ended unheard at the program's exit, with the file cut short,
+  # and the program hung: a loop_church render, 2026-12-26)
+  it 'waits at close for a recording that stopped earlier and is still being written' do
+    s = new_session
+    slow = AudioRecordingKeepOutput.new
+    slow.define_singleton_method(:write) { |bufs| sleep 0.02; super(bufs) }
+    s.add(0.5.constant, name: :a)
+    s.record_audio('slow.flac', output: slow)
+    8.times { s.process_buffer(800) }
+    s.stop_recording
+    2.times { s.process_buffer(800) }
+    expect(s.recording_audio).to eq([])
+    s.close
+    expect(slow.closed).to eq(true)
+    expect(slow.channel(0).length).to eq(6400)
+  end
+
   def render(session, frames, sizes)
     out = []
     left = frames
