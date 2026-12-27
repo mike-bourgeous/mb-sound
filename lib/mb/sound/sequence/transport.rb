@@ -287,6 +287,18 @@ module MB
           whole_notes / whole_notes_per_second
         end
 
+        # Bars that pass in a second at timeline position +pos+ at the current
+        # tempo.
+        def bars_per_second(pos = @position) = whole_notes_per_second / bar_length(pos)
+
+        # Seconds from timeline position +a+ to +b+ through the tempo map
+        # (TempoMap#seconds_between), a map whose tempo no longer moves at the
+        # current one.
+        def seconds_between(a, b)
+          map = @tempo_map
+          map.nil? || map.static? ? seconds_of(b - a) : map.seconds_between(a, b)
+        end
+
         # Whole notes that pass in +seconds+ at the current tempo.
         def whole_notes_of(seconds)
           seconds * whole_notes_per_second
