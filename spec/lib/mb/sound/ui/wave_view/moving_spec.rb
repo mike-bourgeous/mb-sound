@@ -107,6 +107,32 @@ RSpec.describe('MB::Sound::UI::WaveView, displays of every buffer', :aggregate_f
     expect(on.()).to eq(0)
   end
 
+  it 'watches only while a preview pane is up, and lets go when the screen leaves the session' do
+    s = play { |v| v.hz.saw.softclip(0.25, 0.8) }
+    was = MB::Sound::UI::Inspect.target
+    MB::Sound::UI::Inspect.target = { track: :t, node: @info.nodes[row('softclip')].key }
+    poll = MB::Sound::UI::Poll.new(s)
+    kind = ->(*needs) { poll.call(needs); wv.target&.kind }
+    expect(kind.(:inspect, :preview)).to eq(:shaper)
+    expect(kind.(:inspect)).to be_nil # (the wiring pane alone)
+    expect(kind.(:inspect, :preview)).to eq(:shaper)
+    other = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2), realtime: false)
+    other.ui_feed = MB::Sound::UI::Feed.new
+    MB::Sound::UI::Poll.new(other).tap { |p| p.call([:meters]); p.close }
+    expect(wv.target&.kind).to eq(:shaper) # (another session's poll leaves it)
+
+    node = wv.target.view.node
+    screen = Class.new { include MB::Sound::UI::Follow }.new
+    { feed: s.ui_feed, attached: s }.each { |k, v| screen.instance_variable_set(:"@#{k}", v) }
+    screen.send(:detach)
+    expect(wv.target).to be_nil
+    expect(node.take_drive(1).nan?).to eq(true)
+  ensure
+    poll&.close
+    other&.close
+    MB::Sound::UI::Inspect.target = was
+  end
+
   it 'gives a display every buffer since its last frame, and what is left after a long wait' do
     held = MB::Sound::GraphNode::SampleHold.new(nil, 100.hz.square, seed: 1)
     tap = wv::Tap.new
@@ -117,10 +143,10 @@ RSpec.describe('MB::Sound::UI::WaveView, displays of every buffer', :aggregate_f
     expect(tap.feed(list, view)).to eq(true)
     expect(view.got).to eq([100, 200, 300])
     expect(tap.feed(list, view)).to eq(false)
-    100.times { tap.publish(100) }
+    200.times { tap.publish(100) }
     view.got.clear
     tap.feed(list, view)
-    expect(view.got.last).to eq(10_300)
+    expect(view.got.last).to eq(20_300)
     expect(view.got.length).to eq(wv::Tap::SLOTS - 1)
   end
 

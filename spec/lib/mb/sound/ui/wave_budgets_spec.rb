@@ -107,7 +107,7 @@ RSpec.describe('wave display budgets', :aggregate_failures) do
 
   # (measured 2026-12-27 on the Mac: see design/notes/sound_design_ui.md)
   {
-    'how hard a shaper is driven' => [-> { 110.hz.saw.softclip(0.25, 0.8) }, 1, ->(n, k) { n.plan_state[4] = -0.1; n.plan_state[5] = 0.3 + (k % 50) / 10.0 }],
+    'how hard a shaper is driven' => [-> { 110.hz.saw.softclip(0.25, 0.8) }, 1, ->(n, k) { n.plan_state[4][0] = -0.1; n.plan_state[4][1] = 0.3 + (k % 50) / 10.0 }],
     'twelve voices of a drift' => [-> { MB::Sound.drift(2) }, 12, ->(n, k) { n.sample(1) if k % 7 == 0 }],
   }.each do |what, (make, voices, move)|
     it "draws #{what} allocating nothing, in a fraction of a millisecond, and publishes it in microseconds" do

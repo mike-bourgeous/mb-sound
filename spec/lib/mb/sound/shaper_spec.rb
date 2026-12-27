@@ -234,13 +234,13 @@ RSpec.describe(MB::Sound::Shaper) do
 
     it 'is the same from the kernel and its mirror, bad numbers left out' do
       x = Numo::SFloat.cast([0.1, -3.0, Float::NAN, 2.0])
-      c = [0.0, 0.0, 0.0, 0, -0.5, 0.0]
-      r = c.dup
+      c = [0.0, 0.0, 0.0, 0, [-0.5, 0.0]]
+      r = [0.0, 0.0, 0.0, 0, [-0.5, 0.0]]
       MB::Sound::FastClip.shape(x.dup, :softclip, 0.25, 1.0, false, c)
       MB::Sound::Shaper.shape_ruby(x.dup, :softclip, 0.25, 1.0, false, r)
-      expect(c).to eq([0.0, 0.0, 0.0, 0, -3.0, 2.0])
+      expect(c).to eq([0.0, 0.0, 0.0, 0, [-3.0, 2.0]])
       expect(r).to eq(c)
-      expect { MB::Sound::FastClip.shape(x.dup, :softclip, 0.25, 1.0, true, [0.0] * 5) }.to raise_error(ArgumentError, /four elements/)
+      expect { MB::Sound::FastClip.shape(x.dup, :softclip, 0.25, 1.0, true, [0.0] * 6) }.to raise_error(ArgumentError, /four elements/)
     end
 
     it 'is seen inside a feedback loop, which sounds the same' do
@@ -251,6 +251,23 @@ RSpec.describe(MB::Sound::Shaper) do
       shaper.watch_drive(true)
       expect(6.times.all? { a.sample(256) == b.sample(256) }).to eq(true)
       expect(shaper.take_drive(1)).to be > 0.1
+    end
+
+    # (the painter let go between the render thread's read and write: the
+    # state grew back to a length no kernel takes, and the voice raised from
+    # then on; the review of ui-waves-2)
+    it 'can be let go of anywhere in a read' do
+      s = 100.hz.sine.softclip(0.25, 0.8)
+      s.watch_drive(true)
+      s.sample(64)
+      state = s.plan_state
+      drive = state[4]
+      let_go = false
+      drive.define_singleton_method(:[]) { |i| super(i).tap { s.watch_drive(false); let_go = true } }
+      s.take_drive(0)
+      expect(let_go).to eq(true)
+      expect(state.length).to eq(4)
+      expect(s.sample(64)).not_to be_nil
     end
 
     it 'stays out of a snapshot, and stays on through a restore' do

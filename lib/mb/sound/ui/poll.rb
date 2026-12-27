@@ -163,8 +163,12 @@ module MB
           )
           # (live wave displays: the node the preview shows, watched by the
           # render thread's tap; off by default, ui-wave-perf-1; the last one
-          # let go once it is off or no pane shows the row)
-          WaveView.watch_for(s, @inspector, info) if (WaveView.live? && info) || WaveView.target
+          # let go once it is off or no preview pane shows it)
+          if WaveView.live? && info && needs.include?(:preview)
+            WaveView.watch_for(s, @inspector, info)
+          elsif WaveView.target && s.ui_feed && WaveView.feed.equal?(s.ui_feed)
+            WaveView.clear(s.ui_feed)
+          end
           [slow, knobs.to_a.freeze]
         end
 

@@ -268,7 +268,7 @@ module MB
         # The render thread's side: a ring of the watched values, written
         # after every buffer, read by the painter (Feed#wave_tap).
         class Tap
-          SLOTS = 32 # (more than a frame's buffers: #feed reads each)
+          SLOTS = 128 # (0.17 s of 64-frame buffers: #feed reads each since the last frame)
           MAX = 16
 
           # Buffers published so far.

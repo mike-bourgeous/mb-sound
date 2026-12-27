@@ -157,7 +157,7 @@ struct shaper_state {
 	double x1, ap_x1, ap_y1;
 	_Bool watched; // (a display shows its drive: lo and hi hold the input's range; mb_clip_watch)
 	double lo, hi;
-	VALUE state;
+	VALUE state, drive;
 };
 
 struct svf_state {
@@ -827,9 +827,10 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 				s->aa = k[3] != 0;
 				s->state = rb_ary_entry(objects, o[3]);
 				mb_clip_check_state(s->state);
-				s->watched = RARRAY_LEN(s->state) == 6;
-				s->lo = s->watched ? NUM2DBL(rb_ary_entry(s->state, 4)) : 0;
-				s->hi = s->watched ? NUM2DBL(rb_ary_entry(s->state, 5)) : 0;
+				s->drive = mb_clip_drive(s->state);
+				s->watched = !NIL_P(s->drive);
+				s->lo = s->watched ? NUM2DBL(rb_ary_entry(s->drive, 0)) : 0;
+				s->hi = s->watched ? NUM2DBL(rb_ary_entry(s->drive, 1)) : 0;
 				s->x1 = mb_finite_entry(s->state, 0);
 				s->ap_x1 = mb_finite_entry(s->state, 1);
 				s->ap_y1 = mb_finite_entry(s->state, 2);
@@ -1210,8 +1211,8 @@ sample_done:
 			rb_ary_store(s->state, 3, INT2NUM(1));
 		}
 		if (s->watched) {
-			rb_ary_store(s->state, 4, rb_float_new(s->lo));
-			rb_ary_store(s->state, 5, rb_float_new(s->hi));
+			rb_ary_store(s->drive, 0, rb_float_new(s->lo));
+			rb_ary_store(s->drive, 1, rb_float_new(s->hi));
 		}
 	}
 	for (size_t k = 0; k < nsvf; k++) {

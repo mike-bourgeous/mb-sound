@@ -181,16 +181,16 @@ module MB
         end
 
         # Keeps the range of the input from now on, or stops (UI::WaveView,
-        # while a preview shows how hard this shaper is driven): two more
-        # numbers in the state Array, which the kernels widen where it has
-        # them (mb_clip_watch).  Off, a kernel compares one length a block.
-        # Any thread: one call changes the Array, and no kernel lets another
-        # thread run while it reads it.
+        # while a preview shows how hard this shaper is driven): a fifth
+        # element in the state Array, [lowest, highest], which the kernels
+        # widen where it is (mb_clip_watch).  Off, a kernel compares one
+        # length a block.  Any thread: this adds or removes that element in
+        # one call, and what the render thread reads and writes is inside it.
         def watch_drive(on)
           if on
-            @state.push(0.0, 0.0) if @state.length == 4
-          elsif @state.length == 6
-            @state.pop(2)
+            @state[4] = [0.0, 0.0] unless @state[4]
+          elsif @state[4]
+            @state.pop
           end
         end
 
@@ -199,8 +199,9 @@ module MB
         # thread's (Tap#publish, after each buffer): it starts over from 0.
         # Allocates nothing.
         def take_drive(i)
-          v = @state[4 + i] or return Float::NAN
-          @state[4 + i] = 0.0
+          drive = @state[4] or return Float::NAN
+          v = drive[i]
+          drive[i] = 0.0
           v
         end
 
@@ -246,9 +247,10 @@ module MB
 
         # The part of mb_clip_watch for the paths without its kernels.
         def watch_input(data)
-          return if @state.length == 4 || data.empty?
+          drive = @state[4]
+          return if drive.nil? || data.empty?
           data = data.abs if data.is_a?(Numo::SComplex) || data.is_a?(Numo::DComplex)
-          @state[4, 2] = [@state[4], @state[5], data.min, data.max].minmax
+          drive[0, 2] = [*drive, data.min, data.max].minmax
         end
 
         def complex_shape(data)
