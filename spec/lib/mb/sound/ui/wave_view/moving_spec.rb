@@ -63,6 +63,36 @@ RSpec.describe('MB::Sound::UI::WaveView, displays of every buffer', :aggregate_f
     expect(wv.target.view.picture.mark).to be_between(0, 119)
   end
 
+  # (his note, 2026-12-27, with the threshold of an acid's softclip turned:
+  # "turning the threshold made the live graph jump back and forth like it was
+  # rescaling or something")
+  it 'holds both axes of a shaper still while it is turned, grows once for more, and settles once the hand is off' do
+    s = play { |v| (v.hz.sine * MB::Sound.knob(:drive, 0.9, range: 0.1..10.0)).softclip(MB::Sound.knob(:thr, 0.6, range: 0.05..1.0), MB::Sound.knob(:top, 1.0, range: 0.1..8.0)) }
+    axes = lambda { |name, values|
+      values.map { |x|
+        MB::Sound::Session.with_context(session: s) { s.turn(name, x, smooth: 0); watch('softclip', 3) }
+        view = wv.target.view
+        [view.instance_variable_get(:@span), view.picture.lo, view.picture.hi]
+      }.uniq
+    }
+    axes.call(:thr, [0.6])
+    expect(axes.call(:thr, (0..40).map { |i| 0.12 + 0.88 * (i / 20.0 - 1).abs }).length).to eq(1)
+    grown = axes.call(:top, (0..40).map { |i| 1 + i * 0.1 })
+    expect(grown).to eq(grown.sort_by { |span, lo, hi| [span, -lo, hi] })
+    expect(axes.call(:top, (0..40).map { |i| 5 - i * 0.1 }).length).to eq(1)
+    MB::Sound::Session.with_context(session: s) { watch('softclip', 400) }
+    expect(wv.target.view.instance_variable_get(:@span)).to eq(2)
+  end
+
+  it 'holds an end at a round size, up at once and down after a second without a turn' do
+    ends = wv::HeldEnd.new
+    expect([0.6, 0.9, 1.0, 1.2, 0.7, 3.0].map { |x| ends.hold(x, true) }).to eq([1, 1, 1, 2, 2, 4])
+    expect(Array.new(wv::HeldEnd::FRAMES) { ends.hold(1.5, false) }.last(2)).to eq([4, 2])
+    expect(Array.new(200) { ends.hold(0.97, false) }.last).to eq(2) # (just under 1: it would bounce)
+    db = wv::HeldEnd.new(base: 12.0, step: 6.0)
+    expect([3, 12, 13, 25, 14].map { |x| db.hold(x, true) }).to eq([12, 12, 18, 30, 30])
+  end
+
   # (a tween was a glide until it became a node of its own: Sequence::Tween)
   it 'draws a tween as it does off, watching nothing, and the LFO row of a drawn curve without a fault' do
     wob = MB::Sound::Curve[0 => 200.hz, 0.2 => [3000.hz, :fast], 1 => 200.hz]
