@@ -157,106 +157,123 @@ RSpec.describe(MB::Sound::Session::Undo) do
   # and redo now step through the journal's definitions one at a time,
   # whether or not a definition ever got to play.
   describe 'one step back after quick redefinitions' do
-    # (the cutoffs of the graphs playing as :t)
-    def playing
-      session.instance_variable_get(:@players).values.select { |p| p.name == :t && p.current? }.map { |p|
-        p.input.graph.grep(MB::Sound::GraphNode::Constant).map(&:constant).select { |c| c > 1000 }
-      }.flatten
-    end
-
     def bars(n)
       to = session.frame + (n * 96000).to_i
       session.process_buffer while session.frame < to
     end
 
-    def define(cutoff, q: 1)
-      # (a Constant marks the graph.  A number a class declares is a knob both
-      # graphs read, and it moves before the new graph lands: an open bug,
-      # lp4's cutoff since live knobs M1a, a filter's since M5)
-      MB::Sound.track(:t, q: q) { |clip| clip.hz.ramp.at(-20.db) * (cutoff.constant * 0.0001) }
-    end
+    # What of the line's code tells the graphs apart: its sound at +n+, the +n+
+    # of a playing graph's nodes, and what lands with the new graph.
+    {
+      # (a Constant is no knob: each graph has its own)
+      'a number in the graph' => {
+        sound: ->(clip, n) { clip.hz.ramp.at(-20.db) * (n.constant * 0.0001) },
+        numbers: ->(nodes) { nodes.grep(MB::Sound::GraphNode::Constant).map(&:constant).select { |c| c > 1000 } },
+        landed: [/bg :t landed 3:1/],
+      },
+      # (lp4's cutoff is a knob in every track since live knobs M5: both graphs
+      # read its cell, and the new number is a turn that lands with the graph)
+      "lp4's cutoff" => {
+        sound: ->(clip, n) { clip.hz.ramp.at(-20.db).lp4(n, quality: 2) },
+        numbers: ->(nodes) { nodes.grep(MB::Sound::GraphNode::FourPole).map { |f| f[:cutoff].value.round } },
+        landed: [/bg :t landed 3:1/, /turn :"t\/lp4\/cutoff" landed 3:1/],
+      },
+    }.each do |what, row|
+      context "of #{what}" do
+        let(:landed) { row[:landed] }
 
-    before do
-      within do
-        define(1200)
-        MB::Sound.bg(:t, MB::Sound.seq(MB::Sound::A2).n1.loop)
-      end
-      bars(1.5) # (mid-bar: the redefinitions wait for their launch points)
-    end
+        # (the numbers of the graphs playing as :t)
+        define_method(:playing) do
+          session.instance_variable_get(:@players).values.select { |p| p.name == :t && p.current? }.flat_map { |p| row[:numbers].(p.input.graph) }
+        end
 
-    after { MB::Sound.rewind }
+        define_method(:define) do |n, q: 1|
+          MB::Sound.track(:t, q: q) { |clip| row[:sound].(clip, n) }
+        end
 
-    it 'lands the last of several redefinitions queued behind one for an earlier launch point, and undoes one at a time' do
-      # (1201 lands on the next beat, 1202 and 1203 on bar 3: 1202 follows
-      # 1201, carrying from its graph, and 1203, superseding 1202, follows
-      # 1201 too; before, 1203 carried from 1200, which 1201 replaced
-      # first, so it was dropped and 1201 played on)
-      bars(1/8r) # (between beats)
-      within do
-        define(1201, q: 1/4r)
-        expect(session.queued(:t).length).to eq(1)
-        define(1202)
-        define(1203)
-      end
-      bars(1)
-      expect(playing).to eq([1203])
+        before do
+          within do
+            define(1200)
+            MB::Sound.bg(:t, MB::Sound.seq(MB::Sound::A2).n1.loop)
+          end
+          bars(1.5) # (mid-bar: the redefinitions wait for their launch points)
+        end
 
-      within { MB::Sound.undo }
-      bars(2)
-      expect(playing).to eq([1202])
-      within { MB::Sound.undo }
-      bars(2)
-      expect(playing).to eq([1201])
-      within { 2.times { MB::Sound.redo! } }
-      bars(2)
-      expect(playing).to eq([1203])
-    end
+        after { MB::Sound.rewind }
 
-    [800, 367].each do |size|
-      context "at #{size}-frame buffers" do
-        let(:buffer_size) { size }
-
-        before { within { [1201, 1202, 1203].each { |c| define(c) } } }
-
-        it 'undoes and redoes one queued redefinition at a time before any lands' do
-          expect(session.queued(:t).length).to eq(1) # (each superseded the one before)
-          expect(session.undo_steps.map(&:label).last(3)).to eq(['track :t redefined'] * 3)
-
-          within { MB::Sound.undo }
-          expect(session.queued(:t).length).to eq(1)
-          bars(0.25)
-          expect(playing).to eq([1200])
-
-          within { MB::Sound.undo }
-          within { MB::Sound.redo! }
+        it 'lands the last of several redefinitions queued behind one for an earlier launch point, and undoes one at a time' do
+          # (1201 lands on the next beat, 1202 and 1203 on bar 3: 1202 follows
+          # 1201, carrying from its graph, and 1203, superseding 1202, follows
+          # 1201 too; before, 1203 carried from 1200, which 1201 replaced
+          # first, so it was dropped and 1201 played on)
+          bars(1/8r) # (between beats)
+          within do
+            define(1201, q: 1/4r)
+            expect(session.queued(:t).length).to eq(1)
+            define(1202)
+            define(1203)
+          end
           bars(1)
-          expect(playing).to eq([1202]) # (1203, undo 1202, undo 1201, redo 1202)
-          expect(session.journal.changes.last.to_s).to match(/bg :t landed 3:1/) # (the re-queued rebuild, carrying from 1200)
+          expect(playing).to eq([1203])
 
+          within { MB::Sound.undo }
+          bars(2)
+          expect(playing).to eq([1202])
           within { MB::Sound.undo }
           bars(2)
           expect(playing).to eq([1201])
-          within { MB::Sound.undo }
-          bars(2)
-          expect(playing).to eq([1200])
-          within { 3.times { MB::Sound.redo! } }
+          within { 2.times { MB::Sound.redo! } }
           bars(2)
           expect(playing).to eq([1203])
         end
 
-        it 'undoes one redefinition at a time after the last one landed, and redoes them' do
-          bars(2)
-          expect(playing).to eq([1203])
+        [800, 367].each do |size|
+          context "at #{size}-frame buffers" do
+            let(:buffer_size) { size }
 
-          [1202, 1201, 1200].each do |want|
-            within { MB::Sound.undo }
-            bars(2)
-            expect(playing).to eq([want])
-          end
-          [1201, 1202, 1203].each do |want|
-            within { MB::Sound.redo! }
-            bars(2)
-            expect(playing).to eq([want])
+            before { within { [1201, 1202, 1203].each { |c| define(c) } } }
+
+            it 'undoes and redoes one queued redefinition at a time before any lands' do
+              expect(session.queued(:t).length).to eq(1) # (each superseded the one before)
+              expect(session.undo_steps.map(&:label).last(3)).to eq(['track :t redefined'] * 3)
+
+              within { MB::Sound.undo }
+              expect(session.queued(:t).length).to eq(1)
+              bars(0.25)
+              expect(playing).to eq([1200])
+
+              within { MB::Sound.undo }
+              within { MB::Sound.redo! }
+              bars(1)
+              expect(playing).to eq([1202]) # (1203, undo 1202, undo 1201, redo 1202)
+              expect(session.journal.changes.last(landed.length).map(&:to_s)).to match(landed) # (the re-queued rebuild, carrying from 1200)
+
+              within { MB::Sound.undo }
+              bars(2)
+              expect(playing).to eq([1201])
+              within { MB::Sound.undo }
+              bars(2)
+              expect(playing).to eq([1200])
+              within { 3.times { MB::Sound.redo! } }
+              bars(2)
+              expect(playing).to eq([1203])
+            end
+
+            it 'undoes one redefinition at a time after the last one landed, and redoes them' do
+              bars(2)
+              expect(playing).to eq([1203])
+
+              [1202, 1201, 1200].each do |want|
+                within { MB::Sound.undo }
+                bars(2)
+                expect(playing).to eq([want])
+              end
+              [1201, 1202, 1203].each do |want|
+                within { MB::Sound.redo! }
+                bars(2)
+                expect(playing).to eq([want])
+              end
+            end
           end
         end
       end
