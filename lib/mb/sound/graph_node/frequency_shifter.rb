@@ -273,16 +273,11 @@ module MB
           out
         end
 
-        # One sample of the shifter (mb_freq_shift_step in
-        # ext/mb/sound/include/mb_freq_shift.h, the same double operations):
-        # +st+ is the state as a Ruby Array (4 * +sections+ allpass values,
-        # the phase in cycles, the flush grid count as an Integer), changed
-        # in place; +cb+ the coefficients (the cosine chain's, then the sine
-        # chain's), +xi+ the input, +f+ the shift in Hz (NaN reads as 0), +m+
-        # the mix, +step+ the direction over the sample rate.  Returns the
-        # output in double.  Shared by .process_ruby and the reverb's mirror
-        # (Reverb::Network::RubyKernel).
-        def self.step_ruby(st, cb, sections, xi, f, m, step)
+        # One sample +xi+ through the phase difference network
+        # (mb_hilbert_step in ext/mb/sound/include/mb_freq_shift.h; +st+,
+        # +cb+, and +sections+ as for .step_ruby): [I, Q].  Shared with the
+        # envelope follower's mirror.
+        def self.network_ruby(st, cb, sections, xi)
           u = xi
           j = 0
           while j < sections
@@ -305,7 +300,20 @@ module MB
             u = y
             j += 1
           end
-          im = u
+          [re, u]
+        end
+
+        # One sample of the shifter (mb_freq_shift_step in
+        # ext/mb/sound/include/mb_freq_shift.h, the same double operations):
+        # +st+ is the state as a Ruby Array (4 * +sections+ allpass values,
+        # the phase in cycles, the flush grid count as an Integer), changed
+        # in place; +cb+ the coefficients (the cosine chain's, then the sine
+        # chain's), +xi+ the input, +f+ the shift in Hz (NaN reads as 0), +m+
+        # the mix, +step+ the direction over the sample rate.  Returns the
+        # output in double.  Shared by .process_ruby and the reverb's mirror
+        # (Reverb::Network::RubyKernel).
+        def self.step_ruby(st, cb, sections, xi, f, m, step)
+          re, im = network_ruby(st, cb, sections, xi)
 
           phase = st[4 * sections]
           angle = 2.0 * Math::PI * phase
