@@ -530,6 +530,7 @@ module MB
         @plan_deferral = nil # (see #plan_deferral)
         @plan_rebuilds = nil # (see #plan_rebuilds)
         @generation = @transport.generation
+        @seek_landed = false # (see #land_seek)
         @held = @placed = @running = @running_version = nil # (what `wire` lines hold: Container::Run)
         init_wire_order
         @knob_frame = nil
@@ -1745,6 +1746,7 @@ module MB
           while remaining > 0
             @scheduler.apply_timed_changes
             commit_due_seeks unless @changes.empty?
+            run_jumped_lines
             # A moving tempo (a ramp, a followed knob) plays in tempo cells
             # (see TempoChanges)
             cell = tempo_cell(remaining)
@@ -1758,6 +1760,7 @@ module MB
             if @scheduler.dispatch_exact(from, to)
               @scheduler.apply_timed_changes
               commit_due_seeks unless @changes.empty?
+              run_jumped_lines
               cell = tempo_cell(remaining)
               per_sample = span_per_sample
               to = nil
@@ -1861,6 +1864,50 @@ module MB
       end
       private :note_schedule_ran_frame
 
+      # If the timeline was seeked, moves every running graph's clips to +from+,
+      # where it is now, and repeating schedules to their next time.  Returns
+      # whether it was.  Called with the render lock held.
+      def land_seek(from)
+        return false if @generation == @transport.generation
+
+        @generation = @transport.generation
+        @mutex.synchronize { @players.values }.each do |p|
+          p.timeline_nodes.each { |n| n.start_at(from, origin: p.start, launch: p.launch, transport: @transport) } if p.started
+        end
+        keep_schedule_ran_frame
+        @ran_frame_pos = nil # (the times blocks ran for are forgotten too)
+        @scheduler.seeked(from)
+        @seek_landed = true
+      end
+      private :land_seek
+
+      # The lines a seek jumped over run where it lands, before the span there
+      # takes its tempo: one of them may be a tempo (it counted from the next
+      # buffer on, wherever that began; tween-clock-2).  A session with a
+      # scheduler thread hands them to it, and they land when they have run.
+      def run_jumped_lines
+        return if @generation == @transport.generation
+
+        from = @transport.position
+        old_span = Thread.current[:mb_sound_span]
+        @span.frame = @frame
+        @span.pos = from
+        @span.per_sample = span_per_sample
+        @span.moving = !@tp_paused
+        @span.sample_rate = sample_rate
+        @span.run = @run_frame
+        Thread.current[:mb_sound_span] = @span
+        begin
+          land_seek(from)
+          @scheduler.dispatch(from, from, playing: false)
+        ensure
+          Thread.current[:mb_sound_span] = old_span
+        end
+        @scheduler.apply_timed_changes
+        commit_due_seeks unless @changes.empty?
+      end
+      private :run_jumped_lines
+
       # Renders +count+ frames (one span of #process_buffer): scheduled
       # blocks, changes landing in the span, players, and the master chain.
       # Advances the timeline and the frame counter.  Returns the mix.
@@ -1886,18 +1933,9 @@ module MB
         @span.run = @run_frame
         Thread.current[:mb_sound_span] = @span
 
-        # If the timeline was seeked, move every running graph's clips there,
-        # and move repeating schedules to their next time
-        seeked = @generation != @transport.generation
-        if seeked
-          @generation = @transport.generation
-          @mutex.synchronize { @players.values }.each do |p|
-            p.timeline_nodes.each { |n| n.start_at(from, origin: p.start, launch: p.launch, transport: @transport) } if p.started
-          end
-          keep_schedule_ran_frame
-          @ran_frame_pos = nil # (the times blocks ran for are forgotten too)
-          @scheduler.seeked(from)
-        end
+        land_seek(from)
+        seeked = @seek_landed
+        @seek_landed = false
 
         @scheduler.dispatch(from, to, playing: !paused && (keep_time || !idle))
 
@@ -1931,10 +1969,12 @@ module MB
         note_cables
         catch_up_waiting(players)
 
+        # What the timeline does in this span, for all who ask it, knobs first
+        note_bend(count, per_sample)
         # Knobs move before anything reads them (see Knobs)
         no_knobs ? (drop_wire_order if @wire_order) : advance_knobs(@frame, count)
-        # Clocks: tempo points and variable-speed cells (see Clocks)
-        begin_clock_span(count, per_sample)
+        # Clocks: variable-speed cells (see Clocks)
+        begin_clock_span(count)
 
         # Plan rebuilds finished elsewhere land here, between blocks, and
         # graphs rendered in this span defer theirs (see Plan::Rebuild)
@@ -1973,9 +2013,9 @@ module MB
         if moving
           whole_notes = to - from
           @transport.advance_span(from, to, whole_notes)
-          end_clock_span(count, whole_notes, moving)
           note_schedule_ran_frame(from, to, per_sample)
         end
+        end_clock_span(count, whole_notes, moving)
         @span_end_pos = @transport.position # (the timeline before a seek; see #keep_schedule_ran_frame)
         # Pre-chain master gain (the default; see #master_gain_post?)
         # (in place on this span's own mix buffers when the kernel takes

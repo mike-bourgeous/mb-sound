@@ -1,3 +1,5 @@
+require_relative 'sequence/bends'
+
 module MB
   module Sound
     # A timebase for clips and audio loops other than the session's bars
@@ -34,6 +36,9 @@ module MB
       # Frames per cell: speed is read at each cell's first frame.
       CELL = 800
 
+      # Cells kept of a clock whose speed moves (its position is their sum).
+      MAX_CELLS = 4096
+
       # The clock's name (a Symbol) for Session clocks, else nil.
       attr_reader :name
 
@@ -60,6 +65,7 @@ module MB
         @speed = Clock.check_speed(speed)
         @speed_r = @speed.is_a?(Numeric) ? MB::Sound::Tempo.exact(@speed) : nil
         @cells = []      # variable speed: [run frame, position, step] breakpoints
+        @told = false    # (#tell_old)
         @cell_lock = Mutex.new
       end
 
@@ -165,9 +171,37 @@ module MB
         end
       end
 
-      # The position (exact Rational, see #unit) at run frame +rf+ of the
-      # context +ctx+ (a Session, or Clock::Free outside one).
-      def position(rf, ctx)
+      # The position (exact Rational, see #unit) now, or at frame +frame+ of
+      # the context +ctx+ (the clock's own Session, or the one given, or
+      # Clock::Free outside one), as Sequence::Transport#position: any frame,
+      # in any order.  A clock defined again counts as if it always had been
+      # so; one whose speed moves remembers MAX_CELLS cells (68 s).
+      #
+      #     clock(:tide).position(frame)
+      def position(frame = nil, ctx = nil)
+        ctx ||= context
+        return run_position(ctx.run_frame, ctx) if frame.nil?
+        pieces(frame..., ctx) { |_, _, pos, _| return pos }
+      end
+
+      # The clock over +frames+ (a Range of the context's frames, a...b) as
+      # straight lines: yields from, to, the position at from, and the step per
+      # frame for each, or returns them as an Array (Sequence::Places#pieces).
+      def pieces(frames, ctx = nil)
+        return enum_for(:pieces, frames, ctx).to_a unless block_given?
+        ctx ||= context
+        endless = frames.end.nil?
+        ctx.timeline.pieces(endless ? (frames.begin...(frames.begin + 1)) : frames, unit: :run) do |from, to, run, step|
+          tell_old(from) if variable? && (c = @cells.first) && run < c[0]
+          next yield(from, to, run_position(run, ctx), 0r) if step == 0
+
+          run_pieces(run, run + (to - from), ctx).each { |r0, r1, pos, st| yield from + (r0 - run), from + (r1 - run), pos, st }
+        end
+      end
+
+      # The position at run frame +rf+ of +ctx+: frames in which the timeline
+      # moved (Session::Clocks).
+      def run_position(rf, ctx)
         rf = rf.to_r
         bp = breakpoint(rf, ctx)
         bp[1] + (rf - bp[0]) * bp[2]
@@ -178,10 +212,10 @@ module MB
         breakpoint(rf.to_r, ctx)[2]
       end
 
-      # The linear pieces of [+rf_a+, +rf_b+): [[from, to, position at
-      # from, step], ...] (run frames; positions exact), split at cells and
-      # tempo changes.
-      def pieces(rf_a, rf_b, ctx)
+      # The linear pieces of run frames [+rf_a+, +rf_b+): [[from, to, position
+      # at from, step], ...] (positions exact), split at cells and tempo
+      # changes.
+      def run_pieces(rf_a, rf_b, ctx)
         rf_a = rf_a.to_r
         rf_b = rf_b.to_r
         out = []
@@ -308,15 +342,6 @@ module MB
         @cell_lock.synchronize { extend_cells(rf + count, ctx) }
       end
 
-      # Forgets breakpoints before run frame +rf+ (the Session keeps the
-      # recent ones).
-      def trim(rf)
-        @cell_lock.synchronize {
-          i = @cells.bsearch_index { |c| c[0] > rf }
-          @cells = @cells.drop(i - 1) if i && i > 1
-        }
-      end
-
       # The cells kept (for specs): [[run frame, position, step], ...].
       def cells
         @cell_lock.synchronize { @cells.dup }
@@ -325,12 +350,58 @@ module MB
       # The context clocks read outside a Session (a graph played on its
       # own): run frames count from the graph's start at +rate+, the
       # odometer at the transport's current tempo, speeds read now.
+      #
+      # What reads places by frame (Sequence::Tween) says which frames it
+      # reads (#read), at the tempo of then: that is its timeline.
       class Free
-        attr_reader :clock_rate
+        include Sequence::Places
+
+        attr_reader :clock_rate, :bends
 
         def initialize(rate: 48000, transport: nil)
           @clock_rate = rate.to_r
           @transport = transport
+          @bends = Sequence::Bends.new
+          @pos = 0r
+          @at = 0
+          @generation = 0
+        end
+
+        # The frames read so far.
+        def run_frame = @at
+
+        # Goes on from timeline position +pos+.
+        def move(pos)
+          @pos = pos.to_r
+          @generation += 1
+        end
+
+        # The next +count+ frames are read now: returns the first.
+        def read(count)
+          from = @at
+          per = per_sample_at(from)
+          @bends.note(from, count, from, @pos, @pos, per, true, @generation, @clock_rate, transport.meters) { |pos| pos / per / @clock_rate }
+          @at += count
+          @pos += count * per
+          @bends.done(@pos, true)
+          from
+        end
+
+        def timeline = self
+        def meters(_frame = nil) = transport.meters
+        def seconds_at(pos) = @bends.seconds_at(pos, @generation) || transport.map_seconds(pos)
+
+        private def bend_rate = @clock_rate
+
+        private def each_stretch(a, b)
+          b ||= a + 1
+          # (before anything is read: at the tempo there is)
+          if @bends.rows.empty?
+            per = per_sample_at(a)
+            pos = @pos + a * per
+            return yield(a, b, pos, per, Sequence::Bends::Row.new(a, a, pos, pos, pos / per / @clock_rate, per, nil, 0, transport.meters))
+          end
+          @bends.each(a, b) { |from, to, row| yield from, to, row.pos_at(from), row.step, row }
         end
 
         def transport
@@ -366,6 +437,18 @@ module MB
       end
 
       private
+
+      # The Session whose clock this is, else the one there is.
+      def context
+        @session || Session.existing or raise ArgumentError, "#{self} needs a Session to say where it is (clock.position(frame, session))"
+      end
+
+      # Frame +frame+ is from before the cells kept (see Bends#at).
+      def tell_old(frame)
+        return if @told
+        @told = true if MB::Sound.live?
+        MB::Sound.live_error(ArgumentError.new("#{self} remembers its last #{MAX_CELLS} cells of #{CELL} frames (its speed moves), so it can't say where it was at frame #{frame.to_f.round(3)}"))
+      end
 
       def set_base(base)
         case base
@@ -422,7 +505,7 @@ module MB
           # Speed changes only at cell starts; tempo changes keep the speed
           sp = cell_start ? speed_at(nxt, ctx) : (last[2].zero? ? 0 : last[2] / base_step(last[0], ctx))
           @cells << [nxt, pos, base_step(nxt, ctx) * sp]
-          @cells.shift while @cells.length > 4096
+          @cells.shift while @cells.length > MAX_CELLS
         end
       end
     end

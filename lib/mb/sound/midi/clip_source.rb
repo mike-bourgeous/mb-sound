@@ -1296,13 +1296,13 @@ module MB
               if @clip.launch_aligned? || !@clip.looping?
                 at = launch_rf || (ctx.is_a?(Session) && launch ? ctx.run_frame_of(launch) : rf)
                 at = rf if at > rf && !@clip.looping? # (a launch a fraction of a sample later)
-                c.position(at, ctx) * @clock_scale
+                c.run_position(at, ctx) * @clock_scale
               else
                 0r
               end
           end
 
-          set_clip_position(c.position(rf, ctx) * @clock_scale - @clock_origin)
+          set_clip_position(c.run_position(rf, ctx) * @clock_scale - @clock_origin)
           @clip_position %= @clip.length if @clip.looping? && @clip_position < 0 && @clip.length > 0
         end
 
@@ -1356,7 +1356,7 @@ module MB
           a = clock_rf_of(from)
           b = clock_rf_of(to)
           out = []
-          @clock.pieces(a, b, ctx).each do |r0, r1, pos0, step|
+          @clock.run_pieces(a, b, ctx).each do |r0, r1, pos0, step|
             t0 = r0 == a ? from.to_r : clock_stream_of(r0)
             t1 = r1 == b ? to.to_r : clock_stream_of(r1)
             set_clip_position(pos0 * @clock_scale - @clock_origin)
