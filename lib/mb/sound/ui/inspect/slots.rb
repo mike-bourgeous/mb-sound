@@ -26,7 +26,11 @@ module MB
         #   has in every kit (SEATS), its tune, decay, and level on 1-3; the
         #   voices' inner numbers on pages after all of those, then a page
         #   for what several voices share (METAL, an 808's hats' and
-        #   cymbal's oscillators).
+        #   cymbal's oscillators);
+        # - a drawn curve (Curve::Handles): pages of its own after its section's
+        #   front ones, its points on the columns: their heights on the faders,
+        #   and above each the joint to the next point; then pages with their
+        #   places in x on the faders.
         #
         # The rest of a section fills its free columns in the inspector's
         # order (a relevance of 1 first, oscillator phases last), ENV's
@@ -70,11 +74,17 @@ module MB
           # a page behind the front ones (nothing but detail on it), +part+
           # what several of a kit's voices share (:metal, else nil) and
           # +drums+ those that play it now, +nth+ which of its drum's, its
-          # part's, or else its section's pages it is, from 0.
-          Page = Data.define(:title, :seat, :voice, :slots, :detail, :part, :drums, :nth) do
-            def initialize(detail: false, part: nil, drums: NO_PAGES, **) = super
+          # part's, its curve's, or else its section's pages it is, from 0.
+          # +curve+: the drawn curve whose points it has (their path,
+          # :"bass/wavetable/wave"), and +encoders+ the eight Slots its encoders
+          # turn instead of the columns' own (nil: the same).
+          Page = Data.define(:title, :seat, :voice, :slots, :detail, :part, :drums, :nth, :curve, :encoders) do
+            def initialize(detail: false, part: nil, drums: NO_PAGES, curve: nil, encoders: nil, **) = super
 
             def empty? = slots.none?
+
+            # Whose page it is, if not its section's.
+            def whose = voice || part || curve
 
             # The column (1-8) of knob +name+, or nil.
             def column(name) = (i = slots.index { |s| s && s.name == name }) && i + 1
@@ -87,13 +97,13 @@ module MB
           # A page by what it is, whatever its number: [section, drum or
           # shared part or nil, which of its pages].  +page+: a Page, or a
           # control surface's (Surface::SessionSide::Columns).
-          def self.key(sec, page) = [sec, page.voice || page.part, page.nth].freeze
+          def self.key(sec, page) = [sec, page.whose, page.nth].freeze
 
           # Where the page +key+ is in +pages+ ({ section => pages }):
           # [section, index], or nil when it's gone.
           def self.find(pages, key)
             sec, whose, nth = key
-            i = pages[sec]&.index { |p| p.nth == nth && (p.voice || p.part) == whose } and [sec, i]
+            i = pages[sec]&.index { |p| p.nth == nth && p.whose == whose } and [sec, i]
           end
 
           # The page to show in place of +key+, which is gone or empty: the
@@ -101,7 +111,7 @@ module MB
           def self.near(pages, key)
             sec, whose, = key
             list = pages[sec] or return nil
-            i = list.index { |p| !p.empty? && (p.voice || p.part) == whose } || list.index { |p| !p.empty? }
+            i = list.index { |p| !p.empty? && p.whose == whose } || list.index { |p| !p.empty? }
             i && [sec, i]
           end
 
@@ -188,7 +198,7 @@ module MB
               [b.pages(memory), b.second, b.filter_env?, b.named]
             end
             index = {}
-            pages.each { |sec, list| list.each_with_index { |p, i| p.slots.each_with_index { |s, c| (index[s.name] ||= []) << [sec, i, c + 1] if s } } }
+            pages.each { |sec, list| list.each_with_index { |p, i| [*p.slots, *p.encoders].each_with_index { |s, c| (index[s.name] ||= []) << [sec, i, c % COLUMNS + 1] if s } } }
             # (an entry's own word for a knob that its first touch names otherwise)
             named.each { |was, name| index[was] ||= index[name] if index[name] }
             Internal.plain_copy(Table.new(pages: pages, index: index, second: second, filter_env: filter_env))
@@ -217,7 +227,15 @@ module MB
           # The title of page +key+ ("SOURCE CYMBAL 2"), there or not.
           def key_title(key)
             sec, whose, nth = key
+            return curve_title(whose) if whose.to_s.include?('/')
             full_title(sec, numbered((whose || SECTION_TITLES[sec]).to_s.upcase.tr('_', ' '), nth))
+          end
+
+          # The title of the pages of the curve at +path+: WAVE, or by what reads
+          # it, LFO CURVE.
+          def curve_title(path)
+            word, leaf = Session::Name.segments(path).last(2)
+            (leaf == 'wave' ? leaf : "#{word} #{leaf}").upcase.tr('_', ' ')
           end
 
           # Works a track's Table out (see Slots).
@@ -272,8 +290,9 @@ module MB
               @at = {}
               # (a drum's by its own graph, the same whichever others play)
               @rank = {}
-              info.nodes.each { |n| keys(n).each { |k| @at[k] ||= @at.length; @rank[k] ||= n.rank } }
+              info.nodes.each { |n| all_keys(n).each { |k| @at[k] ||= @at.length; @rank[k] ||= n.rank } }
               params.each { |p| @at[Session::Name.join(info.track, p).to_sym] ||= @at.length }
+              gather_curves
               # (the graph is walked from its output: back to the order it was built)
               info.knobs.reverse_each { |k| @at[k] ||= @at.length }
             end
@@ -294,10 +313,61 @@ module MB
               out[:mod] = fill(:mod, 'MOD', rest(:mod))
               out[:fx] = fill(:fx, 'FX', rest(:fx))
               out[:track_fx] = fill(:track_fx, 'TRACK FX', insert)
+              @curves.each { |path, c| add_curve(out[c.section] ||= [], path, c) }
               out.reject { |_, list| list.all?(&:empty?) }
             end
 
             private
+
+            # A drawn curve's points: the keys of their settings by kind, one a
+            # point (nil: it has none).
+            Drawn = Struct.new(:section, :height, :joint, :x)
+
+            # The settings that are points of a drawn curve, off the other pages:
+            # @curves { path => Drawn }.
+            def gather_curves
+              @curves = {}
+              @pointed = {}
+              # (one that bends a cable is on no row: its knobs alone)
+              names = @entry.filter_map { |k, e| [k, e.name] if e.name } + @own.keys.filter_map { |k| [k, k] unless @entry.key?(k) }
+              names.each do |k, name|
+                path, i, kind = MB::Sound::Curve::Handles.point_of(name)
+                next if path.nil?
+                @pointed[k] = true
+                c = @curves[path] ||= Drawn.new(section_of(k, path), [], [], [])
+                c[kind][i] = k
+              end
+            end
+
+            # The section of the curve at +path+ with setting +k+: its row's, or of
+            # the setting that it moves (:"keys/lp4/cutoff/keytrack/curve").
+            def section_of(k, path)
+              row = @entry[k]&.row
+              row ||= @entry.values.select { |e| e.name && e.row && Session::Name.under?(path, e.name) }.max_by { |e| e.name.length }&.row
+              sec = row && @info.nodes[row].section
+              sec && sec != :plumbing ? sec : :mod
+            end
+
+            # Adds the pages of curve +c+ at +path+ to +list+, its section's: after
+            # the front ones, or first where those have no main setting (an
+            # oscillator that is a curve has its start phase there).
+            def add_curve(list, path, c)
+              n = [c.height.length, c.joint.length, c.x.length].max
+              title = Slots.curve_title(path)
+              rows = [[title, c.height, ->(i) { (i + 1).to_s }]]
+              rows << ["#{title} X", c.x, ->(i) { "#{i + 1} x" }] if c.x.any?
+              pages = rows.flat_map { |t, keys, label|
+                (0...n).each_slice(COLUMNS).with_index.map { |s, p|
+                  pad = [nil] * (COLUMNS - s.length)
+                  Page.new(title: Slots.numbered(t, p), seat: nil, voice: nil, nth: 0, curve: path,
+                           slots: s.map { |i| keys[i] && slot(keys[i], label.(i)) } + pad,
+                           encoders: s.map { |i| c.joint[i] && slot(c.joint[i], "#{i + 1}-#{(i + 1) % n + 1}") } + pad)
+                }
+              }.each_with_index.map { |p, i| p.with(nth: i) }
+              front = list.take_while { |p| !p.detail }
+              main = front.any? { |p| p.curve || p.slots.any? { |s| s && (e = @entry[s.name] || @entry[s.id]).nil? || e && e.relevance <= 2 } }
+              list.insert(main ? front.length : 0, *pages)
+            end
 
             def slot(key, label = nil)
               e = @entry[key]
@@ -308,7 +378,8 @@ module MB
             def leaf(name) = (Session::Name[name].leaf rescue name).to_s
 
             # The keys of row +n+'s settings that turn.
-            def keys(n) = n.entries.filter_map { |e| @key[e] }
+            def keys(n) = all_keys(n).reject { |k| @pointed[k] }
+            def all_keys(n) = n.entries.filter_map { |e| @key[e] }
 
             # The patch's rows of a section, or of a role: an envelope or a
             # filter of the track's effect insert is on TRACK FX alone
