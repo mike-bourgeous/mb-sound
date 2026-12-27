@@ -168,7 +168,11 @@ module MB
         def carry_fits?(old) = old.class == self.class
 
         # It began when +old+ did (a line typed again; a voice that joins).
-        def carry_adopt(old) = @kept = old.began
+        # On the same clock it takes over where that was then, which the clock may
+        # have forgotten since.
+        def carry_adopt(old) = @kept = old.began && [old.began[1], old.clock_zero_kept]
+
+        protected def clock_zero_kept = @clock_zero
 
         def sources = {}
 
@@ -209,8 +213,9 @@ module MB
           @landed = at
           @from_turn = @turned
           from = @align == :launch && @loop && !@turned ? @timeline_launch : origin
-          @began = [from, @kept ? @kept[1] : run_when_at(from)].freeze
-          @kept = @clock_zero = @walk_row = nil
+          @began = [from, @kept ? @kept[0] : run_when_at(from)].freeze
+          @clock_zero = @kept&.last
+          @kept = @walk_row = nil
         end
 
         # The frame that timeline position +time+ is at inside the span being
@@ -253,7 +258,7 @@ module MB
           return 0r unless from_began? && @began
           clock = clock_in(ctx)
           kept = @clock_zero
-          return kept[1] * @scale if kept && kept[0].equal?(clock.defined)
+          return kept[1] * @scale if kept && kept[0] == clock.defined
           run = @began[1]
           run = begin_now(ctx, from, keep) unless run && clock.remembers?(run, ctx)
           at = clock.run_position(run, ctx)

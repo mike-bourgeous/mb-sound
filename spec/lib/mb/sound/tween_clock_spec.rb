@@ -524,9 +524,10 @@ RSpec.describe 'Tweens that keep time' do
         'in seconds' => ['', 'tween([0.0, 1.0], 200.seconds, curve: :linear)', nil],
         'in bars' => ['', 'tween([0.0, 1.0], 200.bars, curve: :linear)', nil],
         'on a clock that has a length' => ['', 'tween([0.0, 1.0], 8.bars, curve: :linear).clocked(200.seconds)', nil],
-        'on a clock that has a ratio' => ['', 'tween([0.0, 1.0], 200.bars, curve: :linear).clocked(5/4r)', '5/4r'],
+        'on a clock that has a ratio' => ['', 'tween([0.0, 1.0], 200.bars, curve: :linear).clocked(5/4r)', nil],
+        'on another ratio' => ['', 'tween([0.0, 1.0], 200.bars, curve: :linear).clocked(5/4r)', '4/3r'],
         'on a clock with a knob for its speed' => ['knob :flow, 1.0, range: 0..2, smooth: 0; clock :tide, 200.seconds, speed: :flow; at_bar(9) { turn :flow, 0.2 }; ',
-                                                   'tween([0.0, 1.0], 8.bars, curve: :linear).clocked(:tide)', ':tide'],
+                                                   'tween([0.0, 1.0], 8.bars, curve: :linear).clocked(:tide)', nil],
       }.each do |name, (setup, form, forgets)|
         it "#{forgets ? 'begins again, and says so,' : 'goes on'} when its line is typed again after 90 s #{name}", render_budget: { seconds: 100, reason: 'longer than the log' } do
           s = session
@@ -534,7 +535,7 @@ RSpec.describe 'Tweens that keep time' do
           before = ends(s, 90)
           step = before[-1] - before[-2]
           said = nil
-          again = -> { run(s, typed.("#{form} * 1.0")) && said = ends(s, 3) }
+          again = -> { run(s, typed.("#{forgets ? form.sub('5/4r', forgets) : form} * 1.0")) && said = ends(s, 3) }
           if forgets then expect(&again).to output(/\AA tween on #{Regexp.escape(forgets)} begins again: [^\n]*\n\z/).to_stderr
           else expect(&again).not_to output(/begins again/).to_stderr
           end

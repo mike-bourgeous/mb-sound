@@ -66,7 +66,7 @@ module MB
         @speed_r = @speed.is_a?(Numeric) ? MB::Sound::Tempo.exact(@speed) : nil
         @cells = []      # variable speed: [run frame, position, step] breakpoints
         @told = false    # (#tell_old)
-        @defined = Object.new
+        @defined = name ? Object.new : [@kind, @exact, @speed].freeze
         @cell_lock = Mutex.new
       end
 
@@ -122,7 +122,8 @@ module MB
         !@speed.is_a?(Numeric)
       end
 
-      # What is another object once the clock is defined again (#respec).
+      # What is another once the clock is defined again (#respec); clocks without
+      # a name that are made alike have the same.
       attr_reader :defined
 
       # The unit of #position: :whole_notes or :cycles.

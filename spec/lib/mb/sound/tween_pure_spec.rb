@@ -225,10 +225,10 @@ RSpec.describe 'A tween is a pure function of its clock' do
   it 'is the same live, in a take, and in a render, in seconds and where it begins again' do
     stub_const('MB::Sound::Sequence::Bends::LIMIT', 240)
     stub_const('MB::Sound::Clock::MAX_CELLS', 240)
-    form = ->(by) { "track(:x, seq(60).n1.loop) { |c| c.trigger * 0 + #{by} * tween([0.1, 0.5], 12.seconds) + #{by} * tween([0.1, 0.4], 40.bars).clocked(5/4r) + #{by} * tween([0.1, 0.3], 8.bars).clocked(:tide) }" }
+    form = ->(by, ratio = '5/4r') { "track(:x, seq(60).n1.loop) { |c| c.trigger * 0 + #{by} * tween([0.1, 0.5], 12.seconds) + #{by} * tween([0.1, 0.4], 40.bars).clocked(#{ratio}) + #{by} * tween([0.1, 0.3], 8.bars).clocked(:tide) }" }
     lines = [
       [0, "#{KNOBS}#{form.(1.0)}; bg :x, on: :now, fade: 0; tempo :pace; turn :pace, 1.bar.lfo.at(110..180); turn :flow, 0.5"],
-      [60, 'seek 5'], [100, 'pause'], [130, 'unpause'], [150, 'seek 2.5'], [420, form.(0.9)],
+      [60, 'seek 5'], [100, 'pause'], [130, 'unpause'], [150, 'seek 2.5'], [420, form.(0.9, '4/3r')],
     ]
     s = session
     take = MB::Sound::Take.new(session: s)
@@ -238,14 +238,14 @@ RSpec.describe 'A tween is a pure function of its clock' do
         lines.each { |at, code| MB::Sound::Session.with_context(session: s) { take.line(code, MB::Sound::Take.console_binding) } if at == i }
         s.process_buffer[0].dup
       })
-    }.to output(/\A(A tween on (5\/4r|:tide) begins again: [^\n]*\n){2}\z/).to_stderr
+    }.to output(/\AA tween on 4\/3r begins again: [^\n]*\n\z/).to_stderr
     path = tmp_path('seconds.rb')
     expect { take.save(path) }.to output(/Saved the take/).to_stdout
     load path
     again = []
     expect {
       MB::Sound::Take::Replay.last.render(MB::Sound::NullOutput.new(channels: 1, sleep: false), buffer_sizes: [367, 368], tail: 0, max_seconds: 10) { |mix| again << mix[0].dup }
-    }.to output(/(begins again.*){2}/m).to_stderr
+    }.to output(/4\/3r begins again/).to_stderr
     again = SpecBuffers.join(again)
     n = [again.length, live.length].min
     expect(n).to be > 400_000
