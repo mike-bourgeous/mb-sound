@@ -516,13 +516,14 @@ module MB
         fade = Session.current.fade_out if fade.nil?
         names = names.map { |n| player_name(n) }
         return resume(at: point, fade: fade) if names.empty?
-        waits = later_line(:fadein, names.first, point, default: :auto, label: "fadein #{names.map(&:inspect).join(', ')}") { fadein(*names, fade: fade) }
-        return waits if waits
+        waits = later_line(:fadein, names.first, point, default: :auto, label: "fadein #{names.map(&:inspect).join(', ')}",
+                           needs: ->(_l) { names.flat_map { |n| Session.current.arrangement.start_needs(n) } }) { fadein(*names, fade: fade) }
+        return waits || nil unless waits.nil?
 
         one = ->(name) {
           s = Session.current
           tr = name.is_a?(Symbol) && s.arrangement.tracks[name]
-          if tr && tr.clip && (s.arrangement.resting?(name) || (!s.resumable?(name) && !s.fading_out?(name) && !s.playing_after_queue?(name)))
+          if tr && tr.clip && (s.arrangement.resting?(name) || s.arrangement.plays_anew?(name))
             bg(name, at: point, fade: fade)
           else
             resume(name, at: point, fade: fade)
@@ -1089,7 +1090,7 @@ module MB
           # (old => new pairs: +old+ may only come in before the swap lands)
           Session.current.check_swap_pairs(clips)
           waits = later_line(:swap, name, point, default: :auto) { swap(name, clips) }
-          return waits if waits
+          return waits || nil unless waits.nil?
         end
         if clips.is_a?(Library::Entry) || clips.is_a?(Sequence::Clip)
           # (a generator on a track: the track's knobs steer it,
@@ -1234,7 +1235,7 @@ module MB
         point = LaunchPoint.of(binding) or return nil
         name = player_name(name)
         waits = later_line(:resume, name || :last, point, default: :auto, label: "resume#{" #{name.inspect}" if name}") { resume(name, fade: fade) }
-        return waits if waits
+        return waits || nil unless waits.nil?
         session_command(name, label: "resume #{name.inspect}", kind: :resume) { |session, time|
           arr = session.arrangement
           name ||= session.stopped.keys.last
@@ -2140,12 +2141,15 @@ module MB
       # as the command +word+ on +subject+ (Session::LaterLines#later): the
       # command again without its point, which looks at what plays there.
       # +default+ is the command's own alignment (Session#launch_time).  Returns
-      # its journal entry, or nil for a line to run now: one near its bar, or
-      # with +on:+ alone (`undo on: :bar` is `undo`).
+      # its journal entry; nil for a line to run now: one without a bar to come,
+      # or with +on:+ alone (`undo on: :bar` is `undo`); or false for a typo, said.
       def later_line(word, subject, point, default: nil, **options, &line)
         return nil if (point.at.nil? && point.offset.nil?) || point.on == :clip # (the clips playing now)
         session = Session.current
-        session.later(word, subject, session.send(:launch_time, point, [], default: default), **options, &line)
+        time = session.send(:launch_time, point, [], default: default)
+        return nil if time.nil? || time <= session.now
+        return false if subject.is_a?(Symbol) && !%i[all last].include?(subject) && !later_name?(word.to_s, subject)
+        session.later(word, subject, time, **options, &line)
       end
 
       # A player name given to a command: a Symbol or Integer, or a journal

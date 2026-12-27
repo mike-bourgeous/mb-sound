@@ -20,6 +20,11 @@ RSpec.describe(MB::Sound::Session::LaterLines, :aggregate_failures) do
   def run(bars, size: 800, ses: s) = SpecBuffers.join((bars * 48000 / size).to_i.times.map { ses.process_buffer(size)[0].dup })
   def steps(data) = data.to_a.map { |v| v.round(4) }.chunk_while { |a, b| a == b }.map { |l| [l[0], l.length] }
 
+  # The levels heard, without the fades between them: [level, bars] (to 1/16).
+  def levels(data)
+    steps(data).select { |_, n| n > 1000 }.chunk_while { |a, b| a[0] == b[0] }.map { |l| [l[0][0], (l.sum(&:last) / 3000.0).round / 16.0] }
+  end
+
   # The mix of +bars+ bars of the lines, typed before the first.
   def played(bars, size: 800, &block)
     ses = new_session
@@ -47,17 +52,27 @@ RSpec.describe(MB::Sound::Session::LaterLines, :aggregate_failures) do
       expect(e.map { |x| x.lands.to_s }).to eq(%w[3:1 3:1 2:2])
     end
 
-    it 'lands one that has passed as the command does without it' do
+    it 'leaves a line out whose bar has passed, as an at_bar block, and says so once' do
       line { bg :a, 0.5.constant, fade: 0 }
       run(1.5)
-      e = nil
+      expect { line { bg :b, 0.1.constant, at: bar(1, beat: 2) } }.to raise_error(ArgumentError, /has already passed/)
       begin
         MB::Sound.live = true
-        expect { e = line { bg :b, 0.1.constant, at: bar(1, beat: 2) } }.to output(/has already passed/).to_stderr
+        [-> { bg :b, 0.1.constant, at: bar(1, beat: 2) }, -> { outro fade: 0, at: bar(2) }, -> { untrack :a, at: bar(2) }, -> { undo at: bar(1) }].each do |l|
+          said = StringIO.new
+          old, $stderr = $stderr, said
+          expect(line(&l)).to be_nil
+          $stderr = old
+          expect(said.string.scan('has already passed').length).to eq(1), said.string
+          expect(said.string).to include('left out')
+        ensure
+          $stderr = old
+        end
       ensure
         MB::Sound.live = false
       end
-      expect(e.lands.to_s).to eq('3:1')
+      expect([s.queued, s.players.keys]).to eq([[], [:a]])
+      expect(steps(run(2))).to eq([[0.5, 96000]])
     end
   end
 
@@ -116,20 +131,22 @@ RSpec.describe(MB::Sound::Session::LaterLines, :aggregate_failures) do
     expect(steps(run(4))).to eq([[0.5, 48000], [0.25, 48000], [0.5, 96000]])
   end
 
-  it 'prints where it lands, is one undo step while it waits, and none once it ran' do
+  it 'prints where it lands, is no undo step while it waits, and one once it landed' do
     line { bg :a, 0.5.constant, fade: 0 }
     h = line { outro fade: 0, at: bar(4) }
     expect(h.to_s).to eq('outro lands 4:1 (queued)')
     expect(s.queued.map(&:to_s)).to eq([h.to_s])
-    expect(s.undo_steps.map(&:to_s)).to eq(['bg :a lands 1:1', 'outro lands 4:1'])
+    expect(s.undo_steps.map(&:to_s)).to eq(['bg :a lands 1:1'])
+    expect(line { changes }).to eq(['1. bg :a lands 1:1', '2. outro lands 4:1'])
 
     line { undo }
     expect(s.journal[h.seq].status).to eq(:cancelled)
     expect([s.scheduled, s.queued]).to eq([[], []])
     expect(s.players.keys).to eq([:a])
 
-    line { redo! }
+    expect(line { redo! }.to_s).to eq('outro lands 4:1')
     expect(s.queued.map(&:to_s)).to eq([h.to_s])
+    expect(s.undo_steps.map(&:label)).to eq(['bg :a'])
     expect(steps(run(4))).to eq([[0.5, 144000], [0.0, 48000]])
     expect(s.undo_steps.map(&:label)).to eq(['bg :a', 'outro'])
     line { undo on: :now }
@@ -150,51 +167,226 @@ RSpec.describe(MB::Sound::Session::LaterLines, :aggregate_failures) do
     expect([s.queued, s.scheduled]).to eq([[], []])
   end
 
-  it 'looks at once for a time within half a bar, and with on: alone' do
-    line { bg :a, 0.5.constant, fade: 0 }
-    line { mute :a; undo on: :bar }
+  it 'waits for a near bar too, and not with on: alone' do
+    line { bg :a, 0.5.constant, fade: 0; mute :a; undo on: :bar }
     expect(s.undo_steps.map(&:label)).to eq(['bg :a'])
-    e = line { outro fade: 0, in: 2.beats }
-    expect(e.to_s).to match(/stop :a lands 1:3/)
-    expect(line { outro fade: 0, at: bar(1, beat: 4) }.to_s).to eq('outro lands 1:4 (queued)')
-    line { undo; undo on: :now }
+    expect(line { outro fade: 0, in: 2.beats }.to_s).to eq('outro lands 1:3 (queued)')
+    line { undo }
     run(0.1)
     expect(line { outro fade: 0, on: 4 }.to_s).to match(/stop :a lands 5:1/)
   end
 
-  # A line runs half a bar ahead of its bar: what is typed after that it
-  # doesn't know.
-  describe 'in the half bar before it lands' do
-    it 'undo undoes the change before, and leaves what was typed since' do
-      line { bg :a, 0.5.constant, fade: 0; bg :b, 0.25.constant, fade: 0; mute :b; undo at: bar(3) }
-      run(1.75) # (bar 2, beat 4)
-      line { level :a, 0.5 }
-      got = steps(run(2))
-      expect(got[-1][0]).to eq(0.5) # (:b is back, and :a stays at half)
-      expect(s.undo_steps.map(&:label)).to eq(['bg :a', 'bg :b', 'level :a'])
+  # The lines of the review of 2026-12-26: a list of its own, decided at the bar.
+  describe 'decides at its bar' do
+    # [the lines, what is heard: [level, bars]]; a is 0.5, b 0.25, c 0.125
+    {
+      'redo!, which kept no step of its own to clear the list' => [
+        -> { undo on: :now; redo! at: bar(3) }, [[0.5, 2], [0.75, 2]]
+      ],
+      'an undo, not the outro that waits' => [
+        -> { undo at: bar(3); outro fade: 0, at: bar(4) }, [[0.75, 2], [0.5, 1], [0, 1]]
+      ],
+      'two undos, one step each' => [
+        -> { undo at: bar(3); undo at: bar(4) }, [[0.75, 2], [0.5, 1], [0, 1]]
+      ],
+      'two undos at one bar' => [
+        -> { bg :c, 0.125.constant, fade: 0, on: :now; undo at: bar(3); undo at: bar(3) }, [[0.875, 2], [0.5, 2]]
+      ],
+      'undo 2' => [
+        -> { bg :c, 0.125.constant, fade: 0, on: :now; undo 2, at: bar(3) }, [[0.875, 2], [0.5, 2]]
+      ],
+      'an undo, and leaves a part that waits' => [
+        -> { undo at: bar(3); bg :c, 0.125.constant, fade: 0, at: bar(4) }, [[0.75, 2], [0.5, 1], [0.625, 1]]
+      ],
+      'a part out for a beat' => [
+        -> { stop :b, fade: 0, at: bar(2, beat: 4); resume :b, fade: 0, at: bar(3) }, [[0.75, 1.75], [0.5, 0.25], [0.75, 2]]
+      ],
+      'a part out for an eighth' => [
+        -> { stop :b, fade: 0, at: bar(2, beat: 4.5); resume :b, fade: 0, at: bar(3) }, [[0.75, 1.875], [0.5, 0.125], [0.75, 2]]
+      ],
+      'a stop and a resume at one bar, as typed' => [
+        -> { stop :b, fade: 0, at: bar(3); resume :b, fade: 0, at: bar(3); unplay :a, at: bar(3) }, [[0.75, 2], [0.25, 2]]
+      ],
+      'a track that comes for a beat' => [
+        -> { track :x, 0.125.constant, at: bar(2, beat: 4); untrack :x, at: bar(3) }, [[0.75, 1.75], [0.875, 0.25], [0.75, 2]]
+      ],
+      'a block typed before it, for the same bar' => [
+        -> { at_bar(3) { bg :c, 0.125.constant, fade: 0 }; undo at: bar(3) }, [[0.75, 4]]
+      ],
+      'a block typed after it, for the same bar' => [
+        -> { undo at: bar(3); at_bar(3) { bg :c, 0.125.constant, fade: 0 } }, [[0.75, 2], [0.625, 2]]
+      ],
+      'its bar, reached by a seek' => [
+        -> { outro fade: 0, at: bar(5); at_bar(2) { seek 4 } }, [[0.75, 2], [0, 2]]
+      ],
+      'what is typed for its bar after it' => [
+        -> { outro fade: 0, at: bar(3); bg :c, 0.125.constant, fade: 0, at: bar(3) }, [[0.75, 2], [0.125, 2]]
+      ],
+    }.each do |name, (lines, heard)|
+      it "#{name}, at any buffer size" do
+        all = -> { bg :a, 0.5.constant, fade: 0; bg :b, 0.25.constant, fade: 0; instance_exec(&lines) }
+        got = [128, 256, 367, 800].to_h { |size| [size, played(5, size: size, &all)[0...192_000]] }
+        expect(levels(got[800])).to eq(heard) if heard
+        got.each { |size, data| expect(data).to eq(got[800]), "#{size} frames" }
+      end
     end
 
-    it 'an undo typed then goes back one step further' do
-      line { bg :a, 0.5.constant, fade: 0; bg :b, 0.25.constant, fade: 0; mute :b; undo at: bar(3) }
-      run(1.75)
+    it 'takes back the line typed last with undo, one with a time or not' do
+      line { bg :a, 0.5.constant, fade: 0; bg :b, 0.25.constant, fade: 0; undo at: bar(3); outro fade: 0, at: bar(4) }
+      expect(line { undo }.to_s).to eq('undo outro (cancelled)')
+      expect(s.queued.map(&:to_s)).to eq(['undo lands 3:1 (queued)'])
+      line { mute :a, on: :now }
+      line { undo on: :now } # (the mute: typed after the line)
+      expect(s.queued.length).to eq(1)
       line { undo }
-      expect(steps(run(2))[-1][0]).to eq(0.5) # (:b itself goes)
+      expect(s.queued).to eq([])
+      expect(s.undo_steps.map(&:label)).to eq(['bg :a', 'bg :b'])
+      line { redo!; redo! }
+      expect(s.queued.map(&:to_s)).to eq(['undo lands 3:1 (queued)'])
     end
 
-    it 'outro fades what played, and a part started since plays on' do
+    it 'keeps the redo list while it waits' do
+      line { bg :a, 0.5.constant, fade: 0; mute :a, on: :now; undo on: :now; outro at: bar(4) }
+      expect(s.redo_steps.map(&:label)).to eq(['undo mute :a'])
+    end
+
+    it 'comes back with an undo of cancel, and goes with its redo' do
+      line { bg :a, 0.5.constant, fade: 0; outro fade: 0, at: bar(3); cancel queued: :all, kind: :outro }
+      expect(s.queued).to eq([])
+      line { undo on: :now }
+      expect(s.queued.map(&:to_s)).to eq(['outro lands 3:1 (queued)'])
+      line { redo! on: :now }
+      expect(s.queued).to eq([])
+      expect(steps(run(4))).to eq([[0.5, 192_000]])
+    end
+
+    it 'is canceled up to its bar, and the queue says so' do
       line { bg :a, 0.5.constant, fade: 0; outro fade: 0, at: bar(3) }
-      run(1.75)
-      line { bg :b, 0.25.constant, fade: 0 }
-      expect(steps(run(2))[-1][0]).to eq(0.25)
+      run(1.99)
+      line { cancel queued: :all, kind: :outro }
+      expect(steps(run(2))).to eq([[0.5, 96000]])
+      line { outro fade: 0, at: bar(6) }
+      run(0.98)
+      line { undo }
+      expect([s.queued, s.journal.changes.last.status]).to eq([[], :cancelled])
+      expect(steps(run(1))).to eq([[0.5, 48000]])
     end
 
-    it 'swap a => b does nothing, and says nothing, where a was replaced since' do
+    it 'knows what was typed until its bar' do
       a, b, c = [MB::Sound::C4, MB::Sound::E4, MB::Sound::G4].map { |n| MB::Sound.seq(n).n1.loop }
-      line { bg :x, a.tone.sine.at(1), fade: 0; swap :x, { a => b }, at: bar(3) }
-      run(1.75)
-      line { swap :x, { a => c }, on: :now }
-      expect { run(2) }.not_to output.to_stderr
+      line { bg :x, a.tone.sine.at(1), fade: 0; swap :x, { a => b }, at: bar(3); outro fade: 0, at: bar(4) }
+      run(1.99)
+      line { swap :x, { a => c }, on: :now; bg :b, 0.25.constant, fade: 0, on: :now }
+      expect { run(1) }.to output(/swap :x, at 3:1: Player :x doesn't play any/).to_stderr
       expect(s.timeline_nodes_of(:x).grep(MB::Sound::MIDI::ClipSource).map(&:clip)).to eq([c])
+      expect(run(2)[-1]).to eq(0)
+    end
+  end
+
+  it 'moves an idle timeline to what may start, and not to what only ends' do
+    line { bg :a, 0.5.constant, fade: 0; stop :a, fade: 0, at: bar(2) }
+    run(1.5)
+    line { outro at: bar(4) }
+    run(1)
+    expect([s.idle?, s.clock.to_s]).to eq([true, '2:1'])
+    line { undo; resume :a, fade: 0, at: bar(4) }
+    expect(s.idle?).to eq(false)
+    expect(steps(run(3))).to eq([[0.0, 96000], [0.5, 48000]])
+  end
+
+  it 'says once what goes wrong at its bar, and the sound goes on' do
+    line { bg :a, 0.5.constant, fade: 0 }
+    expect { line { untrack :nope, at: bar(3) } }.to output(/nothing is named :nope yet/).to_stderr
+    said = StringIO.new
+    begin
+      old, $stderr = $stderr, said
+      expect(steps(run(4))).to eq([[0.5, 192_000]])
+    ensure
+      $stderr = old
+    end
+    expect(said.string.lines.length).to eq(1)
+    expect(said.string).to match(/untrack :nope, at 3:1: .*nothing is named :nope/)
+    expect([s.queued, s.journal.changes.last.status]).to eq([[], :failed])
+  end
+
+  it 'says a typo where it is typed' do
+    line { bg :kick, 0.5.constant, fade: 0; track :clap, 0.1.constant }
+    expect { line { untrack :clpa, at: bar(3) } }.to raise_error(ArgumentError, /did you mean :clap/)
+    expect { line { resume :kik, at: bar(3) } }.to raise_error(ArgumentError, /did you mean :kick/)
+    line { scene :one, clap: :on }
+    expect { line { untrack :clap, at: bar(3) } }.to output(/scene :one gives it a value/).to_stderr
+    expect(s.queued.map(&:to_s)).to eq(['untrack :clap lands 3:1 (queued)'])
+  end
+
+  # Live: the scheduler thread builds what a line needs, and the render thread
+  # waits for no lock.
+  describe 'live' do
+    let(:live) {
+      MB::Sound::Session.new(
+        master_gain: 1, output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, buffer_size: 256, realtime: true, raise_errors: true,
+        transport: MB::Sound::Sequence::Transport.new(bpm: 240)
+      )
+    }
+    after { live.close }
+
+    # Steps the session by hand, as its render thread would (.start_thread is off).
+    def by_hand(ses)
+      ses.define_singleton_method(:start_thread) { nil }
+      ses.singleton_class.send(:private, :start_thread)
+    end
+
+    def builders(name, on)
+      threads = []
+      original = live.method(name)
+      live.define_singleton_method(name) { |*a, **k, &b| threads << Thread.current; original.unbind.bind_call(self, *a, **k, &b) }
+      on.call
+      threads
+    end
+
+    it 'builds the chain an undo brings back ahead of its bar, off the render thread' do
+      by_hand(live)
+      line(live) { bus(:x) { |i| i * 0.5 }; bg :a, 0.5.constant, to: :x, fade: 0; bus(:x, on: :now) { |i| i * 0.25 }; undo at: bar(2) }
+      threads = builders(:build_master, -> { 188.times { live.process_buffer(256); sleep 0.001 } })
+      expect(threads.length).to eq(1)
+      expect(threads).not_to include(Thread.current)
+      expect(live.journal.changes.map(&:kind)).not_to include(:late_line)
+      expect(live.process_buffer(256)[0][-1]).to be_within(1e-3).of(0.25)
+    end
+
+    it 'waits for a build that comes late, and says by how much' do
+      by_hand(live)
+      gate = Queue.new
+      original = live.method(:build_master).unbind
+      line(live) { bus(:x) { |i| i * 0.5 }; bg :a, 0.5.constant, to: :x, fade: 0; bus(:x, on: :now) { |i| i * 0.25 }; undo at: bar(2) }
+      live.define_singleton_method(:build_master) { |*a, **k, &b| gate.pop(timeout: 10); original.bind_call(self, *a, **k, &b) }
+      200.times { live.process_buffer(256) }
+      expect(live.process_buffer(256)[0][-1]).to be_within(1e-3).of(0.125)
+      gate << 1
+      deadline = MB::U.clock_now + 10
+      (live.process_buffer(256); sleep 0.002) until live.later_lines.empty? || MB::U.clock_now > deadline
+      20.times { live.process_buffer(256) }
+      expect(live.process_buffer(256)[0][-1]).to be_within(1e-3).of(0.25)
+      late = live.journal.changes.find { |e| e.kind == :late_line }
+      expect(late.data[:frames]).to be > 3000
+      expect(late.data[:line]).to eq('undo')
+    end
+
+    it 'tries again a span later while the form is busy' do
+      by_hand(live)
+      line(live) { bg :a, 0.5.constant, fade: 0; outro fade: 0, at: bar(1, beat: 2) }
+      free = false
+      pb = Object.new
+      pb.define_singleton_method(:try_hold) { free }
+      pb.define_singleton_method(:release_hold) { nil }
+      pb.define_singleton_method(:ended?) { true }
+      pb.define_singleton_method(:keeps_time?) { |*| false }
+      live.arrangement.define_singleton_method(:playback) { pb }
+      50.times { live.process_buffer(256) }
+      expect(live.process_buffer(256)[0][-1]).to eq(0.5)
+      free = true
+      live.process_buffer(256)
+      expect(live.process_buffer(256)[0][-1]).to eq(0)
+      expect(live.journal.changes.find { |e| e.kind == :late_line }.data[:frames]).to eq(51 * 256 - 12000)
     end
   end
 

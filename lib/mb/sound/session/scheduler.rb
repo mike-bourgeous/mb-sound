@@ -30,15 +30,15 @@ module MB
         #
         # +owner+ says who scheduled it: :user (ScheduleMethods, at_marker),
         # :form (a song form's own blocks), :take (a take's replayed lines),
-        # :line (a line that waits in the change queue: LaterLines), or :script
-        # (a script's end of --bars).  #cancel with no ids
-        # cancels :user blocks; #reset everything but :take and :line ones.
+        # or :script (a script's end of --bars).  #cancel with no ids
+        # cancels :user blocks; #reset everything but :take lines.
+        # +typed+ is its place in the order typed (Changes::Change).
         # +label+ is the command for display (e.g. "at_bar 9"), +status+
         # :pending (waiting for its time), :due (handed to the runner),
         # :running, :ran, or :cancelled.  +held+ (a take's line typed while
         # the transport was paused; Session::TransportPause) is the frames
         # into the pause where it runs: only then, while paused.
-        Entry = Struct.new(:id, :time, :period, :block, :description, :epoch, :owner, :label, :status, :exact, :held, keyword_init: true)
+        Entry = Struct.new(:id, :time, :period, :block, :description, :epoch, :owner, :label, :status, :exact, :held, :typed, keyword_init: true)
 
         # A printable handle for a scheduled block, returned by
         # ScheduleMethods#at_bar, #after, #every (and Session#schedule):
@@ -310,6 +310,7 @@ module MB
               block: block,
               description: description || "bar #{@transport.bar_at(time).floor}",
               epoch: epoch,
+              typed: @session.journal.last_seq + 0.5,
               owner: owner,
               label: label,
               status: :pending,
@@ -333,6 +334,14 @@ module MB
             list.each { |e| cancel_entry(e) }
           }
           entries.map { |e| Handle.new(self, e) }
+        end
+
+        # The id given last (0 before any).
+        def last_id = @mutex.synchronize { @next_id }
+
+        # Cancels the blocks scheduled after the one with +id+, whoever did.
+        def cancel_since(id)
+          @mutex.synchronize { @entries.values.select { |e| e.id > id }.each { |e| cancel_entry(e) } }
         end
 
         # See Session#scheduled: Handles for the blocks that haven't run
@@ -378,8 +387,7 @@ module MB
 
         # The scheduler's panic button (see PlaybackMethods#panic and
         # ScheduleMethods#reset_scheduler): cancels every block except a
-        # take's replayed lines and what waits in the change queue (+keep+
-        # owners), including blocks handed to
+        # take's replayed lines (+keep+ owners), including blocks handed to
         # the runner ahead of their time, and on a realtime session, if the
         # scheduler thread died or a block has been running for longer than
         # +wait+ seconds more, stops that thread (Thread#raise, then
@@ -389,7 +397,7 @@ module MB
         #
         # Returns a Hash: :cancelled (the Handles cancelled), :restarted (nil,
         # or what was wrong with the thread).
-        def reset(wait: RESET_WAIT, keep: %i[take line])
+        def reset(wait: RESET_WAIT, keep: [:take])
           cancelled = @mutex.synchronize {
             @entries.values.reject { |e| keep.include?(e.owner) }.each { |e| cancel_entry(e) }
           }.map { |e| Handle.new(self, e) }
@@ -684,7 +692,7 @@ module MB
               # then are late (see Changes#check_late)
               Session.with_context_fields(deadline: deadline && [@session, entry.description]) do
                 Session.with_context(session: @session, time: time, batch: batch, source: :schedule) do
-                  entry.block.call
+                  Session.with_context_fields(typed: entry.typed) { entry.block.call }
                 end
               end
             end
@@ -707,7 +715,7 @@ module MB
             # The block's commands are one undo step (see Session#undo)
             GCQuiet.during do
               Session.with_context(session: @session, time: time, source: :schedule) do
-                @session.command(entry.description) { batch.each(&:call) }
+                Session.with_context_fields(typed: entry.typed) { @session.command(entry.description) { batch.each(&:call) } }
               end
             end
           end

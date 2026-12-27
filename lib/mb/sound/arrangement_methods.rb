@@ -682,7 +682,7 @@ module MB
       # unassign takes one back); the next undo reaches the change before.
       def undo(count = 1, at: nil, on: nil, in: nil)
         point = LaunchPoint.of(binding) or return nil
-        waits = later_line(:undo, :last, point, label: "undo#{" #{count}" if count != 1}", default: Session.current.undo_default) { undo(count, on: :now) }
+        waits = later_line(:undo, :last, point, label: "undo#{" #{count}" if count != 1}", default: Session.current.undo_default, needs: ->(l) { Session.current.step_needs(:undo, count, l) }) { undo(count, on: :now) }
         return waits if waits
         skipped = Session.current.binding_changes_since_undo
         unless skipped.empty?
@@ -701,7 +701,7 @@ module MB
       # keyword.)  Also available as #redo_change.
       def redo!(count = 1, at: nil, on: nil, in: nil)
         point = LaunchPoint.of(binding) or return nil
-        waits = later_line(:redo!, :last, point, label: "redo!#{" #{count}" if count != 1}", default: Session.current.undo_default(:redo)) { redo!(count, on: :now) }
+        waits = later_line(:redo!, :last, point, label: "redo!#{" #{count}" if count != 1}", default: Session.current.undo_default(:redo), needs: ->(l) { Session.current.step_needs(:redo, count, l) }) { redo!(count, on: :now) }
         return waits if waits
         steps = Session.current.redo(count, at: point)
         steps && (steps.length == 1 ? steps.first : steps)
@@ -711,7 +711,7 @@ module MB
       # Lists the changes that #undo can undo, oldest first, with where
       # each landed.  (`history` is a Pry command.)
       def changes
-        Session.current.undo_steps.each_with_index.map { |s, i| "#{i + 1}. #{s}" }
+        Session.current.undo_list.each_with_index.map { |s, i| "#{i + 1}. #{s}" }
       end
 
       # The console's take (see Take): an always-on log of what was typed
@@ -754,10 +754,35 @@ module MB
         return out.(false) unless point.given?
 
         time = session.send(:launch_time, point, session.timeline_nodes_of(name), default: nil)
+        return nil unless time.nil? || time <= session.now || later_name?(word, name)
         waits = session.later(word.to_sym, name, time) { out.(true) }
         return waits if waits
         gone = Session.with_context_fields(session: session, time: time) { out.(true) }
         gone.is_a?(Session::Changes::Change) ? session.journal[gone.seq] : gone
+      end
+
+      # False, after saying so, if +name+ in a line with a bar to come (+word+)
+      # is a typo: nothing has it, and something is spelled nearly so.  The bar
+      # would be the first to say it, in the middle of the song.  A name that
+      # nothing has yet, and an `untrack` that a scene refuses, are only told.
+      def later_name?(word, name)
+        session = Session.current
+        return true if session.old_points || Session.context&.source == :schedule || Session.context&.replaying?
+        arr = session.arrangement
+        waiting = session.queued.map(&:subject)
+        names = arr.tracks.keys | session.bus_names | session.players.keys | session.stopped.keys | waiting.grep(Symbol)
+        if names.include?(name) || session.player_named?(name) || session.bus_returning?(name)
+          scenes = word.start_with?('un') ? arr.scenes_with(name) : []
+          warn "#{word} #{name.inspect}: scene#{'s' unless scenes.length == 1} #{scenes.map(&:inspect).join(', ')} give#{'s' if scenes.length == 1} it a value; it stays unless that is taken out by then" unless scenes.empty?
+          return true
+        end
+        near = Arrangement.near_names(name, names)
+        if near.empty?
+          warn "#{word} #{name.inspect}: nothing is named #{name.inspect} yet; it is looked for at that bar"
+          return true
+        end
+        MB::Sound.live_error(ArgumentError.new("#{word}: nothing is named #{name.inspect} (did you mean #{near.map(&:inspect).join(' or ')}?)"))
+        false
       end
 
       # Runs a mute/solo command through #session_command (so it lands at a

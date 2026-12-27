@@ -291,6 +291,7 @@ module MB
         def commit_due_seeks
           while @changes.any? { |x| timeline_change?(x) && x.time <= @transport.position }
             while (c = @changes.first) && c.time <= @transport.position
+              return if !@tp_paused && line_first?(c)
               pb = nil
               if form_change?(c)
                 return if @seek_tried_frame == @frame # (one try per span)
@@ -319,8 +320,8 @@ module MB
         # time, the change is remembered as deferred (where it was due, for
         # #land_form_change).  Allocates nothing.
         def hold_form(c)
-          pb = @arrangement&.playback or return nil
-          return pb if pb.try_hold
+          pb = try_form
+          return pb unless pb == false
 
           unless @seek_deferred_seq == c.seq
             @seek_deferred_seq = c.seq
@@ -328,6 +329,13 @@ module MB
             @seek_deferred_frame = @frame
           end
           false
+        end
+
+        # Takes the playing form's lock if it is free: the Form::Playback, nil
+        # if no form plays, or false.
+        def try_form
+          pb = @arrangement&.playback or return nil
+          pb.try_hold && pb
         end
 
         # Lands due change +c+ now (at the span's start), with the form held

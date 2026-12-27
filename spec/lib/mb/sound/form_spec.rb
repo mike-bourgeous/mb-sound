@@ -607,7 +607,7 @@ RSpec.describe(MB::Sound::Form) do
           expect(e.to_s).to eq('seek :top lands 3:4 (queued)')
           step.(list[(k += 1) % list.length]) while frames < 3 * bar
           u = MB::Sound.undo(at: MB::Sound.bar(1, beat: 3), on: :now) # back to bar 3 beat 4, in b's pass
-          expect(u.to_s).to start_with('undo seek :top')
+          expect(u.to_s).to eq('undo lands 1:3 (queued)')
           step.(list[(k += 1) % list.length]) while frames < 5 * bar
         }
         h = s2.arrangement.playback.history

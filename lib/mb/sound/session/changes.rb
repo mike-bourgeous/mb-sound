@@ -97,13 +97,17 @@ module MB
         # while both still wait).  +known_at+ is, for a change a replayed take
         # line made, where the line was typed ([epoch, position]): the line
         # runs ahead of it, and what read the queue ahead live before then
-        # didn't know the change (KeyChanges#planned_key_at).  +waits+ is, for
-        # a :line change, the line that runs there (LaterLines::Waiting).
+        # didn't know the change (KeyChanges#planned_key_at).  +typed+ is, for a
+        # change a scheduled block made, the seq given last when the block was
+        # written: its place among the lines of its time (LaterLines).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :clip, :knob, :cable, :failed, :under, :target, :through, :container, :waiting, :keeps, :aims, :restores, :known_at, :line, :waits,
+          :reissued, :sound, :clip, :knob, :cable, :failed, :under, :target, :through, :container, :waiting, :keeps, :aims, :restores, :known_at, :line, :typed,
           keyword_init: true
-        )
+        ) do
+          # Its place in the order things were typed.
+          def order = typed || seq
+        end
 
         # Change kinds that start a player (so a queued one keeps the
         # timeline moving while nothing else plays).
@@ -112,7 +116,7 @@ module MB
         # Change kinds whose subject isn't a player or :master (no undo
         # snapshots; e.g. scene launches, whose players' changes are
         # separate).
-        NO_SNAPSHOT_KINDS = [:scene, :skip, :rec, :arm, :disarm, :learn, :unlearn, :columns, :record, :stop_record, :pause, :play_on, :keys, :compare, :line].freeze
+        NO_SNAPSHOT_KINDS = [:scene, :skip, :rec, :arm, :disarm, :learn, :unlearn, :columns, :record, :stop_record, :pause, :play_on, :keys, :compare].freeze
 
         # The Journal of changes made to this Session.
         attr_reader :journal
@@ -217,7 +221,7 @@ module MB
             check_late(kind, subject, time, pos) unless queue
             seq = @journal.next_seq
             c = Change.new(seq: seq, kind: kind, subject: subject, time: time, action: action, starts: starts, graph: graph, split: split, spill: spill, hold: hold,
-                           follows: follows, knob: knob, restores: restores, known_at: queue && context.now ? [epoch, context.now].freeze : nil)
+                           follows: follows, knob: knob, restores: restores, known_at: queue && context.now ? [epoch, context.now].freeze : nil, typed: context&.typed)
 
             c.entry = @journal.add(Journal::Entry.new(
               seq: seq, kind: kind, subject: subject,
@@ -229,13 +233,15 @@ module MB
             note_turned(c)
             c.under = waiting_restores(cable_undo_subject(c)) if SoundEdits::CABLE_KINDS.include?(kind)
 
-            now = (time.nil? || time <= pos) && !hold && !behind && !held?(c)
+            # (what a line that waited does, all of it on its frame: LaterLines)
+            here = landing_line? && time && time <= @landing_line.time
+            now = (time.nil? || time <= pos || here) && !hold && !behind && !held?(c)
             # (a seek or its undo takes the playing form's lock without
             # waiting, or is queued: Form::Playback::Lock)
             form = now && form_change?(c) ? hold_form(c) : nil
             if now && form != false
               begin
-                commit_change(c, land_pos: pos, land_frame: @frame, commits: stamp(pos, frame: @frame), immediate: true)
+                commit_change(c, land_pos: here ? MB::M.max(time, pos) : pos, land_frame: @frame, commits: stamp(pos, frame: @frame), immediate: !here)
               ensure
                 form&.release_hold
               end
@@ -260,16 +266,19 @@ module MB
           @render_lock.synchronize { @changes.reverse_each.find { |c| c.subject == name && START_KINDS.include?(c.kind) } }
         end
 
-        # Entries for the changes still waiting in the queue (for +name+
-        # only if given), soonest first.
+        # Entries for the changes still waiting in the queue, and the lines
+        # that wait for their bar (LaterLines), for +name+ only if given,
+        # soonest first.
         def queued(name = nil)
           @render_lock.synchronize {
             list = name.nil? ? @changes : @changes.select { |c| c.subject == name }
-            list.map(&:entry)
+            wait = name.nil? ? @later_lines : @later_lines.select { |l| l.subject == name }
+            next list.map(&:entry) if wait.empty?
+            (list + wait).sort_by { |x| [x.time, x.seq] }.map { |x| x.is_a?(Change) ? x.entry : @journal[x.seq] }
           }
         end
 
-        # Removes queued changes (by +seq+ or Change) from the queue before
+        # Removes queued changes and waiting lines (by +seq+ or Change) before
         # they land, recording them as cancelled.  Returns the cancelled
         # entries.
         def cancel_changes(*seqs)
@@ -277,7 +286,8 @@ module MB
           @render_lock.synchronize {
             cancelled = @changes.select { |c| seqs.include?(c.seq) }
             drop_queued(cancelled)
-            cancelled.map(&:entry)
+            gone = @later_lines.empty? ? [] : drop_lines(@later_lines.select { |l| seqs.include?(l.seq) })
+            cancelled.map(&:entry) + gone.map { |l| @journal[l.seq] }
           }
         end
 
@@ -288,16 +298,18 @@ module MB
         # form's launches, scene blocks) stay: steer the form instead.
         # Returns [cancelled entries, kept set entries].
         def cancel_queued(subject, kind: nil, label: 'cancel')
+          lines = nil
           cancelled, kept = @render_lock.synchronize {
-            list = @changes.select { |c| c.subject == subject && (kind.nil? || c.kind == kind || (c.waits && c.entry.data[:word] == kind)) }
+            list = @changes.select { |c| c.subject == subject && (kind.nil? || c.kind == kind) }
+            lines = drop_lines(@later_lines.select { |l| l.subject == subject && (kind.nil? || l.word == kind) })
             own, mine = list.partition { |c| c.entry&.source == :set }
             # (what lands with a start goes with it)
             mine += @changes.select { |c| landing?(c) && mine.any? { |x| x.equal?(c.follows) } }
             drop_queued(mine)
             [mine, own]
           }
-          push_step(label, [], [], cancelled: cancelled) unless cancelled.empty?
-          [cancelled.reject { |c| landing?(c) && c.subject != subject }.map(&:entry), kept.map(&:entry)]
+          push_step(label, [], [], cancelled: cancelled, lines: lines) unless cancelled.empty? && lines.empty?
+          [cancelled.reject { |c| landing?(c) && c.subject != subject }.map(&:entry) + lines.map { |l| @journal[l.seq] }, kept.map(&:entry)]
         end
 
         # Takes +list+ out of the queue, canceled: every cancel passes here
@@ -309,7 +321,6 @@ module MB
           list.each do |c|
             c.entry = @journal.add(c.entry.with(status: :cancelled))
             c.cable&.cancel!
-            c.waits&.cancel!
           end
         end
 
@@ -359,9 +370,10 @@ module MB
           }.freeze
         end
 
-        # True if a change that starts a player is queued (with @render_lock
-        # or @mutex held, or for an estimate).
+        # True if a change that starts a player is queued, or a line waits that
+        # may start one (with @render_lock or @mutex held, or for an estimate).
         def queued_start?(name = nil)
+          return true if name.nil? && @later_lines.any?(&:keeps_time?)
           @changes.any? { |c| START_KINDS.include?(c.kind) && !c.split && (name.nil? || c.subject == name) && !knob_change?(c) }
         end
 
@@ -371,7 +383,7 @@ module MB
         # included (form-start-1; see Warming#group_hold).  Called with the
         # render lock held.
         def timeline_idle?
-          return false unless @mutex.synchronize { @players.empty? }
+          return false unless @mutex.synchronize { @players.empty? } && @later_lines.none?(&:keeps_time?)
           @changes.none? { |c| START_KINDS.include?(c.kind) && !c.split && !knob_change?(c) && (c.hold.nil? || c.hold.released?) }
         end
 
@@ -387,6 +399,10 @@ module MB
         # with the render lock held, outside any console command's undo
         # step (the changes belong to whoever queued them).
         def commit_queued_due
+          # (a line's own changes land after what came before it, and those of
+          # the console behind a line whose time has come)
+          return true if landing_line?
+          return false if (l = @later_lines.first) && l.time <= @transport.position && !@tp_paused
           return true if @changes.empty? || @changes.first.time > @transport.position
           without_command do
             i = 0
@@ -442,6 +458,7 @@ module MB
           # #process_buffer and Seeks); later changes wait behind them
           i = 0
           while (c = @changes[i]) && !timeline_change?(c)
+            break if !@tp_paused && line_first?(c) # (that line waits for a lock)
             unless c.time < to
               # (a paused transport's span is empty: a monitor whose warm-up
               # held it lands anyway, later changes at the paused position

@@ -406,7 +406,7 @@ module MB
           return MB::Sound.live_error(ArgumentError.new(nothing_named(word, name))) unless @session.player_named?(name)
         end
         return if !@session.questions_names? && refused_before?(name, tr)
-        in_scenes = @mutex.synchronize { @scenes.values.select { |sc| sc.values.is_a?(Hash) && sc.values.key?(name) }.map(&:name) }
+        in_scenes = scenes_with(name)
         unless in_scenes.empty?
           return MB::Sound.live_error(ArgumentError.new("#{word} #{name.inspect}: scene#{'s' unless in_scenes.length == 1} #{in_scenes.map(&:inspect).join(', ')} " \
                                                         "give#{'s' if in_scenes.length == 1} it a value; take it out of #{in_scenes.length == 1 ? 'that scene' : 'those scenes'} first"))
@@ -478,6 +478,9 @@ module MB
         "#{word}: nothing is named #{name.inspect}" + (near.empty? ? track_hint : " (did you mean #{near.map(&:inspect).join(' or ')}?)")
       end
       private :nothing_named
+
+      # The names of the scenes that give track +name+ a value.
+      def scenes_with(name) = @mutex.synchronize { @scenes.values.select { |sc| sc.values.is_a?(Hash) && sc.values.key?(name) }.map(&:name) }
 
       # Up to two of +names+ spelled like +name+, for a question.
       def self.near_names(name, names)
@@ -2711,21 +2714,27 @@ module MB
           sound = @session.container?(tr.name)&.sound_state if numbers
           build = -> { landing_builds(tr.name, time) { build_patch(tr, clip, carry) } }
           reaching = -> { carry ? carry_reach(tr.name, &build) : build.call }
-          graph = check ? check.call(reaching) : reaching.call
+          if @session.landing_line? && !carry && !check
+            need = start_need(tr, clip)
+            graph, ready = @session.built(need.key) { need.build.call(time) }
+            timeline = ready.timeline_nodes
+          else
+            graph = check ? check.call(reaching) : reaching.call
+            timeline = @session.timeline_nodes_in(graph)
+          end
           container = @session.container?(tr.name)&.take_in!
           @mutex.synchronize { (@built ||= {})[tr.name] = graph }
-          timeline = @session.timeline_nodes_in(graph)
           set_ahead(tr, graph, timeline)
           time = early(tr, musical) # (an attack lead is measured on the new graph)
           # (a generator clip's first cycles, edge tables, and chase, made
           # here, not where the graph lands: Session#prepare_clips; a
           # carrying rebuild's sources go on with the playing clips)
           @session.prepare_clips(timeline, time) unless (carry && line != :clip) || time.nil?
-          @session.add(graph, name: tr.name, start_time: time, fade: fade || 0, description: "#{tr.name}: #{name_of(clip)}",
+          @session.add(ready || graph, name: tr.name, start_time: time, fade: fade || 0, description: "#{tr.name}: #{name_of(clip)}",
                        # (the warm-up's copy reads the sandbox's knobs, so it plays:
                        # Library::Generators.copy_reading)
                        # (with the way in for its keys, which a carry hands over)
-                       warm: -> { copy = Library::Generators.copy_reading(clip, Session.current); with_keys(tr.name, copy, Session.current) { build_in_ring(tr, copy) } },
+                       warm: warm_copy(tr, clip),
                        carry: carry, clip: clip,
                        spill: spill, full_now: full_now, container: container, line: carry ? line : nil)
           # (a live cable wired while the track didn't play lets go of the
@@ -2769,6 +2778,42 @@ module MB
         Sampler::Reach.covering(clips, &block)
       end
       private :carry_reach
+
+      # What `fadein` of track +name+ builds, where it plays its clip anew
+      # (PlaybackMethods#fadein; a line with a bar to come: Session::LineBuilds).
+      public def start_needs(name)
+        tr = tracks[name]
+        return [] unless tr&.patch? && tr.clip && plays_anew?(name) && !resting?(name)
+        [start_need(tr, tr.clocked_clip(tr.clip))]
+      end
+
+      # True if nothing is kept of track +name+ that a resume could bring back.
+      public def plays_anew?(name) = !@session.resumable?(name) && !@session.fading_out?(name) && !@session.playing_after_queue?(name)
+
+      # A copy of track +tr+'s build for +clip+, to warm its code with.
+      def warm_copy(tr, clip)
+        -> { copy = Library::Generators.copy_reading(clip, Session.current); with_keys(tr.name, copy, Session.current) { build_in_ring(tr, copy) } }
+      end
+      private :warm_copy
+
+      # The build of track +tr+ for +clip+, for a line with a bar to come: known
+      # by its patch, its clip, and the numbers its build knobs give.  It takes
+      # its start time and gives [the graph, the graph ready to start], all that
+      # #start_track does before the start and that takes long.
+      def start_need(tr, clip)
+        numbers = build_knobs_of(tr.name).filter_map { |n| (k = @session.knob_named(n)) && "#{n} #{@session.waiting_turn(k)&.first || k.value}" }
+        Session::LineBuilds::Need.new(["track #{tr.name}", tr.build_rev, clip.__id__, *numbers], ->(time) {
+          graph = landing_builds(tr.name, time) { build_patch(tr, clip) }
+          container = @session.container?(tr.name)&.take_in!
+          timeline = @session.timeline_nodes_in(graph)
+          set_ahead(tr, graph, timeline)
+          @session.prepare_clips(timeline, early(tr, time))
+          ready = @session.prepare_graph(graph, tr.name, container, "#{tr.name}: #{name_of(clip)}")
+          @session.warm_ahead(tr.name, ready, warm_copy(tr, clip), time)
+          [graph, ready]
+        })
+      end
+      private :start_need
 
       # Runs the block, a build of track +name+ that starts at +time+, with its
       # build knobs at the values that turns still waiting give them by then
