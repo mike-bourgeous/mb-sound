@@ -300,10 +300,11 @@ module MB
           k.spec.param&.type == :duration ? Sequence.current_transport.seconds_of(v).to_f : v.to_f
         end
 
-        # Knob +k+'s value now, or the one the code gave it.
+        # Knob +k+'s value now, or the one the code gave it (while a line
+        # typed again is built, the number that is about to land).
         def knob_value(k, as_code)
           return nil unless k
-          d = k.cell&.defined if as_code
+          d = k.cell&.then { |c| c.next_written.nil? ? c.defined : c.next_written } if as_code
           d.is_a?(Numeric) ? d : k.latest_value
         end
 

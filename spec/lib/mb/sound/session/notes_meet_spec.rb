@@ -234,6 +234,19 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
   end
 
   # (what a note does is a setting of the line, never carried from the old one)
+  # (history fuzz, seed 1932: the sustain's cell still had the last code's 0
+  # when the new envelope was first asked, so it struck its joined notes)
+  it "goes by the new line's sustain when a pluck is typed again as a held sound" do
+    s = session
+    sound = ->(sustain) { "track(:x, #{line}) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.amp_env(0.001, 0.2, #{sustain}, 0.01) } }" }
+    run(s, "#{sound.(0.0)}; bg :x")
+    levels(s, 1)
+    expect(s.knob_named(:'x/amp_env/legato').latest_value).to eq(0)
+    run(s, sound.(0.6))
+    levels(s, 3)
+    expect(s.knob_named(:'x/amp_env/legato')).to have_attributes(latest_value: 1, cell: have_attributes(written: 1))
+  end
+
   it 'goes by the new line when a playing one is typed again' do
     over = line.sub('.loop', '.legato(1.1).loop')
     env = 'env(0.001, 0.05, 0, 0.01)'
