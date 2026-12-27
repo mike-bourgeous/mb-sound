@@ -14,7 +14,8 @@ module MB
       # and undo know the line by, as any change that waits.  A scheduled block
       # runs the line NEAR ahead of its time, so it lands exactly there, as
       # an undo step of its own in place of the waiting one.  A line that
-      # lands sooner than NEAR looks at once.
+      # lands sooner than NEAR looks at once, and so does one with +on:+ alone
+      # (`undo on: :bar` is `undo`): only +at:+ and +in:+ name a bar to come.
       #
       # What is typed in the time between, NEAR before the landing, a line
       # doesn't know (nor does a block): `undo` undoes the change before it, a

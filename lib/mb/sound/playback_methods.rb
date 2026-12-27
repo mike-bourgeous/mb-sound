@@ -375,6 +375,7 @@ module MB
         fade = PlaybackMethods.fade_over(:stop, fade, over)
         names = names.map { |n| player_name(n) }
         if names == [:all] && (waits = later_line(:stop, :all, point) { stop(:all, fade: fade, ring: ring) })
+          flow_end_note(waits, 'stop :all')
           return waits
         end
         session_command(names, label: "stop #{names.map(&:inspect).join(', ')}".strip, kind: :stop, all: true) { |session, time|
@@ -452,7 +453,9 @@ module MB
       def outro(fade: nil, over: nil, at: nil, on: nil, in: nil)
         point = LaunchPoint.of(binding) or return nil
         fade = PlaybackMethods.fade_over(:outro, fade, over)
-        later_line(:outro, :all, point, label: 'outro') { stop(:all, fade: fade) } || stop(:all, fade: fade, at: point)
+        waits = later_line(:outro, :all, point, label: 'outro') { stop(:all, fade: fade) } or return stop(:all, fade: fade, at: point)
+        flow_end_note(waits, 'outro')
+        waits
       end
 
       # Fades out and stops the named tracks or players (+names+, as #stop
@@ -594,7 +597,17 @@ module MB
         pb = session.arrangement.playback
         return unless pb && !pb.ended?
         at = pb.end_at(time || session.now)
-        puts "\e[2m#{what}: the flow ends at #{at} too\e[0m" unless Session.context&.batch
+        # (a scheduled block says nothing, nor does a line that waited: it said
+        # so when it was typed, #flow_end_note)
+        puts "\e[2m#{what}: the flow ends at #{at} too\e[0m" unless Session.context&.batch || Session.context&.source == :schedule
+      end
+
+      # Says of +entry+, an `outro` or `stop :all` (+what+) that waits for its
+      # bar, that the playing flow ends there too.
+      private def flow_end_note(entry, what)
+        pb = Session.current.arrangement.playback
+        return if pb.nil? || pb.ended? || Session.context&.batch
+        puts "\e[2m#{what}: the flow ends at #{entry.lands} too\e[0m"
       end
 
       # The one line #panic prints: players stopped, changes cancelled, and
@@ -944,14 +957,15 @@ module MB
       # Example (bin/sound.rb):
       #     master_gain -6.db
       #     master_gain.to_db   # => -6.0
-      #     master_gain -3.db, at: bar(17)
+      #     master_gain(-3.db, at: bar(17))
       #     master_gain 2.db, post: true   # after the master chain
       def master_gain(gain = nil, post: nil, at: nil, on: nil, in: nil)
         point = LaunchPoint.of(binding) or return nil
         session = Session.current
         gain = Decibels.typed_gain(gain, 'master_gain') if gain
-        time = Session.context&.time_for(session) unless session.old_points
-        if (point.given? || time) && !(gain.nil? && post.nil?)
+        # (a replayed take's line has a time too, where it was typed)
+        block = Session.context&.source == :schedule && Session.context.time_for(session) && !session.old_points
+        if (point.given? || block) && !(gain.nil? && post.nil?)
           return session_command(nil, label: 'master_gain', kind: :master_gain) { |s, t|
             s.change_master_gain(gain, post: post, at: point, start_time: point.given? ? nil : t)
           }
@@ -2126,9 +2140,10 @@ module MB
       # as the command +word+ on +subject+ (Session::LaterLines#later): the
       # command again without its point, which looks at what plays there.
       # +default+ is the command's own alignment (Session#launch_time).  Returns
-      # its journal entry, or nil for a line to run now.
+      # its journal entry, or nil for a line to run now: one near its bar, or
+      # with +on:+ alone (`undo on: :bar` is `undo`).
       def later_line(word, subject, point, default: nil, **options, &line)
-        return nil if !point.given? || point.on == :clip # (the clips playing now)
+        return nil if (point.at.nil? && point.offset.nil?) || point.on == :clip # (the clips playing now)
         session = Session.current
         session.later(word, subject, session.send(:launch_time, point, [], default: default), **options, &line)
       end

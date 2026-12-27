@@ -80,6 +80,17 @@ RSpec.describe(MB::Sound::Session::Opening, :aggregate_failures) do
     expect(steps(rendered('--from', '3', '--seek', '--bars', '2', &song))[0..1]).to eq(heard[0..1])
   end
 
+  it 'ends at --bars, lines that wait for a later bar included' do
+    heard = live('--bars', '1') { |_p|
+      MB::Sound.bpm 240
+      MB::Sound.bg :a, 0.25.constant, fade: 0
+      MB::Sound.bg :b, 0.5.constant, fade: 0, at: MB::Sound.bar(1, beat: 3.5)
+      MB::Sound.bg :c, 0.125.constant, fade: 0, at: MB::Sound.bar(3)
+      MB::Sound.outro at: MB::Sound.bar(5)
+    }
+    expect(steps(heard)).to eq([[0.25, 30000], [0.75, 18000]])
+  end
+
   it 'starts a flow on its first sample, with the lines around it' do
     song = ->(_p) {
       MB::Sound.bpm 240

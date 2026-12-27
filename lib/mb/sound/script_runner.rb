@@ -682,7 +682,7 @@ module MB
 
       # Stops the song at the end of bar +bars+ on the current session's
       # timeline (like a render with --bars): cancels anything still
-      # scheduled and stops every player, letting master effects ring out.
+      # scheduled or waiting for a later bar and stops every player, letting master effects ring out.
       def stop_after_bars(bars, from: 0r)
         session = Session.current
         t = session.transport
@@ -704,6 +704,9 @@ module MB
         session = Session.current
         session.schedule(pos, description: description, owner: :script) do
           session.reset_scheduler
+          # (and the lines that wait for a later bar: `bg :x, x, at: bar(9)`)
+          late = session.queued.select { |e| e.lands&.pos && e.lands.pos >= pos }
+          session.cancel_changes(*late.map(&:seq))
           MB::Sound.stop(:all, fade: 0)
         end
       end

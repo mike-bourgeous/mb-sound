@@ -339,6 +339,7 @@ module MB
         @output_chosen = !output.nil? && chosen
         @default = output && new(output: output, fade_in: DEFAULT_FADE_IN, fade_out: DEFAULT_FADE_OUT)
         @default&.begin_opening if opening # (a song file's opening lines go on: Opening)
+        @default
       end
 
       # Why the last .use_output couldn't change the output in place and

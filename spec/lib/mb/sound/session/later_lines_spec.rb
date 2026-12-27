@@ -150,11 +150,16 @@ RSpec.describe(MB::Sound::Session::LaterLines, :aggregate_failures) do
     expect([s.queued, s.scheduled]).to eq([[], []])
   end
 
-  it 'looks at once for a time within half a bar' do
+  it 'looks at once for a time within half a bar, and with on: alone' do
     line { bg :a, 0.5.constant, fade: 0 }
+    line { mute :a; undo on: :bar }
+    expect(s.undo_steps.map(&:label)).to eq(['bg :a'])
     e = line { outro fade: 0, in: 2.beats }
     expect(e.to_s).to match(/stop :a lands 1:3/)
     expect(line { outro fade: 0, at: bar(1, beat: 4) }.to_s).to eq('outro lands 1:4 (queued)')
+    line { undo; undo on: :now }
+    run(0.1)
+    expect(line { outro fade: 0, on: 4 }.to_s).to match(/stop :a lands 5:1/)
   end
 
   # A line runs half a bar ahead of its bar: what is typed after that it
@@ -215,6 +220,12 @@ RSpec.describe(MB::Sound::Session::LaterLines, :aggregate_failures) do
       new = [[0r, [0r], lines[0][2]], [0r, [4r], lines[1][2]], [0r, [7/4r], lines[2][2]]]
       expect(steps(replay(new, 6r, exact_points: true))[0..1]).to eq([[0.5, 84000], [0.75, 108000]])
       expect(MB::Sound::Take.new.send(:start_state)).to include(exact_points: true)
+    end
+
+    # (it made a change the take didn't have, and what followed took its landing)
+    it 'sets a plain master_gain as it was set live, and lands one with a time' do
+      lines = [[0r, [0r, 1r], 'master_gain 0.5; bg :a, 0.5.constant, fade: 0; master_gain 1, at: bar(2)'], [0r, [2r], 'bg :b, 0.25.constant, fade: 0, at: bar(3)']]
+      expect { expect(steps(replay(lines, 3r, exact_points: true))[0..2]).to eq([[0.25, 48000], [0.5, 48000], [0.75, 48000]]) }.not_to output.to_stderr
     end
   end
 

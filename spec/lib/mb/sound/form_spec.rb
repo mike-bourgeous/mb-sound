@@ -1120,8 +1120,9 @@ RSpec.describe(MB::Sound::Form) do
       setup_scenes(:a, :b)
       flow { a 2; b 2 }
       run(bar / 2)
-      expect { within { MB::Sound.outro(fade: 1, in: 1.bar) } }.to output(/outro|stop :all: the flow ends at 2:3 too/).to_stdout
-      data = run_bars(4)
+      expect { within { MB::Sound.outro(fade: 1, in: 1.bar) } }.to output(/outro: the flow ends at 2:3 too/).to_stdout
+      data = nil
+      expect { data = run_bars(4) }.not_to output(/the flow ends/).to_stdout # (once)
       expect(changes(data).map(&:last).uniq).not_to include(50) # (b never came in)
       expect(set.playback.history).to eq([:a])
       expect(set.playback.ended?).to eq(true)

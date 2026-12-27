@@ -25,8 +25,7 @@ module MB
     Help::Sheet.group :time do
       line('clip in eighths') { seq(C4, E4, G4).n8.loop }
       line { bpm 128; tempo 140, over: 4; meter 7, 8 }
-      line('in at bar 9') { bg :hat, hats, at: bar(9) }
-      line('several at bar 9') { at_bar(9) { go :drop; mute :pad } }
+      line('in at bar 9') { bg :hat, beat, at: bar(9) }
       line { every(4) { turn :cut, 300 } }
       line('locks to the beat') { 1.beat.hz.lfo.triangle }
     end

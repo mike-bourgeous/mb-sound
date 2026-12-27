@@ -82,7 +82,8 @@ RSpec.describe(MB::Sound::LaunchPoint) do
     {
       { at: MB::Sound.bar(2) } => 96000,
       { at: MB::Sound.bar(2, beat: 3), on: :now } => 96000 + 48000,
-      { at: MB::Sound.bar(2, beat: 3) } => 192000, # :bar, as without at:
+      { at: MB::Sound.bar(2, beat: 3) } => 96000 + 48000, # (a position is exact)
+      { at: MB::Sound.bar(2, beat: 3), on: :bar } => 192000,
       { at: MB::Sound.bar(1, beat: 4), on: :now } => 72000,
       { at: MB::Sound.bar(2), on: 1.n16 } => 96000,
       { at: MB::Sound.bar(1, beat: 4), on: 1.n16 } => 72000,
@@ -278,7 +279,7 @@ RSpec.describe(MB::Sound::LaunchPoint) do
       expect(within { MB::Sound.quant(2.beats) }).to eq(2.beats)
     end
 
-    it 'aligns Set tracks to their q: after in: or at: unless on: is given' do
+    it 'aligns Set tracks to their q: after in: unless on: is given, and lands them at at: exactly' do
       set = session.arrangement
       clip = MB::Sound.seq(MB::Sound::C3).n1.loop
       clip2 = MB::Sound.seq(MB::Sound::D3).n1.loop
@@ -300,7 +301,7 @@ RSpec.describe(MB::Sound::LaunchPoint) do
       session.cancel_changes(*session.queued.map(&:seq))
 
       within { MB::Sound.go(:one, at: MB::Sound.bar(2, beat: 2)) }
-      expect(session.queued(:a).map { |e| e.lands.pos }).to eq([4r])
+      expect(session.queued(:a).map { |e| e.lands.pos }).to eq([5/4r])
       expect(session.queued(:b).map { |e| e.lands.pos }).to eq([5/4r])
     end
   end

@@ -128,7 +128,7 @@ Most commands take a time, in a song and at the console alike:
 ```ruby
 bg :low, A1.saw.lp4(300).at(-14.db)
 stop :low, at: bar(3)
-master_gain -12.db, at: bar(5)
+master_gain(-12.db, at: bar(5))
 ```
 
 Blocks are for several changes at one bar, repeats, and code that looks at
