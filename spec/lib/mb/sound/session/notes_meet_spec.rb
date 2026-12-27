@@ -143,6 +143,19 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
     end
   end
 
+  # (a free wave kept the trigger it had dropped, which nothing read to its
+  # end: a synth played from a file rang on in silence for its ten seconds)
+  it 'ends with its clip, also with waves that no note restarts' do
+    m = MB::Sound
+    [1, 2].each do |voices|
+      s = m.seq(m::C3, m::G3).n16.synth(voices: voices) { |v| (v.hz.sine.free + v.hz.saw.reset(v.trigger)) * v.amp_env(0.001, 0.01, 0.5, 0.01) }
+      40.times { s.sample(480) }
+      GC.start
+      5.times { s.sample(480) }
+      expect(s.ended?).to eq(true), "#{voices} voices"
+    end
+  end
+
   it 'takes chords as they were: each voice strikes' do
     [0.99, 1, 1.2].each do |share|
       e = MB::Sound.synth(MB::Sound.seq([MB::Sound::C3, MB::Sound::E3], [MB::Sound::C3, MB::Sound::F3]).n8.legato(share), voices: 4) { |v| v.env(0.001, 0.02, 0.2, 0.01, gm: false) }

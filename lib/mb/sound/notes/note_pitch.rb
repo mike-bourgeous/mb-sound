@@ -117,6 +117,7 @@ module MB
           end
           @key_sync.destroy if @key_sync.respond_to?(:destroy)
           @key_sync = nil
+          @key_trigger = nil # (one that nobody reads never ends: Notes#ended?)
         end
       end
 
