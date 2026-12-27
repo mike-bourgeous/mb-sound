@@ -83,15 +83,15 @@ require 'mb/sound/dsl'
 song_script(bars: 8) do
   cutoff = tween(bar(1) => 300.hz, bar(5) => 3000.hz, bar(8) => 500.hz)
   bg :pad, seq(A2, A2, G2, F2).n1.loop.tone.saw.lp4(cutoff).at(-14.db)
-  at_bar(8) { outro fade: 1 }
+  outro fade: 1, at: bar(8)
 end
 ```
 
 With `bar`, starting or seeking anywhere finds the value of that bar.
-(A tempo change in the middle of a step isn't followed yet: the step keeps
-the time it began with.)  Without `bar`, the times count from where the
-sound starts: `tween(0 => 300.hz, 4 => 3000.hz)` opens over its first four
-bars.
+Without `bar`, the times count from where the sound starts: `tween(0 =>
+300.hz, 4 => 3000.hz)` opens over its first four bars.  Either way it goes
+with the song: when the tempo changes on the way, it still arrives on its
+bar.
 
 Now from the command line:
 

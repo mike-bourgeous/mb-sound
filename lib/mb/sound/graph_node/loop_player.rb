@@ -558,7 +558,7 @@ module MB
             @clock_rf = ctx.run_frame_of(time)
             if launch && @clock_launch != launch
               @clock_launch = launch
-              @clock_zero = c.position(ctx.run_frame_of(launch), ctx)
+              @clock_zero = c.run_position(ctx.run_frame_of(launch), ctx)
             end
           else
             @clock_rf ||= 0r
@@ -587,7 +587,7 @@ module MB
           phase = Numo::DFloat.zeros(count)
           step0 = nil
           last_inc = 0.0
-          c.pieces(a, a + count, ctx).each do |r0, r1, _pos0, step|
+          c.run_pieces(a, a + count, ctx).each do |r0, r1, _pos0, step|
             bp_rf, bp_pos, _ = c.breakpoint(r0, ctx)
             i0 = (r0 - a).to_i
             n = (r1 - r0).to_i

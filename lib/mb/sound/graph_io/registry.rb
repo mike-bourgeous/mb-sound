@@ -75,7 +75,7 @@ module MB
           'MB::Sound::Generative::Beats::Builder' => MB::Sound::Generative::Beats::Builder::NAMES.keys + %i[row euclid fill],
           'MB::Sound::Drums::Hit' => MB::Sound::Drums::Hit::METHODS - %i[knobs name machine],
           # Curve variants (Curve#to_ruby)
-          'MB::Sound::Curve' => %i[reverse in out in_out out_in],
+          'MB::Sound::Curve' => %i[reverse in out in_out out_in fit],
           # Probability scales (Generative::Value#to_ruby)
           'MB::Sound::Scale' => %i[weights],
           'MB::Sound::Generative::Chord' => %i[weights],

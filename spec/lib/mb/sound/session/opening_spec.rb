@@ -47,6 +47,23 @@ RSpec.describe(MB::Sound::Session::Opening, :aggregate_failures) do
     expect(steps(rendered)).to eq(expected)
   end
 
+  # (a tween counts from where it began on its clock; the wait isn't on any)
+  it 'begins tweens in bars, in seconds, and on a clock at bar 1, however long the lines take' do
+    moving = ->(_p) {
+      MB::Sound.bpm 240
+      MB::Sound.bg :a, MB::Sound.tween([0.0, 0.25], 2.bars, curve: :linear), fade: 0
+      sleep 0.2
+      MB::Sound.bg :b, MB::Sound.tween([0.0, 0.25], 2.seconds, curve: :linear), fade: 0
+      MB::Sound.bg :c, MB::Sound.tween([0.0, 0.25], 2.bars, curve: :linear).clocked(2.seconds), fade: 0
+      MB::Sound.stop :all, fade: 0, at: MB::Sound.bar(3)
+    }
+    played = live(&moving)
+    first = played.ne(0).where[0]
+    data = played[first...(first + 90_000)]
+    expect(data[47_999]).to be_within(1e-3).of(0.375)
+    expect((data - rendered(&moving)[0...90_000]).abs.max).to be < 1e-4
+  end
+
   context 'with a line that is slow to build' do
     let(:slow) { 0.4 } # (0.8 of its bars at 240 BPM: the next ones came in late)
 

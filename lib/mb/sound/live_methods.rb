@@ -33,6 +33,7 @@ module MB
         raise error unless live?
 
         warn "\e[33m#{error.class}: #{LiveMethods.sentence(error.message)}\e[0m (live mode: ignored)"
+        warn "\e[2m#{error.hint}\e[0m" if error.is_a?(Curve::Misread)
         nil
       end
 

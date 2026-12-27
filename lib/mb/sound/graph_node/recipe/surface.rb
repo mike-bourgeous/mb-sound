@@ -67,7 +67,7 @@ module MB
             },
             'MB::Sound::Sequence::Clip' => {
               reason: 'event readers, lineage, and text views (clips print through their recipes; #show is a Sequence::View, #to_grid a Sequence::DrumGrid)',
-              names: %i[show to_grid each edges edge_horizon pregenerate event_at event_before event_index events events_for length lineage rederive source stream value variations seed values value_at
+              names: %i[show to_grid each edges edge_horizon pregenerate event_at event_index events events_for length lineage rederive source stream value variations seed values value_at
                         controls control control_edges control_chase control_horizon param_nodes steered? steer_lead steer_units],
             },
             'MB::Sound::Sequence::Seq' => {
@@ -347,6 +347,8 @@ module MB
             record(MB::Sound::Sequence::Seq::Step, MB::Sound::Sequence::NoteMethods.public_instance_methods(false), key: MB::Sound::Sequence::Seq::Step)
 
             record(MB::Sound.singleton_class, Surface.top_level, key: :sound)
+            # (a value that makes a node: `Curve[0 => 0, 1 => 1, 2 => 0].lfo`)
+            record(MB::Sound::Curve, [:lfo])
             record(MB::Sound::Wavetable::KeyMap.singleton_class, [:zones], key: MB::Sound::Wavetable::KeyMap.singleton_class)
           end
 

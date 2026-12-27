@@ -36,7 +36,9 @@ module MB
     #   timeline (tempo LFOs, time limits, tempo-following loops), so a
     #   sleeper (an idle Synth lane, a drum voice) can't pause it; +:events+
     #   if it follows the timeline but only makes MIDI events, which wake
-    #   sleepers (clip sources, MIDI transforms); +false+ otherwise.
+    #   sleepers (clip sources, MIDI transforms); +:pure+ if its value is
+    #   the timeline's alone, so a sleeper loses nothing (Sequence::Tween:
+    #   the next frame asked for has its value); +false+ otherwise.
     # - +idle_check+: the name of a method answering "may I sleep now?"
     #   from the node's own state (true when nothing it holds will sound
     #   without a new input event): an envelope that finished, a sampler
@@ -84,7 +86,7 @@ module MB
     # +node_traits+ returning a Traits; .of asks it first.
     module NodeTraits
       MEMORY = %i[none short long].freeze
-      TIMELINE = [false, true, :events].freeze
+      TIMELINE = [false, true, :events, :pure].freeze
       CARRY = %i[none snapshot own adopt fresh].freeze
       KEYS = %i[memory timeline idle_check random slept wiring carry fresh].freeze
 

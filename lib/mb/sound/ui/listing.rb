@@ -212,7 +212,7 @@ module MB
           return [].freeze if s.clocks.empty?
           rf = s.run_frame
           s.clocks.map { |name, c|
-            pos = c.position(rf, s)
+            pos = c.run_position(rf, s)
             ClockInfo.new(name: name, what: c.describe.freeze, unit: c.unit, count: pos.floor + 1, phase: (pos - pos.floor).to_f)
           }.freeze
         rescue StandardError

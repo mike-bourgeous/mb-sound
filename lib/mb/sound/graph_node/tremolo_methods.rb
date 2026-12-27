@@ -55,7 +55,7 @@ module MB
         # start, spread over the seam, keeping the shape's own lines.
         SEAM_MODES = %i[line jump].freeze
 
-        # Wavetables of drawn shapes, by [points, seam] (see .drawn_table).
+        # Wavetables of drawn shapes, by [curve, seam] (see .drawn_table).
         @drawn = {}
         @drawn_lock = Mutex.new
 
@@ -84,12 +84,12 @@ module MB
         #            random value each cycle, glided to along an S-curve
         #            over the whole cycle, so no steps; needs a fixed rate:
         #            Hz, a Pitch, a musical length, or a Length), or a
-        #            drawn shape: an Array of [x, y]
-        #            points, x the position in the cycle (0..1, rising; two
-        #            points at one x make a jump) and y the level (-1 the
-        #            trough, 1 unity), joined by straight lines (in dB with
-        #            `law: :db`) and wrapping from the last point to the
-        #            first (see .drawn_table).
+        #            drawn shape, a curve by its points (`Curve[0 => 1, 0.25
+        #            => [1, -1], 1 => -1]`, Curve::Points): x the position in
+        #            the cycle (0..1; a pair makes a jump) and the level
+        #            there (-1 the trough, 1 unity), joined by straight lines
+        #            (in dB with `law: :db`) or the curve's own shapes, from
+        #            the last point to the first too (see .drawn_table).
         # +:phase+ - Starting phase in cycles (or a Phase); a tempo LFO keeps
         #            that offset from the timeline.  Every shape is at its
         #            middle rising at phase 0, as in Notes#lfo, except drawn
@@ -139,8 +139,8 @@ module MB
         # Examples (bin/sound.rb):
         #     play 220.hz.saw.at(-12.db).tremolo(5, depth: 12.db)
         #     play 220.hz.saw.at(-12.db).tremolo(1.n8, shape: :square, depth: 0, law: :linear, smooth: 3.ms)
-        #     play 110.hz.saw.at(-12.db).trem(1.n16, shape: [[0, 1], [0.25, -1], [1, -1]])   # a gate on each 16th
-        #     play 110.hz.saw.at(-12.db).trem(1.n8, shape: [[0, -1], [0.5, 1], [1, 0]], seam: true, seam_mode: :jump)   # the jump at the wrap smoothed out
+        #     play 110.hz.saw.at(-12.db).trem(1.n16, shape: Curve[0 => 1, 0.25 => -1, 1 => -1])   # a gate on each 16th
+        #     play 110.hz.saw.at(-12.db).trem(1.n8, shape: Curve[0 => -1, 0.5 => 1, 1 => 0], seam: true, seam_mode: :jump)   # the jump at the wrap smoothed out
         #     play keys.tremolo(1.bar, stereo_phase: 0.5, depth: 24.db, shape: :triangle)   # auto-pan
         #     play pad.tremolo(1.n4, depth: 0, law: 0.3)        # a full cut, 30% of the way from linear to dB
         #     play pad.tremolo(1.n4, depth: 0, law: :bounce)    # the gain bounces up off the trough
@@ -152,12 +152,12 @@ module MB
           phase = GraphNode.build_setting(phase)
           stereo_phase = GraphNode.build_setting(stereo_phase)
           seam = TremoloMethods.seam_cycles(GraphNode.build_setting(seam), rate)
+          shape = TremoloMethods.old_shape(shape) if shape.is_a?(Array)
           drawn = TremoloMethods.drawn?(shape)
-          shape = shape.map { |p| p.is_a?(Array) ? p.map { |v| GraphNode.build_setting(v) } : p } if drawn
           wave = drawn ? nil : TremoloMethods.shapes.fetch(shape) {
-            raise ArgumentError, "tremolo shape: is one of #{TremoloMethods.shapes.keys.map(&:inspect).join(', ')} or an Array of [x, y] points (got #{shape.inspect})"
+            raise ArgumentError, "tremolo shape: is one of #{TremoloMethods.shapes.keys.map(&:inspect).join(', ')} or a curve drawn by its points, Curve[0 => 1, 0.25 => -1, 1 => -1] (got #{shape.inspect})"
           }
-          raise ArgumentError, 'tremolo seam: is for drawn shapes (an Array of [x, y] points)' if seam && !drawn
+          raise ArgumentError, 'tremolo seam: is for drawn shapes (Curve[0 => 1, 0.25 => -1, 1 => -1])' if seam && !drawn
           unless SEAM_MODES.include?(seam_mode)
             raise ArgumentError, "tremolo seam_mode: is #{SEAM_MODES.map(&:inspect).join(' or ')} (got #{seam_mode.inspect})"
           end
@@ -272,9 +272,33 @@ module MB
           end
         end
 
-        # True if +shape+ is a drawn shape (an Array of points).
+        # True if +shape+ is a drawn shape (a curve by its points).
         def self.drawn?(shape)
-          shape.is_a?(Array)
+          shape.is_a?(MB::Sound::Curve) && !shape.points.nil?
+        end
+
+        # +shape+, an Array of [x, y] points, as the curve it is: how drawn
+        # shapes were written before GraphIO::FORMATS :point_curves.  It plays,
+        # since old takes have it, saves and prints as the curve
+        # (Recipe.note_drawn_shape), and warns once per calling line with the
+        # curve to write; loaders translate it before it gets here.
+        def self.old_shape(shape)
+          curve = curve_of_rows(shape)
+          unless Session.context&.replaying?
+            Internal.warn_once_per_site(:tremolo_points, "a drawn tremolo shape is a curve by its points now: shape: #{curve.inspect}")
+          end
+          curve
+        end
+
+        # The curve through +rows+ of [x, y] points (two rows at one x are a
+        # jump).
+        def self.curve_of_rows(rows)
+          if rows.any? && rows.all? { |r| r.is_a?(Array) && r.length == 2 }
+            # (a level in dB there was its gain, a number like the others)
+            rows = rows.map { |r| r.map { |v| v.is_a?(Decibels) ? v.to_f : v } }
+            return MB::Sound::Curve[MB::Sound::Curve::Points.from_rows(rows)]
+          end
+          raise ArgumentError, "A drawn tremolo shape is a curve by its points, shape: Curve[0 => 1, 0.25 => -1, 1 => -1] (got #{rows.inspect})"
         end
 
         # Raises unless +rate+ is a rate #tremolo takes.
@@ -325,34 +349,31 @@ module MB
           smooth ? mod.smooth(smooth) : mod
         end
 
-        # The value of drawn shape +points+ (see #tremolo's +:shape+) at
+        # The value of drawn shape +curve+ (see #tremolo's +:shape+) at
         # +x+ cycles (any number; the shape repeats every cycle): the
-        # straight line between the points around +x+, wrapping from the
-        # last point to the first.  At two points sharing an x (a jump),
-        # +side+ :right (default) gives the value after the jump, :left the
-        # one before.  Exactly at a cycle's start a shape whose first and
-        # last values differ jumps too (x = 0 and x = 1 are one place).
-        def self.drawn_value(points, x, side: :right)
-          pts = points
+        # curve's, and from its last point to its first a cycle later a
+        # straight line.  At a jump, +side+ :right (default) gives the value
+        # after it, :left the one before.  Exactly at a cycle's start a shape
+        # whose first and last values differ jumps too (x = 0 and x = 1 are
+        # one place).
+        def self.drawn_value(curve, x, side: :right)
           x -= x.floor
-          # the points around one cycle, with the last point a cycle before
-          # and the first a cycle after
-          ext = [[pts[-1][0] - 1, pts[-1][1]], *pts, [pts[0][0] + 1, pts[0][1]]]
-          if side == :right
-            i = ext.rindex { |(px, _)| px <= x }
-          else
-            i = ext.index { |(px, _)| px >= x }
-            i = i.nil? ? ext.length - 1 : i
-            return ext[i][1] if ext[i][0] == x
-            i -= 1
-          end
-          x0, y0 = ext[i]
-          x1, y1 = ext[i + 1]
-          return y0 if x1 == x0
-          y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+          first = curve.rows[0]
+          last = curve.rows[-1]
+          return curve.value(x, side: side) if x >= first[0] && (x < last[0] || (x == last[0] && side == :left))
+          wrapping(first, last, x)
         end
 
-        # The value of drawn shape +points+ at +x+ with the seam blended
+        # The line from point +last+ to point +first+ a cycle later, at +x+
+        # after the one or before the other.
+        def self.wrapping(first, last, x)
+          before = x < first[0]
+          from = before ? last[0] - 1 : last[0]
+          width = (before ? first[0] : first[0] + 1) - from
+          width == 0 ? last[2] : last[2] + (first[1] - last[2]) * (x - from) / width
+        end
+
+        # The value of drawn shape +curve+ at +x+ with the seam blended
         # over +seam+ cycles (see #tremolo's +:seam+ and +:seam_mode+):
         # within seam / 2 of the cycle's start, with +mode+ :line the
         # straight line from the shape's value at 1 - seam / 2 to its value
@@ -360,65 +381,58 @@ module MB
         # the jump J between its last value (just before x = 1) and its
         # first (at x = 0): -J (x - (1 - h)) / seam before the wrap and
         # J (h - x) / seam after it (h = seam / 2), within -1..1.
-        def self.seamed_value(points, x, seam, side: :right, mode: :line)
-          return drawn_value(points, x, side: side) if seam.nil? || seam == 0
+        def self.seamed_value(curve, x, seam, side: :right, mode: :line)
+          return drawn_value(curve, x, side: side) if seam.nil? || seam == 0
 
           h = seam / 2.0
           x -= x.floor
-          return drawn_value(points, x, side: side) if x >= h && x <= 1 - h
+          return drawn_value(curve, x, side: side) if x >= h && x <= 1 - h
 
           if mode == :jump
-            jump = end_value(points) - drawn_value(points, 0.0, side: :right)
+            jump = end_value(curve) - drawn_value(curve, 0.0, side: :right)
             ramp = x < h ? jump * (h - x) / seam : -jump * (x - (1 - h)) / seam
-            return (drawn_value(points, x, side: side) + ramp).clamp(-1.0, 1.0)
+            return (drawn_value(curve, x, side: side) + ramp).clamp(-1.0, 1.0)
           end
 
-          a = drawn_value(points, 1 - h, side: :left)
-          b = drawn_value(points, h, side: :right)
+          a = drawn_value(curve, 1 - h, side: :left)
+          b = drawn_value(curve, h, side: :right)
           t = x < h ? x + h : x - (1 - h)
           a + (b - a) * t / seam
         end
 
-        # The value of drawn shape +points+ just before the end of the cycle
-        # (x = 1 approached from below): the first point at x = 1, or the
-        # wrapping line from the last point toward the first's next cycle.
-        def self.end_value(points)
-          at_end = points.find { |(px, _)| px >= 1.0 }
-          return at_end[1] if at_end
-          x0, y0 = points[-1]
-          x1 = points[0][0] + 1
-          y1 = points[0][1]
-          x1 == x0 ? y0 : y0 + (y1 - y0) * (1.0 - x0) / (x1 - x0)
+        # The value of drawn shape +curve+ just before the end of the cycle
+        # (x = 1 approached from below).
+        def self.end_value(curve)
+          first = curve.rows[0]
+          last = curve.rows[-1]
+          last[0] == 1 ? last[1] : wrapping(first, last, 1.0)
         end
 
-        # Checks drawn shape +points+ and returns them as frozen [x, y]
-        # Float pairs.
-        def self.check_points(points)
-          raise ArgumentError, 'A drawn tremolo shape needs at least one [x, y] point' if points.empty?
+        # Drawn shape +curve+ as one cycle of plain numbers (a stretched one:
+        # Curve::Points#fit).
+        def self.drawn_cycle(curve)
+          whole = curve.fit? || curve.x_unit || curve.unit || curve.domain.begin < 0 || curve.domain.end > 1
+          return MB::Sound::Curve::Reading.cycle(curve, call: :tremolo, at: :shape, values: -1.0..1.0) if whole
+          curve.shaped? ? curve.cycle : curve # (a straight way back is .drawn_value's)
+        end
 
-          pts = points.map do |p|
-            unless p.is_a?(Array) && p.length == 2 && p.all? { |v| v.is_a?(Numeric) && v.real? && v.finite? }
-              raise ArgumentError, "A drawn tremolo shape is [x, y] points of numbers (got #{p.inspect})"
-            end
-            x, y = p.map(&:to_f)
+        # Checks drawn shape +curve+.
+        def self.check_points(curve)
+          curve.rows.each do |x, *y|
             raise ArgumentError, "Drawn tremolo points have x from 0 to 1 (a position in the cycle; got #{x})" unless x >= 0 && x <= 1
-            raise ArgumentError, "Drawn tremolo points have y from -1 (the trough) to 1 (unity; got #{y})" unless y >= -1 && y <= 1
-            [x, y].freeze
+            y.each { |v| raise ArgumentError, "Drawn tremolo points have y from -1 (the trough) to 1 (unity; got #{v})" unless v >= -1 && v <= 1 }
           end
-          pts.each_cons(2) do |(a, _), (b, _)|
-            raise ArgumentError, "Drawn tremolo points go left to right (x #{b} after #{a})" if b < a
-          end
-          pts.freeze
+          curve
         end
 
-        # The cycle Wavetable of drawn shape +points+ (see #tremolo's
+        # The cycle Wavetable of drawn shape +curve+ (see #tremolo's
         # +:shape+ and +:seam+): DRAWN_SIZE samples of the shape (the value
         # after any jump), unfiltered (no levels) and read with linear
         # interpolation, so the lines stay straight and a jump takes one
         # table step (1/16000 of a cycle).  Kept per shape, seam, and seam
         # +mode+ (SEAM_MODES).
-        def self.drawn_table(points, seam: nil, mode: :line)
-          pts = check_points(points)
+        def self.drawn_table(curve, seam: nil, mode: :line)
+          curve = check_points(drawn_cycle(curve))
           seam = nil if seam == false || seam == 0
           unless seam.nil? || (seam.is_a?(Numeric) && seam.real? && seam > 0 && seam <= 1)
             raise ArgumentError, "tremolo seam: is a fraction of a cycle (0..1), true or :auto (about 3 ms), a Length, or nil (got #{seam.inspect})"
@@ -426,7 +440,7 @@ module MB
           seam = seam&.to_f
           raise ArgumentError, "tremolo seam_mode: is #{SEAM_MODES.map(&:inspect).join(' or ')} (got #{mode.inspect})" unless SEAM_MODES.include?(mode)
           mode = :line if seam.nil? # (no seam, one table)
-          key = [pts, seam, mode].freeze
+          key = [curve, seam, mode].freeze
           @drawn_lock.synchronize do
             if (t = @drawn.delete(key))
               return @drawn[key] = t
@@ -434,7 +448,7 @@ module MB
           end
 
           n = DRAWN_SIZE
-          data = Numo::SFloat.cast(Array.new(n) { |i| seamed_value(pts, i / n.to_f, seam, mode: mode) })
+          data = Numo::SFloat.cast(Array.new(n) { |i| seamed_value(curve, i / n.to_f, seam, mode: mode) })
           table = MB::Sound::Wavetable.from_samples(data, mips: false, interpolation: :linear, align: false, name: 'tremolo shape')
 
           @drawn_lock.synchronize do

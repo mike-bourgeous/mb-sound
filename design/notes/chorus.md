@@ -8,7 +8,7 @@
 
 - `sig.chorus(:juno1 | :juno2 | :juno12 | :lush, rate:, depth:, mix:, bbd: false)` (alias `juno_chorus`) returns a stereo bundle from mono input.
 - Code `lib/mb/sound/graph_node/chorus.rb` and `chorus_nodes.rb` (self-contained); spec `spec/lib/mb/sound/graph_node/chorus_spec.rb`; help `help :effects`.
-- `sig.tremolo(5, depth: 12.db)`, `tremolo(1.n8, shape: :square, depth: 0, law: :linear, smooth: 3.ms)`, `trem(1.n16, shape: [[0, 1], [0.25, -1], [1, -1]], seam: true)` (= `seam: :auto`, about 3 ms; `seam: 5.ms`, `seam: 0.1` a fraction of a cycle), `tremolo(1.bar, stereo_phase: 0.5)` (auto-pan), `tremolo(1.n4, depth: 0, law: 0.3)` (a blend, 0 linear to 1 dB) or `law: :sqrt` (any Curve), `shape: :smooth_random`; code `lib/mb/sound/graph_node/tremolo.rb` (the node) and `tremolo_methods.rb` (the DSL, LFOs, drawn tables); spec `spec/lib/mb/sound/graph_node/tremolo_spec.rb`; help `help :tremolo`, `help :effects`.
+- `sig.tremolo(5, depth: 12.db)`, `tremolo(1.n8, shape: :square, depth: 0, law: :linear, smooth: 3.ms)`, `trem(1.n16, shape: Curve[0 => 1, 0.25 => -1, 1 => -1], seam: true)` (= `seam: :auto`, about 3 ms; `seam: 5.ms`, `seam: 0.1` a fraction of a cycle), `tremolo(1.bar, stereo_phase: 0.5)` (auto-pan), `tremolo(1.n4, depth: 0, law: 0.3)` (a blend, 0 linear to 1 dB) or `law: :sqrt` (any Curve), `shape: :smooth_random`; code `lib/mb/sound/graph_node/tremolo.rb` (the node) and `tremolo_methods.rb` (the DSL, LFOs, drawn tables); spec `spec/lib/mb/sound/graph_node/tremolo_spec.rb`; help `help :tremolo`, `help :effects`.
 
 The summary block above feeds the generated index (`design/notes/README.md`, `rake docs:index`).  Update it when behavior changes.
 

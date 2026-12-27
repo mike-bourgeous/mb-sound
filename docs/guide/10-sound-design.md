@@ -40,6 +40,67 @@ Things to put in a voice:
 - Movement: `4.hz.lfo.at(-0.1..0.1)` is a slow wave you can add to a
   pitch or a cutoff; `v.mod` is the keyboard's mod wheel.
 
+## Drawing a curve
+
+A curve is drawn by its points, each an x and the value there.  `.lfo`
+plays one again and again, here in frequencies for the filter and once a
+bar:
+
+<!-- check: bars=2 -->
+```ruby
+wob = Curve[0 => 200.hz, 0.2 => 3000.hz, 0.6 => 600.hz, 1 => 200.hz]
+bg :lead, A1.saw.at(-16.db).lp4(wob.lfo(1.bar), resonance: 0.4)
+```
+
+`plot wob` shows it.  Between the points it goes straight.  Add `curve:
+:through` after them for a smooth line through every one, or `curve:
+:hold` for steps, which on a filter is the pattern-controlled filter of
+a lot of techno.  A shape in a point is for the way from there to the next:
+`0.2 => [3000.hz, :hold]`.
+
+The x can have units too, and then the curve says itself how long it is:
+
+<!-- check: bars=2 -->
+```ruby
+wob = Curve[0 => 200.hz, 1.beat => [3000.hz, :fast], 3.beats => [600.hz, :hold], 1.bar => 200.hz]
+bg :lead, A1.saw.at(-16.db).lp4(wob.lfo, resonance: 0.4)
+```
+
+Read fast enough, a curve is a sound.  `wavetable` plays it as one cycle
+of an oscillator:
+
+<!-- check: bars=1 -->
+```ruby
+wave = Curve[0 => 0, 0.1 => 1, 0.4 => -0.4, 0.6 => 0.7, 0.8 => -1, curve: :through]
+bg :lead, A1.wavetable(wave).at(-16.db)
+```
+
+The same kind of curve says how much a setting follows the keys, its x
+in notes.  This filter closes quickly below C4 and barely opens above:
+
+<!-- check: bars=2 -->
+```ruby
+track(:lead) { |c|
+  c.synth(voices: 4) { |v|
+    v.hz.saw.at(-15.db).lp4(v.keytrack.around(1200.hz, 2.oct, curve: Curve[C2 => -1, C4 => 0, C6 => 0.2])) * v.amp_env
+  }
+}
+bg :lead, seq(A1, A2, A3, A4, A5, A4, A3, A2).n8.loop
+```
+
+If you give a curve to something that can't read its units, the console
+says so, and shows the same line with `.fit`, which stretches the curve
+over what is there.  A sweep of eight bars can be under your hand:
+
+<!-- check: bars=1 -->
+```ruby
+knob :scrub, 0.3
+open = Curve[0 => 200.hz, 8.bars => 6000.hz]
+bg :lead, A1.saw.at(-16.db).lp4(knob(:scrub).aease(open.fit))
+```
+
+`help :curves` has more: jumps, tremolos, and distortion you draw.
+
 ## Seeing inside a sound
 
 `draw(waves: true)` draws a sound as its modules, each one a scope, all

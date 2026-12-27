@@ -660,11 +660,18 @@ module MB
       end
 
       # The console's text for +e+: #summary for short errors, else a
-      # backtrace without the console's frames; colored if +color+.
-      def console(e, color: ColorPolicy.color?($stdout))
+      # backtrace without the console's frames; colored if +color+.  A curve
+      # that the call can't read (Curve::Misread) has a dim line more, the call
+      # as it would do, made from +code+, the line that was typed.
+      def console(e, color: ColorPolicy.color?($stdout), code: nil)
         text = if short?(e)
                  line = summary(e)
-                 color ? colorize(line) : line
+                 line = color ? colorize(line) : line
+                 if e.is_a?(Curve::Misread)
+                   hint = e.hint(code)
+                   line = "#{line}\n#{color ? "\e[2m#{hint}\e[0m" : hint}"
+                 end
+                 line
                else
                  trace = MB::U.color_trace(e, exclude: CONSOLE_FRAMES)
                  _, suggestions = message_and_suggestions(e)

@@ -146,6 +146,51 @@ RSpec.describe(MB::Sound::Gesture, :aggregate_failures) do
     end
   end
 
+  describe 'a shape in a key, for the way from it' do
+    it 'shapes that segment, beside curve: for the others, and prints as typed' do
+      g = described_class.from_hash({ 0 => [0.0, :hold], 1 => [1.0, :linear], 2 => 0.0, 3 => [1.0, :fast] }, curve: :quad, per_sample: 1/100r, rate: 100)
+      at = ->(f) { g.value_at(f, spec).round(6) }
+      expect([50, 100, 150, 200, 250, 300].map(&at)).to eq([0, 1, 0.5, 0, 0.25, 1])
+      expect(g.to_ruby(:x, per_sample: 1/100r, rate: 100)).to eq('turn :x, 0 => [0, :hold], 1.n1 => [1, :linear], 2.n1 => 0, 3.n1 => [1, :fast], curve: :quad')
+      # (:through, or :spline, is what keys do unasked)
+      plain = described_class.new([[0, 0.1], [100, 0.5], [200, 0.6]])
+      named = described_class.new([[0, 0.1], [100, 0.5], [200, 0.6]], shapes: [:spline, :through, nil])
+      (0..200).step(7) { |f| expect(named.value_at(f, spec)).to be_within(1e-12).of(plain.value_at(f, spec)) }
+      expect(plain.shapes).to be_nil
+      expect { described_class.from_hash({ 0 => [0, 1] }, per_sample: 1, rate: 1) }.to raise_error(ArgumentError, /point of a turn is a value, or a value with the shape/)
+    end
+
+    it 'waits for a first key later on, as steps do, and takes :through for what it does unasked' do
+      ys = ['', '[0.5, :linear]'].map do |shaped|
+        s = new_session
+        MB::Sound::Session.with_context(session: s) do
+          MB::Sound.knob(:x, 0.3)
+          s.add(MB::Sound.knob(:x) * 1, name: :x)
+          MB::Sound.turn(:x, 1.n16 => (shaped.empty? ? 0.5 : [0.5, :linear]), 1.n8 => 0.9, curve: :step)
+        end
+        SpecBuffers.join(Array.new(10) { s.process_buffer[0].dup })
+      end
+      expect(ys.map { |y| y[5000].round(5) }).to eq([0.3, 0.3])
+      expect(described_class.new([[0, 0.1], [9, 0.5], [20, 1.0]], curve: :spline).curve).to be_nil
+    end
+
+    it 'plays from turn, in the knob\'s units, the same at any buffer size' do
+      runs = [800, 367].map do |size|
+        s = new_session
+        MB::Sound::Session.with_context(session: s) do
+          MB::Sound.knob(:cut, 200, range: 100..1600, curve: :exp, unit: 'Hz')
+          s.add(MB::Sound.knob(:cut) * 1, name: :x)
+          MB::Sound.turn(:cut, 0 => [200.hz, :hold], 1.n8 => [800.hz, :linear], 1.n4 => 200.hz)
+        end
+        out = []
+        out << s.process_buffer(size)[0].dup while out.sum(&:length) < 26_000
+        SpecBuffers.join(out)[0...26_000]
+      end
+      expect(runs[1]).to eq(runs[0])
+      expect(runs[0].to_a.values_at(6000, 12_000, 18_000, 24_000).map(&:round)).to eq([200, 800, 400, 200])
+    end
+  end
+
   describe 'recorded gestures' do
     # A held gesture on a knob in the mix, committed as one line.
     def perform(s, take, steps)

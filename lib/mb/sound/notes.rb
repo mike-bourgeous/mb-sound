@@ -770,8 +770,9 @@ module MB
       # name, 2026-12-19).  The same node every call.
       #
       #     v.hz.saw.lp4(v.keytrack.around(800.hz, 0.5.oct))   # half an octave per octave
+      #     v.hz.saw.lp4(v.keytrack.around(800.hz, 1.oct, curve: Curve[C2 => -1, C4 => 0, C6 => 0.5]))   # and a curve over the keys
       def keytrack
-        memo(:key_octaves) { ((number - 60.0) * (1.0 / 12)).named('key octaves') }
+        memo(:key_octaves) { MB::Sound::Curve::Reading.mark(((number - 60.0) * (1.0 / 12)).named('key octaves'), :key) }
       end
 
       # A filter cutoff in Hz following the notes (a Notes::Cutoff), for

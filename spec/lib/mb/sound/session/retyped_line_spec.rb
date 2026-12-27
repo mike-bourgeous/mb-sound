@@ -108,7 +108,7 @@ RSpec.describe("A playing track's line typed again", :aggregate_failures) do
 
   # (a build knob's rebuild makes the block's own clips again as well)
   it "plays a build knob's new number in a tween, and a cue's copy the new line's" do
-    ends = ->(p, name) { p.session.timeline_nodes_of(name).grep(s::MIDI::ClipSource).map { |n| n.clip.events.last.value.round(3) } }
+    ends = ->(p, name) { p.session.timeline_nodes_of(name).grep(s::Sequence::Tween).map { |n| n.curve.rows.last[1].round } }
     tween = ->(hz) { s.track(:x) { |c| voice.(c).lp4(s.tween([300.hz, hz.is_a?(Numeric) ? hz.hz : s::GraphNode.build_value(hz).hz], 4.bars)) } }
     play(2) do |p|
       s.knob(:end, 3000, range: 100..9000)
@@ -117,7 +117,7 @@ RSpec.describe("A playing track's line typed again", :aggregate_failures) do
       p.to(1.2)
       s.turn(:end, 6000)
       p.to(2.5)
-      expect(ends.(p, :x)).to include(Math.log2(6000).round(3))
+      expect(ends.(p, :x)).to eq([6000])
     end
     play(2) do |p|
       tween.(3000)
@@ -125,7 +125,7 @@ RSpec.describe("A playing track's line typed again", :aggregate_failures) do
       p.to(1.2)
       tween.(6000)
       p.to(2.5)
-      expect(ends.(p, s::Session::Name.cue(:x))).to include(Math.log2(6000).round(3))
+      expect(ends.(p, s::Session::Name.cue(:x))).to eq([6000])
     end
   end
 

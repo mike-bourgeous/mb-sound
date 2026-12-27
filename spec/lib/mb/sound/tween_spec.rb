@@ -566,4 +566,91 @@ RSpec.describe('Tweens (MB::Sound.tween, Clip#tween, smooth(curve:))') do
       expect { MB::Sound::TimelineInterpolator.new([{ time: 0, data: [0], blend: :wobble }]) }.to raise_error(/blend/)
     end
   end
+
+  # Curve::Reading's row for `tween(curve)`: bars where x is plain, or the
+  # lengths or seconds it was drawn in; it holds its ends, or goes round.
+  describe 'along a drawn curve' do
+    def ruby(code) = MB::Sound.module_eval(code, 'typed.rb', 1)
+
+    # Its samples over +seconds+, and curve.at of where a 120 bpm song in 4/4 is
+    # at each one's end (+unit+: what 1 of x is, in seconds), away from jumps.
+    def compare(curve, seconds, unit, round: false, **options)
+      c = ruby(curve)
+      out = MB::Sound.tween(c, loop: round, **options).then { |t| Numo::DFloat.cast(Numo::SFloat.zeros((seconds * 480).to_i * 100).tap { |o| (o.length / 480).times { |i| o[(i * 480)...((i + 1) * 480)] = t.sample(480) } }) }
+      x = (Numo::DFloat.new(out.length).seq + 1) / 48000 / unit
+      want = c.at(x, round: round)
+      near = (c.at(x + 1e-4, round: round) - c.at(x - 1e-4, round: round)).abs.gt(0.05 * c.extent[1].abs) # (a jump)
+      expect(near.count_1).to be < out.length / 100
+      ((out - want).abs / c.extent.map(&:abs).max)[~near].max
+    end
+
+    it 'is curve.at(where the song is), in what its x were drawn in' do
+      expect(compare('Curve[0 => 0.2, 1 => [0.9, :fast], 2 => 0.4]', 5, 2)).to be < 2e-6
+      expect(compare('Curve[0 => 200.hz, 0.5 => 4000.hz, 1.5 => 300.hz, curve: :through]', 4, 2)).to be < 2e-6
+      expect(compare('Curve[0 => 200.hz, 2.beats => 4000.hz, 1.bar => 300.hz]', 3, 2)).to be < 2e-6 # (1.bar is a whole note)
+      expect(compare('Curve[0 => 0.1, 0.7.seconds => [0.8, 0.3, :smooth], 2.seconds => 1]', 3, 1)).to be < 2e-6
+      expect(compare('Curve[0.5 => -20.db, 1 => 0.db]', 3, 2)).to be < 2e-6 # (its first value until its first point)
+    end
+
+    it 'counts lengths in whole notes, and follows a tempo with them; seconds stay' do
+      c = ruby('Curve[0 => 0, 1.bar => 1]')
+      s = ruby('Curve[0 => 0, 2.seconds => 1]')
+      [[60, 0.25, 0.5], [120, 0.5, 0.5], [240, 1.0, 0.5]].each do |bpm, bars, seconds|
+        MB::Sound.bpm(bpm)
+        expect(MB::Sound.tween(c).sample(48_000)[-1]).to be_within(1e-6).of(bars)
+        expect(MB::Sound.tween(s).sample(48_000)[-1]).to be_within(1e-6).of(seconds)
+      end
+    ensure
+      MB::Sound.bpm(120)
+    end
+
+    it 'goes round with loop:, with a jump where its ends differ, the last stretch beside the first' do
+      expect(compare('Curve[0 => 0.2, 0.25 => 0.9, 0.5 => 0.4]', 5, 2, round: true)).to be < 2e-6
+      expect(compare('Curve[0.1 => 0.2, 0.25 => 0.9, 0.5 => 0.4]', 5, 2, round: true)).to be < 2e-6
+      expect(compare('Curve[0 => 0.2, 0.1 => 0.9, 0.3 => 0.4, 0.5 => 0.2, curve: :through]', 5, 2, round: true)).to be < 2e-6
+      expect { ruby('tween(Curve[-1 => 0, 1 => 1], loop: true)') }.to raise_error(ArgumentError, /goes from 0 to a last x/)
+    end
+
+    it 'stretches one that says .fit over the length beside it' do
+      a = ruby('tween(Curve[C2 => 200.hz, C3 => 900.hz, C6 => 400.hz].fit, over: 1.bar)').sample(120_000).dup
+      b = ruby('tween(Curve[0 => 200.hz, 0.25 => 900.hz, 1 => 400.hz])').sample(120_000)
+      expect((a - b).abs.max).to be < 1e-3
+      a = ruby('tween(Curve[0 => 0, 8 => 1].fit, over: 0.5.seconds)').sample(24_000)
+      expect(a[-1]).to be_within(1e-6).of(1)
+      expect(a[11_999]).to be_within(1e-6).of(0.5)
+      # (its own times are what it plays without a length)
+      expect(ruby('tween(Curve[0 => 0, 0.25 => 1].fit)').sample(12_000)[-1]).to be_within(1e-6).of(0.5)
+    end
+
+    it 'refuses what it can\'t read, with the call that works' do
+      refused = lambda do |code|
+        ruby(code) && nil
+      rescue MB::Sound::Curve::Misread => e
+        e.hint(code)[/: (.*)/m, 1]
+      end
+      {
+        'tween(Curve[C2 => 0, C4 => 1])' => 'tween(Curve[C2 => 0, C4 => 1].fit, over: 8.bars)',
+        'tween(Curve[-60.db => 0, 0.db => 1], loop: true)' => 'tween(Curve[-60.db => 0, 0.db => 1].fit, loop: true, over: 8.bars)',
+        'tween(Curve[0 => 0, 1 => 1], over: 4.bars)' => 'tween(Curve[0 => 0, 1 => 1].fit, over: 4.bars)',
+      }.each do |code, hint|
+        expect(refused.(code)).to eq(hint)
+        expect(ruby(hint)).to be_a(MB::Sound::Sequence::Tween)
+      end
+      begin
+        ruby('tween(Curve[C2 => 0, C4 => 1])')
+      rescue MB::Sound::Curve::Misread => e
+        expect(e.message).to include('notes').and include('a tween reads bars or seconds')
+        expect(e.hint).to end_with(': tween(Curve[C2 => 0, C4 => 1].fit, over: 8.bars)')
+      end
+      expect { ruby('tween(Curve[C2 => 0, C4 => 1].fit)') }.to raise_error(ArgumentError, /over: 8\.bars/)
+      expect { ruby('tween(Curve[0 => 0, 1 => 1], 1.bar)') }.to raise_error(ArgumentError, /curve\.fit, over: 1\.bar/)
+      expect { ruby('tween(Curve[0 => 0, bar(3) => 1])') }.to raise_error(ArgumentError, /for the song's own bar numbers: tween/)
+    end
+
+    it 'makes the tables of its shapes before it plays' do
+      t = ruby('tween(Curve[0 => 0.2, 0.31 => 0.9, 0.62 => 0.35, curve: :through])')
+      allow_any_instance_of(MB::Sound::Curve).to receive(:map).and_raise('a table was made while it played')
+      expect(t.sample(48_000).max).to be_within(1e-3).of(0.9)
+    end
+  end
 end

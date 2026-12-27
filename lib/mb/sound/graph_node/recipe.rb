@@ -345,11 +345,19 @@ module MB
 
             call.seq = next_seq
             note(called, call, result)
+            note_drawn_shape(call) if call.kwargs[:shape].is_a?(Array)
             note_implied_ring(result, call) if result.is_a?(Mixer)
             note_implied_drive_mode(result, call) if result.is_a?(FourPole) || result.is_a?(Channels)
             note_implied_makeup(result, call) if call.name == :reverb && !Reverb.default_makeup
             note_implied_dry(call) if DelayMethods.unsaid_dry?(call.name, call.kwargs)
             result
+          end
+
+          # A tremolo shape written as rows of points prints as the curve it
+          # is (TremoloMethods.old_shape).
+          def note_drawn_shape(call)
+            return unless %i[tremolo trem amplitude_modulation].include?(call.name)
+            call.kwargs = call.kwargs.merge(shape: TremoloMethods.curve_of_rows(call.kwargs[:shape]))
           end
 
           # An lp4 or diode that took a drive mode other than the default

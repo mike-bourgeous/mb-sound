@@ -89,6 +89,7 @@ RSpec.describe(MB::Sound::Session::Context, :aggregate_failures) do
     mb_sound_reverb_makeup: 'GraphNode::Reverb.with_makeup: an older set loading, whose reverbs play at their networks\' own level (or a newer one inside an old take)',
     mb_sound_reverb_marks: 'GraphNode::Reverb::OldLevels.in_document: a document being written, whose old reverbs are marked until its `graph` line says them',
     mb_sound_held_build: 'Library::Former.building: a sound whose `with` holds its envelopes through touching notes, for its level then (Former.held?)',
+    mb_sound_curve_walk: 'Curve::Points#walk: a buffer of its own for each thread (curves are shared)',
     mb_param_peek: 'MIDI::Param.peek: reads that decide nothing',
     mb_sound_color_text: 'ColorPolicy.with_color: text made for the tiled screen\'s page pane keeps its colors whatever the output',
     scene_profile: 'bin/scene_profile.rb measurements',

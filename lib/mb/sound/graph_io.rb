@@ -298,6 +298,13 @@ module MB
       # load with `dry: 0`, the echoes alone they had, and save again with it
       # (Loader#old_delay_arguments).
       #
+      # Format 53 (his pick, 2026-12-19: point curves as a Hash of x to
+      # value): curves drawn by their points, `Curve[0 => 0, 0.2 => 1, 1 =>
+      # 0]`, wherever a curve goes, and tremolo's drawn shapes as the same
+      # (`shape: Curve[0 => 1, 0.25 => [1, -1], 1 => -1]`), which were rows
+      # of [x, y].  Older documents' rows load as the curve
+      # (Loader#old_shape_arguments); older mb-sound refuses these.
+      #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
       # table.
@@ -350,6 +357,7 @@ module MB
         49 => :touching_strikes,
         50 => :even_reverbs,
         51 => :echoes_keep_dry,
+        53 => :point_curves, # (52 is unused)
       }.freeze
       FORMAT = FORMATS.keys.max
 

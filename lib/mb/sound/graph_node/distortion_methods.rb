@@ -47,6 +47,12 @@ module MB
         # magnitude and restores the sign (an odd waveshaper for audio).
         # See GraphNode::CurveShaper.
         #
+        # A curve drawn by its points reads this signal as its x and gives its
+        # values, as typed (Curve::Points; +in:+ stretches it over another
+        # range); values in Hz come out in Hz.  A drawn LFO is a phasor
+        # through one with #aease: antialiasing smears the phasor's own jump
+        # back over the whole curve.
+        #
         # Antialiased like #softclip (half a sample of delay); #aease is the
         # exact plain version for control signals (LFO gates, stepped
         # automation).
@@ -58,19 +64,26 @@ module MB
         #     play 220.hz.ease(:elastic, symmetric: true) * 0.2                      # odd elastic shaping
         #     amp = 1.bar.hz.phasor.aease(:steps, cycles: 4)                        # a 4-step gate ramp each bar
         #     wah = 2.beats.lfo.aease(:bounce, in: -1..1, out: 300..3000)           # a bouncing filter LFO
+        #     wob = 1.bar.hz.phasor.aease(Curve[0 => 200.hz, 0.2 => 3000.hz, 0.6 => 500.hz, 1 => 200.hz])   # a drawn LFO, in Hz
+        #     sweep = knob(:scrub).aease(Curve[0.bars => 200.hz, 8.bars => 6000.hz].fit)      # a sweep of the song's, by hand
+        #     play 110.hz.ease(Curve[-1 => -0.3, -0.2 => 0.3, 0.2 => -0.3, 1 => 0.3])   # a drawn wavefolder
         def ease(curve = :smoothstep, range: nil, edges: :clamp, symmetric: false, overshoot: nil, cycles: nil, antialias: true, **io)
           extra = io.keys - [:in, :out]
+          if extra.any?(Numeric)
+            raise ArgumentError, "A curve drawn by its points is #{'a' unless antialias}ease(Curve[#{MB::Sound::RubyValue.kwargs(io.select { |k, _| k.is_a?(Numeric) }) rescue '0 => 0, 1 => 1'}])"
+          end
           raise ArgumentError, "Unknown ease options #{extra.inspect} (in:, out:, range:, edges:, symmetric:, overshoot:, cycles:)" unless extra.empty?
 
-          c = MB::Sound::Curve.from(curve, **{ overshoot: overshoot, cycles: cycles }.compact)
+          given = { overshoot: overshoot, cycles: cycles }.compact
+          c = curve.is_a?(MB::Sound::Curve) && given.empty? ? curve : MB::Sound::Curve.from(curve, **given)
           CurveShaper.new(
-            self, curve: c, input: io.fetch(:in, range || (0.0..1.0)), output: io.fetch(:out, range || (0.0..1.0)),
-            edges: edges, symmetric: symmetric, antialias: antialias, written: [curve, { overshoot: overshoot, cycles: cycles }.compact]
+            self, curve: c, input: io.fetch(:in, range), output: io.fetch(:out, range),
+            edges: edges, symmetric: symmetric, antialias: antialias, written: [curve, given]
           )
         end
         alias shape_curve ease
 
-        # The plain (exact, aliasing) version of #ease, for control signals.
+        # The plain (exact) version of #ease, for control signals.  It aliases.
         def aease(curve = :smoothstep, **options)
           ease(curve, **options, antialias: false)
         end
@@ -100,7 +113,8 @@ module MB
         # Shapes every sample through a transfer curve drawn in dB (DbShaper).
         # Input level to output level, the sign kept: points as for #compand
         # (`-60.db => -30.db`, a Hash or [input, output(, shape)] rows; bare
-        # numbers are linear gains), joined by straight lines in dB
+        # numbers are linear gains; or a drawn curve with levels both ways,
+        # `Curve[-60.db => -30.db, 0.db => -6.db]`), joined by straight lines in dB
         # (+interpolation+ :linear, the default) or monotone cubics
         # (:cubic).  Unlike #compand the curve works on each sample, not a
         # smoothed level: it distorts.  Outputs may fall as inputs rise

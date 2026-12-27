@@ -32,6 +32,7 @@ module MB
         `clip.clocked(:tide)` (also `clip % 19.7.seconds`, `clip.at(138.75.bpm)`,
         `clip.over(19.7.seconds)`; graphs print `clocked`), or a whole track
         with `track :bowl, clock: :tide do |c| ... end`, or `bg ..., clock:`.
+        A tween too: `tween([300.hz, 3000.hz], 8.bars).clocked(:tide)`.
         Audio loops too: `pad.clocked(19.7.seconds)` stretches the loop to
         the period, keeping its pitch (`fit: :stretch`, the default), or
         `fit: :resample` plays it slower or faster like tape.

@@ -11,9 +11,6 @@ module MB
       # The Session is the context Clock methods read (#rate,
       # #per_sample_at, #odometer_at, #tempo_point, #clock_speed_value).
       module Clocks
-        # Tempo points kept (each a tempo change while the timeline moved).
-        TEMPO_POINTS = 256
-
         # Run frames: frames rendered while the timeline moved (see
         # Clocks).
         attr_reader :run_frame
@@ -73,7 +70,7 @@ module MB
         # Where clock +c+ is now, in words: "cycle 3 + 0.42" for periods,
         # "bar 5 + 0.25" for tempos and ratios (4/4 bars of the clock).
         def clock_phase(c)
-          pos = c.position(@run_frame, self)
+          pos = c.run_position(@run_frame, self)
           whole = pos.floor
           frac = (pos - whole).to_f
           c.unit == :cycles ? "cycle #{whole + 1} + #{format('%.2f', frac)}" : "bar #{whole + 1} + #{format('%.2f', frac)}"
@@ -99,20 +96,21 @@ module MB
 
         # The tempo point [run frame, odometer, whole notes per frame] in
         # effect at run frame +rf+ (the current tempo for run frames after
-        # the last moving span).
+        # the last moving span), from the timeline's own log (Sequence::Bends).
         def tempo_point(rf)
-          pts = @tempo_points
           live = current_tempo_point
-          return live if pts.empty? || rf >= live[0]
-          i = pts.bsearch_index { |p| p[0] > rf }
-          i.nil? ? pts.last : (i > 0 ? pts[i - 1] : pts.first)
+          return live if rf >= live[0]
+          @transport.bends.tempo_at_run(rf) || live
         end
 
         # The run frame of the next tempo change after +rf+, or nil.
         def next_tempo_point(rf)
-          p = @tempo_points.find { |x| x[0] > rf }
-          p && p[0]
+          @transport.bends.next_tempo_run(rf)
         end
+
+        # What clocks answer #position and #pieces from: the timeline's
+        # stretches (Sequence::Places).
+        def timeline = @transport
 
         # The value of a clock's speed source +speed+ at run frame +rf+:
         # a knob (by name or node) at the session frame of that run frame,
@@ -171,7 +169,7 @@ module MB
         def restore_run(run_frame, odometer)
           @run_frame = Integer(run_frame)
           @odometer = odometer.to_r
-          @tempo_points = []
+          @transport.bends.clear
           self
         end
 
@@ -182,8 +180,7 @@ module MB
           @clock_lock = Mutex.new
           @run_frame = 0
           @odometer = 0r
-          @tempo_points = []
-          @tempo_live = nil
+          @transport.bends.clear
         end
 
         def clock_suggestion(name)
@@ -196,7 +193,7 @@ module MB
         # The tempo point for the current tempo from the current run frame.
         def current_tempo_point
           ps = @transport.whole_notes_per_frame(clock_rate)
-          tp = @tempo_live
+          tp = @transport.bends.tempo
           return tp if tp && tp[2] == ps && tp[0] <= @run_frame
           [@run_frame, @odometer, ps]
         end
@@ -213,30 +210,30 @@ module MB
           end
         end
 
-        # At the start of a span: notes a tempo change and moves
-        # variable-speed clocks' cells over the span's run frames.
-        def begin_clock_span(count, per_sample)
-          last = @tempo_points.last
-          if last.nil? || last[2] != per_sample
-            @tempo_points.pop if last && last[0] == @run_frame
-            @tempo_points << [@run_frame, @odometer, per_sample].freeze
-            @tempo_points.shift while @tempo_points.length > TEMPO_POINTS
-          end
-          @tempo_live = @tempo_points.last
-          return if @clocks.empty?
+        # At the start of a span, once what lands there has landed and before
+        # anything reads the timeline: notes where it bends (Sequence::Bends).
+        def note_bend(count, per_sample)
+          t = @transport
+          t.bends.note(@frame, count, @run_frame, @odometer, t.position, per_sample, @span.moving, t.generation, clock_rate, t.meters) { |frame| t.ruler(frame) }
+        end
+
+        # Then, with the knobs moved: moves variable-speed clocks' cells over
+        # the span's run frames.  (Not while it stands: a cell that begins later
+        # reads the speed then; read in a pause, it was the speed of up to a
+        # buffer's reach before a turn there.)
+        def begin_clock_span(count)
+          return if @clocks.empty? || !@span.moving
           @clocks.each_value { |c| c.advance(@run_frame, count, self) if c.variable? }
         end
 
         # At the end of a span: run frames and the odometer move if the
         # timeline moved.
         def end_clock_span(count, whole_notes, moving)
-          return unless moving
-          @run_frame += count
-          @odometer += whole_notes
-          if (@run_frame % 48000) < count && !@clocks.empty?
-            keep = @run_frame - 4 * 48000
-            @clocks.each_value { |c| c.trim(keep) if c.variable? }
+          if moving
+            @run_frame += count
+            @odometer += whole_notes
           end
+          @transport.bends.done(@transport.position, moving)
         end
       end
     end

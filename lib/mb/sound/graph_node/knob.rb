@@ -1755,7 +1755,7 @@ module MB
           # (a switch over a length lands at its end)
           return add_segment(Hold.new(frame + frames, @spec.clamp(value))) if @spec.choices?
 
-          curve = MB::Sound::Curve[curve] unless curve.nil? || curve.is_a?(MB::Sound::Curve)
+          curve = MB::Sound::Curve.from(curve)
           curve = nil if curve.respond_to?(:name) && curve.name == :linear
           add_segment(Ramp.new(frame, frames, @spec.clamp(value), curve, from && @spec.clamp(from)))
         end
@@ -1764,7 +1764,7 @@ module MB
         # limited to the range, or through +map+, a Proc given each buffer
         # as a Numo::DFloat) from frame +frame+ until the next change.
         # With +transport+ (a Session's), nodes in its graph that follow
-        # the timeline (a tween's clip, tempo-synced LFOs) start counting
+        # the timeline (tweens, tempo-synced LFOs) start counting
         # from the follow's first frame, as if launched there (automation
         # started by a turn plays from its beginning).  +time+ is the
         # landing position (for listings).  With +glide+ (frames) it goes over
@@ -1782,7 +1782,7 @@ module MB
           read = nodes.filter_map { |n| n.is_a?(Reader) ? n.knob : (n if n.is_a?(Knob)) }.uniq(&:__id__)
           nodes = nodes.grep(Sequence::TimelineNode).uniq
           if transport
-            nodes.each { |n| n.start_at(0r, origin: 0r, launch: 0r, transport: transport) }
+            nodes.each { |n| start_followed(n, time, transport) }
           end
           pure = transport && time && map.nil? && Knob.timeline_pure?(node) ? node : nil
           curve = curve.nil? || curve == :linear ? nil : MB::Sound::Curve[curve]
@@ -1819,7 +1819,7 @@ module MB
           seg = state.dup
           if transport
             seg.time = time
-            seg.timeline_nodes.each { |n| n.start_at(0r, origin: 0r, launch: 0r, transport: transport) }
+            seg.timeline_nodes.each { |n| start_followed(n, time, transport) }
           end
           seg.start = frame
           seg.glide = (glide if glide && glide > 1)
@@ -1829,6 +1829,12 @@ module MB
           seg.last = last
           rejoin(seg.source)
           add_segment(seg)
+        end
+
+        # Starts timeline node +n+ for a follow that lands at +time+: a tween
+        # there, for good; others count from the turn (TimelineNode).
+        private def start_followed(n, time, transport)
+          n.start_followed(time || transport.position, transport: transport)
         end
 
         # Moves +source+, which nothing read for a while, to where the others

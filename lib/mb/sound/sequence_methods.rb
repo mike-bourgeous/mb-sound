@@ -383,10 +383,10 @@ module MB
       #
       # - `time => value`: 0, bars (a number), or lengths (`8.bars`,
       #   `10.seconds`) from where the tween starts, in any order;
-      # - `bar(n) => value`: the song's own bar numbers.  A launch, a seek,
-      #   or the line typed again finds the value of the bar it lands in, so
-      #   one tween moves over a whole song (on a track with a clock of its
-      #   own, the clock's bars);
+      # - `bar(n) => value`: the song's own bar numbers, wherever it is
+      #   launched, so one tween moves over a whole song.  Halfway between bar
+      #   1 and bar 5 is bar 3, a `meter` typed later included, and on a
+      #   track with a clock of its own they stay the song's;
       # - +over:+: how long the values given take together (a number of bars
       #   or a length), in even steps.
       #
@@ -394,11 +394,26 @@ module MB
       # last.  A looping one ends, and starts again, at its last time, on the
       # value it began with.
       #
-      # A step under way when the tempo changes or the song pauses isn't
-      # moved with it yet: it takes the seconds it began with, and the next
-      # step starts on time.  A seek, or the line typed again, puts it right;
-      # after a `meter` change, bar numbers need the line typed again.
+      # A tween is where the song is (Sequence::Tween): a tempo change or an
+      # `accel` in the middle of a step speeds it up as it does the notes, it
+      # stands while the song is paused, and a seek finds the value that
+      # belongs there.  Steps or times that are all seconds stay seconds
+      # whatever the tempo does (a list with bars in it too counts in bars,
+      # its seconds taken at the tempo where the line ran).
       #
+      # `.clocked(x)` puts it on a clock instead (GraphNode#clocked): a tempo
+      # of its own, a ratio of the song's, seconds for the whole of it, or a
+      # named clock, with that clock's +speed:+.
+      #
+      # A curve drawn by its points is a tween by itself.  Its x count from the
+      # start: bars where they are plain numbers, or the lengths or seconds it
+      # was drawn in.  With +loop:+ it goes round from 0 to its last x, a jump
+      # there if its ends differ; +over:+ stretches one that says +.fit+.
+      #
+      #     tween([300.hz, 3000.hz], 8.bars, loop: true).clocked(:tide)
+      #     tween([300.hz, 3000.hz], 8.bars).clocked(20.seconds)  # there in 20 seconds
+      #     tween(Curve[0 => 200.hz, 8 => 4000.hz, 12 => 500.hz, curve: :through])
+      #     tween(Curve[0 => [200.hz, :fast], 1 => 4000.hz].fit, over: 8.bars)
       #     tween(0 => 300.hz, 8 => 3000.hz, 12 => 800.hz)       # bars from the start
       #     tween(bar(1) => 300.hz, bar(33) => 3000.hz, bar(65) => 500.hz)   # over the song
       #     tween([300.hz, 3000.hz], over: 8.bars)                # there in 8 bars
@@ -410,8 +425,8 @@ module MB
       # (cycling), so N values reach the last one after N - 1 steps (and
       # take N steps per loop when looping).  Values are keyframes: each is
       # the output at the start of its step, and the step tweens to the
-      # next value (arriving as the next step starts, or after +time+ and
-      # then holding); repeat a value to hold it.  +overshoot:+ and
+      # next value (arriving as the next step starts, or after +time+, a
+      # length, and then holding); repeat a value to hold it.  +overshoot:+ and
       # +cycles:+ go to a named curve.
       #
       # +curve+ may be a list, one curve per step (step i, from value i to
@@ -459,30 +474,27 @@ module MB
         unknown = keys.keys.grep(Symbol)
         raise ArgumentError, "unknown keyword#{'s' if unknown.length > 1}: #{unknown.map(&:inspect).join(', ')} (tween takes over:, curve:, time:, overshoot:, cycles:, log:, loop:, align:, and times as in 0 => 300.hz)" unless unknown.empty?
         values, keys = nil, values.merge(keys) if values.is_a?(Hash)
+        shape = { curve: curve, time: time, overshoot: overshoot, cycles: cycles, log: log, align: align }
         unless keys.empty?
           raise ArgumentError, 'Give a tween either times (0 => 300.hz, 8.bars => 3000.hz) or values with a step or over:, not both' unless values.nil? && step.nil? && over.nil?
-          Sequence::Clip.tween_values(keys.values, log) # checks the values early
-          curve = Sequence::TweenKeys.curves(curve, keys, transport: transport)
-          return Sequence::TweenKeys.clip(keys, transport: transport, loop: loop, align: align).tween(time, curve: curve, overshoot: overshoot, cycles: cycles, log: log)
+          return Sequence::TweenKeys.keyed(keys, transport: transport, loop: loop, **shape)
+        end
+
+        if values.is_a?(MB::Sound::Curve)
+          raise ArgumentError, "A named curve is a way from one value to another: tween([0, 1], 8.bars, curve: #{RubyValue.text(values) || values.name}); one drawn by its points is a tween by itself: tween(Curve[0 => 200.hz, 8 => 4000.hz])" unless values.is_a?(MB::Sound::Curve::Points)
+          raise ArgumentError, "A drawn curve has its own times, so a tween along one takes no step; to stretch it over a length: tween(curve.fit, over: #{RubyValue.text(step) || '8.bars'})" unless step.nil?
+          return Sequence::TweenKeys.drawn(values, transport: transport, loop: loop, over: over, **shape)
         end
 
         values = Array(values)
         raise ArgumentError, 'A tween needs at least one value' if values.empty?
-        Sequence::Clip.tween_values(values, log) # checks the values early
         raise ArgumentError, 'Give a tween a step (between two values) or over: (all of them together), not both' unless step.nil? || over.nil?
-        step = Sequence::TweenKeys.step(over, values.length, transport: transport, loop: loop) unless over.nil?
-
-        steps = Array(step || 1.bar).map { |s|
-          s.is_a?(Numeric) ? Sequence::Duration.rational(s) * transport.bar_length : Sequence::Duration.whole_notes(s)
-        }
-        start = 0r
-        events = values.each_with_index.map { |v, i|
-          len = steps[i % steps.length]
-          e = Sequence::Event.new(start: start, length: len, value: v, velocity: Sequence::Clip::DEFAULT_VELOCITY)
-          start += len
-          e
-        }
-        Sequence::Clip.new(events, length: start, loop: loop, align: align).tween(time, curve: curve, overshoot: overshoot, cycles: cycles, log: log)
+        unit = Sequence::TweenKeys.unit(over.nil? ? Array(step) : [over])
+        step = over.nil? ? step || 1.bar : Sequence::TweenKeys.step(over, values.length, unit, transport: transport, loop: loop)
+        gaps = over.nil? ? Sequence::TweenKeys.steps(step, values.length, unit, transport) : Array.new(values.length, step)
+        at = 0r
+        rows = values.each_with_index.map { |v, i| [at, v].tap { at += gaps[i] } }
+        Sequence::TweenKeys.tween(rows, unit: unit, ends: (at if loop), **shape)
       end
 
       # Loudness falls for #bounce_hits' +:decay+ option, as the velocity
