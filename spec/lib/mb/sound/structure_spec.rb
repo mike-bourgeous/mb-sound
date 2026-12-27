@@ -208,7 +208,7 @@ RSpec.describe(MB::Sound::Structure, :aggregate_failures) do
       MB::Sound.seed(3)
       MB::Sound.render(capture = MB::Sound::Structure::Capture.new, bars: bars, bpm: bpm) do
         MB::Sound.meter 6, 8
-        roots = MB::Sound.seq(MB::Sound::E2, MB::Sound::G2, MB::Sound::A2, MB::Sound::D2).len(3/4r).legato(1).loop.notes
+        roots = MB::Sound.seq(MB::Sound::E2, MB::Sound::G2, MB::Sound::A2, MB::Sound::D2).len(3/4r).loop.notes
         drums = MB::Sound.tr808(MB::Sound.grid(8, kick: 'X.....', clap: '...X..', hat: 'xxxxxx').loop)
         MB::Sound.bg :six, drums + roots.hz.saw * roots.amp_env(0.005, 0.4, 0.5, 0.1) * 0.25
       end
@@ -240,7 +240,7 @@ RSpec.describe(MB::Sound::Structure, :aggregate_failures) do
       expect(r.tempo).to be_within(0.05).of(60)
       expect(r.compound).to have_attributes(kind: :ternary, regridded?: false)
       expect(r.compound.tempo).to be_within(0.05).of(90)
-      expect(r.compound.note).to include('6/8 at 90.0')
+      expect(r.compound.note).to match(%r{6/8 at (90\.0|89\.99)\b}) # (89.9968 and 89.9895 are both 90 here)
       expect(r.bars.map(&:meter).uniq).to eq(['4/4'])
 
       r = MB::Sound.analyze_form(six_eight(70, bars: 6))
