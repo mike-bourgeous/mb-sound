@@ -6,14 +6,7 @@ RSpec.describe('MB::Sound::FastUnison', :aggregate_failures) do
   let(:fractions) { MB::Sound::Unison.fractions(7, rng: Random.new(1)) }
   let(:positions) { fractions.map { |a| (a + 1) * 0.5 } }
 
-  it 'loads when the GC runs at every allocation' do
-    so = File.expand_path('../../../../lib/mb/sound/fast_unison.so', __dir__)
-    code = 'require "bundler/setup"; require "numo/narray"; GC.stress = true; require ARGV[0]; GC.stress = false; p MB::Sound::FastUnison.respond_to?(:interp)'
-    out = `ruby -e #{code.shellescape} #{so.shellescape} 2>&1`
-
-    expect($?).to be_success, out
-    expect(out.lines.last.to_s.strip).to eq('true'), out
-  end
+  include_examples 'loading under GC stress', 'fast_unison', 'MB::Sound::FastUnison.respond_to?(:interp)'
 
   # Calls +method+ on the kernel and the Ruby mirror with fresh output frames
   # and expects the same samples (and return values).

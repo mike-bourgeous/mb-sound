@@ -5,14 +5,7 @@ RSpec.describe('MB::Sound::FastDynamics', :aggregate_failures) do
   let(:dyn) { MB::Sound::GraphNode::Dynamics }
   let(:rng) { Random.new(7) }
 
-  it 'loads when the GC runs at every allocation' do
-    so = File.expand_path('../../../../lib/mb/sound/fast_dynamics.so', __dir__)
-    code = 'require "bundler/setup"; require "numo/narray"; GC.stress = true; require ARGV[0]; GC.stress = false; p MB::Sound::FastDynamics.respond_to?(:compand)'
-    out = `ruby -e #{code.shellescape} #{so.shellescape} 2>&1`
-
-    expect($?).to be_success, out
-    expect(out.lines.last.to_s.strip).to eq('true'), out
-  end
+  include_examples 'loading under GC stress', 'fast_dynamics', 'MB::Sound::FastDynamics.respond_to?(:compand)'
 
   # Noise with bursts: loud and quiet stretches so every branch of the
   # smoother runs.

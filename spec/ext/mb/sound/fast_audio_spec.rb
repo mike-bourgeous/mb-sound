@@ -94,14 +94,7 @@ RSpec.describe('MB::Sound::FastAudio', :aggregate_failures) do
   before { @playbacks = [] }
   after { @playbacks.each(&:close) }
 
-  it 'loads when the GC runs at every allocation' do
-    so = File.expand_path('../../../../lib/mb/sound/fast_audio.so', __dir__)
-    code = 'require "bundler/setup"; require "numo/narray"; GC.stress = true; require ARGV[0]; GC.stress = false; p MB::Sound::FastAudio.respond_to?(:devices)'
-    out = `ruby -e #{code.shellescape} #{so.shellescape} 2>&1`
-
-    expect($?).to be_success, out
-    expect(out.lines.last.to_s.strip).to eq('true'), out
-  end
+  include_examples 'loading under GC stress', 'fast_audio', 'MB::Sound::FastAudio.respond_to?(:devices)'
 
   it 'is miniaudio 0.11.25' do
     expect(MB::Sound::FastAudio::MINIAUDIO_VERSION).to eq('0.11.25')

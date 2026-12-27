@@ -6,14 +6,7 @@ RSpec.describe('MB::Sound::FastUI', :aggregate_failures) do
   let(:geometry) { MB::Sound::Plot::Geometry }
 
   # (fast_ui links mb-term's fast_term at load time: mb/term comes first)
-  it 'loads when the GC runs at every allocation' do
-    so = File.expand_path('../../../../lib/mb/sound/fast_ui.so', __dir__)
-    code = 'require "bundler/setup"; require "numo/narray"; require "mb/term"; GC.stress = true; require ARGV[0]; GC.stress = false; p MB::Sound::FastUI::Grid.new(3, 2).width'
-    out = `ruby -e #{code.shellescape} #{so.shellescape} 2>&1`
-
-    expect($?).to be_success, out
-    expect(out.lines.last.to_s.strip).to eq('3'), out
-  end
+  include_examples 'loading under GC stress', 'fast_ui', 'MB::Sound::FastUI::Grid.new(3, 2).width', requires: %w[bundler/setup numo/narray mb/term], want: ['3']
 
   # FastUI.wave (ui-wave-perf-1; mirror Plot::Wave.draw_ruby, compared in
   # plot/wave_spec.rb): placements past every edge, rectangles larger than

@@ -90,6 +90,7 @@ module QuickSelection
     [%r{\Aspec/quick_map\.json\z}, %w[spec/quick_selection_spec.rb]],
     [%r{\Aspec/valgrind/}, %w[spec/valgrind/memcheck_selection_spec.rb]],
     [%r{\Aspec/support/plan_helpers\.rb\z}, %w[spec/lib/mb/sound/plan]],
+    [%r{\Aspec/support/gc_stress_load\.rb\z}, %w[spec/ext/mb/sound]],
     [%r{\Aspec/support/(fork_script|smoke_runs|subprocess_\w+)\.rb\z|\Aspec/subprocess_\w+\.rb\z}, %w[spec/bin]],
     # (param_guard_spec checks every presets/ param line; track_knobs_spec
     # the curated knobs each preset ships: reese-slope-1's choice param

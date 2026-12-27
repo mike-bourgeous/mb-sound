@@ -4,14 +4,7 @@ RSpec.describe('MB::Sound::FastLofi', :aggregate_failures) do
   let(:fast) { MB::Sound::FastLofi }
   let(:mirror) { MB::Sound::GraphNode::Decimator }
 
-  it 'loads when the GC runs at every allocation' do
-    so = File.expand_path('../../../../lib/mb/sound/fast_lofi.so', __dir__)
-    code = 'require "bundler/setup"; require "numo/narray"; GC.stress = true; require ARGV[0]; GC.stress = false; p MB::Sound::FastLofi.respond_to?(:decimate)'
-    out = `ruby -e #{code.shellescape} #{so.shellescape} 2>&1`
-
-    expect($?).to be_success, out
-    expect(out.lines.last.to_s.strip).to eq('true'), out
-  end
+  include_examples 'loading under GC stress', 'fast_lofi', 'MB::Sound::FastLofi.respond_to?(:decimate)'
 
   # Runs the kernel and the mirror from the same state and expects identical
   # samples and states.
