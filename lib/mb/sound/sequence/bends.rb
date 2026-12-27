@@ -23,12 +23,20 @@ module MB
         # moves +step+ whole notes a frame (0: it stands).  +tempo+ is the
         # tempo point in effect ([run frame, odometer, whole notes per frame],
         # one Array for all rows of a tempo), +generation+ the seek it follows,
-        # +meters+ the meter map there was.
-        Row = Struct.new(:frame, :run, :odometer, :pos, :seconds, :step, :tempo, :generation, :meters) do
+        # +meters+ the meter map there was, and +ruler+ the Ruler its seconds
+        # count from (one for all rows until a seek).
+        Row = Struct.new(:frame, :run, :odometer, :pos, :seconds, :step, :tempo, :generation, :meters, :ruler) do
           def moves? = step != 0
           def pos_at(frame) = pos + (frame - self.frame) * step
           def run_at(frame) = moves? ? run + (frame - self.frame) : run
           def seconds_at(frame, rate) = moves? ? seconds + (frame - self.frame) / rate : seconds
+        end
+
+        # The seconds of the song by tempo map +map+ (nil: +pace+ whole notes a
+        # second), as it was at frame +frame+: after a seek the song is where a
+        # song played through that map would be, and counts on from there.
+        Ruler = Struct.new(:map, :pace, :frame) do
+          def seconds(pos) = map.nil? || map.static? ? pos / pace : map.seconds_between(0r, pos)
         end
 
         # The rows, earliest first.
@@ -55,8 +63,7 @@ module MB
 
         # Notes that +count+ frames from +frame+ start at +pos+ with
         # +per_frame+ whole notes a frame, +moving+ or standing, with meter map
-        # +meters+.  The block
-        # gives the song's seconds at +pos+, asked after a seek.
+        # +meters+.  The block gives the Ruler of +frame+, asked after a seek.
         def note(frame, count, run, odometer, pos, per_frame, moving, generation, rate, meters)
           last = @rows.last
           clear && last = nil if last && frame < last.frame
@@ -65,10 +72,11 @@ module MB
           return if last && !@resettle && pos.equal?(@expects) && last.moves? == moving && last.generation == generation && last.tempo[2] == per_frame && last.meters.equal?(meters)
 
           tempo = last && last.tempo[2] == per_frame ? last.tempo : [run, odometer, per_frame].freeze
-          seconds = last.nil? || last.generation != generation || @resettle ? yield(pos).to_r : last.seconds_at(frame, @rate)
+          ruler = last.nil? || last.generation != generation || @resettle ? yield(frame).freeze : last.ruler
+          seconds = ruler.equal?(last&.ruler) ? last.seconds_at(frame, @rate) : ruler.seconds(pos).to_r
           @resettle = false
           @rows.pop if last && last.frame == frame
-          @rows << Row.new(frame, run, odometer, pos, seconds, moving ? per_frame : 0r, tempo, generation, meters).freeze
+          @rows << Row.new(frame, run, odometer, pos, seconds, moving ? per_frame : 0r, tempo, generation, meters, ruler).freeze
           @rows.shift while @rows.length > LIMIT
         end
 
@@ -131,13 +139,29 @@ module MB
         # The tempo point in effect now, or nil.
         def tempo = @rows.last&.tempo
 
-        # The song's seconds at +pos+ since the last seek (+generation+), or
-        # nil where the clock hasn't been there since.
-        def seconds_at(pos, generation)
-          i = @rows.length - 1
-          while i >= 0 && (r = @rows[i]).generation == generation
-            return r.seconds + (pos - r.pos) / r.step / @rate if r.moves? && r.pos <= pos
-            i -= 1
+        # The song's seconds at +pos+ as +row+ counts them: as it was played
+        # there since the last seek before the row, by the map of then where it
+        # wasn't, and along the row's own line for what comes after it.
+        def seconds_at(pos, row)
+          if pos >= row.pos
+            pace = row.moves? ? row.step : row.tempo&.last
+            return pace.nil? || pace == 0 ? row.ruler.seconds(pos) : row.seconds + (pos - row.pos) / pace / @rate
+          end
+
+          first = row.ruler.frame
+          i = @rows.bsearch_index { |r| r.frame > row.frame || (r.frame >= first && r.pos > pos) }
+          r = @rows[i - 1] if i && i > 0
+          return row.ruler.seconds(pos) unless r && r.ruler.equal?(row.ruler) && r.moves?
+          r.seconds + (pos - r.pos) / r.step / @rate
+        end
+
+        # The run frame at which the song was last at +pos+ (or will be, as it
+        # runs now), or nil if no row knows.
+        def run_when_at(pos)
+          to = nil
+          @rows.reverse_each do |r|
+            return r.run + (pos - r.pos) / r.step if r.moves? && r.pos <= pos && (to.nil? || pos <= r.pos_at(to))
+            to = r.frame
           end
           nil
         end
@@ -163,17 +187,19 @@ module MB
         # per frame for each (0 while it stands), or returns them as an Array.
         # +unit+ is what positions are in: whole notes, bars (9 is the start of
         # bar 9, through the meter map), the song's seconds, or run frames
-        # (frames in which it moved: what a Clock counts).  Frames still
+        # (frames in which it moved: what a Clock counts).  With +since+ (whole
+        # notes) seconds count from that place, 0 there.  Frames still
         # to come are foretold from the tempo map; see Transport#position.
-        def pieces(frames, unit: :whole_notes, &block)
-          return enum_for(:pieces, frames, unit: unit).to_a unless block
+        def pieces(frames, unit: :whole_notes, since: nil, &block)
+          return enum_for(:pieces, frames, unit: unit, since: since).to_a unless block
           raise ArgumentError, "A place is in #{UNITS.join(', ')} (got #{unit.inspect})" unless UNITS.include?(unit)
 
           each_stretch(frames.begin, frames.end) do |from, to, pos, step, row|
             case unit
             when :whole_notes then yield from, to, pos, step
             when :run then yield from, to, row.run_at(from), step == 0 ? 0r : 1r
-            when :seconds then yield from, to, row.seconds_at(from, bend_rate), step == 0 ? 0r : 1 / bend_rate
+            when :seconds
+              yield from, to, row.seconds_at(from, bend_rate) - (since.nil? ? 0r : bends.seconds_at(since, row)), step == 0 ? 0r : 1 / bend_rate
             else bar_pieces(row.meters, from, to, pos, step, &block)
             end
           end

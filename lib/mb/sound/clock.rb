@@ -66,6 +66,7 @@ module MB
         @speed_r = @speed.is_a?(Numeric) ? MB::Sound::Tempo.exact(@speed) : nil
         @cells = []      # variable speed: [run frame, position, step] breakpoints
         @told = false    # (#tell_old)
+        @defined = Object.new
         @cell_lock = Mutex.new
       end
 
@@ -121,6 +122,9 @@ module MB
         !@speed.is_a?(Numeric)
       end
 
+      # What is another object once the clock is defined again (#respec).
+      attr_reader :defined
+
       # The unit of #position: :whole_notes or :cycles.
       def unit
         @kind == :period ? :cycles : :whole_notes
@@ -156,6 +160,7 @@ module MB
             @speed_r = @speed.is_a?(Numeric) ? MB::Sound::Tempo.exact(@speed) : nil
           end
           @cells = [] # (re-integrated from the next span)
+          @defined = Object.new
         }
         self
       end
@@ -381,7 +386,7 @@ module MB
           count = to - @at
           return if count <= 0
           per = per_sample_at(@at)
-          @bends.note(@at, count, @at, @pos, @pos, per, true, @generation, @clock_rate, transport.meters) { |pos| pos / per / @clock_rate }
+          @bends.note(@at, count, @at, @pos, @pos, per, true, @generation, @clock_rate, transport.meters) { |frame| Sequence::Bends::Ruler.new(nil, per * @clock_rate, frame) }
           @at = to
           @pos += count * per
           @bends.done(@pos, true)
@@ -389,7 +394,6 @@ module MB
 
         def timeline = self
         def meters(_frame = nil) = transport.meters
-        def seconds_at(pos) = @bends.seconds_at(pos, @generation) || transport.map_seconds(pos)
 
         private def bend_rate = @clock_rate
 
@@ -399,9 +403,13 @@ module MB
           if @bends.rows.empty?
             per = per_sample_at(a)
             pos = @pos + a * per
-            return yield(a, b, pos, per, Sequence::Bends::Row.new(a, a, pos, pos, pos / per / @clock_rate, per, nil, 0, transport.meters))
+            return yield(a, b, pos, per, Sequence::Bends::Row.new(a, a, pos, pos, pos / per / @clock_rate, per, nil, 0, transport.meters, Sequence::Bends::Ruler.new(nil, per * @clock_rate, 0)))
           end
           @bends.each(a, b) { |from, to, row| yield from, to, row.pos_at(from), row.step, row }
+          return if b <= @bends.to
+          row = @bends.rows.last
+          from = a > @bends.to ? a : @bends.to
+          yield from, b, row.pos_at(from), row.step, row # (what comes, as it runs now)
         end
 
         def transport

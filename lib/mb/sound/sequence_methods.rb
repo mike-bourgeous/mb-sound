@@ -481,7 +481,7 @@ module MB
         end
 
         if values.is_a?(MB::Sound::Curve)
-          raise ArgumentError, "A named curve is a way from one value to another: tween([0, 1], 8.bars, curve: #{values}); one drawn by its points is a tween by itself: tween(Curve[0 => 200.hz, 8 => 4000.hz])" unless values.is_a?(MB::Sound::Curve::Points)
+          raise ArgumentError, "A named curve is a way from one value to another: tween([0, 1], 8.bars, curve: #{RubyValue.text(values) || values.name}); one drawn by its points is a tween by itself: tween(Curve[0 => 200.hz, 8 => 4000.hz])" unless values.is_a?(MB::Sound::Curve::Points)
           raise ArgumentError, "A drawn curve has its own times, so a tween along one takes no step; to stretch it over a length: tween(curve.fit, over: #{RubyValue.text(step) || '8.bars'})" unless step.nil?
           return Sequence::TweenKeys.drawn(values, transport: transport, loop: loop, over: over, **shape)
         end

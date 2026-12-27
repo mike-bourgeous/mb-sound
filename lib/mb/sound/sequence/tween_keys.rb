@@ -164,7 +164,9 @@ module MB
         def steps(step, count, unit, transport)
           list = Array(step).map { |s|
             next seconds(s) if unit == :seconds
-            s.is_a?(Numeric) ? Duration.rational(s) * transport.bar_length : Duration.whole_notes(s)
+            long = s.is_a?(Numeric) ? Duration.rational(s) * transport.bar_length : Duration.whole_notes(s)
+            raise ArgumentError, "A tween's steps are longer than 0 (got #{s.inspect})" unless long > 0
+            long
           }
           Array.new(count) { |i| list[i % list.length] }
         end

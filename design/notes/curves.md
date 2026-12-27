@@ -84,7 +84,7 @@ ACID Pro's fades and envelope segments use six curves (the .acd study, `research
 
 The maintainer, 2026-12-26: "I see curve as a pure function", and "Tweens should be pure functions of their clock, with the default clock being the session."
 
-`value(frame) = curve(clock.position(frame) - start)` (`Sequence::Tween`).  Nothing else decides it: `start` is fixed where it lands, and it keeps no place and hears of no tempo change, pause, or seek.  So a frame has its value in whatever order it is asked for, at any buffer size, after any history; the clock knows its own past and foretells what comes (tempo_sync.md, Where the clock is).
+`value(frame) = curve(clock.position(frame) - start)` (`Sequence::Tween`).  Nothing else decides it.  It keeps only when it began (`#began`: the place on the timeline and the run frame there), and asks where that is in seconds or on its clock when it reads: a number kept from one tempo map or clock is wrong in the next.  It keeps no place and hears of no tempo change, pause, or seek.  So a frame has its value in whatever order it is asked for, at any buffer size, after any history; the clock knows its own past and foretells what comes (tempo_sync.md, Where the clock is).
 
 - **On the song:** it goes with `tempo`, `accel`, `rit`, and a tempo that follows a knob, stands in a pause, and a seek finds the value that belongs there: before its start, its first.  A looping one goes round with the bars.
 - **Bar numbers** count the song's bars through the meter map there was at each frame.  A `meter` typed later bends the line; a beat in a bar (`bar(9, beat: 3)`) is found again in the new meter.

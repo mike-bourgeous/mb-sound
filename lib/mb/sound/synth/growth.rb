@@ -431,10 +431,12 @@ module MB
           return if nodes.empty? || @timeline_list.nil?
 
           like = @timeline_list.find(&:timeline_launch)
+          tween = @timeline_list.find { |n| n.is_a?(Sequence::Tween) && n.began }
           @timeline_list.concat(nodes)
           span = Thread.current[:mb_sound_span]
           return unless like && span&.pos
 
+          nodes.each { |n| n.carry_adopt(tween) if tween && n.is_a?(Sequence::Tween) }
           nodes.each { |n| n.start_at(span.pos, origin: like.timeline_origin, launch: like.timeline_launch, transport: like.transport) }
         end
 

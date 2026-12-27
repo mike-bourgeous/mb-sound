@@ -42,8 +42,11 @@ module MB
         # :bars, the song's own bar numbers.
         attr_reader :unit
 
-        # Where x is 0 on the clock (exact), or nil before it has landed.
-        attr_reader :start
+        # When it began: [place on the song's timeline, run frame], both exact,
+        # or nil before it has.  All it keeps of the song: where that is in
+        # seconds, or on a clock, is asked of them (#zero), so a tempo map, a
+        # clock, or a line that changes later changes nothing it remembers.
+        attr_reader :began
 
         # The Clock it is on, or a named one's name; nil on the song.
         attr_reader :clocking
@@ -67,15 +70,17 @@ module MB
           @whole = whole
           @pace = pace
           @redraw = redraw
-          @meters = nil
           @clocking = clock
           @transport = transport
           @sample_rate = sample_rate.to_f
           @scale = unit == :whole_notes ? 1 / pace : 1r # (x for one of what the clock counts)
-          @start = nil
-          @landed = nil     # ([origin, launch, session] #start is for)
+          @began = nil
+          @landed = nil     # ([origin, launch, session] #began is for)
           @turned = false   # (#start_followed)
-          @kept_start = nil # (#carry_adopt)
+          @from_turn = false # (it counts from there, looping too)
+          @kept = nil       # (#carry_adopt)
+          @clock_zero = nil # (#clock_zero)
+          @drawn = nil      # (#drawn)
           @ahead_by = 0r
           @session = nil
           @free = nil
@@ -119,9 +124,7 @@ module MB
         # The lead of the track it is in (MIDI::ClipSource#ahead): what goes by
         # the timeline goes by the one its notes play.
         def ahead=(whole_notes)
-          by = whole_notes.to_r
-          @start += lead(@ahead_by) - lead(by) if @start
-          @ahead_by = by
+          @ahead_by = whole_notes.to_r
           @walk_row = nil
         end
 
@@ -130,10 +133,10 @@ module MB
         def value_at(pos = nil, frame: nil, transport: nil, stream: nil)
           if frame.nil?
             raise ArgumentError, 'A tween on a clock, or in seconds, has its value at a frame (value_at(frame: n))' if pos.nil? || @clocking || @unit == :seconds
-            x = @unit == :bars ? (transport || self.transport).bar_at(pos) : pos.to_r * @scale - (@start || 0)
+            x = (@unit == :bars ? (transport || self.transport).bar_at(pos) : pos.to_r * @scale) - zero(nil)
             return @curve.walk(@loop ? x + back(x) : x, 0, 0).value
           end
-          v = values(frame, 1)
+          v = values(frame, 1, keep: false)
           v.is_a?(Numeric) ? v : v[0]
         end
 
@@ -152,16 +155,19 @@ module MB
 
         # The player waited to start again on its clock (Session#render_player).
         def clock_resync(time)
-          return unless @clocking && !@loop
-          @start = clock_start(time)
+          return if @began.nil?
+          @began = [@began[0], run_when_at(time)].freeze
+          @clock_zero = nil
         end
+
+        # The graph it is in is launched anew: it begins again, at the same bar
+        # too.
+        def begin_again = @landed = nil
 
         def carry_fits?(old) = old.class == self.class
 
-        # Goes on from where +old+ began on its clock (a line typed again).
-        def carry_adopt(old)
-          @kept_start = old.start if @clocking && old.clocking == @clocking
-        end
+        # It began when +old+ did (a line typed again; a voice that joins).
+        def carry_adopt(old) = @kept = old.began
 
         def sources = {}
 
@@ -199,40 +205,52 @@ module MB
           at = [origin, @timeline_launch, Session.span&.session.__id__]
           return if @landed == at
           @landed = at
-          from = if @turned || (@loop.nil? && @unit != :bars) then origin
-                 elsif @align == :launch && @loop then @timeline_launch
-                 else 0r
-                 end
-          @walk_row = nil
-          @start = land(from)
+          @from_turn = @turned
+          from = @align == :launch && @loop && !@turned ? @timeline_launch : origin
+          @began = [from, @kept ? @kept[1] : run_when_at(from)].freeze
+          @kept = @clock_zero = @walk_row = nil
         end
 
-        def land(from)
-          return @kept_start.tap { @kept_start = nil } if @kept_start
-          return @loop && @align != :launch && !@turned ? 0r : clock_start(from) if @clocking
-          return -lead(@ahead_by) if @unit == :bars
-
-          at = @unit == :seconds ? (Session.span ? transport : @free).seconds_at(from) : from * @scale
-          @loop && @align != :launch && !@turned ? at - lead(@ahead_by) : at
+        # The run frame of its clock at timeline position +pos+: when it was
+        # last there.
+        def run_when_at(pos)
+          session = Session.span&.session
+          return (@free ||= new_free).run_frame if session.nil?
+          session.transport.bends.run_when_at(pos) || session.run_frame_of(pos)
         end
 
-        # +whole_notes+ of the track's lead in #unit, for what goes by the
-        # timeline's own places.
-        def lead(whole_notes)
-          return 0r if whole_notes == 0 || @clocking || !(@unit == :bars || (@loop && @align != :launch && !@turned))
+        # True if it counts from where it began; a looping one on the song's
+        # timeline, and bar numbers, count from the song's start.
+        def from_began? = @unit != :bars && (@from_turn || @loop.nil? || @align == :launch)
+
+        # Where it counts seconds from, on the song's timeline.
+        def since = from_began? && @began ? @began[0] : 0r
+
+        # Where x is 0, on what #lines gives (@scale made it x).
+        def zero(ctx)
+          return clock_zero(ctx) if @clocking
+          return 0r if @began.nil?
+          return @unit == :seconds ? 0r : @began[0] * @scale if from_began?
+          return 0r if @ahead_by == 0
+
+          # (a track's lead: the timeline that its notes play)
           case @unit
-          when :bars then whole_notes / transport.bar_length
-          when :seconds then transport.seconds_of(whole_notes)
-          else whole_notes * @scale
+          when :bars then -@ahead_by / transport.bar_length
+          when :seconds then -transport.seconds_of(@ahead_by)
+          else -@ahead_by * @scale
           end
         end
 
-        # Where x is 0 on its clock for a start at timeline position +from+.
-        def clock_start(from)
-          session = Session.span&.session
-          ctx = session || (@free ||= new_free)
+        # The same on its clock: where that was when the tween began, asked
+        # once for each clock (one whose speed moves forgets).
+        def clock_zero(ctx)
+          return 0r unless from_began? && @began
           clock = clock_in(ctx)
-          clock.run_position(session ? session.run_frame_of(from) : ctx.run_frame, ctx) * @scale
+          kept = @clock_zero
+          return kept[1] * @scale if kept && kept[0].equal?(clock.defined)
+          at = clock.run_position(@began[1], ctx)
+          @clock_zero = [clock.defined, at].freeze
+          at * @scale
         end
 
         # The clock in +ctx+, with #curve's unit in one of its (@scale).
@@ -290,29 +308,34 @@ module MB
         def drawn(ctx, frame)
           return @curve if @redraw.nil?
           meters = ctx.timeline.meters(frame)
-          return @curve if @meters.equal?(meters)
-          @meters = meters
-          @curve = @redraw.call(meters)
+          kept = @drawn
+          return kept[1] if kept && kept[0].equal?(meters)
+          curve = @redraw.call(meters)
+          @drawn = [meters, curve].freeze
+          curve
         end
 
         # +count+ values from frame +from+ on: the function itself.  Each
         # depends on its own frame alone; samples are numbered from the clock's
-        # first frame, so where a block begins changes no rounding.
-        def values(from, count)
+        # first frame, so where a block begins changes no rounding.  Without
+        # +keep+ it leaves alone what the next block reads (a question from
+        # another thread).
+        def values(from, count, keep: true)
           per = frames_a_sample
           number = per == 1 ? from.floor : (from / per).floor
           first = number - number % GRID
           i = number - first
           row = @clocking || per != 1 || @session.nil? ? nil : @session.transport.bends.holds(from, from + count)
-          if row && row.equal?(@walk_row) && first == @walk_first && i >= @walk_from && (@walk.over.nil? || i + count <= @walk.over)
+          if keep && row && row.equal?(@walk_row) && first == @walk_first && i >= @walk_from && (@walk.over.nil? || i + count <= @walk.over)
             return @walk.value if @walk.value
             out = buffer(count)
             @walk.draw(out, 0, count, i)
             return out
           end
 
-          @walk_row = nil
+          @walk_row = nil if keep
           ctx = @session || @free || (@free = new_free)
+          zero = zero(ctx)
           curve = drawn(ctx, from)
           out = nil
           at = 0
@@ -325,17 +348,17 @@ module MB
               pos *= @scale
               step *= @scale
             end
-            x = pos + (from + (first - number) * per - a) * step + step * per - (@start || 0r)
+            x = pos + (from + (first - number) * per - a) * step + step * per - zero
             step *= per
             while n > 0
               k = i + at
               walk = curve.walk(@loop ? x + back(x + k * step) : x, step, k)
               m = walk.over && walk.over - k < n ? walk.over - k : n
               if m == count
-                keep(walk, row, first, k)
+                keep(walk, row, first, k) if keep
                 return walk.value if walk.value
               end
-              walk.draw(out ||= buffer(count), at, m, k)
+              walk.draw(out ||= keep ? buffer(count) : Numo::SFloat.zeros(count), at, m, k)
               at += m
               n -= m
             end
@@ -360,7 +383,7 @@ module MB
         # Its clock's straight lines over frames [+a+, +b+).
         def lines(ctx, a, b, &)
           return clock_in(ctx).pieces(a...b, ctx, &) if @clocking
-          ctx.timeline.pieces(a...b, unit: @unit, &)
+          ctx.timeline.pieces(a...b, unit: @unit, since: (since if @unit == :seconds), &)
         end
 
         # What takes +x+ back into the loop.

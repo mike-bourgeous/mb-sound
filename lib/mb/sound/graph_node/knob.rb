@@ -1764,7 +1764,7 @@ module MB
         # limited to the range, or through +map+, a Proc given each buffer
         # as a Numo::DFloat) from frame +frame+ until the next change.
         # With +transport+ (a Session's), nodes in its graph that follow
-        # the timeline (a tween's clip, tempo-synced LFOs) start counting
+        # the timeline (tweens, tempo-synced LFOs) start counting
         # from the follow's first frame, as if launched there (automation
         # started by a turn plays from its beginning).  +time+ is the
         # landing position (for listings).  With +glide+ (frames) it goes over

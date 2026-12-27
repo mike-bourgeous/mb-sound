@@ -2704,7 +2704,10 @@ module MB
             end
             p.timeline_nodes.each { |n| n.start_at(start, origin: p.start, launch: p.launch, transport: @transport) }
           else
-            p.timeline_nodes.each { |n| n.start_at(start, origin: start, launch: p.launch, transport: @transport) }
+            p.timeline_nodes.each { |n|
+              n.begin_again if n.respond_to?(:begin_again)
+              n.start_at(start, origin: start, launch: p.launch, transport: @transport)
+            }
             p.start = start
           end
           p.started = true

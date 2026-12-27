@@ -1122,23 +1122,9 @@ module MB
           event_at(position.to_r)&.value
         end
 
-        # Returns the Event before the one #event_at returns for +position+
-        # (whole notes): the previous event of the same cycle, the last one
-        # of the cycle before for a loop's first event, or nil (no event, or
-        # the first event of a non-looping clip).
-        def event_before(position)
-          events, idx, cycle = event_place(position)
-          return nil if idx.nil?
-          return events[idx - 1] if idx > 0
-          return nil unless @loop
-
-          events_for(cycle - 1).last
-        end
-
         # The index of the event #event_at returns for +position+ (whole
-        # notes) among its cycle's events (sorted by start), or nil: e.g. a
-        # tween's step, one event per step (tween-curves-1; see
-        # MIDI::Source::Chase#index).
+        # notes) among its cycle's events (sorted by start), or nil: which of
+        # a glide's list of shapes it takes (MIDI::Source::Chase#index).
         def event_index(position)
           event_place(position)[1]
         end
