@@ -60,7 +60,7 @@ module MB
           list = step.cancelled.to_a.dup
           return list if step.extras.none? { |p, _, _| p.is_a?(Step) }
           list, passed = list.partition { |c| c.time.nil? || c.time > now }
-          Cancels.say_passed(passed.map { |c| "#{c.kind} #{c.subject.inspect}" })
+          Cancels.say_passed(passed.map { |c| "#{c.kind == :restore ? 'undo of' : c.kind} #{c.subject.inspect}" })
           list
         end
       end
