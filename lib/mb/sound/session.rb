@@ -202,6 +202,7 @@ module MB
         :container, # (the sound a track's graph was built with, whose knobs it reads; nil for others; see Sounds)
         :ends_after, # (nodes whose ending starts its quiet ring-out; Tails#end_after)
         :ends_tail, # (that ring-out's cap in seconds, nil for Master::MAX_TAIL_SECONDS; Tails#end_after)
+        :ends_quiet, # (what a play listens for before it ends: PlaybackEnd::Quiet; Tails#end_after)
         :pause_level, :pause_ramp, # (the strip's pause level and its Fades::Ramp while the transport pauses; nil for 1; TransportPause)
         :pause_whole, # (true while it holds as a whole: not rendered once faded; TransportPause)
         :bad_warned, # (true once its bad numbers were reported; BadNumbers)
@@ -2888,8 +2889,8 @@ module MB
           if quiet
             ending = quiet.ends_at - base
             if ending <= offset
-              note_rung_out(p, base + offset, rate)
-              return retire(p, keep: true, at: base + offset)
+              return ring_slept(p, base + offset, rate) if ring_over?(p, base + offset)
+              ending = quiet.ends_at - base
             end
             frames = ending - offset if ending < offset + frames
           elsif p.ends_after
@@ -2934,13 +2935,10 @@ module MB
           if quiet
             cap_ring(p, base + offset + frames, rate)
             keep = follow_ring(p, data, base + offset, frames, rate)
-            if keep < frames || quiet.ends_at <= base + offset + frames
+            if (keep < frames || quiet.ends_at <= base + offset + frames) && ring_over?(p, base + offset + keep)
               rung_out = true
               frames = keep
-              if frames == 0
-                note_rung_out(p, base + offset, rate)
-                return retire(p, keep: true, at: base + offset)
-              end
+              return ring_slept(p, base + offset, rate) if frames == 0
             end
           end
 
@@ -2998,10 +2996,7 @@ module MB
             end
           end
 
-          if rung_out
-            note_rung_out(p, base + offset + frames, rate)
-            return retire(p, keep: true, at: base + offset + frames)
-          end
+          return ring_slept(p, base + offset + frames, rate) if rung_out
 
           # Its ending nodes ended (asked on the grid): it rings out from
           # here until quiet (see Tails#end_after)
