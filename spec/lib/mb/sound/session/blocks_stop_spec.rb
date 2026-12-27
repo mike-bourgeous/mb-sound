@@ -86,6 +86,27 @@ RSpec.describe('Stopping an every', :aggregate_failures) do
     expect(type('undo').to_s).to start_with('undo every 1/4 bars')
   end
 
+  it 'takes back the newer of two while the older plays on, and a block that ran by its own place' do
+    type('n = 0; every(1.beat) { n += 1; turn :k, 0.05 * n }')
+    ['every(1.bar) { }', 'at_bar(20) { }'].each do |line|
+      type(line)
+      run(1)
+      type('undo')
+      expect(waits).to eq(['every 1.beat']), line
+    end
+    type('undo')
+    expect(waits).to eq([])
+
+    type('every(1.bar) { }')
+    type('at_bar(6) { turn :k, 1.5 }')
+    run(5)
+    expect(s.knobs[:k].latest_value).to eq(1.5)
+    expect(type('undo').to_s).to start_with('undo bar 6')
+    expect(waits).to eq(['every 1.bar'])
+    type('undo')
+    expect(waits).to eq([])
+  end
+
   it 'stops one that raises three times in a row, printing its error once' do
     said = capture_stderr { type("every(1.beat) { raise 'no plot of that' }"); run(3) }
     expect(said.scan('no plot of that').length).to eq(1)

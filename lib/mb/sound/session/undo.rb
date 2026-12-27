@@ -382,12 +382,12 @@ module MB
         end
 
         # The line or block that waits and was typed after everything the undo list
-        # has, or nil.  What a repeating block did since doesn't count: nobody typed
-        # it then.  In a scheduled block, none is.
+        # has, or nil.  What a block did has the place where the block was typed:
+        # nobody typed it when it ran.  In a scheduled block, none is.
         def last_typed_line
           return nil if Session.context&.source == :schedule
           l = (later_lines + typed_blocks).max_by(&:seq) or return nil
-          l if @undo_lock.synchronize { @undo_stack.all? { |st| (st.order || 0) < l.seq || st.typed == l.seq } }
+          l if @undo_lock.synchronize { @undo_stack.all? { |st| st.typed ? st.typed <= l.seq : (st.order || 0) < l.seq } }
         end
 
         # The blocks that wait and that somebody typed (`every`, `at_bar`, `after`,

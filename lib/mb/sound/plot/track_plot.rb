@@ -11,11 +11,12 @@ module MB
         # Raises ArgumentError where there is none, saying what there is.
         def self.of(name, session, samples: 960)
           return TrackCurve.new(name, session) if Session::Name.path?(name)
-          return TrackSound.new(name, session, samples: samples) if session.ui_graph(name)
+          return TrackSound.new(name, session, samples: samples) if session.ui_graph(name) && !session.chain_name?(name)
 
           curves = TrackCurve.names(session)
           playing = session.ui_graphs.keys
-          why = session.arrangement.tracks.key?(name) ? "#{name.inspect} isn't playing (bg #{name.inspect})" : "nothing called #{name.inspect} plays#{GraphIO.suggest(name, playing)}"
+          why = "#{name.inspect} is #{name == :master ? 'the whole mix' : 'a bus'} (ui.show :scope shows the mix)" if session.chain_name?(name)
+          why ||= session.arrangement.tracks.key?(name) ? "#{name.inspect} isn't playing (bg #{name.inspect})" : "nothing called #{name.inspect} plays#{GraphIO.suggest(name, playing)}"
           raise ArgumentError, "plot: #{why}; plot takes a sound, data, a track that plays (its sound), " \
                                "or a curve of one (#{curves.empty? ? ':"bass/wave"' : curves.first(3).map(&:inspect).join(', ')})"
         end
@@ -35,7 +36,7 @@ module MB
 
           # The chart now.
           def current
-            data = @scope.latest(@samples)
+            data = @scope.latest(@samples, @session.frame)
             data = [data[0]] if data && data.length == 2 && data[0] == data[1]
             peak = data ? data.map { |d| d.abs.max.to_f }.max : 0.0
             top = peak > 0 ? @top.hold(peak, false) : @top.size || 1.0
@@ -100,7 +101,7 @@ module MB
 
           # The curve's whole path for +name+, a short one or a point of it too.
           def path_of(name)
-            [name, :"#{name}/1"].each do |n|
+            [name, Curve::Handles.name_of(name, 0, :height)].each do |n|
               k = @session.heard_view { @session.knob!(n) }
               at = Curve::Handles.point_of(k.name) and return at[0]
             rescue Session::Knobs::AmbiguousPath => e

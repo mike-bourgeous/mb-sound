@@ -319,7 +319,7 @@ module MB
           raise ArgumentError, "Period must be positive (got #{period.inspect})" if period && period <= 0
 
           time = time.to_r
-          seq ||= @session.typed_seq if owner == :user
+          seq = @session.typed_seq if seq.nil? && owner == :user # (false: known to be nobody's)
           entry = @mutex.synchronize {
             @next_id += 1
             @entries[@next_id] = Entry.new(
@@ -330,7 +330,7 @@ module MB
               description: description || "bar #{@transport.bar_at(time).floor}",
               epoch: epoch,
               typed: owner == :take ? nil : seq || @session.journal.last_seq + 0.5,
-              seq: seq,
+              seq: seq || nil,
               owner: owner,
               label: label,
               status: :pending,

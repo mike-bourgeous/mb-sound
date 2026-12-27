@@ -42,10 +42,12 @@ module MB
 
         # The newest +count+ samples of each channel (new SFloats), from a rising
         # zero crossing of the first where one is near, so that a steady sound
-        # stands still.  Nil before anything was added.
-        def latest(count)
+        # stands still.  Nil where nothing was added lately before session frame
+        # +now+: a player that is muted, stopped, or gone adds nothing.
+        def latest(count, now)
           stop = heard or return nil
-          count = MB::M.min(count, SIZE - BACK)
+          return nil if now - stop > SIZE / 2
+          count = count.clamp(2, SIZE - BACK)
           Kernels.circular_read(@rings[0], (stop - count - BACK) % SIZE, count + BACK, w = Numo::SFloat.zeros(count + BACK))
           from = BACK
           from -= 1 while from > 0 && !(w[from - 1] < 0 && w[from] >= 0)

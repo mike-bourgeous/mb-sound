@@ -317,6 +317,7 @@ RSpec.describe(MB::Sound::Take::Output) do
         reverb_makeup: true,
         echo_dry: 1,
         exact_points: true,
+        typed_blocks: true,
         ends: 5/4r,
         seconds: 2.5,
       ) do |r|

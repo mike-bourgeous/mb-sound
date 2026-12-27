@@ -239,7 +239,7 @@ module MB
         end
         label = "at_marker #{name.inspect}"
         wait = Session::Markers::Wait.new(session.markers, name, label) { |_m, pos, seq|
-          session.schedule(pos, description: "marker #{name.inspect}", label: label, seq: seq, &block)
+          session.schedule(pos, description: "marker #{name.inspect}", label: label, seq: seq || false, &block)
         }
         session.markers.on(name, wait)
         wait

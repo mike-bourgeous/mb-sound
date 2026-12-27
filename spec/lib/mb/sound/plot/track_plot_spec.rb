@@ -65,7 +65,7 @@ RSpec.describe(MB::Sound::Plot::TrackPlot, :aggregate_failures) do
       type(line) if line
       [800, 367, 1024].each do |n|
         12.times { s.process_buffer(n) }
-        d = s.instance_variable_get(:@track_scope).latest(960)
+        d = s.instance_variable_get(:@track_scope).latest(960, s.frame)
         expect(d.length).to eq(2)
         want = Numo::SFloat[*Array.new(960) { |i| 0.5 * Math.sin(2 * Math::PI * 100 * i / 48_000) }]
         expect((d[0] - want).abs.max).to be < 0.01 # (from the sample after the crossing)
@@ -75,6 +75,11 @@ RSpec.describe(MB::Sound::Plot::TrackPlot, :aggregate_failures) do
     type('level :tone, 0.0')
     40.times { run }
     expect(live.current.title).to eq('tone: silent')
+    { 'level :tone, 1.0' => 'tone', 'mute :tone' => 'tone: silent', 'unmute :tone' => 'tone', 'stop :tone, fade: 0' => 'tone: silent' }.each do |line, title|
+      type(line)
+      run(150)
+      expect(live.current.title).to eq(title), line
+    end
     live.close
     expect(s.instance_variable_get(:@track_scope)).to be_nil
   end
@@ -95,10 +100,10 @@ RSpec.describe(MB::Sound::Plot::TrackPlot, :aggregate_failures) do
 
   it 'says what there is to plot for a name it has none for' do
     track
-    type('track :pad, seq(C3).loop, L.inst.dawn_pad')
+    type('track :pad, seq(C3).loop, L.inst.dawn_pad; bus(:echo) { |sig| sig.softclip }')
     {
       ':pad' => /:pad isn't playing \(bg :pad\)/, ':bas' => /nothing called :bas plays.*:"bass\/wavetable\/wave"/m, ':"pad/wave"' => /no curve or wave with points \(:pad has none\)/,
-      ':"bass/amp_env/attack"' => /no curve or wave with points \(:bass has :"bass\/wavetable\/wave"\)/, ':bass, spectrum: true' => /takes no spectrum:/,
+      ':"bass/amp_env/attack"' => /no curve or wave with points \(:bass has :"bass\/wavetable\/wave"\)/, ':echo' => /:echo is a bus/, ':bass, spectrum: true' => /takes no spectrum:/,
     }.each { |what, why| expect { type("plot #{what}") }.to raise_error(ArgumentError, why) }
   end
 end
