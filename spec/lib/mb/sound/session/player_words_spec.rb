@@ -61,6 +61,4 @@ RSpec.describe(MB::Sound::Session::Container::PlayerWords, :aggregate_failures) 
     c = s.container?(:x)
     expect(s.knob_named(:"x/#{c.current('sample_wrapper[1]/quality')}").value).to eq(1.5)
   end
-
-end
 end

@@ -54,7 +54,7 @@ MB::Sound.script(
   unless File.file?(ready)
     known = system('git', '-C', root, 'cat-file', '-e', "#{commit}^{commit}", out: File::NULL, err: File::NULL)
     stop.("This mb-sound has no git history with commit #{commit}, which reads older files: run it from a checkout") unless known
-    warn "Making the mb-sound of #{commit} in #{dir} (once; a minute or two)"
+    $stderr.puts "Making the mb-sound of #{commit} in #{dir} (once; a minute or two)"
     FileUtils.rm_rf(dir)
     FileUtils.mkdir_p(File.dirname(dir))
     fetched = system('git', 'clone', '-q', '--shared', '--no-checkout', root, dir) && system('git', '-C', dir, 'checkout', '-q', commit)
