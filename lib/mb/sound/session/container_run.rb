@@ -131,7 +131,7 @@ module MB
             rate_changed
             @holder.found_in_source(graph)
             @notes = graph.grep(MB::Sound::Notes::Node)
-            @readers = [*graph.grep(GraphNode::Knob::Reader), *ears]
+            @readers = [*graph.grep(GraphNode::Knob::Reader), *graph.filter_map { |n| n.is_a?(GraphNode::Tee::Branch) && n.ear ? n.port || n.ear : nil }]
             @timeline = graph.grep(Sequence::TimelineNode)
             @random = NodeTraits.catching_up(graph)
             @idle_checked = NodeTraits.idle_checked(graph)

@@ -362,53 +362,6 @@ RSpec.describe(MB::Sound::GraphNode::Tee, aggregate_failures: true) do
     end
   end
 
-  # (a branch inside `.oversample` of a node also read outside it; its
-  # resampler reads ahead for its filter)
-  describe 'a branch at another rate than its source' do
-    # A slow ramp, so a value says where a branch is: 1 is 1000 frames.
-    def ramp
-      n = 0
-      MB::Sound::GraphNode::ProcNode.new(0.constant, sample_rate: 48000) { |buf| (Numo::SFloat.new(buf.length).seq + n).tap { n += buf.length } / 1000 }
-    end
-
-    def at_96k(tee, branch)
-      described_class.pin_rates([branch]) { branch.sample_rate = 96_000 }
-      branch
-    end
-
-    # Where +branch+ is, in frames of the source, over its next 64.
-    def place(branch)
-      (branch.sample(128)[64..].mean * 1000).round
-    end
-
-    # As Session::Strip#catch_up_graph skips the frames of a buffer before a
-    # graph's start.  Counted as given to the resampler, they put the next
-    # new branch behind by as many (or raised, with no resampler made yet).
-    [[0, 'before its resampler is made'], [4, 'once it has one']].each do |blocks, label|
-      it "leaves a new branch at its rate where it is after skipping frames #{label}" do
-        tee = described_class.new(ramp, 2)
-        outside, inside = tee.branches
-        at_96k(tee, inside)
-        blocks.times do
-          outside.sample(256)
-          inside.sample(512)
-        end
-        outside.sample(256)
-        inside.internal_raw_sample(100)
-        inside.sample(312)
-        4.times do
-          outside.sample(256)
-          inside.sample(512)
-        end
-        expect(inside.lag).to be_between(100, 300)
-
-        added = at_96k(tee, tee.add_branch)
-        outside.sample(256)
-        expect(place(added)).to be_within(1).of(place(inside))
-      end
-    end
-  end
-
   # A reader with sizes of its own makes the Tee sample its source again
   # inside a block, into the buffer the other reader was given and may still
   # hold: `x + x.oversample(2)` read parts of the next piece.

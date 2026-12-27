@@ -33,6 +33,11 @@ module MB
         # The default mode if no mode is given to the constructor.
         DEFAULT_MODE = :libsamplerate_best
 
+        # The mode of the edges of an `.oversample` given none, its way out and its
+        # ports: it reads 0.4 ms ahead, not 3 as DEFAULT_MODE, and passes all but
+        # the last 2 kHz (-1 dB at 18 kHz, -12.5 at 20).
+        EDGE_MODE = :libsamplerate_fastest
+
         # The output sample rate.
         attr_reader :sample_rate
 
@@ -74,6 +79,7 @@ module MB
           @produced = 0 # Frames libsamplerate returned
           @want = 0 # Upstream frames the next read's first callback asks for
           @lookahead = nil # libsamplerate's read-ahead (see #read_ahead)
+          @oversampling = @oversample_pending = @oversample_multiplier = nil
 
           self.sample_rate = sample_rate
 
@@ -113,6 +119,7 @@ module MB
           end
 
           @sample_rate = sample_rate.to_f
+          @oversampling&.rate_changed(self)
           @inv_ratio = @upstream.sample_rate.to_f / @sample_rate
           @ratio = @sample_rate / @upstream.sample_rate.to_f
 
@@ -142,9 +149,9 @@ module MB
         # this node's output rate, from the graph's first #sample (or plan;
         # see #apply_oversample).  Returns self.
         def oversampling(multiplier)
+          @mode = EDGE_MODE unless @mode_given
           @oversample_multiplier = multiplier
           @oversample_pending = multiplier
-          PENDING[self] = true
           self
         end
 
@@ -152,7 +159,18 @@ module MB
         # sharing a node with it (see .apply_pending).  Called by #sample
         # and by the plan layer before it reads the graph.
         def apply_oversample
-          Resample.apply_pending([self]) if @oversample_pending
+          return unless @oversample_pending
+
+          Oversampling.new((channel_group&.members || [self]).grep(Resample).select(&:oversample_pending)).take
+        end
+
+        # The seconds it has read ahead of what it gave, for its filter.
+        def ahead = @mode == :min_phase ? 0.0 : MB::M.max(@fed / @upstream.sample_rate.to_f - @produced / @sample_rate, 0.0)
+
+        # For internal use by Oversampling.
+        def taken_by(oversampling)
+          @oversampling = oversampling
+          @oversample_pending = nil
         end
 
         # Applies the pending oversample regions +regions+ and every other

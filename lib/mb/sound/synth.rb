@@ -1407,7 +1407,11 @@ module MB
         return true if n.ear # (it keeps its place in the block as it is read)
 
         set = voice.node_ids
-        n.owner_tee.branches.any? { |b| !set[b.__id__] && !unread_branch?(b) }
+        return true if n.owner_tee.branches.any? { |b| !set[b.__id__] && !unread_branch?(b) }
+
+        # (inside an `.oversample` around the synth: through its port)
+        port = n.owner_tee.sources[:input]
+        port.is_a?(GraphNode::Port) && port.branch.owner_tee.branches.length > 1
       end
 
       # True if Tee branch +b+ was made while building the lanes and is in
@@ -1977,7 +1981,7 @@ module MB
           next if b.reader.nil?
 
           src = GraphNode.climb_tee_tree(b)
-          lead = MB::M.max(lead, src.cursor - b.lag / src.sample_rate.to_r - now)
+          lead = MB::M.max(lead, src.cursor - b.behind / src.sample_rate.to_r - now)
         end
         lead
       end
@@ -1996,7 +2000,7 @@ module MB
               next if b.reader.nil?
 
               src = GraphNode.climb_tee_tree(b)
-              behind = ((time + ahead - src.cursor) * src.sample_rate.to_r).round + b.lag
+              behind = ((time + ahead - src.cursor) * src.sample_rate.to_r).round + b.behind
               b.sample((behind * b.sample_rate / src.sample_rate).round) if behind > 0
             end
           end

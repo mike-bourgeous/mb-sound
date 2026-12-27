@@ -46,6 +46,8 @@ module MB
         # REG_INPUT_HELD), and the nodes read .exact_value, so both sides
         # decide alike.
         def exact?(node)
+          return exact?(Plan.origin(node.branch)) if node.is_a?(Port)
+
           node.is_a?(Constant) || node.is_a?(Knob) || node.is_a?(Knob::Reader) || (node.is_a?(QualityResonance) && node.held_exact?)
         end
 

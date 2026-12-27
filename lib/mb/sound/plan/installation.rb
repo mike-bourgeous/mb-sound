@@ -1065,7 +1065,10 @@ module MB
           # (consumers first, so nested regions multiply their outer rate;
           # see GraphNode::Resample#apply_oversample)
           pending = @order.select { |n| n.is_a?(GraphNode::Resample) && n.oversample_pending }
-          GraphNode::Resample.apply_pending(pending) unless pending.empty?
+          return if pending.empty?
+
+          pending.each(&:apply_oversample)
+          traverse # (what those read from outside goes through ports now)
         end
 
         def sources_of(obj)

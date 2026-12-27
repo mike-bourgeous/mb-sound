@@ -21,12 +21,19 @@ require 'stringio'
 module PortFuzz
   RATE = 48_000
   SIZES = [128, 367, 800].freeze
-  # What the two may differ by, of the reference's peak.
-  TOLERANCE = 1e-2
+  # What the two may differ by, of the reference's peak.  (A wire or a turn begins
+  # up to 0.4 ms later: what is inside has read the knob for its filter.)
+  TOLERANCE = 1.5e-2
+  # How late (frames) what is inside may be once its track was muted: as that wakes,
+  # it still has what it had read ahead, for its filter.
+  LATE = 48
   # The seconds after a line (longer than what a reader that waits can keep), and
   # those compared at their end.
   SECONDS = 1.7
   HEARD = 1.0
+  # And after the track's line again, which lands on the next bar: what is inside
+  # starts with its filters empty there, a click under a held note.
+  AGAIN = 3.2
 
   NOTES = 'events([0r, 3/16r, 60, 0.9], [1/4r, 1/4r, 67, 0.4], [5/8r, 1/8r, 55, 0.7], [7/8r, 1/16r, 62, 0.6], length: 1r).loop'.freeze
   ENV_ = 'v.amp_env(0.02, 0.1, 0.6, 0.1)'.freeze
@@ -223,7 +230,7 @@ module PortFuzz
       PortFuzz.start(@kind, inside).each { |l| s.type(l) }
       script.each_with_index.map do |l, i|
         s.type(l) if l
-        [s.play(SECONDS), s.players]
+        [s.play(l&.start_with?('track') ? AGAIN : SECONDS), s.players]
       rescue StandardError => e
         raise if e.is_a?(NameError) || !inside
 
@@ -235,7 +242,8 @@ module PortFuzz
 
     def compare(a, b, i)
       peak = [b.map { |c| c.abs.max }.max, 0.02].max
-      off = a.zip(b).map { |x, y| (x - y).abs.max }.max / peak
+      late = @typed[0..i].any? { |l| l.start_with?('mute') } ? LATE : 0
+      off = (0..late).map { |l| a.zip(b).map { |x, y| (x[l..] - y[0...(y.length - l)]).abs.max }.max }.min / peak
       @counts[:furthest] = [@counts[:furthest], off].max
       fail!(:sound, "#{off.round(4)} of the peak (#{peak.round(3)}) apart after the last line", i) if off > TOLERANCE
     end

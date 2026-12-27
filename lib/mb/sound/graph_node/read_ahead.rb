@@ -72,7 +72,7 @@ module MB
           frames(roots, leaves, rate)
         end
 
-        # Switches every Resample on a path from +roots+ to +leaves+ (as for
+        # Switches every Resample (and Port) on a path from +roots+ to +leaves+ (as for
         # .frames) that was given no mode and hasn't started to :min_phase,
         # which reads nothing ahead (Resample::MinPhase): Sessions do this
         # (.prepare) for bus, master, and stem chains and graphs reading bus
@@ -95,7 +95,7 @@ module MB
 
             memo[n] = false # (feedback edges back to an open node reach nothing)
             reaches = GraphNode.graph_source_list(n, true).map { |src| walk.(src) }.any?
-            if reaches && n.is_a?(Resample) && !n.mode_given? && n.mode != :min_phase
+            if reaches && (n.is_a?(Resample) || n.is_a?(Port)) && !n.mode_given? && n.mode != :min_phase
               begin
                 n.mode = :min_phase
                 switched << n

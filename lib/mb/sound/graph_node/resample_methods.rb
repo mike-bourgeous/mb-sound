@@ -24,15 +24,13 @@ module MB
         # rate.  The +multiplier+ may also be less than one to undersample, and
         # may be fractional (for most node types).
         #
-        # The upstream rates change when the graph first plays (or is
-        # planned; see Resample#apply_oversample), once every consumer of
-        # every upstream node exists: a node also read outside the region
-        # (through another Tee branch) keeps its rate, and the region reads
-        # it through a resampler (see GraphNode::Tee), so shared nodes give
-        # every consumer the same signal at its own rate (2026-10-11; they
-        # used to be read at two rates, and a node built later on a shared
-        # node took the raised rate).  Oversample a node nothing else reads
-        # to run it at the higher rate.
+        # What only this reads runs faster, from when the graph first plays, once
+        # everything that reads it exists.  The sound does, not its LFOs, and
+        # what something else reads too keeps its rate, and is read as it is
+        # (GraphNode::Oversampling, GraphNode::Port): a shared node gives every
+        # reader the same signal.  Oversample a sound nothing else reads to run it
+        # faster.  The filters pass all but the last 2 kHz (-1 dB at 18 kHz);
+        # +mode+ picks another for the way out (Resample::MODES).
         #
         # For example, compare the sound of the following (turn volume down):
         #

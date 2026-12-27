@@ -37,17 +37,11 @@ module MB
       # The ideal way to create a Tee is with the GraphNode#tee method or
       # GraphNode#get_sampler method.
       #
-      # Sample rates: a branch asked for another rate changes the rate of
-      # the source and everything upstream (so every branch follows),
-      # except while an oversample region applies its rate (2026-10-11; see
-      # GraphNode#oversample and Tee.pin_rates): a node read both
-      # inside the region and outside it keeps its rate, and the region's
-      # branch is pinned to the region's rate, reading the source through
-      # its own resampler (Branch#resampled?; libsamplerate's best sinc, or
-      # a zero-order hold for Constants).  So a node shared between an
-      # oversampled region and a plain branch (or two oversample regions)
-      # runs once at its own rate and each consumer reads it at its own
-      # rate; nodes only read inside the region run at the higher rate.
+      # Sample rates: a branch asked for another rate changes the rate of the
+      # source and everything upstream, so every branch follows, while a graph
+      # is built.  A source that a container took (`.oversample`: #container) or
+      # that is read through a Port keeps its rate, and the branch gets a Port
+      # (#keeps_rate?).
       #
       # Example:
       #     # Runnable in bin/sound.rb
@@ -101,6 +95,21 @@ module MB
           # Runs the block, which builds +container+ (a Synth::Voice): the nodes
           # made in it, on this thread, are that one's (#owner).
           def building(container, &) = Internal.with_local(:mb_sound_building, container, &)
+
+          # The outputs of the node that +node+ is one channel of, or nil.
+          def channels(node)
+            return nil if node.is_a?(Port) || node.is_a?(Branch)
+
+            makers = [node.instance_variable_get(:@owner)]
+            makers.concat(node.sources.values) if node.respond_to?(:sources) && node.sources.respond_to?(:values)
+            makers.each { |m|
+              next if m.equal?(node) || !m.respond_to?(:outputs) || m.method(:outputs).owner.equal?(MultiOutput) # (an input read as one node)
+
+              outs = m.outputs
+              return outs if outs.length > 1 && outs.any? { |o| o.equal?(node) }
+            }
+            nil
+          end
 
           # Notes that +reader+ (a BufferAdapter or a Resample) reads
           # everything above +upstream+ at sizes of its own.  A Tee with
@@ -375,6 +384,7 @@ module MB
             @sources = { tee: @tee }
             @rate = nil
             @ear = nil
+            @port = nil
             @own_copy = nil
             @held_window = nil
             @replay_held = nil
@@ -387,6 +397,23 @@ module MB
           # Internal.creation_trace), for error messages.
           def creation_trace
             @trace
+          end
+
+          # The Port that reads it, or nil.
+          attr_accessor :port
+
+          # Reads from +tee+ on from here, wherever that is, in place of its own:
+          # the node it was made for goes on reading it.
+          def move_to(tee)
+            @tee.leave(self)
+            @ear = nil
+            @owner = @tee = tee
+            @sources = { tee: tee }
+            @held_window = nil
+            tee.adopt(self)
+            GraphNode.structure_changed(self)
+            Plan.changed(self)
+            self
           end
 
           # For internal use by Tee#take_in: a parked branch reads from here.
@@ -473,15 +500,21 @@ module MB
           # runs the source, which keeps its own rate whoever reads it
           # (containers trial).
           def listen(ear)
-            rate = sample_rate
+            return @tee.port([self], sample_rate).branch.listen(ear) if sample_rate.to_f != ear.sample_rate.to_f
+
             @ear = ear
             @sources = {}.freeze # (the graph this branch is in ends here)
-            pin_rate(rate.to_f == ear.sample_rate.to_f ? nil : rate)
             @tee.let_go(self)
             GraphNode.structure_changed(self)
             Plan.changed(self)
             self
           end
+
+          # For internal use by Tee#port: listens in the place of +branch+.
+          def take_ear(branch) = (@ear, @sources = branch.give_ear if branch.ear)
+
+          # (what #take_ear gets)
+          def give_ear = [@ear, @sources].tap { @ear = nil }
 
           # The rate this branch gives: the source's, unless an oversample
           # region pinned it (see the Tee class description).
@@ -489,19 +522,15 @@ module MB
             @rate || (@ear || @tee).sample_rate
           end
 
-          # Sets the rate of this branch's source and everything upstream
-          # (and so of every unpinned branch), as before, except while an
-          # oversample region applies its rate (Tee.pin_rates; see the
-          # Tee class description).
+          # Sets the rate of this branch's source and everything upstream, and so of
+          # every other branch; or, of a source that keeps its rate
+          # (Tee#keeps_rate?), this branch's own, through a Port.
           def sample_rate=(new_rate)
-            return pin_rate(new_rate.to_f == @ear.sample_rate.to_f ? nil : new_rate) if @ear
+            return if new_rate.to_f == sample_rate.to_f && (@ear || @tee.keeps_rate?)
+            return @tee.port([self], new_rate) if @ear || @tee.keeps_rate?
+            return @tee.come_in(self) if @tee.way_out? && @tee.sources[:input].branch.sample_rate.to_f == new_rate.to_f
 
-            if (pins = Tee.rate_pins) && pins.key?(self)
-              pin_rate(new_rate.to_f == @tee.sample_rate.to_f ? nil : new_rate)
-            else
-              pin_rate(nil)
-              @tee.sample_rate = new_rate
-            end
+            @tee.sample_rate = new_rate
           end
 
           # Sets the rate (see #sample_rate=), returning self.
@@ -515,9 +544,7 @@ module MB
           # Tee class description).  Resampled branches are plan
           # boundaries.
           def resampled?
-            return true if @ear
-
-            !@rate.nil? && @rate != @tee.sample_rate
+            !@ear.nil? || @tee.sources[:input].is_a?(Port)
           end
 
           # For internal use: gives this branch its own
@@ -554,11 +581,17 @@ module MB
             @tee.unread(self)
           end
 
-          # The source's frames its Tee has read from what this branch gives
-          # next on: those unread, and those its resampler has taken and not
-          # given yet (it reads ahead for its filter).
-          def lag
-            unread + (@resampler && resampled? ? @rate_reader.taken - (@given * @resampler_from / @rate).round : 0)
+          # The source's frames its Tee has read from what is heard of this branch
+          # on: those unread, and those its Port has taken ahead.
+          def lag = unread + (@port ? @port.ahead : 0)
+
+          # The frames of the node behind it (through a Port too) that have been
+          # read from what this branch gives next on.
+          def behind
+            port = @tee.sources[:input]
+            return unread unless port.is_a?(Port)
+
+            (unread * port.branch.sample_rate / port.sample_rate).round + port.waiting + port.branch.behind
           end
 
           # The number the Tee's source held for the buffer this branch last
@@ -649,6 +682,77 @@ module MB
         # The branches from the Tee (see GraphNode#tee).
         attr_reader :branches
 
+        # The container that took the source as its own (Port.bring: an
+        # Oversampling), whose rate it has from then on, or nil.
+        attr_accessor :container
+
+        # True once a reader can't change the source's rate: a container has it, or
+        # another reads it through a Port.
+        def keeps_rate?
+          return false if Port.bringing?
+
+          !@container.nil? || @branches.any?(&:port)
+        end
+
+        # True for the Tee of a container's way out (#add_branch).
+        def way_out? = @source.is_a?(Port) && !@source.branch.owner_tee.container.nil? && @container.nil?
+
+        # A Port to the source for its readers +branches+, at +rate+: the first
+        # one's place becomes the port's.  One that is there already is shared.
+        def port(branches, rate, mode: Resample::EDGE_MODE, container: nil)
+          port = @branches.find { |b| b.port && b.port.sample_rate == rate.to_f && b.port.container.equal?(container) && !branches.include?(b) }&.port
+          if port.nil?
+            mine = Branch.new(self, nil, IdleReader.new)
+            swap(branches[0], mine)
+            @ported = true
+            port = Port.new(mine, rate, mode: mode)
+            port.container = container
+            # (one that comes later: what is in the container is ahead)
+            ahead = container ? (container.ahead * sample_rate).round : 0
+            mine.sample(ahead) if ahead > 0
+            port.join(container.together(self, port)) if container && port.kind == :sound && Tee.channels(@source)
+          end
+          tee = port.outlet
+          tee.container = container
+          branches.each { |b| b.move_to(tee) }
+          port
+        end
+
+        # For internal use by Branch#sample_rate=: +branch+, made on a way out, is
+        # for a node of the container after all.
+        def come_in(branch) = branch.move_to(@source.branch.owner_tee)
+
+        # For internal use by #port: has +new+ read from where +old+ was to.
+        def swap(old, new)
+          new.join(old.index, old.reader, old.frame)
+          new.held_window = old.held_window
+          new.take_ear(old)
+          list = old.index ? @branches : Tee.parking&.branches || []
+          i = list.index { |b| b.equal?(old) }
+          list[i] = new if i
+          Plan.changed(self)
+          @branch_version += 1
+          Tee.branch_changes += 1
+        end
+
+        # For internal use by Branch#move_to: +b+ reads elsewhere.
+        def leave(b)
+          return unless @branches.any? { |x| x.equal?(b) }
+
+          remove_branch(b)
+        end
+
+        # For internal use by Branch#move_to: +b+ reads from where the others are
+        # (from when it joins, in a build that does later: Tee.parked).
+        def adopt(b)
+          parking = Tee.parking
+          return take_in([b]) if parking.nil?
+          return b.join(nil, IdleReader.new, 0) unless parking.made?(self)
+
+          parking.branches.delete_if { |x| x.equal?(b) }
+          take_in([b])
+        end
+
         # The one branch that reads the source while a container runs it
         # (Session::Container::Source), or nil.
         attr_accessor :kept_for
@@ -672,13 +776,17 @@ module MB
           @source = source
           @sources = { input: source }.freeze
           @original_source = @source
-          @original_source = @original_source.original_source while @original_source.is_a?(Branch)
+          @original_source = @original_source.original_source while @original_source.is_a?(Branch) || @original_source.is_a?(Port)
 
           # Made when first needed (#buffers!)
           @cbuf = nil
           @cbuf_size = circular_buffer_size
 
           @kept_for = nil # (the branch a container runs the source by)
+          @ported = false
+          @tail = nil
+          @container = nil
+          @way_out = nil # (the Port of what reads a container's node from outside it)
           @branch_index = 0
           @branch_version = 0 # (see #branch_version)
           @branches = []
@@ -714,6 +822,7 @@ module MB
         # graph node without explicit teeing.
         def add_branch
           return park_branch if (parking = Tee.parking) && !parking.made?(self)
+          return way_out.outlet.add_branch if @container && !Port.bringing? && @container.outer_rate != sample_rate.to_f
 
           reader = @cbuf ? @cbuf.reader : IdleReader.new
           branch = Branch.new(self, @branch_index, reader)
@@ -739,6 +848,14 @@ module MB
           Plan.changed(@original_source, structure: :branch) unless @original_source.equal?(@source)
 
           branch
+        end
+
+        # The Port by which readers outside its container read the source.
+        private def way_out
+          return @way_out if @way_out && @branches.any? { |b| b.equal?(@way_out.branch) }
+
+          mine = Internal.with_local(:mb_sound_port_bring, true) { add_branch }
+          @way_out = Port.new(mine, @container.outer_rate)
         end
 
         # A branch for a reader that joins later (Tee.parked).
@@ -771,13 +888,48 @@ module MB
         # read ahead (Branch#lag).
         def start_with_others(branch)
           return if branch.index.nil? # (parked: #take_in comes here)
-          return unless @buffered && @branches.any? { |b| !b.equal?(branch) && b.resampled? }
+          return unless @branches.any? { |b| !b.equal?(branch) && b.port }
 
-          lag = @branches.filter_map { |b| b.lag if !b.equal?(branch) && b.sample_rate == branch.sample_rate && !b.reader.overflowed? }.min
-          return if lag.nil? || lag > @cbuf.buffer_size
+          lag = @branches.filter_map { |b| b.lag if !b.equal?(branch) && !b.reader.overflowed? }.min
+          return if lag.nil? || lag > @cbuf_size
+          # (one that was alone read the source itself, past what was buffered)
+          @buffered = false if @branches.length == 2
+          return begin_behind(branch, lag) unless @buffered
 
           branch.reader.close
           branch.reader = @cbuf.reader(lag)
+        end
+
+        # As #start_with_others where every reader has what the source gave last:
+        # what isn't heard yet is what #source_sample kept.
+        private def begin_behind(branch, lag)
+          return unless lag > 0 && @tail && @tail.length >= lag
+          return if @branches.length > 2 && @branches.any? { |b| b.frame < @frame && !b.equal?(branch) }
+
+          buffers!
+          @frame_data = @frame_snapshot = nil
+          @buffered = true
+          cbuf_write(@tail[-lag..], nil)
+          @branches.each { |b| b.reader.discard(b.reader.length - (b.equal?(branch) ? lag : 0)) unless b.reader.overflowed? }
+        end
+
+        # The frames #source_sample keeps: more than any filter here reads ahead.
+        TAIL = 256
+        private_constant :TAIL
+
+        # The source's next +count+ frames.  With a reader that hears them later (a
+        # Port: it reads ahead) the last of them are kept, for one that comes.
+        private def source_sample(count)
+          data = @source.sample(count)
+          return data unless @ported && data
+
+          if data.length >= TAIL
+            @tail = data[-TAIL..].dup
+          else
+            before = @tail.nil? || @tail.class != data.class ? data.class.zeros(0) : @tail[-MB::M.min(@tail.length, TAIL - data.length)..]
+            @tail = before.concatenate(data)
+          end
+          data
         end
 
         # For internal use by Branch#sized_by=.
@@ -792,6 +944,7 @@ module MB
           Tee.branch_changes += 1
           Plan.changed(self)
           Plan.changed(@source)
+          @source.branch.destroy if @branches.empty? && @source.is_a?(Port)
         end
 
         # For internal use by Branch#listen: +b+ reads elsewhere from now on,
@@ -840,7 +993,7 @@ module MB
         end
 
         def internal_sample(branch, count)
-          return @source.sample(count) if @branches.count == 1
+          return source_sample(count) if @branches.count == 1
           return buffered_sample(branch, count) if @buffered || !Tee.shared || branch.reader.overflowed?
 
           # This branch hasn't read the current shared buffer yet
@@ -890,7 +1043,7 @@ module MB
             @branches.each do |b|
               next if b.equal?(branch) || b.reader.overflowed?
 
-              len = b.reader.length
+              len = b.lag # (a Port's: what is heard, not what it has read ahead)
               lead = len if lead.nil? || len < lead
             end
             return 0 if lead.nil?
@@ -933,7 +1086,7 @@ module MB
           @branches.each do |b|
             next if b.reader.overflowed?
 
-            len = b.reader.length
+            len = b.lag
             lead = len if lead.nil? || len < lead
           end
           return if lead.nil?
@@ -971,7 +1124,7 @@ module MB
           @frame_snapshot = nil
           return if @done
 
-          buf = @source.sample(count)
+          buf = source_sample(count)
           if buf.nil? || buf.empty?
             @done = true
             return
@@ -1063,7 +1216,7 @@ module MB
             # more put the source up to a buffer ahead of every branch,
             # past the span a Session-fed source (MixSource, bus tap) can
             # give; fix-bus-resample-1)
-            buf = @source.sample(count - r.length)
+            buf = source_sample(count - r.length)
             if buf.nil? || buf.empty?
               @done = true
             else

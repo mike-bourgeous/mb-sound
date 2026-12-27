@@ -183,7 +183,7 @@ module ToneReferenceCases
     'rate_44100' => -> { render(1000.hz.saw.at(0.5).at_rate(44100)) },
     'rate_96000_fm' => -> { render(1000.hz.square.fm(300.hz.at(200)).at(0.5).at_rate(96000)) },
     'rate_noise_blend' => -> { render(440.hz.sine.noise(false).at(0.5).at_rate(96000)) },
-    'oversample' => -> { render(2000.hz.saw.fm(3000.hz.at(4000)).at(0.5).oversample(4)) },
+    'oversample' => -> { render(2000.hz.saw.fm(3000.hz.at(4000)).at(0.5).oversample(4, mode: :libsamplerate_best)) }, # (the filter it was rendered with)
     'channels' => -> {
       l, r = S.channels(110.constant, 165.constant).tone
       { 'left' => render(l)['main'], 'right' => render(r)['main'] }

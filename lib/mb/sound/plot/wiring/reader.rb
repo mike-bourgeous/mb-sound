@@ -258,9 +258,17 @@ module MB
             return wave.freeze if list.empty?
 
             ratio = rate_of(list)
-            list.group_by(&:first).each do |start, parts|
-              d = parts.length == 1 ? parts[0][2] : parts[0][2].concatenate(*parts.drop(1).map { |c| c[2] })
-              d = d[(Numo::DFloat.new((d.length / ratio).round.clamp(1, BLOCK)).seq * ratio).floor.clip(0, d.length - 1).cast_to(Numo::Int64)] unless ratio == 1
+            all = ->(parts) { parts.length == 1 ? parts[0][2] : parts[0][2].concatenate(*parts.drop(1).map { |c| c[2] }) }
+            blocks = list.group_by(&:first).transform_values(&all)
+            if ratio != 1
+              # (a part at another rate reads on without a gap, and ahead of what is
+              # heard: its first block is longer than the others)
+              d = all.(list)
+              blocks = { list[0][0] => d[(Numo::DFloat.new([(d.length / ratio).floor, 1].max).seq * ratio).floor.clip(0, d.length - 1).cast_to(Numo::Int64)] }
+            end
+            blocks.each do |start, d|
+              d = d[-start + first..] if start < first && start - first > -d.length
+              start = [start, first].max
               at = start - first
               next if at < 0 || at >= length
 

@@ -30,6 +30,8 @@ RSpec.describe(MB::Sound::Session::Context, :aggregate_failures) do
     mb_sound_build_reads: 'Arrangement::BuildKnobs#reading_build_knobs: the build knobs a track\'s new build reads',
     mb_sound_warming_for: 'Warming#warm: the session a warm-up thread warms for (its render lock raises there: Changes::RenderLock)',
     mb_sound_warm_stop: 'Warming#finish_later: set on a warm-up thread whose change went on without it; it ends before its next round',
+    mb_sound_building: 'Tee.building: the voice whose block runs (Tee#owner)',
+    mb_sound_port_bring: 'GraphNode::Port.bring: rates set from inside a container',
     mb_sound_tee_rate_pins: 'Tee.pin_rates: branches resampled out of an oversample region',
     mb_sound_inspecting: 'GraphNode::Inspect: no nested one-line inspects',
     mb_sound_pry_command: 'the running Pry command, for the pager',

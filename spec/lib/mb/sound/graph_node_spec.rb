@@ -888,7 +888,7 @@ RSpec.describe(MB::Sound::GraphNode, aggregate_failures: true) do
 
       it 'keeps a node read outside the region at its rate (built in either order)' do
         [true, false].each do |region_first|
-          x = 220.hz.saw
+          x = 220.hz.triangle # (little above 18 kHz, where the edges' filter begins)
           if region_first
             a = (x * 0.5).oversample(2)
             b = x * 0.5
@@ -902,7 +902,7 @@ RSpec.describe(MB::Sound::GraphNode, aggregate_failures: true) do
           expect(b.sample_rate).to eq(48000)
           expect(mix.sample_rate).to eq(48000)
           # The same ramp in both, through the region's two resamplers
-          expect(out.abs.max).to be < 0.02
+          expect(out.abs.max).to be < 0.002
         end
       end
 
@@ -953,7 +953,7 @@ RSpec.describe(MB::Sound::GraphNode, aggregate_failures: true) do
     end
 
     it 'can change the resampling mode' do
-      expect(15.hz.oversample(4).mode).to eq(:libsamplerate_best)
+      expect(15.hz.oversample(4).mode).to eq(:libsamplerate_fastest)
       expect(15.hz.oversample(4, mode: :ruby_linear).mode).to eq(:ruby_linear)
     end
   end

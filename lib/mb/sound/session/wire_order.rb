@@ -51,7 +51,7 @@ module MB
           return if taps.empty?
 
           # (a tap at another rate gets it before the Session's sound)
-          GraphNode::Resample.apply_pending(graph.grep(GraphNode::Resample).select(&:oversample_pending))
+          graph.grep(GraphNode::Resample).each(&:apply_oversample)
           give_taps(taps, [graph[0]])
           @mutex.synchronize { taps.each { |t| @bus_only[t.source_name] << t.only if t.only } }
           spy_for(taps)

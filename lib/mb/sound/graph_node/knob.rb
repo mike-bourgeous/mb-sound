@@ -417,6 +417,7 @@ module MB
             @clock = nil
             @ahead = 0 # (#frame_after)
             @reads_ahead = false # (#read_ahead!)
+            @steps = nil # (#sample_at_rate)
           end
 
           # The voice this reader is in (Session::Container::Voice), whose own
@@ -462,7 +463,13 @@ module MB
           # Moves past +count+ samples without reading them (a Synth lane
           # skipped while idle), returning self.
           def advance(count)
-            next_frame_for(count) unless @home && voice_knob # (a voice's own time stands still as it sleeps)
+            return self if @home && voice_knob # (a voice's own time stands still as it sleeps)
+            return next_frame_for(count) && self unless @rate
+
+            @steps = Port::Steps.new(@knob.sample_rate, @rate) unless @steps&.between?(@knob.sample_rate, @rate)
+            n = @steps.need(count)
+            next_frame_for(n) if n > 0
+            @steps.pass(count, n, nil)
             self
           end
 
@@ -503,19 +510,30 @@ module MB
           # Itself (GraphNode::FromHeld has several).
           def knob_readers = [self]
 
+          # The knob's frames for +count+ of this reader's, each held until the next
+          # (Port::Steps): counted, so that a part inside `.oversample`, which reads
+          # ahead for its filter, reads the frames it is at.
           private def sample_at_rate(count)
-            n = knob_frames(count, voice_knob || @knob)
-            v = read_knob(next_frame_for(n), n)
-            unless v.is_a?(Numo::NArray)
-              @held = v.to_f
-              buf = @steady
-              return buf if buf && buf.length == count && @steady_value.eql?(v)
-              @steady_value = v
-              return @steady = Numo::SFloat.new(count).fill(v).freeze
+            k = voice_knob || @knob
+            @steps = Port::Steps.new(k.sample_rate, @rate) unless @steps&.between?(k.sample_rate, @rate)
+            n = @steps.need(count)
+            if n == 0 && @clock != (@home_knob ? @home.frame_here : @knob.clock_frame)
+              # (its part rested: a sampler asks at its notes alone)
+              @steps.restart
+              n = @steps.need(count)
             end
-            @held = nil
-            idx = (Numo::DFloat.new(count).seq * (v.length.to_f / count)).floor.clip(0, v.length - 1)
-            v[Numo::Int32.cast(idx)].dup # (a view, else: a plan's C takes none)
+            v = n > 0 ? read_knob(next_frame_for(n), n) : @steps.last || @knob.latest_value
+            if v.is_a?(Numo::NArray)
+              @held = nil
+              return @steps.hold(v, count)
+            end
+
+            @steps.pass(count, n, v)
+            @held = v.to_f
+            return @steady if @steady && @steady.length == count && @steady_value.eql?(v)
+
+            @steady_value = v
+            @steady = Numo::SFloat.new(count).fill(v).freeze
           end
 
           # Port type of the output (see GraphNode::Traversable#port_type).
@@ -612,7 +630,7 @@ module MB
           # The knob's (see Knob#plan_param_state), or this reader's own copy of
           # it (#by_name!).
           def plan_param_state
-            return nil if @reads_ahead || (@home && @knob.in_voices? && !@by_name) # (the voice's copy: asked in Ruby)
+            return nil if @rate || @reads_ahead || (@home && @knob.in_voices? && !@by_name) # (the voice's copy: asked in Ruby)
             @by_name ? @by_name.state : @knob.plan_param_state
           end
 
@@ -771,7 +789,7 @@ module MB
                   @frame || @knob.block_frame
                 elsif c == @clock && @frame && @frame > c
                   @frame
-                elsif c != @clock && Session::Container::Run.enabled
+                elsif c != @clock
                   frame_after(c)
                 else
                   c

@@ -54,11 +54,11 @@ module MB
             end
 
             if frame >= @next_frame
-              Session::Container::Run.enabled ? go_to(frame) : skip_to(frame) if frame > @next_frame
+              go_to(frame) if frame > @next_frame
               return compute(frame, count)
             end
 
-            Session::Container::Run.enabled ? read_past(frame, count) : @value
+            read_past(frame, count)
           end
 
           private
@@ -88,8 +88,7 @@ module MB
 
           # Frames from before those computed last, up to frames to come: a
           # reader inside `.oversample` reads some 3 ms ahead, and what is
-          # computed for it is kept for the others (containers trial; without
-          # it such readers get the last value).
+          # computed for it is kept for the others.
           def read_past(frame, count)
             unless @past
               @past = Past.new

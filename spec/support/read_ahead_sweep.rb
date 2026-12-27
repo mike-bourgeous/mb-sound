@@ -32,12 +32,14 @@ module ReadAheadSweep
     down_up_44k: ->(s) { s.resample(44100).resample(48000) },
     filter_between: ->(s) { s.resample(96000).filter(:lowpass, cutoff: 20000.0, quality: 0.7).resample(48000) },
     oversampled_region: ->(s) { s.resample(96000).lp4(9000).oversample(2).resample(48000) },
+    ported_region: ->(s) { s * 0.5 + (s * 0.5).oversample(2) }, # (read outside it too: GraphNode::Port)
     buffer_adapter: ->(s) { s.with_buffer(300) },
     dry_beside: ->(s) { s * 0.5 + s.resample(96000).resample(48000) * 0.5 },
     # (:min_phase reads nothing ahead: latency 0, what live chains use)
     min_phase_pair: ->(s) { s.resample(96000, mode: :min_phase).resample(48000, mode: :min_phase) },
     min_phase_44k: ->(s) { s.resample(44100, mode: :min_phase).resample(48000, mode: :min_phase) },
     min_phase_region: ->(s) { s.resample(96000, mode: :min_phase).lp4(9000).oversample(2, mode: :min_phase).resample(48000, mode: :min_phase) },
+    min_phase_ported: ->(s) { s * 0.5 + (s * 0.5).oversample(2, mode: :min_phase) },
     min_phase_beside: ->(s) { s * 0.5 + s.resample(96000, mode: :min_phase).resample(48000, mode: :min_phase) * 0.5 },
     min_phase_filter: ->(s) { s.resample(96000, mode: :min_phase).filter(:lowpass, cutoff: 20000.0, quality: 0.7).resample(48000, mode: :min_phase) },
   }.freeze
@@ -49,6 +51,7 @@ module ReadAheadSweep
     down_up_44k: :min_phase_44k,
     filter_between: :min_phase_filter,
     oversampled_region: :min_phase_region,
+    ported_region: :min_phase_ported,
     dry_beside: :min_phase_beside,
   }.freeze
 
@@ -117,7 +120,8 @@ module ReadAheadSweep
   # The node classes +chain+ builds.
   def classes(chain)
     root = CHAINS.fetch(chain).(MB::Sound::ArrayInput.new(data: [signal(100)], sample_rate: 48000))
-    [root, *root.graph].map(&:class).uniq
+    root.graph.grep(MB::Sound::GraphNode::Resample).each(&:apply_oversample) # (its ports)
+    [root, *root.graph(include_tees: true)].map(&:class).uniq
   end
 
   # GraphNode classes with their own #read_ahead.

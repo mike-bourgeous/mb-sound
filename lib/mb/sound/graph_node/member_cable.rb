@@ -775,7 +775,7 @@ module MB
 
           # (makes parameter +at+ ([node, name]) read +value+)
           def write(at, value)
-            Tee.at_rate(value, at[0].sample_rate) # (a knob's reader back in its place: made at the session's)
+            Port.at_rate(value, at[0].sample_rate, at[0]) # (a knob's reader back in its place: made at the session's)
             Recipe.quietly {
               next at[0].rewire_input(at[1], value) if at[1].is_a?(Integer)
 
@@ -862,7 +862,7 @@ module MB
           # lane asleep, or its plan rebuilding after an unwire).
           def commit_lane(l, follow: true, inside: [])
             at = place(l, inside) or return l.amount.release!
-            Tee.at_rate(l.map, at[0].sample_rate) # (made at the session's; the voice may be inside `.oversample`)
+            Port.at_rate(l.map, at[0].sample_rate, at[0]) # (made at the session's; the voice may be inside `.oversample`)
             l.rendered = l.synth&.rendered_frames
             l.synth&.follow_lane(l.index, l.followers, l.root[0])
             start_pressure(l)

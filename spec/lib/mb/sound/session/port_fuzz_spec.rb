@@ -5,8 +5,6 @@
 require_relative '../../../../support/port_fuzz'
 
 RSpec.describe('what an .oversample reads') do
-  broken = 'until what crosses the edge of `.oversample` goes through ports'
-
   # [the kind of track, the lines, the buffer size]
   {
     'an LFO that a player starts to read too' => [:lfo, %i[share], 128],
@@ -17,7 +15,7 @@ RSpec.describe('what an .oversample reads') do
     'a stereo sound that is read outside too' => [:stereo, [], 800],
     'a strike that is read outside too' => [:strikes, [], 128],
   }.each do |what, (kind, steps, size)|
-    it "is as it is without: #{what}", pending: broken do
+    it "is as it is without: #{what}" do
       f = PortFuzz.try(steps, kind, sizes: [size])
       expect(f).to be_nil, f.to_s
     end
@@ -39,7 +37,7 @@ RSpec.describe('what an .oversample reads') do
 
   all = ENV['FUZZ'] || ENV['FUZZ_SEED']
 
-  it "is as it is without in #{seeds.length} random histories#{' (FUZZ=N for more)' unless ENV['FUZZ']}", pending: broken,
+  it "is as it is without in #{seeds.length} random histories#{' (FUZZ=N for more)' unless ENV['FUZZ']}",
      render_budget: { seconds: 60 + seeds.length * 100, reason: 'eight lines of 1.7 s each, in two sessions, at three buffer sizes' } do
     counts = Hash.new(0)
     failures = seeds.each_with_index.filter_map { |s, i| PortFuzz.run_seed(s, counts: counts, sizes: all ? PortFuzz::SIZES : [PortFuzz::SIZES[i % 3]]) }

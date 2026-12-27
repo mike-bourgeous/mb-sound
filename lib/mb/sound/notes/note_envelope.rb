@@ -312,10 +312,10 @@ module MB
                    GmTime.new(factor, Length.seconds(time, sample_rate: @sample_rate).to_f, sample_rate: rate)
                  else
                    return time unless time.respond_to?(:sample)
-                   GraphNode::Tee.at_rate(time, rate) * factor
+                   GraphNode::Port.at_rate(time, rate, self) * factor
                  end
 
-          @gm_nodes[segment] = GraphNode::Tee.at_rate(node, @sample_rate)
+          @gm_nodes[segment] = GraphNode::Port.at_rate(node, @sample_rate, self)
           node
         end
 
