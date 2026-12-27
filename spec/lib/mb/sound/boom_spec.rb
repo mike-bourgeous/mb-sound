@@ -316,7 +316,7 @@ RSpec.describe(MB::Sound::Boom, :aggregate_failures) do
   it 'comes from library files' do
     Dir.mktmpdir do |dir|
       File.write(File.join(dir, 'booms.rb'), <<~RUBY)
-        library 1
+        library 11
         boom :deep_hit, note: 28, drop: 3, decay: 4, tags: %i[deep]
       RUBY
       old = ENV['MB_SOUND_PRESETS']

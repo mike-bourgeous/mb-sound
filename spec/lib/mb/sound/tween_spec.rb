@@ -157,36 +157,6 @@ RSpec.describe('Tweens (MB::Sound.tween, Clip#tween, smooth(curve:))') do
         expect(MB::Sound.tween([0, 1], 1.bar).to_ruby).to eq('tween([0, 1], 1.bar)')
         expect(MB::Sound.tween([0, 1], 1.bar, loop: true).to_ruby).to eq('tween([0, 1], 1.bar, loop: true)')
       end
-
-      it 'loads documents older than format 17 with loop: true where they gave no loop:, saving it back' do
-        graph = MB::Sound.module_eval('110.hz.saw.filter(:lowpass, cutoff: tween([300.hz, 3000.hz], 1.beat), quality: 2)', __FILE__, __LINE__)
-        doc = MB::Sound::GraphIO.dump(graph, name: 'tw')
-        expect(doc).to match(/^graph #{MB::Sound::GraphIO::FORMAT}\b/)
-        expect(doc).to include('tween([300.hz, 3000.hz], 1.beat)')
-
-        old = doc.sub(/^graph \d+\b/, 'graph 16')
-        loaded = MB::Sound::GraphIO.load(old)
-        looped = MB::Sound.module_eval('110.hz.saw.filter(:lowpass, cutoff: tween([300.hz, 3000.hz], 1.beat, loop: true), quality: 2)', __FILE__, __LINE__)
-        expect(RecipeHelpers.max_diff(RecipeHelpers.render(loaded, buffers: 300), RecipeHelpers.render(looped, buffers: 300))).to eq(0)
-        expect(MB::Sound::GraphIO.dump(loaded, name: 'tw')).to include('tween([300.hz, 3000.hz], 1.beat, loop: true)')
-        # an explicit loop: false stays, and new documents' tweens play once
-        expect(MB::Sound::GraphIO.dump(MB::Sound::GraphIO.load(old.sub('1.beat)', '1.beat, loop: false)')), name: 'tw')).to include('loop: false')
-        once = MB::Sound::GraphIO.load(doc)
-        expect(RecipeHelpers.max_diff(RecipeHelpers.render(once, buffers: 300), RecipeHelpers.render(graph, buffers: 300))).to eq(0)
-        expect(RecipeHelpers.max_diff(RecipeHelpers.render(once, buffers: 300), RecipeHelpers.render(looped, buffers: 300))).to be > 0.1
-      end
-
-      it 'upgrades library format 1 text: tweens without loop: gain loop: true' do
-        fl = MB::Sound::Library::FileLoader
-        text = "library 1\ninstrument :x do |midi|\n  midi.synth { |v| v.hz.saw.lp4(tween([200.hz, 900.hz], 1.beat)) * tween([0, 1], 1.bar, loop: false) * tween([1, 0]) }\nend\n"
-        expect(fl.version_of(text)).to eq(1)
-        expect(fl.version_of("# a comment\n\nlibrary 2\n")).to eq(2)
-        expect(fl.version_of("clip :a, seq(C4)\n")).to eq(MB::Sound::Library::FORMAT)
-        up = fl.upgrade(text, 1)
-        expect(up).to start_with("library #{MB::Sound::Library::FORMAT}\n")
-        expect(up).to include('tween([200.hz, 900.hz], 1.beat, loop: true)', 'tween([0, 1], 1.bar, loop: false)', 'tween([1, 0], loop: true)')
-        expect(fl.upgrade(up, MB::Sound::Library::FORMAT)).to equal(up)
-      end
     end
 
     it 'tweens from its first keyframe when its graph launches in a Session (not from the end)' do

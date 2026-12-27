@@ -589,7 +589,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob) do
     let(:io) { MB::Sound::GraphIO }
     let(:doc) {
       <<~RUBY
-        graph 1, name: "dc"
+        graph 53, name: "dc"
         knob :cut, 800.0, range: 100.0..8000.0, curve: :exp, smooth: 0
         cut * 1
       RUBY
@@ -675,7 +675,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob) do
 
     it 'listen to the session MIDI input when they join through Session#add or bg' do
       ev = MB::Sound::MIDI::Event
-      doc = "graph 1\nknob :cut, 800.0, range: 100.0..6400.0, curve: :exp, cc: 74, takeover: :jump, smooth: 0\ncut * 1\n"
+      doc = "graph 53\nknob :cut, 800.0, range: 100.0..6400.0, curve: :exp, cc: 74, takeover: :jump, smooth: 0\ncut * 1\n"
       session.knob_midi = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.cc(74, 1.0, time: 0.01r), ev.cc(74, 0.5, time: 0.05r)))
       g = MB::Sound::GraphIO.load(doc)
       session.add(g, name: :x, on: :now)

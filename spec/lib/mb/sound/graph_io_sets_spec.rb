@@ -90,7 +90,7 @@ RSpec.describe('set documents', :aggregate_failures) do
   # (a set with such a knob saved, and then didn't load)
   it 'loads a knob whose range is two notes' do
     s = session
-    doc = MB::Sound::GraphIO.load("graph 37, kind: :set\nknob :cut, (C2..C4).at(200.hz)\n", session: s)
+    doc = MB::Sound::GraphIO.load("graph 53, kind: :set\nknob :cut, (C2..C4).at(200.hz)\n", session: s)
     expect(doc).not_to be_nil
     expect(s.knob_named(:cut).spec.range.begin).to be_within(1e-9).of(MB::Sound::C2.frequency)
   end
@@ -198,7 +198,7 @@ RSpec.describe('set documents', :aggregate_failures) do
   # (a set with such a knob saved, and then didn't load)
   it 'loads a knob whose range is two notes' do
     s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
-    doc = MB::Sound::GraphIO.load("graph 41, kind: :set\nknob :cut, (C2..C4).at(200.hz)\n", session: s)
+    doc = MB::Sound::GraphIO.load("graph 53, kind: :set\nknob :cut, (C2..C4).at(200.hz)\n", session: s)
     expect(doc).not_to be_nil
     expect(s.knob_named(:cut).spec.range.begin).to be_within(1e-9).of(MB::Sound::C2.frequency)
   ensure
@@ -579,24 +579,6 @@ RSpec.describe('set documents', :aggregate_failures) do
     expect(stable(io.dump(b.arrangement, name: 'tempos'))).to eq(stable(text.sub(/^# WARNING\(graph-io\): tempo.*\n/, '')))
   end
 
-  it 'loads the scene and section bpm: values and scene-block bpm lines of documents before format 9 as tempo changes' do
-    old = %(graph 8, kind: :set\nbpm 120\ntrack :lead, 220.hz.triangle.at(-24.db)\nscene :a, lead: :on, bpm: [150, over: 2]\nscene(:b, lead: :on) { bpm 100 }\nsection :c, 4, bpm: 140\n)
-    b = session
-    io.load(old, session: b)
-    expect(b.arrangement.scenes[:a].values).to eq({ lead: :on, tempo: [150, { over: 2 }] })
-    expect(b.arrangement.sections[:c].knobs).to eq({ tempo: 140 })
-    within(b) { MB::Sound.bg(:hum, 0.01.constant) } # (the timeline moves while something plays)
-    b.process_buffer(800)
-    expect(b.transport.position).to be > 0
-    within(b) { b.arrangement.go(:b, at: :now) }
-    b.process_buffer(800)
-    expect(b.transport.bpm).to eq(100)
-    expect(b.transport.tempo_map.base).to eq(120) # (a change where the scene landed, not the base)
-
-    expect { io.load(old.sub('graph 8', 'graph 9'), session: session) }.to raise_error(io::LoadError, /:4: .*bpm: would set the song's base tempo/)
-    expect { io.load(%(graph 9, kind: :set\nscene(:b) { bpm 100 }), session: session) }.to raise_error(io::LoadError, /:2: a scene block changes the tempo where the scene lands with tempo/)
-  end
-
   it 'saves buses, sends (gains and knob names), and to: routes, loading them to play bit for bit like the original' do
     build = -> {
       MB::Sound.instance_exec do
@@ -750,7 +732,7 @@ RSpec.describe('set documents', :aggregate_failures) do
     expect(RecipeHelpers.max_diff(ref, got)).to eq(0)
   end
 
-  it 'saves MIDI channels counted from 1, and shifts 0-based ones of documents before format 16 (midi-one-based-1)' do
+  it 'saves MIDI channels counted from 1 (midi-one-based-1)' do
     lines = [
       'track(:lead, q: 1) { |c| c.number * c.gate * 0.001 }',
       'track(:keys, q: 1) { |c| c.number * c.gate * 0.001 }',
@@ -762,27 +744,19 @@ RSpec.describe('set documents', :aggregate_failures) do
     b = MB::Sound::Take.console_binding
     within(a) { lines.each { |l| b.eval(l) } }
     text = io.dump(a.arrangement, name: 'channels')
-    expect(io::FORMAT).to be >= 16
     expect(text).to include(%(graph #{io::FORMAT}, name: "channels"))
     expect(text).to include("\nwire :lead, riff.stream(channel: 2).channel(2).rechannel(10).chance(cc(1, default: 127, channel: 3))\n")
     expect(text).to include("\nwire :keys, riff.stream.channel([1, 3]).to_channel(1)\n")
 
-    # The same set as format 15 wrote it, counted from 0: loads shifted,
-    # plays the same, and saves again as the text above
-    old = text.sub(/graph #{io::FORMAT},/, 'graph 15,')
-              .sub('riff.stream(channel: 2).channel(2).rechannel(10)', 'riff.stream(channel: 1).channel(1).rechannel(9)')
-              .sub('channel: 3', 'channel: 2')
-              .sub('riff.stream.channel([1, 3]).to_channel(1)', 'riff.stream.channel([0, 2]).to_channel(0)')
-    expect(old).not_to eq(text)
     c = session
-    io.load(old, session: c)
+    io.load(text, session: c)
     expect(io.dump(c.arrangement, name: 'channels').sub(/saved: [^,]*,/, '')).to eq(text.sub(/saved: [^,]*,/, ''))
     ref = Array.new(120) { a.process_buffer.map(&:dup) }.transpose.map { |x| SpecBuffers.join(x) }
     got = Array.new(120) { c.process_buffer.map(&:dup) }.transpose.map { |x| SpecBuffers.join(x) }
     expect(ref[0].abs.max).to be > 0.0001
     expect(RecipeHelpers.max_diff(ref, got)).to eq(0)
 
-    # A format 16 document with channel 0 raises at its line
+    # Channel 0 raises at its line
     expect { io.load(text.sub('riff.stream(channel: 2)', 'riff.stream(channel: 0)'), session: session) }.to raise_error(io::LoadError, /channels count from 1/)
   end
 
@@ -965,57 +939,19 @@ RSpec.describe('set documents', :aggregate_failures) do
     expect { io.dump(a.arrangement) }.to raise_error(io::DumpError, /goto Proc/)
   end
 
-  it 'builds patches of sets saved before format 4 with first-input sum endings, and saves them as .ring(:first)' do
-    # A format 3 set: its sums ended with their first input when it was saved
-    old = <<~RUBY
-      graph 3, name: "old", kind: :set
-      bpm 120
-      riff = seq(A2, C3).n8.loop
-      track(:keys) { |clip|
-        hit = clip.synth(voices: 1) { |v| v.hz.saw * v.amp_env(0.001, 0.05, 0, 0.01) }
-        110.hz.sine.at(0.1) + hit
-      }
-      track :pad, 55.hz.triangle.at(0.1) + 82.5.hz.triangle.at(0.1)
-      scene :a, keys: riff
-    RUBY
-
-    s = session
-    io.load(old, session: s)
-    graph = within(s) { s.arrangement.tracks[:keys].patch.call(s.arrangement.scenes[:a].values[:keys]) }
-    expect(graph).to be_a(MB::Sound::GraphNode::Mixer)
-    expect(graph).to be_stop_early
-
-    # Saved again as format 4: the sum says how it ends
-    text = io.dump(s.arrangement, name: 'old')
-    expect(text).to include(%(graph #{io::FORMAT}, name: "old", kind: :set))
-    expect(text).to include('(110.hz.sine.at(0.1) + hit).ring(:first)')
-    expect(text).to include('track :pad, (55.hz.triangle.at(0.1) + 82.5.hz.triangle.at(0.1)).ring(:first)')
-
-    c = session
-    io.load(text, session: c)
-    again = within(c) { c.arrangement.tracks[:keys].patch.call(c.arrangement.scenes[:a].values[:keys]) }
-    expect(again).to be_stop_early
-
-    # The same text as format 4 rings
-    s4 = session
-    io.load(old.sub('graph 3', 'graph 4'), session: s4)
-    ringing = within(s4) { s4.arrangement.tracks[:keys].patch.call(s4.arrangement.scenes[:a].values[:keys]) }
-    expect(ringing).not_to be_stop_early
-  end
-
   it 'loads only set commands and assignments' do
-    expect { io.load(%(graph 1, kind: :set\n220.hz.saw), session: session) }.to raise_error(io::LoadError, /:2: a set document holds set commands/)
-    expect { io.load(%(graph 1, kind: :set\nscene(:a) { |t| 1 }), session: session) }.to raise_error(io::LoadError, /:2: a scene block holds assignments and the commands meter, tempo, turn/)
-    expect { io.load(%(graph 1, kind: :set\nscene(:a) { play 220.hz }), session: session) }.to raise_error(io::LoadError, /a scene block holds/)
-    expect { io.load(%(graph 1, kind: :set\nscene(:a) { bg(:x, 1.constant) { 2 } }), session: session) }.to raise_error(io::LoadError, /without blocks/)
-    expect { io.load(%(graph 1, kind: :set\nmutes(:a, :b) { 2 }), session: session) }.to raise_error(io::LoadError, /mutes takes no block/)
-    expect { io.load(%(graph 1, kind: :set\nmeter 7.5, 8), session: session) }.to raise_error(io::LoadError, /meter takes beats and a note unit/)
-    expect { io.load(%(graph 1, kind: :set\nflow do\n  verse\nend), session: session) }.to raise_error(io::LoadError, /:3: verse: undefined section 'verse'/)
-    expect { io.load(%(graph 1, kind: :set\nflow do\n  instance_exec 2\nend), session: session) }.to raise_error(io::LoadError, /never allowed/)
-    expect { io.load(%(graph 1, kind: :set\nflow do\n  __form__ 2\nend), session: session) }.to raise_error(io::LoadError, /can't be a section name/)
-    expect { io.load(%(graph 1, kind: :set\nflow do\n  goto ->(f) { :x }\nend), session: session) }.to raise_error(io::LoadError, /goto Procs are code/)
+    expect { io.load(%(graph 53, kind: :set\n220.hz.saw), session: session) }.to raise_error(io::LoadError, /:2: a set document holds set commands/)
+    expect { io.load(%(graph 53, kind: :set\nscene(:a) { |t| 1 }), session: session) }.to raise_error(io::LoadError, /:2: a scene block holds assignments and the commands meter, tempo, turn/)
+    expect { io.load(%(graph 53, kind: :set\nscene(:a) { play 220.hz }), session: session) }.to raise_error(io::LoadError, /a scene block holds/)
+    expect { io.load(%(graph 53, kind: :set\nscene(:a) { bg(:x, 1.constant) { 2 } }), session: session) }.to raise_error(io::LoadError, /without blocks/)
+    expect { io.load(%(graph 53, kind: :set\nmutes(:a, :b) { 2 }), session: session) }.to raise_error(io::LoadError, /mutes takes no block/)
+    expect { io.load(%(graph 53, kind: :set\nmeter 7.5, 8), session: session) }.to raise_error(io::LoadError, /meter takes beats and a note unit/)
+    expect { io.load(%(graph 53, kind: :set\nflow do\n  verse\nend), session: session) }.to raise_error(io::LoadError, /:3: verse: undefined section 'verse'/)
+    expect { io.load(%(graph 53, kind: :set\nflow do\n  instance_exec 2\nend), session: session) }.to raise_error(io::LoadError, /never allowed/)
+    expect { io.load(%(graph 53, kind: :set\nflow do\n  __form__ 2\nend), session: session) }.to raise_error(io::LoadError, /can't be a section name/)
+    expect { io.load(%(graph 53, kind: :set\nflow do\n  goto ->(f) { :x }\nend), session: session) }.to raise_error(io::LoadError, /goto Procs are code/)
     s = session
-    doc = io.load(%(graph 1, kind: :set\nmeter 7, 8\nquant 2\nmutes :g, :a), session: s)
+    doc = io.load(%(graph 53, kind: :set\nmeter 7, 8\nquant 2\nmutes :g, :a), session: s)
     expect(s.transport.bar_length).to eq(7/8r)
     expect(s.arrangement.quant).to eq(2)
     expect(s.mute_groups).to eq({ g: [:a] })

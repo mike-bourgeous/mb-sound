@@ -1118,12 +1118,7 @@ module MB
           # (console lines count MIDI channels from 1; takes saved before
           # midi-one-based-1 don't say so, and replay counting from 0)
           midi_one_based: true,
-          # (where the drive of an lp4 that doesn't say sits; takes saved
-          # before 2026-12-23 don't say so, and replay with :input)
-          drive_mode: s.drive_mode || Filter::FourPole::DEFAULT_DRIVE_MODE,
           touching_strikes: !s.old_strikes, # (takes saved before 2026-12-25 don't say so)
-          reverb_makeup: s.reverb_makeup, # (takes saved before set format 50 don't say so)
-          echo_dry: s.echo_dry || 1, # (takes saved before set format 51 don't say so)
           exact_points: !s.old_points, # (Session#old_points; takes saved before 2026-12-26 don't say so)
           rng: [Marshal.dump(MB::Sound::Internal.root_rng)].pack('m0'),
           root_seed: MB::Sound::Internal.root_seed,

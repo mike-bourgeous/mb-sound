@@ -113,7 +113,7 @@ module MB
         # +track+ naming the track in messages.
         def chain(value, track: :x)
           return [].freeze if OFF.include?(value)
-          Array(value.is_a?(Hash) ? [value] : value).flat_map { |v| one(v, track) }.map { |v| GraphNode::Reverb.entry_as_of(v) }.freeze
+          Array(value.is_a?(Hash) ? [value] : value).flat_map { |v| one(v, track) }.freeze
         end
 
         # The effect entry (or Proc) for one insert value.

@@ -108,12 +108,12 @@ RSpec.describe('snapshots in a saved set', :aggregate_failures) do
     expect { load(text) }.not_to output.to_stdout
   end
 
-  it 'refuses a snap line that says anything else, and an older set has none' do
+  it 'refuses a snap line that says anything else, and a set may have none' do
     s = session
     run(s) { snap :'lead/lp4', :dark }
     text = dump(s)
     expect { load(text.sub(/^snap :dark,/, 'snap :dark, knobs: [:mood],')) }.to raise_error(MB::Sound::GraphIO::LoadError, /snap in a set document takes a name and knobs/)
-    expect(load(text.sub(/^snap :dark.*\z/m, '').sub(/^graph \d+/, 'graph 44')).snapshots).to eq({})
+    expect(load(text.sub(/^snap :dark.*\z/m, '')).snapshots).to eq({})
   end
 
   describe 'a typed snap with values' do

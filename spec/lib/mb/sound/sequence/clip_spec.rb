@@ -17,7 +17,7 @@ RSpec.describe(MB::Sound::Sequence::Clip) do
       MB::Sound.seq(c4, e4).named(:a),
       MB::Sound.seq(c4, e4).transpose(2).named(:b),
       MB::Sound.seq(c4, e4).loop.reverse,
-      MB::Sound::GraphIO.load("graph 12\nseq(C4, E4).loop.transpose(3)"),
+      MB::Sound::GraphIO.load("graph 53\nseq(C4, E4).loop.transpose(3)"),
     ]
     clips.each do |c|
       expect(c).to be_a(MB::Sound::Sequence::Clip)

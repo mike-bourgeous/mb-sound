@@ -134,7 +134,7 @@ RSpec.describe('Sampler graph documents', :aggregate_failures) do
     File.write(File.join(dir, 'kit', 'kit.sfz'), "<region> sample=tick.wav key=60\n")
     File.write(File.join(dir, 'kit', 'bad.sfz'), "<region> sample=../../outside.wav key=60\n")
     doc = <<~DOC
-      graph 2, name: "s"
+      graph 53, name: "s"
       inputs :midi
       synth(midi, voices: 1) { |v| sfz("kit/kit.sfz").play(v) }
     DOC

@@ -331,27 +331,6 @@ RSpec.describe(MB::Sound::GraphNode::Dynamics, :aggregate_failures) do
       expect(db(h / 0.5)).to be_within(1e-4).of(20 * Math.log10(0.5))
     end
 
-    it 'loads graph documents before format 3 in their old meaning, with a warning' do
-      old = <<~DOC
-        graph 2, name: "old"
-        0.5.constant.compress(threshold: -20, makeup: 3, attack: 0, release: 0).compand({ -60 => -80, 0 => -12 }, min_gain: -Float::INFINITY, max_gain: 6).limit(ceiling: -1).duck(1.constant, amount: 0)
-      DOC
-      g = nil
-      expect { g = MB::Sound::GraphIO.load(old) }.to output(/format 2 document: bare dB values .* read as dB.*\n\z/).to_stderr
-      expected = sig.compress(threshold: -20.db, makeup: 3.db, attack: 0, release: 0).compand({ -60.db => -80.db, 0.db => -12.db }, max_gain: 6.db).limit(ceiling: -1.db).duck(1.constant, amount: 0.db)
-      expect(g.sample(800)).to eq(expected.sample(800))
-      expect(g.to_ruby).to include('compress(threshold: -20.db, makeup: 3.db', 'compand({ -60.db => -80.db, 0.db => -12.db }, max_gain: 6.db)', 'limit(ceiling: -1.db)', 'amount: 0.db')
-
-      # Format 2 positive levels were linear gains already; Decibels load as they are
-      expect { g = MB::Sound::GraphIO.load(%(graph 2\n0.5.constant.compress(threshold: 0.1, makeup: 3.db))) }.not_to output.to_stderr
-      expect(g.sample(4)).to eq(sig.compress(threshold: 0.1, makeup: 3.db).sample(4))
-
-      # Format 3 reads bare numbers as linear gains
-      expect { MB::Sound::GraphIO.load(%(graph 3\n0.5.constant.compress(threshold: -20))) }.to raise_error(MB::Sound::GraphIO::LoadError, /:2: .*threshold: -20 is a linear gain/)
-      g = MB::Sound::GraphIO.load(%(graph 3\n0.5.constant.compress(threshold: 0.1, makeup: 2)))
-      expect(g.sample(4)).to eq(sig.compress(threshold: 0.1, makeup: 2).sample(4))
-    end
-
     it 'prints Decibels levels back as k.db' do
       expect(sig.compress(threshold: -18.db, makeup: 2.db).to_ruby).to eq('0.5.constant.compress(threshold: -18.db, makeup: 2.db)')
 

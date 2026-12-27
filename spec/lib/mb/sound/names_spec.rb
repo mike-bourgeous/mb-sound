@@ -58,7 +58,7 @@ RSpec.describe('names of tracks, players, and buses', :aggregate_failures) do
 
     it 'plays in the scene block of a loaded set, whose line was written so' do
       text = <<~SET
-        graph 44, kind: :set
+        graph 53, kind: :set
         bpm 120
         scene(:one) { bg :ghost, seq(A2).n8.loop }
       SET

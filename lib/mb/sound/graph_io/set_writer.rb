@@ -1,11 +1,11 @@
 module MB
   module Sound
     module GraphIO
-      # Writes a set document (`graph 2, kind: :set`): the Set layer of a
+      # Writes a set document (`graph 53, kind: :set`): the Set layer of a
       # Session (an Arrangement) as the console commands that make it, so a
       # set can be reopened (graph-io phase 3):
       #
-      #     graph 2, name: "night_bus", kind: :set, saved: ..., mb_sound: ...
+      #     graph 53, name: "night_bus", kind: :set, saved: ..., mb_sound: ...
       #     knob :cut, 700.0, range: 100.0..8000.0, curve: :exp, unit: "Hz"
       #
       #     bpm 124
@@ -355,7 +355,6 @@ module MB
         # track's `with`) prints it, else what the code wrote.
         def saved_against(knob)
           c = knob.cell or return nil
-          return Filter::FourPole::DEFAULT_DRIVE_MODE if unsaid_mode?(knob)
           return nil unless c.literal? && c.container && @session.saved_sound?(c.container.name)
           library = library_sound?(c.container.name)
           v = (printed_first(knob) unless library) || (library || @placed.include?(knob) ? c.defined : c.written)
@@ -746,7 +745,7 @@ module MB
             outs = GraphNode::MixSource.new(channels: width, sample_rate: 48000).outputs
             input = width == 1 ? outs[0] : GraphNode::Channels.new(outs)
             begin
-              as_defined(tr.name) { f.respond_to?(:patch_context) ? f.patch_context { wrapped.call(input) } : wrapped.call(input) }
+              f.respond_to?(:patch_context) ? f.patch_context { wrapped.call(input) } : wrapped.call(input)
             rescue StandardError => e
               error = e
               next
@@ -1059,7 +1058,7 @@ module MB
           call.block = inner
           wrapped = GraphNode::Recipe.wrap_block(inner, call)
           within ||= block.respond_to?(:patch_context) ? block.method(:patch_context) : ->(&b) { b.call }
-          within.call { as_defined(sound) { wrapped.call(*block_args) } }
+          within.call { wrapped.call(*block_args) }
 
           # The writer prints objects through their calls: a holder whose
           # recipe is this call prints as the statement
@@ -1072,16 +1071,6 @@ module MB
         rescue StandardError => e
           @problems << "#{what} couldn't be built to save it (#{e.class}: #{e.message})"
           []
-        end
-
-        # Runs the block, which builds code of sound +name+, with the level its
-        # reverbs had and what its echoes left out where an old take defined it
-        # (Session::Container#reverb_makeup and #echo_dry).
-        def as_defined(name, &)
-          sound = name.is_a?(Symbol) ? @session.container?(name) : nil
-          dry = sound&.echo_dry
-          with_echoes = dry ? -> { GraphNode::DelayMethods.with_echo_dry(dry, &) } : -> { yield }
-          sound&.reverb_makeup == false ? GraphNode::Reverb.with_makeup(false, &with_echoes) : with_echoes.call
         end
 
         # #block_statement for the effects of a bus or the master (+sound+ its
@@ -1125,19 +1114,6 @@ module MB
         # (Session::Container#copies_hold?), or nil.
         def held_copies(name) = @session.container?(name)&.method(:copies_hold?)
 
-        # True for the drive_mode switch of a filter made by type
-        # (`filter(:lp4, ...)`, `slope: 24`) that sits before the filter
-        # since its set is from before format 46: that call has no place for
-        # the mode (`lp4` says it), so the switch's knob line does, against
-        # the default the code makes when it loads again.
-        def unsaid_mode?(k)
-          c = k.cell&.container
-          return false unless c && Session::Name.ends?(k.name, 'drive_mode') && @arrangement.tracks.key?(c.name)
-          c.entries.each_value.any? { |e|
-            e.knob.equal?(k) && e.nodes.any? { |n, _| n.is_a?(GraphNode::FourPole) && n.unsaid_drive_mode }
-          }
-        end
-
         # True for a cell of a track's sound (a node's parameter,
         # :"a/lp4/cutoff") that plays its definition, which the code
         # printed holds (#definitions): it needs no knob line, and loads at
@@ -1145,7 +1121,6 @@ module MB
         # one with a controller, live cables, or a move under way, keeps
         # its knob line (its live value).
         def at_definition?(k)
-          return false if unsaid_mode?(k)
           c = k.cell or return false
           return false unless c.literal? && c.container && @session.saved_sound?(c.container.name)
           return false if k.cc || !k.cables.empty? || printed_first(k)

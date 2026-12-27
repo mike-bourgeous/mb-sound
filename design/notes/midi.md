@@ -232,7 +232,7 @@ Channels and programs count from 1 everywhere people type or see them: `stream.c
 
 - One edge: `MIDI::Channel.of(user)` / `.show(internal)` (`MIDI::Program` for programs) in `midi/channel.rb`; everything inside (`MIDI::Event#channel`, `Event.note_on(channel:)`, `#with_channel`, ClipSource, Capture, ControlLane, raw byte Arrays, take MIDI rows) keeps the wire's 0-based nibble.  Displays show 1-based (`Event#to_s` `note_on/ch1`, `midi_tracks`, `MIDIFile#tracks` for `bin/midi/midi_info.rb`, the keyboard pane).
 - SoundFont preset numbers (`sf2(path, 0)`, `preset: [bank, preset]`) stay the file's own 0-based numbers, as SoundFont editors show them (said in help and errors).
-- Saved forms: documents before format 16 (`:midi_one_based`) load shifted (`Loader#old_midi_arguments`); takes without `midi_one_based: true` replay their lines in `MIDI::Channel.zero_based`.
+- Saved forms: channels count from 1 everywhere; takes without `midi_one_based: true` replay their lines in `MIDI::Channel.zero_based`.
 - Guard: `spec/lib/mb/sound/midi/one_based_guard_spec.rb` (every method with a channel/program/bank parameter is checked to refuse 0 or ALLOWED with a reason; help and doc text never say 0-based).
 
 ### Parameters that move (`value_at`)

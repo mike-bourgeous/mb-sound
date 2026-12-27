@@ -146,7 +146,7 @@ RSpec.describe MB::Sound::Library do
   describe 'library files on shelves' do
     let(:file) do
       <<~RUBY
-        library 1
+        library 11
         wide = 0.6
         reverb :big_plate, room_size: wide, decay: 3.5, damping: 0.4, seed: 2,
           tags: %i[glassy], about: 'A big bright plate'
@@ -164,13 +164,13 @@ RSpec.describe MB::Sound::Library do
 
     it "loads a reverb preset's Range and Array of shifts (reverb-shift-4)" do
       write('fx/shifts.rb', <<~RUBY)
-        library 1
+        library 11
         reverb :climber, room_size: 0.6, decay: 2, shift: 15..25, seed: 2
         reverb :twoway, room_size: 0.6, decay: 2, shift: [2, -2], diffusion_shift: -3..3, seed: 2
       RUBY
       { climber: { shift: 15..25 }, twoway: { shift: [2, -2], diffusion_shift: -3..3 } }.each do |name, o|
         expect(MB::Sound::GraphNode::Reverb.preset_settings(name)).to include(o)
-        expect(render(220.hz.saw.reverb(name))).to eq(render(220.hz.saw.reverb(room_size: 0.6, decay: 2, seed: 2, makeup: MB::Sound::GraphNode::Reverb::OldLevels::OWN, **o)))
+        expect(render(220.hz.saw.reverb(name))).to eq(render(220.hz.saw.reverb(room_size: 0.6, decay: 2, seed: 2, **o)))
       end
     end
 
@@ -178,7 +178,7 @@ RSpec.describe MB::Sound::Library do
       write('fx/mine.rb', file)
       expect(MB::Sound::GraphNode::Reverb.preset_names).to include(:big_plate)
       a = render(220.hz.saw.reverb(:big_plate))
-      b = render(220.hz.saw.reverb(room_size: 0.6, decay: 3.5, damping: 0.4, seed: 2, makeup: MB::Sound::GraphNode::Reverb::OldLevels::OWN))
+      b = render(220.hz.saw.reverb(room_size: 0.6, decay: 3.5, damping: 0.4, seed: 2))
       expect(a).to eq(b)
 
       e = index.lookup(:preset, :glass_keys)
@@ -203,7 +203,7 @@ RSpec.describe MB::Sound::Library do
 
     it 'keeps an entry line\'s meta: as the entry\'s description, never its index (metadata-2)' do
       write('fx/described.rb', <<~RUBY)
-        library 1
+        library 11
         reverb :dusty_room, decay: 1.5, tags: %i[small], about: 'A small room',
           meta: { author: 'mb', notes: ['from the old demo'], tags: [:huge], about: 'not searched', pack: :demo }
         clip :walk_b, seq(A2, C3).n8.loop, meta: { license: 'CC0-1.0' }
@@ -218,7 +218,7 @@ RSpec.describe MB::Sound::Library do
       expect(index.find('huge').entries.map(&:name)).not_to include(:dusty_room)
       expect(index.find('small').entries.map(&:name)).to include(:dusty_room)
 
-      write('fx/bad_meta.rb', "library 1\nreverb :z1, decay: 2, meta: { by: 220.hz }\n")
+      write('fx/bad_meta.rb', "library 11\nreverb :z1, decay: 2, meta: { by: 220.hz }\n")
       expect { lib::FileLoader.load(File.join(user, 'fx/bad_meta.rb'), shelf: lib.shelf(:user)) }.to raise_error(MB::Sound::GraphIO::LoadError, /plain values only/)
     end
 
@@ -315,60 +315,6 @@ RSpec.describe MB::Sound::Library do
     expect(texts.length).to be > 200
     expect(MB::Sound::L.inst.jungle_pad.meta[:origin]).to include('persona panel')
     expect(MB::Sound::Genre.names.map { |g| MB::Sound::Genre[g].about }.grep(provenance)).to eq([])
-  end
-
-  describe 'library format 2: tweens play once (fixes-21)' do
-    after { MB::Sound::Session.existing&.close }
-
-    def swept(name, loop_text, version)
-      write("ins/#{name}.rb", <<~RUBY)
-        library #{version}
-        instrument :#{name} do |midi|
-          midi.synth { |v| v.hz.saw.lp4(tween([200.hz, 4000.hz], 1.n32#{loop_text})) * 0.2 }
-        end
-      RUBY
-      render(MB::Sound.preset(name, midi: MB::Sound::Notes.new(MB::Sound.seq(MB::Sound::C3).n1)), 40)
-    end
-
-    it 'loads format 1 tweens without loop: looping, as they played then, and format 2 ones once' do
-      old = swept(:sw_old, '', 1)
-      expect(old).to eq(swept(:sw_loop, ', loop: true', 2))
-      once = swept(:sw_new, '', 2)
-      expect(once).to eq(swept(:sw_once, ', loop: false', 2))
-      expect((once - old).abs.max).to be > 0.01
-    end
-
-    it 'plays a format 2 file\'s SoundFont instrument as ends: :sample, as it played then (library format 3)' do
-      dir = File.join(user, 'ins')
-      FileUtils.mkdir_p(dir)
-      font = SF2Writer.layered_piano(File.join(dir, 'piano.sf2'), release: -1200)
-      body = "instrument :%s do |midi|\n  sf2(\"piano.sf2\", 0).sampler(midi, voices: 1)\nend\n"
-      write('ins/keys.rb', "library 2\n#{format(body, 'old_keys')}")
-      write('ins/now.rb', "library #{MB::Sound::Library::FORMAT}\n#{format(body, 'new_keys')}")
-      # (one voice, a note every 2 s held for 1 s: the lane is reused after
-      # its voice ended)
-      clip = MB::Sound.seq(MB::Sound::C4, MB::Sound::Rest, MB::Sound::E4, MB::Sound::Rest).n2.loop
-      old = render(MB::Sound.preset(:old_keys, midi: MB::Sound::Notes.new(clip)).mixdown, 200)
-      now = render(MB::Sound.preset(:new_keys, midi: MB::Sound::Notes.new(clip)).mixdown, 200)
-      kept = render(MB::Sound.sf2(font, 0, ends: :sample, dc: :keep).sampler(clip, voices: 1).mixdown, 200) # (dc: :keep: library format 4)
-      ends = render(MB::Sound.sf2(font, 0).sampler(clip, voices: 1).mixdown, 200)
-      expect(old).to eq(kept)
-      expect(now).to eq(ends)
-      expect((kept - ends).abs.max).to be > 1e-3
-    end
-
-    it 'adds loop: true to a format 1 statement it promotes into a format 2 file' do
-      project = File.dirname(tmp_path('song/x'))
-      FileUtils.mkdir_p(project)
-      File.write(File.join(project, 'Gemfile'), "gem 'mb-sound'\n")
-      Dir.chdir(project) do
-        write('presets/ins/old.rb', "library 1\ninstrument :sw_old2 do |midi|\n  midi.synth { |v| v.hz.saw.lp4(tween([200.hz, 4000.hz], 1.n32)) * 0.2 }\nend\n", dir: project)
-        expect { MB::Sound.promote(:sw_old2) }.to output(/Promoted/).to_stdout
-        text = File.read(File.join(user, 'ins/old.rb'))
-        expect(text).to start_with("library #{MB::Sound::Library::FORMAT}\n")
-        expect(text).to include('tween([200.hz, 4000.hz], 1.n32, loop: true)')
-      end
-    end
   end
 
   describe 'collect and promote' do

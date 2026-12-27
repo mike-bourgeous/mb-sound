@@ -278,10 +278,10 @@ module MB
         end
 
         # +shape+, an Array of [x, y] points, as the curve it is: how drawn
-        # shapes were written before GraphIO::FORMATS :point_curves.  It plays,
+        # shapes were written before 2026-12-26.  It plays,
         # since old takes have it, saves and prints as the curve
         # (Recipe.note_drawn_shape), and warns once per calling line with the
-        # curve to write; loaders translate it before it gets here.
+        # curve to write.
         def self.old_shape(shape)
           curve = curve_of_rows(shape)
           unless Session.context&.replaying?

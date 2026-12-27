@@ -90,117 +90,30 @@ RSpec.describe('a sound without sustain and notes that touch', :aggregate_failur
     end
   end
 
-  describe 'what was saved before' do
-    let(:first) { io::FORMATS.key(:touching_strikes) }
-    let(:patch) { "synth(midi, voices: 1) { |v| v.hz.saw.lp4(2 ** v.acid_env(decay: 0.3) * 300) * v.env(0.001, 0.05, 0.0, 0.01).legato }\n" }
-
-    def graph(version)
-      io.load("graph #{version}, name: \"s\"\ninputs :midi\n#{patch}", inputs: { midi: MB::Sound.module_eval(line).notes })
+  it 'plays touching notes as one long one, at acid\'s level then, in a take that doesn\'t say they strike' do
+    heard = ->(line, **opts) {
+      r = MB::Sound::Take::Replay.new(bpm: 120, bar_length: 1r, master_gain: 1, fade_in: nil, fade_out: nil, rng: nil, ends: 2r, midi_one_based: true, **opts) { |rp| rp.line(0r, [0r], line) }
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+      r.render(out, tail: 0)
+      x = Numo::DFloat.cast(out.captured[0])
+      Array.new(8) { |i| p = (x[(i * 24_000)...((i + 1) * 24_000)]**2).mean; 10 * Math.log10(p + 1e-12) }
+    }
+    clip = 'seq(C2, C2, E2, G2).n8.loop'
+    ["track :a, L.inst.acid; bg :a, #{clip}", "bg :a, L.inst.acid.(#{clip})"].each do |line|
+      was, now = heard.(line), heard.(line, touching_strikes: true)
+      expect(was[6]).to be < was[0] - 15
+      expect(now[6]).to be > now[0] - 3
+      expect(was[0] - now[0]).to be_between(-4, 1.2)
     end
-
-    it 'holds through touching notes, and saves again saying so' do
-      now, old = graph(first), graph(first - 1)
-      env = ->(g) { g.graph.grep(MB::Sound::Envelope).map(&:legato_mode).uniq }
-      expect(env.(now)).to eq([true])
-      expect(env.(old)).to eq([:touching])
-      expect(old.to_ruby).to include('acid_env(decay: 0.3).legato(:touching)', '0.01).legato(:touching)')
-      expect(now.to_ruby).to include('acid_env(decay: 0.3) * 300', '0.01).legato')
-      expect(now.to_ruby).not_to include('touching')
-    end
-
-    # Levels in dB of each quarter second, recorded from retyped-line-1
-    # ce31a60d4 (format 48): notes that touch were one, and acid was 1.1 dB
-    # louder.
-    it "keeps acid's touching notes and level in an older set, also saved again and updated" do
-      was = [-14.45, -15.58, -13.01, -14.99, -19.35, -21.8, -21.93, -24.49]
-      set = ->(format) { "graph #{format}, name: \"s\", kind: :set\nbpm 120\nline = seq(C2, C2, !E2, G2, key: :c).n8.loop\ntrack :lead, L.inst.acid\nscene :a, lead: line\n" }
-      heard = ->(text) {
-        s = session(master_gain: 1)
-        MB::Sound::Session.with_context(session: s) { io.load(text, session: s); MB::Sound.go(:a, at: :now) }
-        [levels(s, 8), s]
-      }
-      far = ->(l) { l.zip(was).map { |a, b| (a - b).abs }.max }
-      [46, 48].each do |format|
-        l, s = heard.(set.(format))
-        expect(far.(l)).to be < 0.05, "format #{format}: #{l}"
-        again = io.dump(s.arrangement, name: 's')
-        expect(again).to match(/^track :lead, lead, L\.inst\.acid\.with\(.*env: { legato: :touching }/)
-        expect(far.(heard.(again).first)).to be < 0.05, again
-      end
-      expect(far.(heard.(set.(io::FORMAT)).first)).to be > 5
-
-      # (a snapshot's true meant that too)
-      snapped = set.(48).sub("scene :a", "snap :one, \"lead/env/legato\" => true, \"lead/diode/cutoff/acid_env/legato\" => true\nscene :a")
-      s = heard.(snapped).last
-      run(s, 'recall :one')
-      levels(s, 1)
-      expect([mode(s, :'lead/env/legato'), mode(s, :'lead/diode/cutoff/acid_env/legato')]).to eq(%i[touching touching])
-
-      # (one that had its volume strike has the level of then)
-      l, s = heard.(set.(48).sub('L.inst.acid', 'L.inst.acid.with(env: { legato: false })'))
-      expect(l[0]).to be_within(0.05).of(was[0])
-      expect(io.dump(s.arrangement, name: 's')).to match(/env: { legato: false }.*acid_env: { legato: :touching }/)
-
-      # (written into the `with` alone it would change the level too)
-      _, s = heard.(set.(io::FORMAT))
-      run(s, 'turn :"lead/env/legato", :touching')
-      levels(s, 1)
-      expect(run(s, 'update! :lead')).to include('nothing written').and include('stays an edit')
-      expect(io.dump(s.arrangement, name: 's')).to match(%r{^knob :"lead/env/legato", :touching.*written: true})
-    end
-
-    it 'has its knob lines, scenes, and library settings turned to the new words' do
-      s = session
-      run(s, "track(:x, #{line}) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.env(0.001, 0.05, 0.5, 0.01) } }; track :y, #{line}, L.inst.sync_lead.with(env: { legato: true }); bg :x; bg :y")
-      levels(s, 1)
-      run(s, 'turn :"x/env/legato", true')
-      levels(s, 1)
-      text = io.dump(s.arrangement, name: 'set')
-      expect(text).to match(%r{knob :"x/env/legato", true, range: \[false, true, :touching\]})
-      text += "scene(:off, x: :keep) { turn :\"x/env/legato\", false }\nscene(:on, x: :keep) { turn :\"x/env/legato\", true }\n"
-      was = text.sub(/^graph \d+/, "graph #{first - 1}").gsub('[false, true, :touching]', '[false, true]')
-
-      b = session
-      run(b, 'nil')
-      io.load(was, session: b)
-      run(b, 'bg :x; bg :y')
-      levels(b, 1)
-      expect(mode(b, :'x/env/legato')).to eq(:touching)
-      expect(mode(b, :'y/env/legato')).to eq(:touching)
-      { off: false, on: :touching }.each do |scene, has|
-        run(b, "launch #{scene.inspect}, on: :now")
-        levels(b, 1)
-        expect(mode(b, :'x/env/legato')).to eq(has)
-      end
-
-      c = session
-      io.load(text, session: c)
-      run(c, 'bg :x; bg :y')
-      levels(c, 1)
-      expect(mode(c, :'x/env/legato')).to eq(true)
-      expect(mode(c, :'y/env/legato')).to eq(true)
-    end
-
-    it 'is kept in statements copied out of an older library file' do
-      f = MB::Sound::Library::FileLoader
-      up = ->(line) { f.upgrade("library 8\n#{line}\n", 8).lines.last.chomp }
-      expect(up.('x = v.env(0, 1, 0, 1).legato * 2')).to eq('x = v.env(0, 1, 0, 1).legato(:touching) * 2')
-      expect(up.('v.env.legato()')).to eq('v.env.legato(:touching)')
-      expect(up.('v.acid_env(decay: 2) * 3')).to eq('v.acid_env(decay: 2).legato(:touching) * 3')
-      expect(up.('v.env(0, 1, legato: true)')).to eq('v.env(0, 1, legato: :touching)')
-      expect(up.('v.acid_env decay: 0.3')).to eq('v.acid_env(decay: 0.3).legato(:touching)')
-      expect(up.('v.acid_env * 3')).to eq('v.acid_env.legato(:touching) * 3')
-      # (with what earlier formats changed at the same place)
-      up6 = ->(line) { f.upgrade("library 6\n#{line}\n", 6).lines.last.chomp }
-      expect(up6.('s.lp4(300, drive: 2, resonance: v.acid_env(decay: 1))')).to eq('s.lp4(300, drive: 2, resonance: v.acid_env(decay: 1).legato(:touching), drive_mode: :input)')
-      expect(up6.('s.lp4(300, drive: v.env(0, 1, 0, 1).legato)')).to eq('s.lp4(300, drive: v.env(0, 1, 0, 1).legato(:touching), drive_mode: :input)')
-      expect(up.('v.env(0, 1, :legato => true)')).to eq('v.env(0, 1, :legato => :touching)')
-      expect(up.('v.filt_env legato: true')).to eq('v.filt_env legato: :touching')
-      expect(up.('v.env.legato(true) * 2')).to eq('v.env.legato(:touching) * 2')
-      expect(up.('L.inst.sync_lead.with(glide: { legato: true }, env: { legato: true })')).to eq('L.inst.sync_lead.with(glide: { legato: true }, env: { legato: :touching })')
-      same = 'clip :a, seq(C3).n8.legato(0.5); v.hz.glide(1, legato: true); v.trigger(legato: true); v.env.legato(false)'
-      expect(up.(same)).to eq(same)
-      expect(f.upgrade("library 9\nv.env.legato\n", 9)).to include('v.env.legato' "\n")
-    end
+    env = "bg :a, #{clip}.synth(voices: 1) { |v| v.hz.saw * v.env(0.001, 0.1, 0, 0.01).legato }"
+    expect(heard.(env)[3]).to be < -100
+    # (turned off and on again as it plays, by a knob that writes outside
+    # the Session's context)
+    turned = "track(:a, #{clip}) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.env(0.001, 0.1, 0, 0.01).legato } }; bg :a; " \
+             "at_bar(1, beat: 3) { turn :'a/env/legato', false }; at_bar(2) { turn :'a/env/legato', true }"
+    l = heard.(turned)
+    expect(l[3]).to be > -40
+    expect(l[6]).to be < -100
+    expect(heard.(env, touching_strikes: true)[3]).to be > -40
   end
 end

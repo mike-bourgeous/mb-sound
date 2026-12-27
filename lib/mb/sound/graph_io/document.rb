@@ -5,7 +5,7 @@ module MB
   module Sound
     module GraphIO
       # A graph document's header and the objects a load bound: the format
-      # version and metadata (`graph 2, name: ..., saved: ...`), the inputs
+      # version and metadata (`graph 53, name: ..., saved: ...`), the inputs
       # (`inputs :midi`), and the knobs (`param :drive, 1.0, range: ...`).
       # GraphIO.document_of(graph) returns the Document of a loaded graph,
       # and GraphIO.dump reuses it when the graph is saved again.
@@ -99,7 +99,6 @@ module MB
         # The `graph` line's interpreters: what reads each structural key.
         HEADER_INTERPRETERS = [
           HeaderKeys.new('GraphIO::Loader', %i[name kind rack slot options], 'the document says how to build it'),
-          HeaderKeys.new('GraphNode::Reverb::OldLevels', %i[reverbs], 'its reverbs are from before format 50'),
           HeaderKeys.new('the fit tools (FitPatch, HandTune, Take::Reader)', %i[from tuned], 'the tool that wrote the document'),
           HeaderKeys.new('Library::Index', %i[description tags], "the library's index words"),
           MB::Sound::Facts::Consumer.new('GraphIO::Document#meta', %w[graph.meta]),
@@ -251,7 +250,7 @@ module MB
           @header[:kind]
         end
 
-        # True for a rack document (`graph 4, ..., rack: :arack`): loading it
+        # True for a rack document (`graph 53, ..., rack: :arack`): loading it
         # gives a Rack (applied when its inputs are given), and its knob
         # lines are the rack's knobs.
         def rack?

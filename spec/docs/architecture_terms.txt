@@ -180,7 +180,7 @@ metadata['mb_sound_shelf']
 library_spec.rb
 *.rb
 Library::FileLoader < GraphIO::Loader
-library 1
+library 11
 reverb :big_plate, decay: 3.5, tags: %i[bright]
 instrument :x do |midi| ... end
 chain :x do |sig| ... end

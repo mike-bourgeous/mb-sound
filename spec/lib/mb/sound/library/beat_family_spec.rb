@@ -75,19 +75,4 @@ RSpec.describe MB::Sound::Library::Generators, 'the beat family', :aggregate_fai
 
     expect(lib.index.find('techno beat').entries.first).to equal(techno)
   end
-
-  it 'saves as L.gen.beat.techno at format 14, and reads documents before 14 that named L.gen.techno_beat' do
-    expect(MB::Sound::GraphIO::FORMATS[14]).to eq(:beat_family)
-    g = MB::Sound.tr909(MB::Sound::L.gen.beat.techno(seed: 3, energy: 0.8))
-    text = MB::Sound::GraphIO.dump(g)
-    expect(text).to include('L.gen.beat.techno(seed: 3, energy: 0.8)')
-    back = MB::Sound::GraphIO.load(text)
-    expect(back.to_ruby).to include('L.gen.beat.techno(seed: 3, energy: 0.8)')
-
-    old = text.sub(/^graph \d+/, 'graph 13').sub('L.gen.beat.techno', 'L.gen.techno_beat')
-    expect(MB::Sound::GraphIO.load(old).to_ruby).to include('L.gen.beat.techno(seed: 3, energy: 0.8)')
-
-    current = text.sub('L.gen.beat.techno', 'L.gen.techno_beat')
-    expect { MB::Sound::GraphIO.load(current) }.to raise_error(MB::Sound::GraphIO::LoadError, /renamed: it is L\.gen\.beat\.techno now/)
-  end
 end

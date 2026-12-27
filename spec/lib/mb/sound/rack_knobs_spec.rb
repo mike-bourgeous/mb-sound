@@ -253,7 +253,7 @@ RSpec.describe('rack knobs') do
     it 'prints as the cable it makes, and reads from an old set' do
       k = MB::Sound::GraphNode::Knob.new(:cut, 400, range: 100..1600, curve: :exp)
       expect(k.mod(3.hz.lfo, depth: 0.25).to_ruby).to match(/\A3\.hz\.lfo\.around\(.*, 1\.0\.oct\)\.aclip\(100\.0, 1600\.0\)\z/m)
-      g = s::GraphIO.load("graph 41, kind: :graph\nknob :cut, (100.0..1600.0).at(400.0), curve: :exp\n\n110.hz.saw.lp4(cut.mod(3.hz.lfo, depth: 0.25))\n")
+      g = s::GraphIO.load("graph 53, kind: :graph\nknob :cut, (100.0..1600.0).at(400.0), curve: :exp\n\n110.hz.saw.lp4(cut.mod(3.hz.lfo, depth: 0.25))\n")
       expect(g.sample(800).abs.max).to be > 0
     end
 

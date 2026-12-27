@@ -9,7 +9,6 @@ One compander core (`GraphNode::Dynamics`, `fast_dynamics`, exact mirrors): a dB
 - `compress(threshold:, ratio:, upward_threshold:, upward_ratio:, auto_makeup: true)` (upward + downward in one; auto makeup: below, with `room_smash(room:, smash:, punch:, drive:, blend:)`), `compand(-60.db => -80.db, -40.db => -40.db, 0.db => -12.db, interpolation: :cubic)` (or `[[in, out, shape], ...]` rows, or a block mapping dB numbers), `duck(kick)` (defaults -18 dB, 20 ms hold, 1/16 release; `amount: -12.db` or `12.db` both duck by 12 dB, never boosting); `swell(kick, amount: 12.db)` (alias `anti_duck`) is its mirror, turning up by exactly the dB duck cuts.
 - `limit(ceiling: -1.db, lookahead: 1.5.ms, release:, true_peak: true)`: lookahead brickwall with Annex 2 true peaks, latency lookahead + 6 samples, master-chain ready (`master { |mix| mix.limit }`).
 - Trigger tracks: `sidechain :pump, grid(16, 'x...x...').loop` (aliases `pump`, `trigger_track`, `trigger_line`) is heard only by readers: `duck(:pump)`, `bus(:pump)`, `compress(sidechain: :pump)`; set documents print `sidechain(:pump) { |clip| ... }`; `shape: :gate` is the default; templates write `sidechain :pump, clip` (dnb's `genre(:dnb) { sidechain :pump, :pump }`).
-- dB rule: graph documents before format 3 load bare dynamics levels and gains with the old dB meaning and a warning.
 - `sig.shape_db(-84.db => -60.db, 0.db => -6.db, negative:, interpolation:, below:, above:, mix:, table:)` (presets `L.fx.shape_db`; `ashape_db` exact) and `sig.inertia(rate, mode: :musical | :hardware)` (an acceleration limit; the DirectX Distortion's slew): sections below, with the plug-in's chain as a recipe.
 - Cost per stereo 800-sample buffer (Measurements below): ~0.2% of realtime for a compressor, 0.4% for the limiter, 0.7% for squeeze.
 
@@ -60,7 +59,6 @@ Levels (`threshold:`, `upward_threshold:`, `ceiling:`, `amount:`, `range:`), gai
 - Linear levels above 1 (louder than full scale, e.g. `threshold: 6` = +15.6 dB) warn once per call site (graph documents load quietly, `quiet_levels`).
 - Defaults are Decibels (`threshold: -20.db`, `makeup: 0.db`, `max_gain: 24.db`; compand's `min_gain`/`max_gain` default to nil, unlimited).
 - Plain dB numbers remain where a value is a width or a position on the dB axis, not a level: `knee:`, compand's `over:`/`step:` and its block (dB in, dB out), and the classes under the DSL (`Dynamics.new`, `Dynamics::Transfer`).  Times as in numbers_lengths_phases.md.
-- Old documents: `GraphIO::FORMAT` 3 and later documents read bare numbers as linear; older ones load through `DynamicsMethods.from_old_document` (`graph_io/old_decibels.rb`: bare levels at 0 and below and every bare gain or compand point become the Decibels they meant; an infinite `min_gain`/`max_gain` is dropped, the unlimited default) with one warning per document (`format 2 document: bare dynamics levels and gains (like makeup: 9) are read as dB, ...; save it again`).  Headerless text (plain `to_ruby`) is read with the current meaning.
 
 ### Compress, expand, gate, compand
 

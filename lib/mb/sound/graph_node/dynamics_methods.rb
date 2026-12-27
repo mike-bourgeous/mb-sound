@@ -24,9 +24,7 @@ module MB
       # MB::Sound.live_error, live mode reads it as 0 dB).  See
       # Decibels.gain_of and .db_of.  A linear level
       # above 1 (louder than full scale, e.g. `threshold: 6`, +15.6 dB)
-      # warns once per call site.  Until 2026-10-14 bare numbers at 0 and
-      # below meant dB here; graph documents older than format 3 load with
-      # that meaning (see .from_old_document).  Knee widths, compand's
+      # warns once per call site.  Knee widths, compand's
       # +over+ and +step+, and compand blocks are plain dB numbers (widths
       # and positions on the dB axis, not levels).
       # Times are seconds, Lengths (5.ms), Durations (1.n8, following the
@@ -114,58 +112,6 @@ module MB
           when true then AUTO_MAKEUP_REFERENCE
           else level_db(value, 'auto_makeup')
           end
-        end
-
-        # The methods taking levels and their level keywords.
-        LEVEL_METHODS = %i[
-          compress compressor expand expander noise_gate duck sidechain_duck limit limiter brickwall
-        ].freeze
-        LEVEL_KEYWORDS = %i[threshold upward_threshold ceiling amount range].freeze
-
-        # Keywords holding dB gains, by method (compand's points too).
-        GAIN_KEYWORDS = {
-          compress: %i[makeup max_gain], compressor: %i[makeup max_gain],
-          expand: %i[makeup], expander: %i[makeup], noise_gate: %i[makeup],
-          compand: %i[makeup min_gain max_gain], compander: %i[makeup min_gain max_gain],
-          squeeze: %i[gain max_gain],
-        }.freeze
-
-        # Arguments for dynamics method +name+ from a graph document older
-        # than format 3 (see GraphIO::FORMAT), which wrote dB levels as bare
-        # numbers at 0 and below and dB gains and compander points as bare
-        # numbers: returns [args, kwargs, changed], those numbers turned
-        # into the Decibels they meant (an unlimited -Float::INFINITY or
-        # Float::INFINITY +min_gain+/+max_gain+ is left out, the default).
-        def self.from_old_document(name, args, kwargs)
-          changed = false
-          old_db = ->(v) { changed = true; Decibels.new(v) }
-          bare = ->(v) { v.is_a?(Numeric) && !v.is_a?(Decibels) && v.real? }
-          kwargs = kwargs.dup
-          if LEVEL_METHODS.include?(name)
-            LEVEL_KEYWORDS.each do |k|
-              kwargs[k] = old_db.(kwargs[k]) if bare.(kwargs[k]) && kwargs[k] <= 0
-            end
-          end
-          GAIN_KEYWORDS.fetch(name, []).each do |k|
-            next unless bare.(kwargs[k])
-            if kwargs[k].infinite? && %i[min_gain max_gain].include?(k)
-              kwargs.delete(k)
-              changed = true
-            else
-              kwargs[k] = old_db.(kwargs[k])
-            end
-          end
-          if name == :compand || name == :compander
-            point = ->(p) { p.is_a?(Array) && (2..3).cover?(p.length) ? [*p[0, 2].map { |v| bare.(v) ? old_db.(v) : v }, *p[2..]] : p }
-            args = args.dup
-            if args[0].is_a?(Hash)
-              args[0] = args[0].to_h { |a, b| point.([a, b]) }
-            elsif args[0].is_a?(Array)
-              args[0] = args[0].map(&point)
-            end
-            kwargs = kwargs.to_h { |k, v| k.is_a?(Symbol) ? [k, v] : point.([k, v]) }
-          end
-          [args, kwargs, changed]
         end
 
         # Live threshold and ratio (delays-2, 2026-10-31): a node threshold

@@ -581,8 +581,7 @@ module MB
             raise ArgumentError, "bus #{name.inspect}: #{n} :sidechain, but genre #{self.name.inspect} has no sidechain" unless sidechain
             [n, [sidechain[0], *args.drop(1)], sidechain[1] ? { only: sidechain[1] }.merge(params) : params]
           }
-          # (a template is as new as this library, inside an old take too)
-          GraphNode::Reverb.with_makeup(true) { Genre.master_chain(input, steps, knobs.keys) }
+          Genre.master_chain(input, steps, knobs.keys)
         end
 
         # Sets the template up on the current Session: tempo, the key (its

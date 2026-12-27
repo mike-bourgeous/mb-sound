@@ -61,13 +61,12 @@ RSpec.describe(MB::Sound::Sequence::SeqLiteral) do
     expect(text_of(lit([0r, 1/2r, 48, 0.75], length: 1/4r))).to start_with('events(') # (past the end)
   end
 
-  it 'reads Notes in events rows as their numbers, and older documents with numbers as before' do
+  it 'reads Notes in events rows as their numbers, and numbers as they are' do
     expect(lit([0r, 1/8r, s::C3, 0.75], [1/8r, 1/8r, s::Note.new('A4+20'), 0.75], length: 1/4r).events.map(&:value)).to eq([48, 69.2])
-    old = "graph 24\nevents([0r, 1/8r, 48, 0.75], [1/8r, 1/8r, 52, 0.75], length: 1/2r, loop: true)\n"
+    old = "graph 53\nevents([0r, 1/8r, 48, 0.75], [1/8r, 1/8r, 52, 0.75], length: 1/2r, loop: true)\n"
     back = MB::Sound::GraphIO.load(old)
     expect(back.events.map(&:value)).to eq([48, 52])
     expect(back.to_ruby).to eq('events([0r, 1/8r, 48, 0.75], [1/8r, 1/8r, 52, 0.75], length: 1/2r, loop: true)') # (a typed call prints as typed)
     expect(back.edit(velocity: 0.9, notes: 1).to_ruby).to eq('seq(C3, E3.n8.vel(0.9), Rest.n4, key: nil).n8.loop') # (atonal, as the events were)
-    expect(MB::Sound::GraphIO.since?(MB::Sound::GraphIO::FORMAT, :seq_literals)).to eq(true)
   end
 end

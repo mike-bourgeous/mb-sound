@@ -145,7 +145,7 @@ RSpec.describe('sets with bound numbers', :aggregate_failures) do
   # (a fresh console renders nothing until its first start, so the turn waits
   # for the block the start builds for: the build read the knob before it)
   it 'starts a loaded set with a build knob turned just before' do
-    text = "graph 38, kind: :set\nknob :\"lead/sync\", (0.0..1.0).at(0.0)\nbpm 120\nkey :c, :major\n" \
+    text = "graph 53, kind: :set\nknob :\"lead/sync\", (0.0..1.0).at(0.0)\nbpm 120\nkey :c, :major\n" \
            "lead = seq(C3, key: :c).n4.loop\ntrack :lead, lead, :init\nplaying :lead\n"
     synced = played(text, 'lead/sync': 1)[0]
     expect(rms(synced, played(text)[0])).to be > rms(synced) * 0.1

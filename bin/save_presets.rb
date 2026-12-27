@@ -525,9 +525,11 @@ module MB::Sound
   # The text of a preset document without the lines that change on every
   # save (the time and the library version) and with its format version
   # left out (a format bump alone doesn't make every preset out of date),
-  # for comparisons.
+  # for comparisons.  An envelope's `.legato(:touching)` counts as the
+  # scripts' `.legato`: the presets keep how notes that touch sounded before
+  # 2026-12-25, when the scripts' word changed its meaning.
   def self.preset_body(path)
-    File.read(path).lines.reject { |l| l.match?(/^\s*(saved|mb_sound):/) }.join.sub(/^graph \d+,/, 'graph N,')
+    File.read(path).lines.reject { |l| l.match?(/^\s*(saved|mb_sound):/) }.join.sub(/^graph \d+,/, 'graph N,').gsub('.legato(:touching)', '.legato')
   end
 
   if main_script?(__FILE__)

@@ -45,7 +45,7 @@ RSpec.describe(MB::Sound::Sequence::NodeDuration, :aggregate_failures) do
 
   it 'keeps the param in saved graphs: a voice LFO rate and a tempo pitch, turned by a param override' do
     text = <<~DOC
-      graph 9, name: "bars_test", kind: :synth
+      graph 53, name: "bars_test", kind: :synth
       inputs midi: :notes
       param :rate, (0.25..16.0).at(2.0), description: "Bars per cycle"
 

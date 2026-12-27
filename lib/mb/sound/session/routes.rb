@@ -18,9 +18,6 @@ module MB
         # parameter, nothing for a signal.  A note's pitch and timing
         # (TRANSPARENT) count as signals: a glide is :"lead/glide", not
         # :"lead/saw/frequency/glide".
-        #
-        # How sets before format 38 named nodes: OldNames, a frozen copy that
-        # nothing here changes.
         class Routes
           # Parameter inputs a route goes through without a word.
           TRANSPARENT = /\A(frequency|freq|number|offset_\d+|trigger|gate|choke|velocity|reset|timeline_\w+|count|knob|value)\z/

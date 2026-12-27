@@ -85,7 +85,7 @@ RSpec.describe('param declarations', :aggregate_failures) do
       declare: MB::Sound::Param.declare(:cut, (100..8000).at(150.hz)),
       keywords: MB::Sound::Param.new(name: :cut, default: 150.hz, range: 100..8000),
       knob: MB::Sound::GraphNode::Knob::Spec.new(name: :cut, default: (100.hz..8000).at(150)).param,
-      document: MB::Sound::GraphIO.parse("graph 5, name: :u\nknob :cut, (100..8000).at(150.hz)\n440.hz.sine\n").declarations[:cut],
+      document: MB::Sound::GraphIO.parse("graph 53, name: :u\nknob :cut, (100..8000).at(150.hz)\n440.hz.sine\n").declarations[:cut],
       script: MB::Sound::ScriptRunner.declare(:synth, :cut, [150.hz, 'cutoff', 100..8000]).param,
       mixer: Class.new(MB::Sound::GraphNode::ChannelMixer) { param :cut, default: 150.hz, range: 100..8000 }.params[:cut],
       signature: MB::Sound::ArgTypes::Param.new(name: :cut, default: 150.hz, range: 100..8000),

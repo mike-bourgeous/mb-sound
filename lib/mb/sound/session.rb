@@ -37,7 +37,6 @@ require_relative 'session/chain_sounds'
 require_relative 'session/routes'
 require_relative 'session/voice_lanes'
 require_relative 'session/shared_lane'
-require_relative 'session/old_names'
 require_relative 'session/player_words'
 require_relative 'session/old_paths'
 require_relative 'session/copies'
@@ -590,10 +589,7 @@ module MB
         @exact_lanes = nil
         @input_lock = nil
         @ring = nil
-        @drive_mode = nil
         @old_strikes = false
-        @reverb_makeup = true
-        @echo_dry = nil
         @old_points = false
         @stems = nil
         @master_block = nil
@@ -1615,29 +1611,9 @@ module MB
         @ring = mode.nil? ? nil : GraphNode::Mixer.ring_value(mode)
       end
 
-      # Where the drive of an lp4 or diode filter that doesn't say
-      # (+drive_mode:+) sits in graphs built for this Session: nil (the
-      # default, Filter::FourPole::DEFAULT_DRIVE_MODE) or a mode, :input
-      # while a take from before 2026-12-23 replays (Take::Replay).
-      attr_reader :drive_mode
-
-      def drive_mode=(mode)
-        @drive_mode = mode.nil? ? nil : Filter::FourPole.drive_mode_value(mode)
-      end
-
       # True while a take from before set format 49 replays: touching notes
       # don't strike (MIDI::Touching.old?, Library::Former.holds?).
       attr_accessor :old_strikes
-
-      # False while a take from before set format 50 replays: reverbs that
-      # don't say play at their networks' own level
-      # (GraphNode::Reverb.default_makeup).
-      attr_accessor :reverb_makeup
-
-      # 0 while a take from before set format 51 replays: a delay with
-      # `feedback:` that doesn't say plays its echoes alone
-      # (GraphNode::DelayMethods.echo_dry).  Else nil.
-      attr_accessor :echo_dry
 
       # True while a take from before 2026-12-26 replays: a position given
       # with +at:+ still moves to the command's own alignment

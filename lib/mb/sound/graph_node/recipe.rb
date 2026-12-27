@@ -348,8 +348,6 @@ module MB
             note_drawn_shape(call) if call.kwargs[:shape].is_a?(Array)
             note_implied_ring(result, call) if result.is_a?(Mixer)
             note_implied_drive_mode(result, call) if result.is_a?(FourPole) || result.is_a?(Channels)
-            note_implied_makeup(result, call) if call.name == :reverb && !Reverb.default_makeup
-            note_implied_dry(call) if DelayMethods.unsaid_dry?(call.name, call.kwargs)
             result
           end
 
@@ -360,39 +358,17 @@ module MB
             call.kwargs = call.kwargs.merge(shape: TremoloMethods.curve_of_rows(call.kwargs[:shape]))
           end
 
-          # An lp4 or diode that took a drive mode other than the default
-          # from where it was built (a track of a set saved before format
-          # 46, an old take; FourPole#implied_drive_mode) prints with it, so
-          # what is saved from there keeps it.  `filter(:lp4)` has no
-          # keyword for it: each of its filters, one a channel, is marked for
-          # the set's writer (FourPole#unsaid_drive_mode).
+          # An lp4 or diode that took a drive mode other than the default from
+          # where it was built (a library sound in its former tuning,
+          # Library::Former; FourPole#implied_drive_mode) prints with it.
           def note_implied_drive_mode(node, call)
             nodes = node.is_a?(Channels) ? node.instance_variable_get(:@outputs) : [node] # (a stereo input's filters; #to_a would be recorded as a call)
             nodes = nodes.select { |n| n.is_a?(FourPole) && n.implied_drive_mode }
             return if nodes.empty?
-            return nodes.each { |n| n.unsaid_drive_mode = true } if call.name == :filter
             mode = nodes.first.implied_drive_mode
             return if call.kwargs[:drive_mode] || !%i[lp4 four_pole lowpass4 diode diode_ladder].include?(call.name)
             return unless record_of(node)&.call.equal?(call)
             call.kwargs = call.kwargs.merge(drive_mode: mode)
-          end
-
-          # A reverb made without the make-up gain because an older take or
-          # document is playing (Reverb.default_makeup) is marked so, and
-          # what is saved from there keeps its level (Reverb::OldLevels).
-          def note_implied_makeup(result, call)
-            return if call.kwargs.key?(:makeup)
-            node = result.is_a?(Channels) ? result.instance_variable_get(:@outputs).first&.instance_variable_get(:@owner) : result
-            return unless node.is_a?(Reverb) && !node.makeup?
-            call.kwargs = call.kwargs.merge(makeup: Reverb::OldLevels::OWN)
-          end
-
-          # An echo made without its dry sound because an older take is
-          # playing, or made what plays now (DelayMethods.echo_dry), prints
-          # with that, so what is saved from there keeps it.
-          def note_implied_dry(call)
-            dry = DelayMethods.echo_dry
-            call.kwargs = call.kwargs.merge(dry: dry) unless dry == 1
           end
 
           # A sum made where sums end with their first input (see

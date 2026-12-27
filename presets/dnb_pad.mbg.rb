@@ -19,4 +19,4 @@ synth(midi, voices: 10, seed: drawn_seed(900450186894289455)) { |v|
     p.saw
   }
   saws.lp4(cutoff, resonance: 0.1) * v.env(attack, 0.5, 0.8, release, gm: false) * 0.25
-}.filter(:highpass, cutoff: 200, quality: 0.7).reverb(:hall, mix: 0.35, output_channels: 2, level: -18.6068.db).at(7.3.db)
+}.filter(:highpass, cutoff: 200, quality: 0.7).reverb(:hall, mix: 0.35, level: -18.6068.db, output_channels: 2).at(7.3.db)

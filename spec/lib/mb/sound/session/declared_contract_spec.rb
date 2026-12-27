@@ -357,15 +357,6 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     end
   end
 
-  it 'loads a format 37 set of a unison with every copy where it was' do
-    s = playing(:unison)
-    run(s) { turn :'x/lp4[3]/resonance', 0.1 }
-    play(s, 2)
-    l = reloaded(dump(s).sub(/^graph \d+,/, 'graph 37,'))
-    expect(l.container?(:x).mismatches).to eq([])
-    expect(cells(l)).to include('lp4[3]/resonance': 0.1, 'lp4/resonance': 0.4)
-  end
-
   it 'lists a saved line that nothing the sound builds takes, and keeps its knob' do
     s = playing(:lp4)
     run(s) { turn :'x/lp4/resonance', 0.7 }
@@ -384,76 +375,6 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     run(s) { wire :'x/lp4/cutoff', 3.hz.lfo, 1.oct; turn :'x/deep/one', 0.7 }
     play(s, 2)
     expect(reloaded(dump(s)).container?(:x).mismatches).to eq([])
-  end
-
-  describe 'sets written by format 37 code (spec/fixtures/graph_io/format37)' do
-    def fixture(name) = File.read(File.expand_path("../../../../fixtures/graph_io/format37/#{name}.mbg.rb", __dir__))
-
-    # (the listed lines print at the console too)
-    def quietly_loaded(name)
-      l = nil
-      expect { l = reloaded(fixture(name)) }.to output(/.*/m).to_stdout
-      l
-    end
-
-    def saved(name) = fixture(name).scan(/^knob :"x\/([^"]+)", .*?\.at\(([\d.e+-]+)/).to_h { |p, v| [p, v.to_f] }
-
-    it 'puts every line of a unison with cables, and of an envelope into a bank, where it was' do
-      %w[uni_env bank_env].each do |name|
-        l = quietly_loaded(name)
-        expect(l.container?(:x).mismatches).to eq([]), name
-        lost = l.knobs.values.select { |k| k.name.start_with?('x/') && k.cell.nil? && k.name !~ /\.amount\z/ }
-        expect(lost).to eq([]), name
-        expect((saved(name).values - cells(l).values.map(&:to_f)).select { |v| cells(l).values.none? { |w| (w - v).abs <= 1e-9 * [v.abs, 1].max } }).to eq([]), name
-      end
-    end
-
-    # (saved so by every format before 38, and refused by lp4)
-    it 'loads a filter saved with its quality and its resonance' do
-      l = reloaded(<<~SET)
-        graph 37, name: "q", kind: :set
-        knob :"x/lp4/resonance", (0.0..1.0).at(0.7), written: 0.44330448235323305
-        riff = seq(A3).n8.loop
-        track :x, riff do |midi|
-          synth(midi, voices: 1) { |v|
-            v.hz.saw.lp4(800, quality: 4, resonance: 0.44330448235323305) * v.amp_env(0.005, 0.2)
-          }
-        end
-      SET
-      expect(l.container?(:x).mismatches).to eq([])
-      expect(cells(l)[:'lp4/resonance']).to eq(0.7)
-    end
-
-    it 'loads an instrument with a stereo filter call, whose word was its class then' do
-      l = quietly_loaded('dnb_reese')
-      expect(l.container?(:x).mismatches).to eq([])
-      expect(l.knobs.values.select { |k| k.name.start_with?('x/') && k.cell.nil? }.map(&:name)).to eq([])
-    end
-
-    it 'loads an instrument whose sum fed an envelope level, which no class declared then' do
-      # (a boom's settings are the boom's now, live knobs M5: the number the
-      # set turned, how far its punch falls, is inside it, and is listed)
-      l = quietly_loaded('trailer')
-      expect(l.container?(:x).mismatches.map(&:path).uniq).to eq([:"x/env[1]/t2_level/punch.level"])
-      expect(cells(l).keys.grep(%r{\Aboom/})).to include('boom/punch').or include(:'boom/punch')
-    end
-
-    it 'lists what named a node inside a builder, and plays the rest' do
-      %w[fl follow_fl scene_fl].each do |name|
-        l = quietly_loaded(name)
-        expect(l.container?(:x).mismatches).not_to be_empty, name
-        expect(l.container?(:x).mismatches.map(&:to_s)).to all(include('not applied')), name
-        expect(cells(l).keys.grep(/flanger/)).not_to be_empty, name
-      end
-    end
-
-    it 'plays a scene and a section that name one copy' do
-      l = quietly_loaded('scene_copy')
-      run(l) { go :a, on: :now }
-      play(l, 4)
-      expect(cells(l).keys.grep(/lp4\[1\]/)).not_to be_empty
-      expect(quietly_loaded('section_copy').container?(:x).mismatches).to eq([])
-    end
   end
 
   # Two classes whose switches at one path have other lists.

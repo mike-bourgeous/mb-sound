@@ -116,7 +116,7 @@ module MB::Sound
         snare: { tune: 205, decay: 0.16, tone: 0.7, snappy: 0.75, level: 1.0 },
         closed_hat: { decay: 0.045, tone: 0.75, level: 0.3 },
         open_hat: { decay: 0.25, tone: 0.7, level: 0.3 }, accent: 8.db, velocity_curve: :grid, seed: seed
-      ).reverb(:room, mix: 0.18, **GraphNode::Reverb::OldLevels.tuned(:room)).softclip(0.5, 0.95)
+      ).reverb(:room, mix: 0.18, level: -15.0959.db).softclip(0.5, 0.95)
     }
   end
 
@@ -214,7 +214,7 @@ module MB::Sound
   def self.jungle_keys_voice(midi, level: 0.15, bark: 0.22, tremolo: 4.6, hall: 0.22, piano: :tine, decay: 4.5)
     if piano == :tine
       tine = tine_piano_voice(midi, bark: bark / 0.22, tremolo: 0.22, rate: tremolo, decay: decay)
-      return level ? tine.reverb(:hall, mix: hall, **GraphNode::Reverb::OldLevels.tuned(:hall)) * (level * JUNGLE_KEYS_TINE_TRIM) : tine.reverb(:hall, mix: hall, **GraphNode::Reverb::OldLevels.tuned(:hall))
+      return level ? tine.reverb(:hall, mix: hall, level: -18.6068.db) * (level * JUNGLE_KEYS_TINE_TRIM) : tine.reverb(:hall, mix: hall, level: -18.6068.db)
     end
     raise ArgumentError, "Unknown jungle keys piano #{piano.inspect} (:tine or :fm)" unless piano == :fm
 
@@ -225,7 +225,7 @@ module MB::Sound
       (p.sine.pm(p.sine, index * bark) + tine) * v.env(0.002, 1.6, 0.35, 0.35, gm: false)
     }
     trem = tremolo.hz.lfo
-    out = stereo(keys * (trem * 0.22 + 0.78), keys * (trem * -0.22 + 0.78)).reverb(:hall, mix: hall, **GraphNode::Reverb::OldLevels.tuned(:hall))
+    out = stereo(keys * (trem * 0.22 + 0.78), keys * (trem * -0.22 + 0.78)).reverb(:hall, mix: hall, level: -18.6068.db)
     level ? out * level : out
   end
 
@@ -236,7 +236,7 @@ module MB::Sound
       saws = v.hz.unison(5, detune: detune) { |c, _i| c.saw }
       saws.filter(:lowpass, cutoff: cutoff, quality: 0.6) * v.env(attack, 1.0, 0.8, release, gm: false)
     }
-    out = pad.filter(:highpass, cutoff: 180, quality: 0.7).chorus(:juno12).reverb(:hall, mix: hall, **GraphNode::Reverb::OldLevels.tuned(:hall))
+    out = pad.filter(:highpass, cutoff: 180, quality: 0.7).chorus(:juno12).reverb(:hall, mix: hall, level: -18.6068.db)
     level ? out * level : out
   end
 
@@ -249,7 +249,7 @@ module MB::Sound
       air = noise.filter(:bandpass, cutoff: 2600, quality: 1.2) * breath
       (p.triangle.free * 0.6 + p.sine.free * 0.5 + air) * v.env(attack, 0.3, 0.8, 0.25, gm: false)
     }
-    (level ? lead * level : lead).delay(1.n8.dotted, feedback: feedback, wet: send, dry: 1).reverb(:hall, mix: 0.25, **GraphNode::Reverb::OldLevels.tuned(:hall))
+    (level ? lead * level : lead).delay(1.n8.dotted, feedback: feedback, wet: send, dry: 1).reverb(:hall, mix: 0.25, level: -18.6068.db)
   end
 
   # The tine piano's trim in .jungle_keys_voice: +15.1 dB since patches-5

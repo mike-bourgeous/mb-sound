@@ -144,8 +144,7 @@ module MB
         end
 
         # True if this sum ends with its first input only because it was made
-        # where sums end that way (Mixer.with_ring(:first), Session#ring,
-        # graph documents before format 4), and that matters: it has two or
+        # where sums end that way (Mixer.with_ring(:first), Session#ring), and that matters: it has two or
         # more inputs that can end (constants and knobs can't).  Recipes
         # print it as `.ring(:first)` (Recipe.note_implied_ring), so a saved
         # copy keeps the ending.

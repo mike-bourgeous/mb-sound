@@ -3,14 +3,11 @@ module MB
     module Library
       # What library sounds were before they were tuned again for the drive
       # after the filter (set format 46, library format 7; the maintainer's
-      # picks of 2026-12-23): older sets, takes, and library files play
-      # them as they did, new use gets the new tuning.
+      # picks of 2026-12-23), which a set made before then goes on playing.
       #
       # Each of these sounds has one driven filter, and where its drive sits
-      # says which tuning it has: one built where the drive sits before the
-      # filter (Filter::FourPole.default_drive_mode: an older set or file
-      # loading, an older take replaying) has the old numbers, and so has one
-      # whose `with` says so, which is how a set saves it:
+      # says which tuning it has: one whose `with` puts the drive before the
+      # filter has the old numbers, which is how such a set says it:
       #
       #     track :bass, riff, L.inst.square_bass.with(reso: 0.481, lp4: { drive_mode: :input })
       #
@@ -57,13 +54,9 @@ module MB
         # True where a drive that doesn't say sits before the filter.
         def old? = Filter::FourPole.default_drive_mode == :input
 
-        # True where touching notes don't strike, as before format 49: an older
-        # set or file loading (#holding), an older take replaying
+        # True where touching notes don't strike: an older take replaying
         # (Session#old_strikes).
-        def holds? = !!Thread.current[:mb_sound_old_strikes] || MIDI::Touching.old?
-
-        # Runs the block with #holds? true.
-        def holding(&) = MB::Sound::Internal.with_local(:mb_sound_old_strikes, true, &)
+        def holds? = MIDI::Touching.old?
 
         # True while a sound builds that holds through touching notes: its
         # `with` says so, or an older take replays.
@@ -103,12 +96,10 @@ module MB
           !f.nil? && ["#{f.filter}/drive_mode", *f.held.map { |x| x.join('/') }].include?(path.to_s)
         end
 
-        # Library instrument +entry+ as a track line gives it: where #old?,
-        # one of SOUNDS says its old tuning (what its own `with` says goes
-        # first).
+        # Library instrument +entry+ as a track line gives it: where #holds?,
+        # one of SOUNDS says so in its `with`.
         def entry(entry)
           f = sound(entry) or return entry
-          entry = entry.with(**f.given.except(*entry.given.keys), f.filter => { drive_mode: :input }) if old? && given_mode(entry).nil?
           return entry unless holds?
           f.held.reject { |path| given?(entry, path) }.reduce(entry) { |e, path| e.with("#{path.join('/')}": :touching) }
         end

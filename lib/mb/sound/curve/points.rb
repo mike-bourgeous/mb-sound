@@ -305,8 +305,7 @@ module MB
         end
 
         # The Hash of x => value for rows of [x, value] where a jump is two
-        # rows at one x (tremolo's drawn shapes before GraphIO::FORMATS
-        # :point_curves): the jump as a pair.
+        # rows at one x (tremolo's drawn shapes before 2026-12-26): the jump as a pair.
         def self.from_rows(rows)
           if (back = rows.each_cons(2).find { |a, b| number(b[0]) < number(a[0]) })
             raise ArgumentError, "Points go left to right (x #{back[1][0]} after #{back[0][0]})"

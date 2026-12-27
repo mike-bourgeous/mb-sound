@@ -311,7 +311,7 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
   it 'comes from library files' do
     Dir.mktmpdir do |dir|
       File.write(File.join(dir, 'basses.rb'), <<~RUBY)
-        library 1
+        library 11
         bass808 :long_808, decay: 8, glide: 0.2, tags: %i[long]
       RUBY
       old = ENV['MB_SOUND_PRESETS']

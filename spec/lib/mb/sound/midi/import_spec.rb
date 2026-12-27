@@ -294,16 +294,16 @@ RSpec.describe(MB::Sound::MIDI::Import) do
     end
 
     it 'loads midi_clip lines in documents and library files only with relative paths' do
-      File.write('a.mbg.rb', %(graph 5, name: "a", kind: :graph\n\nmidi_clip("reese.mid", track: 1).synth(voices: 1) { |v| v.hz.saw * v.amp_env }\n))
+      File.write('a.mbg.rb', %(graph 53, name: "a", kind: :graph\n\nmidi_clip("reese.mid", track: 1).synth(voices: 1) { |v| v.hz.saw * v.amp_env }\n))
       expect(MB::Sound::GraphIO.load('a.mbg.rb')).to be_a(MB::Sound::Synth)
-      File.write('b.mbg.rb', %(graph 5, name: "b", kind: :graph\n\nmidi_clip("/etc/reese.mid", track: 1).synth(voices: 1) { |v| v.hz.saw * v.amp_env }\n))
+      File.write('b.mbg.rb', %(graph 53, name: "b", kind: :graph\n\nmidi_clip("/etc/reese.mid", track: 1).synth(voices: 1) { |v| v.hz.saw * v.amp_env }\n))
       expect { MB::Sound::GraphIO.load('b.mbg.rb') }.to raise_error(MB::Sound::GraphIO::LoadError, /relative to the document/)
     end
 
     it 'loads clip lines of library files' do
       Dir.mkdir('shelf')
       MidiWriter.reese_song('shelf/riff.mid')
-      File.write('shelf/riffs.rb', %(library 1\nclip :reese_riff, midi_clip("riff.mid", track: 1, bars: 2), tags: %i[bass]\n))
+      File.write('shelf/riffs.rb', %(library 11\nclip :reese_riff, midi_clip("riff.mid", track: 1, bars: 2), tags: %i[bass]\n))
       entries = MB::Sound::Library::FileLoader.load('shelf/riffs.rb', shelf: MB::Sound::Library.shelf(:user))
       clip = entries.find { |e| e.name == :reese_riff }.builder.call
       expect(clip.length).to eq(2r)

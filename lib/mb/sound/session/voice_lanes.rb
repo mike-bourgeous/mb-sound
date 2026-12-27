@@ -51,10 +51,6 @@ module MB
           # The nodes of each voice of +synth+, without those of a synth in it.
           def orders(synth) = @own[synth]
 
-          # The nodes of the first voice of +synth+, with those of a synth in
-          # it.
-          def whole(synth) = @whole[synth][0]
-
           # The Routes of the first voice adopted, +synth+'s, by its own names;
           # nil for a later synth, whose nodes may read ones changed since.
           def first_routes(synth) = (routes(synth) if @keys.each_key.first.equal?(synth))

@@ -13,7 +13,7 @@ RSpec.describe(MB::Sound::GraphNode::DelayMethods) do
     end
 
     it 'loads silently from graph documents' do
-      text = "graph 1, name: 'echo'\n1.constant.delay(seconds: 0.25)\n"
+      text = "graph 53, name: 'echo'\n1.constant.delay(seconds: 0.25)\n"
       g = nil
       expect { g = MB::Sound::GraphIO.load(text) }.not_to output.to_stderr
       expect(g.base_filter.delay_samples).to eq(12000)

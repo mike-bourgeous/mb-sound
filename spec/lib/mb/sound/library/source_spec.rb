@@ -98,7 +98,7 @@ RSpec.describe MB::Sound::Library::Source do
   it 'writes out a library file\'s instrument and chain' do
     FileUtils.mkdir_p(user)
     File.write(File.join(user, 'lines.rb'), <<~'RUBY')
-      library 3
+      library 11
       instrument :keysy, tags: %i[keys] do |midi|
         # a plain saw
         synth(midi, voices: 4) { |v| v.hz.saw.lp4(900) * v.amp_env }
@@ -114,48 +114,16 @@ RSpec.describe MB::Sound::Library::Source do
         synth(midi, voices: 4) { |v| v.hz.saw.lp4(900) * v.amp_env }
       end
     RUBY
-    expect(described_class.text(MB::Sound::L.fx.dubby)).to end_with("fx :mine, ->(sig) {\n  sig.delay(3.n16, feedback: 0.4, dry: 0)\n}") # (as library 3 played it)
+    expect(described_class.text(MB::Sound::L.fx.dubby)).to end_with("fx :mine, ->(sig) {\n  sig.delay(3.n16, feedback: 0.4)\n}")
     expect(compare(MB::Sound::L.inst.keysy)).to match([be > 0.005, 0.0])
   end
 
-  # (`.legato` in a shipped document from before format 49 held through
-  # touching notes; printed as it stood, the line struck them)
-  it 'writes an older document\'s words as they were meant, fast and slow' do
+  it 'writes a shipped document\'s words as they are' do
     entry = MB::Sound::L.inst.fretless_bass
     code = described_class.text(entry)
     expect(code).to include('.legato(:touching)')
     expect(code).not_to match(/\.legato\b(?!\()/)
     expect(compare(entry, code)).to match([be > 0.005, 0.0])
-
-    old = "graph 44, name: \"x\"\ninputs :midi\nsynth(midi) { |v| v.hz.saw.lp4(900, drive: 2) * v.env(0, 1, 0, 1).legato }.reverb(:shimmer)\n"
-    now = described_class::DocumentText.current(old)
-    expect(now).to include('drive: 2, drive_mode: :input)', '.legato(:touching)', 'shimmer_mode: :grains')
-    expect(described_class::DocumentText.current(old.sub('44', MB::Sound::GraphIO::FORMAT.to_s))).to eq(old.sub('44', MB::Sound::GraphIO::FORMAT.to_s))
-  end
-
-  # (one place knows an older file's words; a new format's must be there)
-  it 'knows every change that a library format made for older documents too' do
-    changes = described_class::DocumentText::CHANGES
-    expect(changes.values.max).to eq(lib::FORMAT)
-    expect(MB::Sound::GraphIO::FORMATS.values).to include(*changes.keys)
-  end
-
-  it "writes an older library file's words as they were meant" do
-    FileUtils.mkdir_p(user)
-    voices = {
-      held: 'v.hz.saw * v.env(0.001, 0.1, 0, 0.01).legato', kw: 'v.hz.saw * v.env(0.001, 0.1, 0, 0.01, legato: true)',
-      meg: 'v.hz.saw * v.acid_env(decay: 0.2)', driven: 'v.hz.saw.lp4(900, drive: 4) * v.amp_env',
-    }
-    File.write(File.join(user, 'old.rb'), "library 6\n" + voices.map { |n, c| "instrument :old_#{n} do |midi|\n  synth(midi, voices: 1) { |v| #{c} }\nend\n" }.join)
-    lib.reload!
-    voices.each_key do |n|
-      entry = MB::Sound::L.inst.public_send(:"old_#{n}")
-      code = described_class.text(entry)
-      expect(code).to include(n == :driven ? 'drive_mode: :input' : ':touching'), code
-      expect(compare(entry, code)).to match([be > 0.005, 0.0]), n.to_s
-    end
-    paren = "graph(44, name: \"x\")\ninputs :midi\nsynth(midi) { |v| v.env.legato }\n"
-    expect(described_class::DocumentText.current(paren)).to include('v.env.legato(:touching)')
   end
 
   it "writes acid in the tuning its `with` says, at that tuning's level" do
@@ -265,7 +233,7 @@ RSpec.describe MB::Sound::Library::Source do
     FileUtils.mkdir_p(File.join(user, 'tight.mbg', 'assets'))
     File.write(File.join(user, 'tight.mbg', 'assets', 'a.wav'), '')
     File.write(File.join(user, 'tight.mbg', 'tight.mbg.rb'), <<~'RUBY')
-      graph 47, name: "tight", kind: :synth
+      graph 53, name: "tight", kind: :synth
       inputs midi: :notes; param :cutoff, (20.0..2000.0).at(500.0); x = 2; synth(midi) { |v| v.hz.saw.lp4(cutoff * x) } + Sample['assets/a.wav'].node
     RUBY
     lib.reload!

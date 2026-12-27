@@ -15,10 +15,8 @@ module MB
       # MIDI::Event fields (Event#channel, Event.note_on(channel:), ...)
       # and raw byte Arrays stay 0-based: they are the wire's numbers.
       #
-      # Graph documents before format 16 (GraphIO::FORMATS
-      # :midi_one_based) wrote 0-based channels; the loader shifts them
-      # (GraphIO::Loader).  Takes saved before it replay their console
-      # lines inside .zero_based (Take::Replay, +midi_one_based:+).
+      # Takes saved before 2026-11-22 (without +midi_one_based:+) replay
+      # their console lines inside .zero_based (Take::Replay).
       module Channel
         # The user-facing channel numbers.
         RANGE = 1..16
@@ -86,9 +84,8 @@ module MB
           end
 
           # Runs the block with channel arguments read 0-based, as they were
-          # written before 1-based channels (graph documents before format
-          # 16 are shifted by the loader instead; this is for replaying old
-          # takes' console lines, Take::Replay).  Per thread.
+          # written before 1-based channels (for replaying old takes'
+          # console lines, Take::Replay).  Per thread.
           def zero_based
             old = Thread.current[:mb_sound_midi_zero_based]
             Thread.current[:mb_sound_midi_zero_based] = true

@@ -413,7 +413,7 @@ module MB
           wets = [tail * (k[:room_size] * -1 + 1), tail * k[:room_size]]
           rooms = ROOM_SIZES.zip(wets).map { |size, wet|
             room = { room_size: size, decay: ROOM_NETWORK_DECAY, damping: 0.6, wet: wet, dry: 0 }
-            x.reverb(**room, **GraphNode::Reverb::OldLevels.tuned(nil, room))
+            x.reverb(**room, level: GraphNode::Reverb.own_level(nil, **room))
           }
           x + (rooms[0] + rooms[1]).filter(:highpass, cutoff: k[:room_tone], quality: 0.7)
         end

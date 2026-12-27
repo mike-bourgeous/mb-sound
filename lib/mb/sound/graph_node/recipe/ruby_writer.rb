@@ -793,10 +793,6 @@ module MB
               args = [value(kwargs.delete(:seconds), indent)] if kwargs.key?(:seconds) && args.empty?
               kwargs = kwargs.to_h { |k, v| [k == :smoothing && !kwargs.key?(:smooth) ? :smooth : k, v] }
             end
-            if c.name == :reverb && kwargs.key?(:makeup)
-              moves = kwargs[:makeup].equal?(Reverb::OldLevels::OWN) && Reverb::OldLevels.moves?(kwargs)
-              kwargs = Reverb::OldLevels.printed(Reverb.preset_of(c.args[0], kwargs), kwargs)
-            end
             seed = drawn_seed(c)
             kwargs[:seed] = seed if seed
             args += kwargs.map { |k, v|
@@ -816,7 +812,6 @@ module MB
             name = c.name.to_s
             text = recv ? "#{recv}.#{name}" : name
             arg_notes = obj && !args.empty? && (obj.is_a?(GraphNode) || obj.is_a?(Channels)) && GraphIO::Comments.args_of(obj)
-            arg_notes = { **(arg_notes || {}), level: Reverb::OldLevels::MOVES } if moves
             if arg_notes && !arg_notes.empty?
               # (a document's argument comments, GraphIO::Comments: one
               # argument a line, each comment after its argument)

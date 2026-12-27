@@ -62,23 +62,5 @@ RSpec.describe(MB::Sound::Session::Container::PlayerWords, :aggregate_failures) 
     expect(s.knob_named(:"x/#{c.current('sample_wrapper[1]/quality')}").value).to eq(1.5)
   end
 
-  %w[tr909 window_rain].each do |name|
-    it "loads a set of format 42 (#{name}) with every line on the number it was for, and saves it by the new names" do
-      s = session
-      text = fixture(name)
-      run(s) { MB::Sound::GraphIO.load(text, session: s) }
-      c = s.container?(:x)
-      expect(c.mismatches).to eq([])
-      lines = text.scan(/^knob :"x\/([^"]+)".*?\.at\(([-\d.e]+)/)
-      expect(lines.map(&:first).grep(described_class::ANY)).not_to be_empty
-      lines.each { |path, v| expect(s.param_knob(:"x/#{c.current(path) || path}").value).to be_within(1e-6 * v.to_f.abs + 1e-9).of(v.to_f), path }
-      saved = run(s) { MB::Sound::GraphIO.dump(s.arrangement) }
-      expect(saved).to match(/^graph #{MB::Sound::GraphIO::FORMAT},/)
-      # (what `with` was given too)
-      expect(saved.lines.grep(%r{sample_wrapper|shaper})).to eq([])
-      again = session
-      run(again) { MB::Sound::GraphIO.load(saved, session: again) }
-      expect(again.container?(:x).entries.transform_values { |e| e.knob&.value }).to eq(c.entries.transform_values { |e| e.knob&.value })
-    end
-  end
+end
 end

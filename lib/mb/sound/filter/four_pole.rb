@@ -980,24 +980,12 @@ module MB
         end
 
         # The drive mode of filters made on this thread without a
-        # +drive_mode:+: the innermost .with_drive_mode block's, else the
-        # building track's (Session::Container#drive_mode: a library sound
-        # on a track of a set saved before format 46), else the Session's
-        # (Session#drive_mode: a take recorded before), else
+        # +drive_mode:+: the innermost .with_drive_mode block's, else
         # DEFAULT_DRIVE_MODE.
-        def self.default_drive_mode
-          mode = given_drive_mode and return mode
-          return DEFAULT_DRIVE_MODE unless defined?(MB::Sound::Session)
-          (mode = MB::Sound::Session::Container.current&.drive_mode) and return mode
-          session = MB::Sound::Session.context&.session
-          (session.respond_to?(:drive_mode) && session.drive_mode) || DEFAULT_DRIVE_MODE
-        end
-
-        # The innermost .with_drive_mode block's mode on this thread, or nil.
-        def self.given_drive_mode = Thread.current[:mb_sound_drive_mode]
+        def self.default_drive_mode = Thread.current[:mb_sound_drive_mode] || DEFAULT_DRIVE_MODE
 
         # Gives filters made in the block without a +drive_mode:+ +mode+
-        # (:input for what was saved while that was the default).  Returns
+        # (:input for a library sound in its former tuning, Library::Former).  Returns
         # the block's value.
         def self.with_drive_mode(mode)
           MB::Sound::Internal.with_local(:mb_sound_drive_mode, drive_mode_value(mode)) { yield }
