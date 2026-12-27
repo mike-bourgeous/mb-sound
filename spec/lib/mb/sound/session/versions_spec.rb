@@ -379,7 +379,10 @@ RSpec.describe(MB::Sound::Session::Versions, :aggregate_failures) do
 
   it "doesn't take what had the name before for this sound" do
     two("track(:lead, #{held}) { |c| #{dark} }", "track(:lead) { |c| #{light} }")
+    type('compare :lead, :before')
+    expect(@s.version_saved).to include(':lead')
     type('untrack :lead', 0.5)
+    expect(@s.version_saved).to be_nil
     type("track(:lead, #{held}) { |c| #{format(voice, 900)} }; bg :lead", 1)
     expect(type('compare :lead, :before')).to include('nothing to compare')
     ['bg :wah, 110.hz.saw', 'bg :wah, 220.hz.saw', 'stop :wah'].each { |l| type(l, 1) }
@@ -449,7 +452,7 @@ RSpec.describe(MB::Sound::Session::Versions, :aggregate_failures) do
     end
   end
 
-  SlowTier.slow_tier((1..60).to_a, keep: 5).each { |seed| it("changes nothing by two flips in a random history (seed #{seed})") { walk(seed) } }
+  SlowTier.slow_tier((1..60).to_a, keep: 2).each { |seed| it("changes nothing by two flips in a random history (seed #{seed})") { walk(seed) } }
 
   describe '.differences' do
     def diff(a, b) = described_class.differences(a, b)

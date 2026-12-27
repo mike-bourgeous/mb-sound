@@ -68,8 +68,8 @@ module MB
             on ['P'], :view, help: 'the front panel or the sections', label: 'P F'
             on ['F'], :fixed, help: "a preset's numbers as panel cells, or not", label: 'P F'
             on ['p'], :plumbing, help: 'every node as chips, the hidden plumbing too (again: back)', label: 'p'
-            on ['b'], :ab, help: 'A/B: the reference or the patch (ab)'
-            on ['B'], :before, help: 'before and after: the version before its last line, or the one after (compare :x, :before)'
+            on ['b'], :ab, help: 'A/B: the reference or the patch (ab)', label: 'b B'
+            on ['B'], :before, help: 'the version before its last line, or after (compare :x, :before)', label: 'b B'
             # (hand-tune-3: the tuner's step 3 keys, named by the tune strip)
             on ['R'], :refine, help: 'refine against the reference (again: stop; then A/B it)', label: 'R A C'
             on ['A'], :apply, help: "apply refine's proposal (one undo step)", label: 'R A C'

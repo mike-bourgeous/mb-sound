@@ -343,10 +343,11 @@ module MB
         # no track.  Where the name came or went (`untrack`, `clear_set`, a `stop`
         # of a player), what it was before that isn't this sound.
         def newest_version_step(name)
-          steps = undo_steps.reverse
+          steps = undo_steps.reverse.take_while { |st|
+            st.extras.none? { |p, *| p.is_a?(SetClear::SetSwap) || (p.is_a?(Arrangement::TrackRemoval) && p.name == name) }
+          }
           return newest_player_step(name, steps) unless @arrangement&.tracks&.key?(name)
           steps.each do |st|
-            return nil if st.extras.any? { |p, *| p.is_a?(SetClear::SetSwap) || (p.is_a?(Arrangement::TrackRemoval) && p.name == name) }
             track_states(st, name).each do |was, is|
               return nil if was.nil? || is.nil?
               return st if was.build_rev != is.build_rev || !was.graph.equal?(is.graph)

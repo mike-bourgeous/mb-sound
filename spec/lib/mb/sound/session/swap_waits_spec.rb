@@ -64,7 +64,9 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       expect(compare(s)).to include('nothing to compare')
       run(s, 'jungle_keys')
       expect(knob(s, 'decay').latest_value).to eq(4.5)
-      expect(compare(s)).to include('nothing to compare')
+      # (no edits: what there is to compare is the instrument before)
+      expect(compare(s)).to include('BEFORE is heard: init')
+      expect(compare(s)).to include('AFTER is heard: jungle_keys')
       expect(knob(s, 'decay').latest_value).to eq(4.5)
     end
 
