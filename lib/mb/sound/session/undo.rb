@@ -126,8 +126,9 @@ module MB
         # commands), which reverting the step issues again.  +audition+ is true
         # for the steps a foreground `play` makes (see #note_audition).  +waited+
         # is true for one that puts back a line `undo` took back, which was no
-        # step (LaterLines); +order+ is its place among what was typed.
-        Step = Struct.new(:label, :changes, :extras, :cancelled, :line, :audition, :waited, :order, keyword_init: true) do
+        # step (LaterLines); +order+ is its place among what was typed.  +flip+ is what a
+        # COMPARE of two versions left heard (Versions::Flip).
+        Step = Struct.new(:label, :changes, :extras, :cancelled, :line, :audition, :waited, :order, :flip, keyword_init: true) do
           # The label and where the step's changes land, e.g. "go :drop
           # lands 9:1".
           def to_s
@@ -270,6 +271,7 @@ module MB
           @undo_lock = Mutex.new
           @undo_inputs = [].freeze
           @undo_waiting = [].freeze
+          init_versions
         end
 
         # Graph inputs the undo and redo lists hold (playing, kept for
@@ -319,6 +321,7 @@ module MB
             @undo_inputs = held_inputs(@undo_stack + @redo_stack).freeze
             @undo_waiting = cancelled_graphs(@undo_stack + @redo_stack).freeze
           }
+          prune_versions
         end
 
         # Inputs of graphs that play on (not being replaced or stopped) or
@@ -529,7 +532,7 @@ module MB
           }
 
           label = step.label.start_with?("#{verb == 'undo' ? 'redo' : 'undo'} ") ? step.label.sub(/\A\w+ /, '') : "#{verb} #{step.label}"
-          Step.new(label: label, changes: restores, extras: extras, cancelled: waiting.empty? ? nil : waiting, line: Take.current_line_id, audition: step.audition)
+          Step.new(label: label, changes: restores, extras: extras, cancelled: waiting.empty? ? nil : waiting, line: Take.current_line_id, audition: step.audition, flip: step.flip)
         end
 
         # True if +step+ changes knobs and their cables and nothing else

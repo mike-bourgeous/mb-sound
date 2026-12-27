@@ -48,6 +48,7 @@ require_relative 'session/container_curves'
 require_relative 'session/wire_text'
 require_relative 'session/cable_rows'
 require_relative 'session/sound_edits'
+require_relative 'session/versions'
 require_relative 'session/clocks'
 require_relative 'session/gestures'
 require_relative 'session/decisions'
@@ -144,6 +145,7 @@ module MB
       include Containers
       include ChainSounds
       include SoundEdits
+      include Versions
       include Clocks
       include Gestures
       include Decisions
@@ -217,6 +219,7 @@ module MB
         :pause_level, :pause_ramp, # (the strip's pause level and its Fades::Ramp while the transport pauses; nil for 1; TransportPause)
         :pause_whole, # (true while it holds as a whole: not rendered once faded; TransportPause)
         :bad_warned, # (true once its bad numbers were reported; BadNumbers)
+        :trim, # (a gain below 1 while it is compared with a quieter version of its sound, or nil; Versions)
         :aside, # (one of Aside::ASIDES for a `play` beside the mix, nil for a player of the mix; Aside)
         keyword_init: true
       ) do
@@ -2621,7 +2624,8 @@ module MB
           aside: aside,
           carried: carried,
           clip: clip,
-          container: container
+          container: container,
+          trim: take_version_trim(name)
         )
         @midi_export&.player_started(@players[@next_serial])
 
@@ -3031,6 +3035,7 @@ module MB
             return
           end
           data = finite_data(data, p)
+          @version_ears&.[](p.input)&.hear(data, frames)
 
           # A ringing tail stops on the sample where it has been quiet long
           # enough, or fades out once it has rung too long
