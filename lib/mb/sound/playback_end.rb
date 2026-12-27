@@ -115,9 +115,9 @@ module MB
       # .until(2.seconds))`).
       OWN_TIME = [GraphNode::ProcNode, GraphNode::TimeLimit].freeze
 
-      # A Synth as Session#end_after asks it (Synth#over?).
+      # A Synth as Session#end_after asks it (Synth#notes_over?).
       Voices = Data.define(:synth) do
-        def ended? = synth.over?
+        def ended? = synth.notes_over?
       end
 
       # What ends a play of +nodes+ (a node a channel) once nothing more of it
