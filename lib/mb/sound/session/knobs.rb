@@ -1625,7 +1625,7 @@ module MB
           else
             raise ArgumentError, "over: must be bars, a Duration, or a Length (got #{over.inspect})"
           end
-          over.zero? ? 0 : move_length(over, output_open? ? sample_rate : 48000)
+          over.zero? || Length.negative?(over) ? 0 : move_length(over, output_open? ? sample_rate : 48000)
         end
 
         # The names of the knobs in snapshot +name+ (every knob if it

@@ -2216,27 +2216,34 @@ module MB
         # #ramp_values written into out[pos, n] in C (Kernels.knob_ramp and
         # .knob_ramp_fader, the fader taper's: the same values) for ramps
         # without a curve or with a linear or smoothstep one; false for
-        # others.  A ramp in bars goes there one line at a time, straight ones
-        # only: a line that never ends, by its slope and where it would start.
+        # others.  A ramp in bars goes there one line at a time: a straight one
+        # as a ramp that never ends, by its slope and where it would start; a
+        # smoothstep one as a ramp of whole frames at its speed there, less than
+        # a frame off its line.  A switch holds what it was until it is there.
         def ramp_into(out, pos, seg, f, n)
-          return false if @spec.choices?
+          bars = seg.length if seg.length.is_a?(Sequence::BarMove)
+          return !!MB::Sound::Kernels.fill_range(out, pos, pos + n, seg.from) if bars && @spec.choices?
           cv = seg.curve
           kind = cv.nil? || cv.equal?(MB::Sound::Curve.linear) ? 0 : (cv.equal?(MB::Sound::Curve.smoothstep) ? 1 : nil)
           return false unless kind
 
           k, a, b = ramp_terms(seg)
           length = seg.length
-          if length.is_a?(Sequence::BarMove)
-            return false unless kind == 0
-            a += k * length.first
-            k *= length.step * ENDLESS
+          j0 = f - seg.start
+          if bars && kind == 1
+            return false if bars.step == 0
+            length = (1 / bars.step).round
+            j0 += (bars.first / bars.step).round
+          elsif bars
+            a += k * bars.first
+            k *= bars.step * ENDLESS
             length = ENDLESS
           end
           if @spec.curve == :fader
             sc = @spec.scale
-            return !!MB::Sound::Kernels.knob_ramp_fader(out, pos, n, f - seg.start, length, kind, k, a, sc.lo.to_f, (sc.hi - sc.lo).to_f, seg.to)
+            return !!MB::Sound::Kernels.knob_ramp_fader(out, pos, n, j0, length, kind, k, a, sc.lo.to_f, (sc.hi - sc.lo).to_f, seg.to)
           end
-          !!MB::Sound::Kernels.knob_ramp(out, pos, n, f - seg.start, length, kind, @spec.curve == :exp, k, a, b, seg.to)
+          !!MB::Sound::Kernels.knob_ramp(out, pos, n, j0, length, kind, @spec.curve == :exp, k, a, b, seg.to)
         end
 
         # More frames than any ramp has (a power of two divides exactly).
