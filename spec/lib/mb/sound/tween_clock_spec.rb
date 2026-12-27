@@ -159,6 +159,28 @@ RSpec.describe 'Tweens that keep time' do
       end
     end
 
+    # (it read from the buffer's start: 229 frames early; session fuzz 991055)
+    woken = ->(form) { "bus(:fx) { |b| b * 0 + #{form} }; [[2.1, 2.3], [4.55, 5.2]].each { |a, b| at_bar(a) { bg :x, 1.constant, on: :now, fade: 0, to: :fx }; at_bar(b) { stop :x, on: :now, fade: 0 } }" }
+    looping = 'tween([0.0, 0.8], 8.bars, curve: :linear, loop: true)'
+    {
+      'a bus chain that wakes' => woken.(rise),
+      'a bus chain that wakes, looping' => woken.(looping),
+      'a bus chain that wakes, in seconds' => woken.('tween([0.0, 0.8], 16.seconds, curve: :linear)'),
+      'a bus chain that wakes, on a clock' => woken.("#{rise}.clocked(120.bpm)"),
+      'a master that begins' => "at_bar(2.05) { master(fade: 0) { |m| m * 0 + #{looping} } }",
+    }.each do |name, code|
+      it "is where the song is in #{name} inside a buffer" do
+        [800, 1023].each do |size|
+          s = session(size)
+          run(s, "bg :song, 0.constant, on: :now, fade: 0; #{code}")
+          out = SpecBuffers.join(Array.new(345_000 / size) { s.process_buffer[0].dup })
+          at = [104_000, 105_500, 342_000, 343_500].select { |i| out[i] != 0 }
+          expect(at.length).to eq(4)
+          at.each { |i| expect(out[i]).to be_within(2e-6).of(0.8 * (i + 1) / 768_000), "at #{i}, #{size}: #{out[i]}" }
+        end
+      end
+    end
+
     it 'is where the song is as a followed knob, on a master, and in a planned graph' do
       s = session
       run(s, "bg :song, 0.constant, on: :now; knob :k, 0.0, range: 0..1, smooth: 0; bg :x, knob(:k) * 1, on: :now, fade: 0; turn :k, #{rise}")

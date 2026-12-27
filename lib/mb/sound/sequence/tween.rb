@@ -87,6 +87,7 @@ module MB
           @free_frame = 0 # (outside a Session: the next to read)
           @clock = @frame = nil # (ByFrame: the Session's frame last read at, and the next to read)
           @ahead = 0
+          @woke = nil # (#wake_frame)
           @bufs = nil
           @flip = 0
           @walk = @walk_row = @walk_first = @walk_from = nil # (#keep)
@@ -191,8 +192,8 @@ module MB
         def plan_inputs = []
         def plan_param(count) = read(count)
         def plan_complex? = false
-        def plan_snapshot = [@frame, @clock, @ahead, @free_frame]
-        def plan_restore(state) = (@frame, @clock, @ahead, @free_frame = state)
+        def plan_snapshot = [@frame, @clock, @ahead, @free_frame, @woke]
+        def plan_restore(state) = (@frame, @clock, @ahead, @free_frame, @woke = state)
 
         def value_string = "#{@curve.points.length} points#{', looping' if @loop}#{" on #{@clocking}" if @clocking}"
 
@@ -202,6 +203,7 @@ module MB
         # same one again, after a seek or a pause, says nothing new)
         def timeline_start(time, origin)
           (@free ||= new_free).move(time) if Session.span.nil?
+          @woke = wake_frame(time)
           at = [origin, @timeline_launch, Session.span&.session.__id__]
           return if @landed == at
           @landed = at
@@ -209,6 +211,15 @@ module MB
           from = @align == :launch && @loop && !@turned ? @timeline_launch : origin
           @began = [from, @kept ? @kept[1] : run_when_at(from)].freeze
           @kept = @clock_zero = @walk_row = nil
+        end
+
+        # The frame that timeline position +time+ is at inside the span being
+        # rendered, or nil at its start: a bus chain that wakes there, or a
+        # master chain that begins, reads its first sample there.
+        def wake_frame(time)
+          span = Session.span
+          return nil if span.nil? || span.per_sample.nil? || !(span.per_sample > 0) || time <= span.pos
+          span.frame + ((time - span.pos) / span.per_sample).round
         end
 
         # The run frame of its clock at timeline position +pos+: when it was
@@ -287,8 +298,12 @@ module MB
           end
           start_at(session.transport.position) if @landed.nil?
           c = session.frame_read
-          f = c == @clock && @frame && @frame > c ? @frame : frame_after(c)
+          f = if @woke && @woke > c then frame_after(@woke)
+              elsif c == @clock && @frame && @frame > c then @frame
+              else frame_after(c)
+              end
           @clock = c
+          @woke = nil
           @frame = f + count * frames_a_sample
           f
         end
