@@ -122,10 +122,9 @@ RSpec.describe(MB::Sound::Session::Opening, :aggregate_failures) do
 
   describe 'a block that waits for the sound before it returns' do
     around do |example|
-      MB::Sound::Session::Opening.limit = 0.3
       Timeout.timeout(30) { example.run }
     ensure
-      MB::Sound::Session::Opening.limit = nil
+      MB::Sound::Session::Opening.limit = MB::Sound::Session::Opening.asleep = nil
     end
 
     let(:a) { -> { MB::Sound.bg :a, 0.25.constant.until(1.n4), fade: 0 } }
@@ -146,17 +145,27 @@ RSpec.describe(MB::Sound::Session::Opening, :aggregate_failures) do
     end
 
     it 'starts the clock at a foreground play' do
-      MB::Sound::Session::Opening.limit = 1000
       heard = live { |_p| a.call; MB::Sound.play 0.5.constant.until(1.n4), quiet: true }
       expect(steps(heard)[0][0]).to eq(0.75)
     end
 
     it "starts the clock at a capture's wait" do
-      MB::Sound::Session::Opening.limit = 1000
       got = nil
       out = MB::Sound::NullOutput.new(channels: 2, sleep: true)
       live(output: out) { |_p| a.call; got = MB::Sound.capture_audio(1.n16).wait(10).done? }
       expect(got).to eq(true)
+    end
+
+    it 'waits for lines that build for longer than they may sleep' do
+      MB::Sound::Session::Opening.asleep = 0.1
+      heard = live(output: MB::Sound::NullOutput.new(channels: 2, sleep: true)) { |_p|
+        a.call
+        Thread.new { sleep 0.3 }.join # (a warm-up's thread)
+        ends = MB::U.clock_now + 0.2
+        nil until MB::U.clock_now > ends
+        MB::Sound.bg :b, 0.5.constant.until(1.n4), fade: 0
+      }
+      expect(steps(heard)).to eq([[0.75, 24000]])
     end
 
     it 'does not start it at start, which waits for nothing' do
@@ -165,15 +174,18 @@ RSpec.describe(MB::Sound::Session::Opening, :aggregate_failures) do
       expect(opening).to eq(true)
     end
 
-    it 'starts it after the limit for one that sleeps and never returns, and says so' do
-      expect { expect(endless { |_p| a.call; loop { sleep 0.05 } }).to eq([0.25, 24000]) }.to output(/first lines have run for 0.3 s, so the clock starts/).to_stderr
+    it 'starts it for one that sleeps and never returns, and says so' do
+      MB::Sound::Session::Opening.asleep = 0.2
+      expect { expect(endless { |_p| a.call; loop { sleep 0.05 } }).to eq([0.25, 24000]) }.to output(/first lines wait for 0.2 s without building anything, so the clock starts/).to_stderr
     end
 
     it 'starts it after the limit for one that never returns and never sleeps' do
-      expect { expect(endless { |_p| a.call; loop { Thread.pass } }).to eq([0.25, 24000]) }.to output(/the clock starts/).to_stderr
+      MB::Sound::Session::Opening.limit = 0.3
+      expect { expect(endless { |_p| a.call; loop { Thread.pass } }).to eq([0.25, 24000]) }.to output(/still run after 0.3 s, so the clock starts/).to_stderr
     end
 
-    it 'starts it after the limit for one that waits for its own block at a bar' do
+    it 'starts it for one that waits for its own block at a bar' do
+      MB::Sound::Session::Opening.asleep = 0.2
       came = false
       expect {
         live(output: MB::Sound::NullOutput.new(channels: 2, sleep: true)) { |_p|

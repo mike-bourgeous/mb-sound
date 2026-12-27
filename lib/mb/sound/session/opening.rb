@@ -18,23 +18,33 @@ module MB
       # - the block returns (#end_opening), as nearly always;
       # - a line waits for the sound (`wait`, a foreground `play`:
       #   Internal.wait_audio; an AudioCapture#wait);
-      # - LIMIT passes, for a block that sleeps, reads the keyboard, waits for
-      #   one of its own scheduled blocks, or never returns: the render thread
-      #   starts it itself, and lines after that join as they did before;
+      # - the block has slept or read the keyboard for ASLEEP in all, so it
+      #   isn't building (it waits for its own `at_bar` block, or runs a loop of
+      #   its own), or LIMIT has passed: the render thread starts it itself, and
+      #   lines after that join as they did before;
       # - the block raises, or Ctrl-C stops it (#drop_opening): what it started
       #   goes unheard, and the error ends the program.
       # `start` waits for nothing, so it starts nothing sooner.  The render
       # thread holds no lock while it writes silence, so the two never wait for
       # each other.
       module Opening
-        # The longest the clock waits (seconds of wall time).
-        LIMIT = 15
+        # The longest the clock waits (seconds): well past what building and
+        # warming a big set takes (n109: 17 s on a busy desktop, before its
+        # flow starts).
+        LIMIT = 60
+
+        # How long (seconds, in all) the lines may sleep or read the keyboard.
+        ASLEEP = 3
+
+        # The methods that wait without building anything.
+        WAITS = %w[sleep gets readline readlines getc getch read_nonblock wait_readable].freeze
 
         class << self
-          # LIMIT, or what a spec set.
-          attr_writer :limit
+          # LIMIT and ASLEEP, or what a spec set.
+          attr_writer :limit, :asleep
 
           def limit = @limit || LIMIT
+          def asleep = @asleep || ASLEEP
         end
 
         # True while the clock waits for a song file's opening lines.
@@ -46,7 +56,8 @@ module MB
         def begin_opening
           @render_lock.synchronize {
             return false if !@realtime || @closed || @opening || !idle? || form_keeps_time?
-            @opening_ends = MB::U.clock_now + Opening.limit
+            now = MB::U.clock_now
+            @opening_watch = Watch.new(thread: Thread.current, ends: now + Opening.limit, seen: now, asleep: 0)
             @opening = true
           }
         end
@@ -75,21 +86,32 @@ module MB
           @opening = false
         end
 
+        # What the render thread knows of the +thread+ building the lines:
+        # when the wait +ends+ at the latest, when it last looked (+seen+), and
+        # how long it has found it +asleep+.
+        Watch = Struct.new(:thread, :ends, :seen, :asleep, keyword_init: true)
+
         private
 
         def init_opening
           @opening = false
-          @opening_ends = nil
+          @opening_watch = nil
         end
 
         # The render thread, before each buffer: true to write silence.  Past
-        # LIMIT it starts the clock.
+        # LIMIT or ASLEEP it starts the clock.
         def opening_silence?
           return false unless @opening
-          return true if MB::U.clock_now < @opening_ends
+
+          w = @opening_watch
+          now = MB::U.clock_now
+          w.asleep += now - w.seen if w.thread.status == 'sleep' && WAITS.include?(w.thread.backtrace_locations(0, 1)&.first&.base_label)
+          w.seen = now
+          return true if now < w.ends && w.asleep < Opening.asleep
 
           @opening = false
-          warn "The song's first lines have run for #{Opening.limit} s, so the clock starts: what they start from now on joins at the next bar"
+          why = now < w.ends ? "wait for #{Opening.asleep} s without building anything" : "still run after #{Opening.limit} s"
+          warn "The song's first lines #{why}, so the clock starts: what they start from now on joins at the next bar"
           false
         end
       end
