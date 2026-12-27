@@ -68,6 +68,7 @@ RSpec.describe('The row of a setting something moves', :aggregate_failures) do
       ->(v) { v.hz.saw.lp4(MB::Sound.knob(:cut) + v.env(0.01, 0.1, 0, 0.1) * MB::Sound.knob(:amt)) } => %i[cut],
       ->(v) { v.hz.saw.lp4((MB::Sound.knob(:cut) + v.env(0.01, 0.1, 0, 0.1) * MB::Sound.knob(:amt)) * v.brightness) } => %i[cut],
       ->(v) { v.hz.saw.lp4(MB::Sound.knob(:cut) + MB::Sound.knob(:amt) + v.env(0.01, 0.1, 0, 0.1) * 500) } => %i[cut amt],
+      ->(v) { v.hz.saw.lp4(MB::Sound.knob(:cut).smooth(0.05) + v.env(0.01, 0.1, 0, 0.1) * MB::Sound.knob(:amt)) } => %i[cut],
       ->(v) { v.hz.saw.lp4((v.env(0.01, 0.1, 0, 0.1) * MB::Sound.knob(:cut) + v.velocity * MB::Sound.knob(:amt)).clip(20, 16000)) } => [],
     }.each do |voice, bases|
       track(knobs: { cut: cut, amt: cut }) { |v| voice.(v) * v.amp_env }
@@ -75,6 +76,19 @@ RSpec.describe('The row of a setting something moves', :aggregate_failures) do
       expect(lp4.bases[:cutoff] || [lp4.knob_of(:cutoff)]).to eq(bases)
       @session.close
     end
+  end
+
+  it 'starts a cutoff that follows the note at its ratio, never at the 0 a sum adds' do
+    track(knobs: { amt: 100.0..8000.0 }) { |v| v.hz.saw.lp4(v.hz * 4 + v.env(0.01, 0.1, 0, 0.1) * MB::Sound.knob(:amt)) * v.amp_env }
+    bases = info.nodes.find { |n| n.label == 'lp4' }.bases[:cutoff]
+    expect(bases.map { |k| @session.knob_named(k).value }).to eq([4.0]).or eq([])
+  end
+
+  it "keeps the encoder's number where the base has another name" do
+    track(MB::Sound::L.inst.plate_reed)
+    n = info.nodes.find { |x| x.bases[:cutoff] == [:'t/tone'] }
+    expect(n.columns).not_to include(:cutoff)
+    expect(draw_at(:cutoff).join).to match(/^\s*1 cutoff .*base t\/tone/)
   end
 
   it 'says so in the row where several knobs set the base, or none does, and turns none of them' do

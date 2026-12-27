@@ -653,11 +653,20 @@ module MB
           # "2.5" on the second), as the faders and sliders have it; '' for
           # one that is on none.
           def column_tag(n, name)
-            at = n.columns[name] or return ''
+            at = n.columns[name] || base_column(n, name) or return ''
             COLUMN_TAGS[at] ||= (at[0] == 1 ? at[1].to_s : at.join('.')).freeze
           end
 
           COLUMN_TAGS = {}
+
+          # The column of the knob that sets +name+'s base, where the pages have
+          # it under the knob's own name (`tone` for a lowpass's cutoff).
+          def base_column(n, name)
+            return if n.bases.empty? || (kn = n.turned_by(name)).nil? || n.knob_of(name)
+
+            n.columns.each { |x, at| return at if n.params.values[x]&.label == kn }
+            nil
+          end
 
           # One param row: its column (#column_tag), name, a meter for a
           # knob, the value, what else moves it (a knob's name dim).
@@ -806,7 +815,7 @@ module MB
             # live knobs M5)
             unless n.columns.empty?
               last = Inspect::Slots::NO_COLUMN
-              vals = vals.each_with_index.sort_by { |(name, _), i| [n.columns[name] || last, i] }.map(&:first)
+              vals = vals.each_with_index.sort_by { |(name, _), i| [n.columns[name] || base_column(n, name) || last, i] }.map(&:first)
             end
             SHOWN[n] = vals.freeze
           end

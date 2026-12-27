@@ -39,9 +39,9 @@ RSpec.describe('Every library sound in the design panes', :aggregate_failures) d
   def expect_bases(info)
     info.nodes.each do |n|
       n.bases.each do |name, knobs|
-        next unless knobs.length == 1 && (page, column = n.columns[name])
-        slot = info.slots.pages[n.section][page - 1].slots[column - 1]
-        expect(slot.name).to eq(knobs[0]), "#{n.label} #{name}: column #{page}.#{column} turns #{slot.name}, the row #{knobs[0]}"
+        next unless knobs.length == 1 && (at = n.columns[name])
+        there = info.slots.places(knobs[0]).map { |_, page, column| [page + 1, column] }
+        expect(there).to include(at), "#{n.label} #{name}: the row turns #{knobs[0]} (at #{there}), its column #{at} another"
       end
     end
   end

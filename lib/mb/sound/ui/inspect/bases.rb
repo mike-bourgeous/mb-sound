@@ -32,11 +32,11 @@ module MB
                 next if turned.key?(name) || src.is_a?(Numeric) || ValueSource.knob_of(Settings.unwrap(src))
 
                 found = [false, true].lazy.map { |powers| rest(src, [MOST, powers]) || [] }.find(&:any?).to_a.uniq
-                next if found.empty? && !feeds.key?(name)
+                # (a sum's own number, a knob at 0 as the code has it, is added to
+                # where it starts and never that: `knob(:cutoff) + env * 900`)
+                found = found.reject { |k| inner?(k) && k.cell.written == 0 }
+                next if found.empty? && !feeds.key?(name) && Inspect.knobs_in(src, 12, arithmetic: true, shapers: true).empty?
 
-                # (a sum's own number, a knob at 0 as the code has it: `knob(:cutoff)
-                # + env * 900` starts at the other)
-                found = found.reject { |k| inner?(k) && k.cell.written == 0 } if found.any? { |k| !inner?(k) || k.cell.written != 0 }
                 h[name] = found.map(&:name).uniq.freeze
               }.freeze
             end
@@ -60,19 +60,25 @@ module MB
               when Notes::Control then rest(x.spec.default_value, left) # (a controller nobody moved: the brightness is 1, the mod wheel 0)
               when GraphNode::MapNode then map_node(x, left)
               when GraphNode::Multiplier then product([*x.sources.values, x.constant], left)
-              when GraphNode::Mixer then sum([*x.sources.reject { |n, _| n.match?(LEVEL) }.values, *number(x)], left)
+              when GraphNode::Strip then strip(x, left)
+              when GraphNode::Mixer then sum([*x.sources.values, *[x.constant].grep(Numeric)], left)
               when GraphNode::BinaryOperation then operation(x, left)
               when GraphNode::Shaper then rest(x.sources[:input], left)
+              when GraphNode::Inertia then rest(x.sources[:input], left)
+              when MB::Sound::Filter::SampleWrapper then rest(x.sources[:input], left) if x.base_filter.is_a?(MB::Sound::Filter::Smooth) # (a knob smoothed)
               when GraphNode::ProcNode then sum(x.sources.values, left)
               end
             end
 
-            # The number a sum adds, when it is one (a Strip's offset, a knob
-            # maybe, is among its sources).
-            def number(mixer) = [mixer.is_a?(GraphNode::Strip) ? mixer.offset : mixer.constant].grep(Numeric)
-
-            # The port of a wire's level into a Strip.
-            LEVEL = /\Alevel\W?_?\d/
+            # A sum whose wires have levels: a level is how far its wire moves it,
+            # but on a note's frequency it is where that starts (`v.hz * 4`).
+            def strip(x, left)
+              parts = x.wires.zip(x.levels).map { |wire, level|
+                from = rest(wire, left)
+                pitch?(wire) ? product([level], left) : from
+              }
+              ([rest(x.offset || 0, left)] + parts).compact.reduce { |a, b| a | b }
+            end
 
             def map_node(x, left)
               base = rest(x.base, left)
@@ -82,10 +88,13 @@ module MB
               by = rest(x.amount, left)
               # (how far a knob moves it is a cable's amount, not a base; a note's
               # frequency times a number starts at that number)
-              by = by.reject { |k| inner?(k) } if by && from && !from.empty?
+              by = by.reject { |k| inner?(k) } if by && !pitch?(x.source)
               moved = from | by if from && by
               base && moved ? base | moved : base || moved
             end
+
+            # True for a note's frequency.
+            def pitch?(x) = Settings.unwrap(x).is_a?(Notes::Frequency)
 
             # True for a knob that is a number in the code.
             def inner?(k) = k.cell&.literal? == true
