@@ -33,6 +33,7 @@ SettingStates.example('MB::Sound::Notes::KeyedTone', 'square', written: ->(n, x)
 SettingStates.example('MB::Sound::Notes::Glide', 'glide', silent: { 'glide/legato' => 'no two notes here overlap in one voice' },
                       written: ->(n, x) { { 'glide/time' => ->(v) { v.hz.glide(x, overshoot: 0.2, legato: false).saw }, 'glide/overshoot' => ->(v) { v.hz.glide(0.05, overshoot: x, legato: false).saw },
                                           'glide/legato' => ->(v) { v.hz.glide(0.05, overshoot: 0.2, legato: x).saw } }[n] }) { |v| v.hz.glide(0.05, overshoot: 0.2, legato: false).saw }
+SettingStates.example('MB::Sound::Notes::KeyedLfo', 'lfo/tone', silent: { 'lfo/tone/legato' => 'no two notes here overlap in one voice', 'lfo/tone/retrigger' => 'every note comes to silence first' }) { |v| v.hz.saw * (v.lfo(3) * 0.3 + 0.6) * v.env(0.001, 0.05, 0.5, 0.02) }
 SettingStates::STILL = 'no controller moves in this riff'
 SettingStates.example('MB::Sound::Notes::Bend', 'lp4/cutoff/bend_semitones', silent: %w[/range /smooth .amount].to_h { |n| ["lp4/cutoff/bend_semitones#{n}", SettingStates::STILL] },
                       written: ->(n, x) { ->(v) { v.hz.saw.lp4(v.bend_semitones(x, smooth: 0.03) * 100 + 900) } if n.end_with?('/range') && x }) { |v| v.hz.saw.lp4(v.bend_semitones(12, smooth: 0.03) * 100 + 900) }

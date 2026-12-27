@@ -984,7 +984,9 @@ module MB
               if s[:env]
                 source.env(**{ sensitivity: nil, gm: false }.merge(s[:env]), **(mask ? { mask: mask } : {}))
               else
-                source.lfo(s[:lfo], depth: s[:depth] || 1.0, delay: s[:delay] || 0, wheel: s[:wheel], pressure: s[:pressure])
+                # (each layer strikes at every note it plays, and may have slept
+                # through the last: its LFO starts over too)
+                source.lfo(s[:lfo], depth: s[:depth] || 1.0, delay: s[:delay] || 0, wheel: s[:wheel], pressure: s[:pressure], legato: false)
               end
             end
           }

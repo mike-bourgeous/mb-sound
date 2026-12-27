@@ -157,8 +157,8 @@ RSpec.describe('inner knob identity (K40)', :aggregate_failures) do
       expect(a).to include('filter/cutoff/env/attack' => 0.01, 'filter/cutoff/env.amount' => 2.0, 'amp_env/release' => 0.25)
       # (the oscillator is `tone.saw` there, so its wire into the filter
       # is named by its call, `filter/input/tone.level`; and no note restarts it, so
-      # it has no start phase)
-      same = a.keys - ['filter/input/saw.level', 'filter/saw/phase']
+      # it has no start phase, nor what it does at one)
+      same = a.keys - ['filter/input/saw.level', 'filter/saw/phase', 'filter/saw/retrigger', 'filter/saw/legato']
       expect(b.slice(*same)).to eq(a.slice(*same))
       expect(b).to include('filter/input/tone.level' => 1.0)
       expect(b).to include('filter/env/attack' => 0.5)

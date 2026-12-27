@@ -322,12 +322,11 @@ module MB
         # (their knobs are a mono voice's, and those of what the code said)
         def shown_retrigger
           return super if @strikes.nil?
-          @retrigger == :add || (@retrigger.nil? && !@notes.mono_voice?) ? nil : strike_depth(as_code: true).to_f
+          @retrigger == :add ? nil : strike_depth(as_code: true).to_f
         end
 
         def shown_legato
           return super if @strikes.nil?
-          return @legato unless @notes.mono_voice?
           on = legato_said
           on.nil? ? !dies_away?(as_code: true) : on
         end

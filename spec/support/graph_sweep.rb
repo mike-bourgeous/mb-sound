@@ -974,6 +974,7 @@ module GraphSweep
       ['glide time nodes', ->(c) {
         c.notes.hz.glide(c.mod(0.0005, 0.004, 3)).square.at(0.3) + c.notes.hz.glide(0.0031.constant).saw.at(0.3)
       }],
+      ['notes lfo at a moving rate', ->(c) { c.notes.lfo(c.mod(3, 6)) }],
       ['notes lfo and fade-in', ->(c) { c.notes.lfo(5, delay: 0.002) + c.notes.lfo(3, shape: :noise) + c.notes.hz.vibrato(5).sine }],
       ['synth', ->(c) { c.clip.synth(voices: 2) { |v, _i| v.hz.saw.filter(:lowpass, cutoff: v.cutoff(1000)) * v.amp_env(0.001, 0.002, 0.5, 0.002) } }],
       ['synth stereo voices', ->(c) { c.clip.synth(voices: 2) { |v, _i| (v.hz.saw * v.env).pan(0.3) } }],

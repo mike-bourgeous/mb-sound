@@ -255,7 +255,7 @@ module ToneReferenceCases
     'clip_tone' => -> {
       session(bpm: 960, buffers: 60) { |s, _t, i|
         if i == 0
-          bass = S.seq(S::C2, S::G1, S.rest, S::C3).n8.legato(1).loop
+          bass = S.seq(S::C2, S::G1, S.rest, S::C3).n8.loop
           s.add(bass.tone.saw.at(0.5) * bass.env)
         end
       }

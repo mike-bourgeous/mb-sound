@@ -1061,7 +1061,7 @@ module MB
         depth = lfo_depth(depth, wheel, pressure)
         parts = [src, depth]
         unless delay == 0
-          fade = FadeIn.new(note_stream, delay: delay, notes: self, sample_rate: @sample_rate)
+          fade = FadeIn.new(note_stream, delay: delay, notes: self, sample_rate: @sample_rate, legato: legato)
           fade = fade * (1.0 - from) + from unless from == 0
           parts << fade
         end

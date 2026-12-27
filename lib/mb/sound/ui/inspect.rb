@@ -1315,7 +1315,9 @@ module MB
             r = value.(n, :release)
             # (one that starts below where it is falls first, so its tail moves
             # the next note: Notes::Strikes)
-            falls = obj.is_a?(Notes::NoteEnvelope) && obj.strike_depth > 0
+            # (or a wave waits for it to be silent, where the voice's volume
+            # doesn't say it is one: Notes#volume_envelopes)
+            falls = obj.is_a?(Notes::NoteEnvelope) && (obj.strike_depth > 0 || obj.notes.volume_envelopes.include?(obj))
             if a && r && a <= MASKING_RELEASE && !falls
               out[:release] = "heard only within the amp env's #{Panes.fmt(a * 1000)} ms release (it ends the note first)".freeze
             end
@@ -1353,7 +1355,12 @@ module MB
           track = (k = n.knob_of(names[0])) && Session::Name.split(k)[0]
           joined = joined_by_knob?(n, knobs, names[0])
           out[:legato] = "no note of the clip is joined to the last#{" (`turn :\"#{track}/legato\", 1` joins them)" if track}" if names.include?(:legato) && !legato_notes?(clip, joined: joined)
-          return out if !names.include?(:retrigger) || obj.is_a?(Notes::Glide)
+          if obj.is_a?(Notes::Glide)
+            still = (v = (g = n.knob_of(:time)) && knobs[g] ? knobs[g].value : n.params.values[:time]&.value).is_a?(Numeric) && v.zero?
+            names.each { |x| out[x] = 'its time is 0: every note jumps' } if still
+            return out
+          end
+          return out unless names.include?(:retrigger)
 
           volumes = obj.is_a?(Notes::NoteEnvelope) ? [obj] : obj.own_trigger&.notes&.volume_envelopes || []
           if volumes.any? && !struck_sounding?(clip, volumes.map { |e| e.release_seconds }.max)

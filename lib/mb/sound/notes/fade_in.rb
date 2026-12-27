@@ -2,22 +2,26 @@ module MB
   module Sound
     class Notes
       # Rises linearly from 0 to 1 over +delay+ seconds (a number or a node,
-      # read where each fade starts) after every note-on but a legato one (Joins), then stays at 1:
-      # the fade-in of a delayed vibrato (see NotePitch#vibrato).  It is 1
+      # read where each fade starts) after every note-on but a legato one
+      # (Joins; those too with +legato: false+), then stays at 1: the fade-in of
+      # a delayed vibrato (see NotePitch#vibrato).  It is 1
       # before the first note and whenever the delay is 0.
       class FadeIn < Node::Held
         include GraphNode::Declared
         param :delay, -> { (0.0.seconds..5.0.seconds).at(0.0.seconds) }, role: :time, tier: :note, deliver: true, description: 'Time each note takes to fade in',
           read: -> { @delay }, write: ->(v) { @seconds = v.to_f }
 
+        exempt :legato, "the LFO's own"
+
         include Joins
 
-        settings :@seconds
+        settings :@seconds, :@legato
 
-        def initialize(stream, delay:, notes: nil, sample_rate: 48000)
+        def initialize(stream, delay:, notes: nil, sample_rate: 48000, legato: nil)
           super(stream, notes: notes, sample_rate: sample_rate)
           @delay = delay.respond_to?(:sample) ? delay.get_sampler : delay.to_f
           @seconds = @delay.is_a?(Numeric) ? @delay : nil # (turned; @delay is the code's, which #sources lists)
+          @legato = legato
           @position = nil
           @length = 0
           @stack = NoteStack.new
@@ -62,7 +66,7 @@ module MB
           when :note_on
             joined = joined?(event)
             @stack.note_on(event)
-            return if joined
+            return if joined && @legato != false
           when :note_off
             note_ended(event) if @stack.note_off(event)
             return

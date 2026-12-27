@@ -87,7 +87,7 @@ RSpec.describe('UI inspector: every turn is heard or says why not', :aggregate_f
   end
 
   ['L.inst.acid', *SlowTier.slow_tier(['L.inst.house_bass', ':dnb_reese', ':init'], keep: 0)].each do |instrument|
-    it "hears every turn of #{instrument} on his line, or marks it" do
+    it "hears every turn of #{instrument} on his line, or marks it", render_budget: { seconds: 150, reason: "a render for each number of the sound" } do
       s = fresh(instrument)
       base = render(s)
       g = ui::Inspect::Gatherer.new

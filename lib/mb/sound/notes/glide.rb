@@ -80,6 +80,7 @@ module MB
 
         # +value+ of a glide's +retrigger:+, a number from 0 to 1 or nil.
         def self.retrigger(value)
+          value = GraphNode.build_setting(value) # (a param: its number, read once)
           return value&.to_f if value.nil? || (value.is_a?(Numeric) && value.real? && value.between?(0, 1))
           raise ArgumentError, "Glide retrigger: is how much of the way a struck note jumps, 0 (it slides from the last one) to 1 (got #{value.inspect})"
         end
@@ -124,7 +125,7 @@ module MB
         param :retrigger, -> { (0.0..1.0).at(1.0) }, role: :time, tier: :note, deliver: true, description: 'How much of the way a struck note jumps: 1 all of it, 0 none (it slides from the last note)',
           read: -> { unsaid(:retrigger, @retrigger, jump) }, write: ->(v) { @retrigger = said(:retrigger, v.to_f) }
         option :legato, [false, true], role: :time, tier: :note, description: 'Legato notes glide; false: they do as struck ones',
-          read: -> { !mono_voice? ? nil : unsaid(:legato, @legato, glides_legato?) }, write: ->(v) { @legato = said(:legato, v) }
+          read: -> { unsaid(:legato, @legato, glides_legato?) }, write: ->(v) { @legato = said(:legato, v) }
         # (a curve's tables are built for its size and wiggles)
         option :shape, -> { MB::Sound::Curve::NAMES.keys }, role: :shape, tier: :swap, description: 'The curve a glide follows', read: -> { nil }
         exempt :cycles, "goes with the shape's tables: a swap once shape is"

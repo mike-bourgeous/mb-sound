@@ -6,6 +6,7 @@ module MB
       # where they have a knob: in a mono voice on a track.
       module MeetSettings
         def param_info
+          return super unless notes_meet?
           mine = meet_settings.filter_map { |name| (k = cell_of(name)) && k.name && [name, GraphNode::Traversable.describe_param(k)] }
           mine.empty? ? super : super.merge(mine.to_h).freeze
         end
@@ -13,6 +14,9 @@ module MB
         private
 
         def meet_settings = %i[retrigger legato]
+
+        # (in a voice for each note of a chord none does)
+        def notes_meet? = @notes.nil? || @notes.mono_voice?
       end
 
       # How one envelope takes the notes of a mono voice (legato-1; the
