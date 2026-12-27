@@ -30,8 +30,8 @@ module MB
           out << head
           out << "  #{c(:dim, GCQuiet.status)}" if GCQuiet.held? # (gc :quiet: memory grows until gc :normal)
           # (what `play` plays at, when it was turned: PlaybackMethods#preview_gain)
-          pg = Session.preview_gain
-          out << "  #{c(:head, 'preview_gain')} #{pg > 0 ? format('%+.1f dB', 20 * Math.log10(pg)) : '0 (silent)'} #{c(:dim, '(how loud play is, beside the mix)')}" if pg != 1
+          pg = Session.preview_gain_text
+          out << "  #{c(:head, 'preview_gain')} #{pg} #{c(:dim, '(how loud play is, beside the mix)')}" if pg
           out << "  #{c(:head, 'flow')} #{flow.inspect.lines.first.chomp.sub(/\A#<Form::Playback /, '').chomp('>')}" if flow
           out << "  #{c(:head, 'flow')} #{c(:dim, "not playing#{pb ? ': it ended' : ''}; start or play_form plays it")}" if loaded
 

@@ -51,9 +51,10 @@ module MB
       # no moves), :stray (a message outside the device's map: +value+ the
       # bytes); +control+ (a Control, or nil), +raw+ (the device's
       # number), +time+ (seconds), +shift+ (true while the shift key is
-      # held, for the chord).
-      Event = Data.define(:type, :control, :value, :raw, :time, :shift, :duration) do
-        def initialize(type:, control: nil, value: nil, raw: nil, time: 0.0, shift: false, duration: nil)
+      # held, for the chord), +from+ (for a :move, what the control showed
+      # before it, or nil).
+      Event = Data.define(:type, :control, :value, :raw, :time, :shift, :duration, :from) do
+        def initialize(type:, control: nil, value: nil, raw: nil, time: 0.0, shift: false, duration: nil, from: nil)
           super
         end
 

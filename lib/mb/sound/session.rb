@@ -1822,7 +1822,7 @@ module MB
         # Post-chain master gain (pre-chain is in #render_span)
         mix = mix.map { |c| c * @master_gain } if @master_gain_post && @master_gain != 1
 
-        preview_aside(count)
+        preview_aside
 
         # The safety limiters (MAIN's without a master chain, then the
         # phones' in #cue_frame) and the monitor trim reach only the output

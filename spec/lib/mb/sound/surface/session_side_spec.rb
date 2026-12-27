@@ -289,6 +289,10 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
     expect(side.preview_gain_position).to be_within(1e-9).of(0.75) # (0 dB)
     side.preview_gain_position = 0.5
     expect(MB::Sound::Session.preview_gain.to_db).to be_within(1e-9).of(-10)
+    side.preview_gain_position = 0
+    expect(MB::Sound::Session.preview_gain).to eq(0)
+    side.preview_gain_position = (0.75 * 16383).round / 16383.0 # (the encoder's step nearest 0 dB)
+    expect(MB::Sound::Session.preview_gain_text).to eq(nil)
     side.preview_gain_position = 1
     expect(MB::Sound::Session.preview_gain.to_db).to be_within(1e-9).of(10)
   ensure

@@ -1238,7 +1238,7 @@ module MB
             return
           end
           @enc8 = e.value if n == 8 && c.encoder?
-          return master(c, e.value) if n == 8 && @focus.tracks?
+          return master(c, e.value, e.from) if n == 8 && @focus.tracks?
           return level_turn(e) if n == 8 && c.fader? && level_move?(e)
 
           b = @lock.synchronize { (c.fader? ? @bindings[:faders] : @bindings[:encoders])[n] }
@@ -1456,7 +1456,8 @@ module MB
           nil
         end
 
-        def master(c, v)
+        # +from+: what the control showed before this move.
+        def master(c, v, from = nil)
           if c.fader?
             @side.level_position = v
             @dim = nil
@@ -1464,11 +1465,22 @@ module MB
             return
           end
           case @focus.tracks? ? master_encoder : :phones
-          when :preview_gain then @side.preview_gain_position = v
-          when :master_gain then @side.master_gain_position = v
+          when :preview_gain, :master_gain then master_gain_turn(v, from)
           when :cue_mix then @side.preview(:cue_mix, v) if @side.position(:cue_mix)
           else @side.preview(:phones, v) if @side.position(:phones)
           end
+        end
+
+        # A gain on encoder 8, by as much as the encoder turned from where it
+        # is: what the unit shows can be another page's value, or older than
+        # a gain typed in the console, and taking it as the gain jumped the
+        # speakers (up to 30 dB; #poll_master puts the ring right after).
+        def master_gain_turn(v, from)
+          at = master_encoder_position
+          to = (at + v - (from || v)).clamp(0.0, 1.0)
+          return if to == at
+
+          master_encoder == :preview_gain ? @side.preview_gain_position = to : @side.master_gain_position = to
         end
 
         # SHIFT + encoder 8: the tempo by the encoder's change (0.1 BPM per
@@ -2069,10 +2081,24 @@ module MB
           @level_text = @side.level_text if @side.respond_to?(:level_text)
           return unless @focus.tracks? # (DESIGN's fader 8 is a column's)
 
+          poll_master_encoder
+
           v = @side.level_position
           return if v.nil? || ((@model.value(:fader8) || -1) - v).abs <= 0.5 / 1024
 
           @model.set(:fader8, v)
+        end
+
+        # Encoder 8 follows a gain it turns, whatever set it (Model#set waits
+        # for a hand).
+        def poll_master_encoder
+          return unless %i[preview_gain master_gain].include?(master_encoder)
+
+          v = master_encoder_position
+          return if v.nil? || ((@model.value(:encoder8) || -1) - v).abs <= 0.5 / 1024
+
+          @enc8 = v
+          @model.set(:encoder8, v)
         end
 
         # One console line per listening-level gesture (fader 8), GAP after

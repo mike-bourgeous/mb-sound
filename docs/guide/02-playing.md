@@ -90,8 +90,8 @@ silence a part and bring it back; `solo :bass` plays it alone until
 level :drums, -4.db, over: 2
 ```
 
-Everything you hear goes through the master: it sits 10 dB down, so a few
-parts at full level add up without distorting.  `master_gain -6.db` moves
+The mix goes through the master (what you `play` doesn't): it sits 10 dB
+down, so a few parts at full level add up without distorting.  `master_gain -6.db` moves
 it.  If the whole set is too loud or quiet in your speakers, use
 `help.level` instead: it changes only what you hear, never what you
 record.

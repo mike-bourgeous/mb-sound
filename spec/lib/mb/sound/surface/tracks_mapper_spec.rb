@@ -143,11 +143,27 @@ RSpec.describe(MB::Sound::Surface::Mapper, 'track focuses') do
     at(11.0)
     model.input(:encoder8, :value, 0.25)
     expect(side.calls.last).to eq([:preview, :cue_mix, 0.25])
+    # (the gains by as much as it turns, never to where it stands: it showed
+    # the cue mix's 0.25 a moment ago)
     press(:page3)
-    model.input(:encoder8, :value, 0.6)
-    expect(side.calls.last).to eq([:preview_gain, 0.6])
+    model.input(:encoder8, :value, 0.26)
+    expect(side.calls.last).to eq([:preview_gain, 0.76])
     expect(mapper.master_encoder_name).to eq('preview gain')
+    side.preview_at = 0.1 # (typed in the console)
+    at(11.1)
+    model.input(:encoder8, :value, 0.27)
+    expect(side.calls.last).to eq([:preview_gain, 0.11])
+    [12.0, 13.0].each { |t| at(t) }
+    expect(model.value(:encoder8)).to be_within(1e-3).of(0.11) # (and its ring follows)
+    count = side.calls.length
+    model.input(:encoder8, :value, 0.0)
+    model.input(:encoder8, :value, 0.0)
+    expect(side.calls.last).to eq([:preview_gain, 0.0])
+    expect(side.calls.length).to be <= count + 1
+    at(14.0)
     press(:page4)
+    [15.0, 16.0].each { |t| at(t) }
+    expect(model.value(:encoder8)).to be_within(1e-3).of(0.8)
     model.input(:encoder8, :value, 0.9)
     expect(side.calls.last).to eq([:master_gain, 0.9])
     press(:upper2)

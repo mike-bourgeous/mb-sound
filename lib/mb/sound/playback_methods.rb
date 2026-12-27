@@ -166,10 +166,10 @@ module MB
                 elsif (session.master_gain - Session::DEFAULT_MASTER_GAIN).abs < 1e-6 then 'as loud as on a track'
                 else 'as loud as on a track at master_gain -10 dB'
                 end
-        g = Session.preview_gain
-        level = g > 0 ? format('%s, preview_gain %+.1f dB', level, 20 * Math.log10(g)) : 'silent: preview_gain is 0' if g != 1
+        g = Session.preview_gain_text
+        level = "#{level}, preview_gain #{g}" if g
         parts = []
-        parts << 'on CUE, in the phones' if session.cue_heard?
+        parts << 'on CUE, in the phones' if session.aside_in_phones?
         parts << 'past the master effects' if session.master_active?
         parts << 'not in the recording' unless session.recording_audio.empty?
         [level, *parts].join(', ') + (parts.empty? ? '' : ' (bg plays it in the mix)')

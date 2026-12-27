@@ -2658,7 +2658,8 @@ module MB
         + upper the bank's scenes, SHIFT + page keys the banks.  Every
         focus: PLAY (user bottom-left) starts, pauses, unpauses (SHIFT: panic), SHIFT +
         FOCUS keys undo and redo; in PERFORM and MIX fader 8 is the listening
-        level and upper row 8 watches (faders show what is heard;
+        level, encoder 8 the phones (MIX page 2: the cue mix, 3:
+        `preview_gain`, 4: `master_gain`), and upper row 8 watches (faders show what is heard;
         moving one by hand takes it out of watch), SHIFT + lower row 8 motors on or
         off, SHIFT + encoder 8 the tempo (its push: `tap_tempo`).  The
         surface comes back by itself when its port does.

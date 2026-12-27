@@ -69,6 +69,14 @@ module MB
             @preview_gain = [gain.to_f, MAX_PREVIEW_GAIN].min
           end
 
+          # The preview gain in words ("-6.0 dB", "0 (silent)"), or nil at
+          # 0 dB (to within what an encoder's step leaves).
+          def preview_gain_text
+            return '0 (silent)' if preview_gain == 0
+            db = 20 * Math.log10(preview_gain)
+            format('%+.1f dB', db) if db.abs >= 0.05
+          end
+
           # Where a foreground `play` goes: :beside (the mix; the default) or
           # :main (into it, as before 2026-12-26).  Starts from the
           # environment's PLAY_OUTPUT.
@@ -92,6 +100,18 @@ module MB
         # Whether #add_tap(heard: true) and the UI feed get what plays on
         # CUE beside the mix too (while `play` draws its own plot).
         attr_accessor :plot_aside
+
+        # True if what plays beside the mix goes to the phones: CUE is heard,
+        # and the output has a layout for it (Cue#cue_channels; without one,
+        # :split or :phones on another channel count, it plays on the output).
+        def aside_in_phones?
+          case cue_mode
+          when :ports then true
+          when :split then output_channel_count == 2
+          when :phones then output_channel_count == @channels
+          else false
+          end
+        end
 
         # True if the player named +name+ (not one it is replacing) plays
         # beside the mix.
@@ -132,7 +152,7 @@ module MB
           gains = gains ? gains * k : Numo::SFloat.new(frames).fill(k) if k != 1
           return if @aside_count == 0
           # (:auto's split engaging inside this buffer takes it from the next)
-          @aside_phones = cue_heard? && !(@cue_output == :auto && @cue_split_from && @cue_split_from > @write_frame) if @aside_phones.nil?
+          @aside_phones = aside_in_phones? && !(@cue_output == :auto && @cue_split_from && @cue_split_from > @write_frame) if @aside_phones.nil?
           sum = @aside_phones ? (@aside_cue ||= aside_buffers) : (@aside_out ||= aside_buffers)
           from = @frame - @write_frame + offset
           sum.each_with_index do |s, c|
@@ -165,14 +185,14 @@ module MB
         # What this buffer plays beside the mix times the preview gain, in
         # place (the phones' spans are views of it: Cue#end_cue_span).  A
         # changed gain glides, as the monitor trim does.
-        def preview_aside(count)
+        def preview_aside
           if @aside_out.nil? && @aside_cue.nil?
             @preview_applied = nil
             return
           end
 
           gain = Session.preview_gain
-          k, @preview_applied = gain_glide(@preview_applied || gain, gain, count)
+          k, @preview_applied = gain_glide(@preview_applied || gain, gain, @aside_count)
           return if k == 1.0
 
           @aside_out&.each { |c| c.inplace * k }

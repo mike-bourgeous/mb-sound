@@ -646,7 +646,7 @@ module MB
         end
 
         # The preview gain (Session.preview_gain: how loud `play` is) as a
-        # position: -30 dB..+10 dB, even in dB.
+        # position: -30 dB..+10 dB, even in dB, and silence at 0.
         PREVIEW_DB = (-30.0..10.0)
 
         def preview_gain_position
@@ -657,7 +657,8 @@ module MB
         end
 
         def preview_gain_position=(pos)
-          Session.preview_gain = 10**((PREVIEW_DB.begin + pos.to_f.clamp(0.0, 1.0) * (PREVIEW_DB.end - PREVIEW_DB.begin)) / 20.0)
+          p = pos.to_f.clamp(0.0, 1.0)
+          Session.preview_gain = p == 0 ? 0.0 : 10**((PREVIEW_DB.begin + p * (PREVIEW_DB.end - PREVIEW_DB.begin)) / 20.0)
         end
 
         # Runs console Ruby +code+ as the screen runs a pane's line

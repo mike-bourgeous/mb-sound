@@ -189,14 +189,29 @@ RSpec.describe(MB::Sound::Session::Aside, :aggregate_failures) do
     end
   end
 
-  it 'follows the preview gain in the phones, at any buffer size' do
-    MB::Sound::Session.preview_gain = 0.5
-    s = session(channels: 4)
-    s.master_gain = 0
-    play(s, 0.4.constant)
-    s.seek(3) if s.respond_to?(:seek)
-    [800, 367, 64].each { |n| expect(run(s, 2, n)[0].map { |c| c[-1].round(5) }).to eq([0.0, 0.0, 0.2, 0.2]) }
-  ensure
-    MB::Sound::Session.preview_gain = 1
+  it 'glides to a new preview gain in the phones, across a seek inside a buffer, at any buffer size' do
+    [800, 367, 64].each do |n|
+      s = session(channels: 4)
+      s.master_gain = 0
+      play(s, 0.4.constant)
+      run(s, 1, n)
+      MB::Sound::Session.preview_gain = 0.5
+      s.seek(9, start_time: s.transport.position + (n / 2) / 96000r)
+      w, = run(s, 4000 / n + 1, n)
+      expect((w[2][1..] - w[2][0...-1]).abs.max).to be < 1e-3
+      expect(w.map { |c| c[-1].round(5) }).to eq([0.0, 0.0, 0.2, 0.2])
+    ensure
+      MB::Sound::Session.preview_gain = 1
+    end
+  end
+
+  # (review: it was in a phones mix that these outputs have no channels for)
+  it 'is heard with cue_output :split or :phones on an output that has no layout for them' do
+    %i[split phones].each do |mode|
+      s = session(channels: 4)
+      s.cue_output = mode
+      play(s, 0.4.constant)
+      expect(run(s, 2)[0].map { |c| c[-1].round(5) }).to eq([0.4, 0.4, 0.0, 0.0]), mode.to_s
+    end
   end
 end
