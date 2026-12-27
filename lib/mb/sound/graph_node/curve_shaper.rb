@@ -341,10 +341,7 @@ module MB
           end
 
           @buf = Numo::SFloat.zeros(data.length) if @buf.nil? || @buf.length != data.length
-          if @convert && !(travel = @reading.travel).equal?(@travel)
-            @travel = travel
-            @steady_in.clear
-          end
+          @steady_in.clear if @convert && travel_moved?
           unless @antialias
             # A steady input (the same frozen buffer again with the same
             # generation, e.g. a held Notes value like v.velocity; see
@@ -370,6 +367,15 @@ module MB
           p = @params
           Kernels.shape_curve(@buf.inplace!, p[:form], p[:coeffs], p[:ti], p[:tfl], p[:tfr], p[:map], p[:edges], @symmetric, @state).not_inplace!
         end
+
+        # True once where the knob it reads has another range or scale now.
+        def travel_moved?
+          travel = @reading.travel
+          return false if travel.equal?(@travel)
+          @travel = travel
+          true
+        end
+        private :travel_moved?
 
         def to_s
           "#{super} -- #{@node_type_name}(#{@curve}, #{@input} -> #{@output}, #{@edges}#{', symmetric' if @symmetric})"
