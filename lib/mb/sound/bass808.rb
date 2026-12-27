@@ -7,10 +7,10 @@ module MB
     # kick's resonator (Drums::TR808::Build.kick_body: its pitch starts
     # +punch+ above the note and falls onto it over +sweep+) at the note's
     # pitch, so it lands in tune; the ring falls 60 dB over +decay+ while
-    # the note is held and over +release+ after it.  Mono: a legato note
-    # (one that touches or overlaps the last, or a slide, `~A1`) glides
+    # the note is held and over +release+ after it.  Mono: a slide
+    # (`~A1`; also a key pressed over a held one) glides
     # there over +glide+ without a new strike (with +legato: false+ it is
-    # struck, gliding still).    The kick's
+    # struck, gliding still; with true joined notes glide too).  The kick's
     # click (+click+, brighter and taller with +tone+), then a drive stage
     # (the kick's soft clipper, driven up to +30 dB by +drive+) for the
     # harmonics that carry an 808 on small speakers.
@@ -63,7 +63,7 @@ module MB
       param :tone, 0.5, range: 0.0..1.0, role: :tone, description: 'Brightness of the click (its lowpass, 400 Hz to 6.4 kHz), as the 808 kick\'s tone'
       param :click, 0.5, range: 0.0..4.0, role: :level, description: 'Level of the click on each strike (1: the 808 kick\'s; 0 none)'
       param :keytrack, 0.0, range: -12.0..12.0, unit: 'dB', role: :level, description: 'dB per octave each strike gets above E2 (and loses below it): -3 evens out a line spanning octaves, whose high notes sound louder than its low ones'
-      param :legato, true, role: :shape, tier: :swap, description: 'A legato note glides there without a strike; false: every note strikes (read when built)'
+      param :legato, nil, role: :shape, tier: :swap, description: 'nil: a slide (~) glides there without a strike, and every other note strikes; true: notes that touch or overlap glide too; false: every note strikes, slides too (read when built)'
       param :level, 0.543, range: 0.0..4.0, role: :level, description: 'Output gain (the presets: the library\'s instrument level, about -12 LUFS on a bass phrase before the master)'
 
       # Seconds a ring takes to fall 60 dB once the other ring is struck.

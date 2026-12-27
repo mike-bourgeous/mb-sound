@@ -1015,9 +1015,9 @@ module MB
         as a bass.  Each note strikes the kick's resonator at the note's
         pitch, starting punch above it and falling onto it over sweep, so
         it lands in tune; the ring falls 60 dB over decay while the note
-        is held and over release after it.  It is mono: a legato
-        note (a slide, `~A1`, or any that touches or overlaps the last)
-        glides there over glide without a new strike (legato: false
+        is held and over release after it.  It is mono: a slide
+        (`~A1`) glides there over glide without a new strike (legato: true
+        does so for notes that touch or overlap too, one long ring; false
         strikes every note, still gliding).  A strike while the last note rings plays on
         a second ring and chokes the first, so it starts clean.  Then the
         kick's click (click, its brightness tone) and a drive stage (drive:

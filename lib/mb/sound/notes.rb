@@ -361,9 +361,15 @@ module MB
       # on without a new strike (the notes `v.hz.glide(t)` glides; e.g. a
       # pinged resonator voice, as the melodic 808 is).
       #
+      # With nil the voice says it (Synth's +legato:+), else only slides (`~`)
+      # and overlapped keys are left out: for what dies away by itself, so a
+      # joined line keeps sounding, as an envelope without sustain does.
+      #
       #     v.trigger(legato: true).ping(v.hz.glide(0.08).freq, decay: 2)
       def trigger(legato: false)
-        raise ArgumentError, "Trigger legato: is true (legato notes give none) or false (got #{legato.inspect})" unless [true, false].include?(legato)
+        raise ArgumentError, "Trigger legato: is true (legato notes give none), false, or nil (slides give none) (got #{legato.inspect})" unless [true, false, nil].include?(legato)
+        legato = @part_legato if legato.nil?
+        return memo(:slide_trigger) { LegatoTrigger.new(note_stream, notes: self, sample_rate: @sample_rate, slides: true) } if legato.nil?
         return memo(:legato_trigger) { LegatoTrigger.new(note_stream, notes: self, sample_rate: @sample_rate) } if legato
 
         memo(:trigger) { Trigger.new(note_stream, notes: self, sample_rate: @sample_rate) }

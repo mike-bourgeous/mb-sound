@@ -132,6 +132,7 @@ line = seq(A1, A1, C2, G1).n8.loop
 track(:bass, line) { |c|
   c.synth(voices: 1) { |v| v.hz.glide(60.ms).saw.lp4(500 + v.env(0.002, 0.2, 0.2, 0.1) * 2000) * v.amp_env(0.003, 0.3, 0.6, 0.05) }.at(-12.db)
 }
+stop :lead
 bg :bass
 ```
 
@@ -158,8 +159,9 @@ Give that to an arpeggiator, and the line plays its own chords:
 ```ruby
 line = seq(C3, G3, Eb3, Bb3).n4.loop
 track(:arp, line.arp(:up, 16, gate: 0.6)) { |c|
-  c.synth(voices: 6) { |v| v.hz.saw.lp4(1400) * v.amp_env(0.002, 0.15, 0.4, 0.1) }.at(-14.db)
+  c.synth(voices: 6) { |v| v.hz.saw.lp4(1400) * v.amp_env(0.002, 0.15, 0.4, 0.1) }.at(-12.db)
 }
+stop :bass
 bg :arp
 ```
 
@@ -168,6 +170,14 @@ bg :arp
 turn :"arp/legato", 3           # a chord of the last three notes, one new each beat
 turn :"arp/legato", 4           # all four
 turn :"arp/legato", 8.bars.lfo.at(0.5..4)
+```
+
+Back to the first line:
+
+<!-- check: bars=2 -->
+```ruby
+stop :arp
+bg :lead, riff
 ```
 
 ## Seeing inside a sound
