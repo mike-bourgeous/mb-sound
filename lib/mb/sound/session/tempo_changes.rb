@@ -135,9 +135,20 @@ module MB
         end
 
         # Reads a followed tempo source at timeline position +pos+ (the
-        # first frame of the span about to render).
+        # first frame of the span about to render).  A knob followed by name
+        # may be gone (`clear_set`, `untrack` of the track it was on): the
+        # tempo then stays where it was, until something has the name again
+        # (an undo, a new knob).
         def read_tempo_source(source, pos)
+          source = followed_knob(source) || (return @transport.bpm) if source.is_a?(Symbol)
           ValueSource.value_at(source, pos, frame: @frame, transport: @transport, knobs: self)
+        end
+
+        # The knob named +name+ now, or nil (none, or more than one).
+        def followed_knob(name)
+          look_up(name, to: :turn).knob
+        rescue ArgumentError
+          nil
         end
 
         def check_ramp_length(over)

@@ -98,6 +98,8 @@ A tempo line that a seek jumps over (`at_bar(9) { tempo 60 }`, then `seek 17`) c
 
 The map keeps its history (`TempoMap#with` forgets only segments at or after a new one, like the meter map; a step at or before position 0, or to the tempo already in effect, adds nothing), and `Transport#seek` sets the tempo the map has at the target: inside a ramp, the ramp's tempo there, and the ramp plays on; before a later change, the tempo before it, and the change again where it was.  The reason: "the tempo at a seek target is what the ramp reaches there, so seeks and takes agree".  A followed source in effect at the target is read on the next cell.  The key map still collapses on seeks (a key set live isn't undone by jumping back).  Maps assigned whole (`Transport#tempo_map=`, a MIDI file's) are read the same way as any other.
 
+A tempo followed by name (`tempo :pace`) stays where it was while no knob has the name (`clear_set`, `untrack` of its track, a new sound without it), and follows again once one does (an undo, a new knob): `TempoChanges#read_tempo_source`.
+
 A map that stops moving from the current position on (`TempoMap#quiet_after?`: no ramp or follow in effect, no later segment) is marked quiet (`Transport#settle_tempo`, until the map changes or the timeline jumps) instead of being replaced by a constant map, so spans go back to the constant-tempo path (no span splits) while the history stays for later seeks.
 
 `rewind` is a reset, not a seek (`Transport#rewind`): it keeps the tempo in effect and drops the map's history, so `bpm 140; rewind` plays at 140 from the start (and the specs' `bpm 120; rewind` cleanup resets the tempo).
