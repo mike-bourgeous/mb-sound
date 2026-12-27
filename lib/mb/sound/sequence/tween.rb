@@ -80,6 +80,7 @@ module MB
           @ahead_by = 0r
           @session = nil
           @free = nil
+          @free_frame = 0 # (outside a Session: the next to read)
           @clock = @frame = nil # (ByFrame: the Session's frame last read at, and the next to read)
           @ahead = 0
           @bufs = nil
@@ -185,8 +186,8 @@ module MB
         def plan_inputs = []
         def plan_param(count) = read(count)
         def plan_complex? = false
-        def plan_snapshot = [@frame, @clock, @ahead]
-        def plan_restore(state) = (@frame, @clock, @ahead = state)
+        def plan_snapshot = [@frame, @clock, @ahead, @free_frame]
+        def plan_restore(state) = (@frame, @clock, @ahead, @free_frame = state)
 
         def value_string = "#{@curve.points.length} points#{', looping' if @loop}#{" on #{@clocking}" if @clocking}"
 
@@ -256,7 +257,9 @@ module MB
             @session = nil
             free = (@free ||= new_free)
             start_at(0r) if @landed.nil?
-            return free.read(count)
+            f = @free_frame
+            free.read(@free_frame += count)
+            return f
           end
 
           session = span.session

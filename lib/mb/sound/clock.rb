@@ -376,15 +376,15 @@ module MB
           @generation += 1
         end
 
-        # The next +count+ frames are read now: returns the first.
-        def read(count)
-          from = @at
-          per = per_sample_at(from)
-          @bends.note(from, count, from, @pos, @pos, per, true, @generation, @clock_rate, transport.meters) { |pos| pos / per / @clock_rate }
-          @at += count
+        # Frames up to +to+ are read now (those read before stay as they were).
+        def read(to)
+          count = to - @at
+          return if count <= 0
+          per = per_sample_at(@at)
+          @bends.note(@at, count, @at, @pos, @pos, per, true, @generation, @clock_rate, transport.meters) { |pos| pos / per / @clock_rate }
+          @at = to
           @pos += count * per
           @bends.done(@pos, true)
-          from
         end
 
         def timeline = self
