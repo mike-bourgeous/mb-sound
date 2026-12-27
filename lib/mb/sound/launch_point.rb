@@ -23,8 +23,9 @@ module MB
     #   plain number is an error (it used to mean a note grid in #bg and
     #   bars in the Set), with a message suggesting the new forms, and so
     #   are Durations and Lengths (`at: 32.bars` would be bar 33; write
-    #   bar(33)).  A position that has already passed is an error too (in
-    #   live mode it warns and lands now).
+    #   bar(33)).  A line whose bar has already passed is left out, as an
+    #   `at_bar` block is: an error, or in live mode a warning (a demo song
+    #   called at bar 9 with `outro at: bar(7)` ended the set that played).
     #
     # A position given with +at:+ is exact (his answer, 2026-12-26: a new part
     # starts "at the next bar in both, or at the bar you give"): `bg :fill,
@@ -74,9 +75,12 @@ module MB
       # and returns a LaunchPoint, or nil if they are invalid in live mode
       # (see MB::Sound.live_error; the caller skips the command).  An +at+
       # that is already a LaunchPoint (passed along by a console method) is
-      # returned as is.
+      # returned as is.  nil too for a bar that has passed (#passed?).
       def self.of(b)
-        build(at: b.local_variable_get(:at), on: b.local_variable_get(:on), offset: b.local_variable_get(:in))
+        at = b.local_variable_get(:at)
+        point = build(at: at, on: b.local_variable_get(:on), offset: b.local_variable_get(:in))
+        return point unless at.is_a?(Bar) && point
+        point unless point.passed?(b.receiver.is_a?(Session) ? b.receiver : Session.current)
       end
 
       # A LaunchPoint aligning to +q+ (a track's or scene's +q:+, or the
@@ -161,6 +165,23 @@ module MB
         freeze
       end
 
+      # True, after saying so, if its bar had passed on +session+'s timeline
+      # when the running line was typed (one whose sound took until after the
+      # bar to build lands late: #resolve).  Not in a take from before
+      # 2026-12-26, whose lines landed all the same (Session#old_points).
+      def passed?(session)
+        return false if session.old_points
+        context = Session.context
+        now = session.now
+        typed = context&.take_line&.last&.issued&.pos
+        now = typed if typed && typed < now && context.now.nil? && context.time.nil?
+        return false unless @at.whole_notes(session.transport) < now
+        unless context&.replaying?
+          MB::Sound.live_error(ArgumentError.new("at: #{@at.inspect} has already passed (the timeline is at #{Session::Stamp.at(now.to_r, session.transport)}), so this line is left out"))
+        end
+        true
+      end
+
       # True if any of +at:+, +on:+, +in:+ was given.
       def given?
         !(@at.nil? && @on.nil? && @offset.nil?)
@@ -175,11 +196,11 @@ module MB
       #
       # An absolute +at:+ is exact: +default+ doesn't move it (with
       # +old_points+ it does: a take from before 2026-12-26 replays its lines
-      # as they were read then, Session#old_points).  One that has already
-      # passed goes through MB::Sound.live_error (in live mode it lands as
-      # the command does without a point), unless +replay+ is true (a take
-      # replaying a line that landed late live: it lands now, where the take
-      # forces it anyway).
+      # as they were read then, Session#old_points).  One that has passed by
+      # now, the sound built too late for it, goes through MB::Sound.live_error
+      # (in live mode it lands as the command does without a point), unless
+      # +replay+ is true (a take replaying a line that landed late live: it
+      # lands now, where the take forces it anyway).
       def resolve(now:, transport:, default: nil, clip_grid: nil, replay: false, old_points: false)
         return nil if !given? && default.nil?
 

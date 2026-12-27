@@ -93,7 +93,7 @@ RSpec.describe(MB::Sound::LaunchPoint) do
       end
     end
 
-    it 'rejects a position that has already passed, or lands it now in live mode' do
+    it 'rejects a position that has already passed, or leaves it out in live mode' do
       session.add(0.constant, name: :bed)
       run(96000 * 2 + 800)
       expect {
@@ -103,9 +103,9 @@ RSpec.describe(MB::Sound::LaunchPoint) do
       MB::Sound.live = true
       expect {
         session.add(1.constant, name: :x, fade: 0, at: MB::Sound.bar(2), on: :now)
-      }.to output(/already passed.*landing now/).to_stderr
+      }.to output(/already passed.*left out/).to_stderr
       data = run(8000)
-      expect(data[0]).to eq(1)
+      expect(data[0]).to eq(0)
     ensure
       MB::Sound.live = false
     end
