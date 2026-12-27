@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 17,
+graph 53,
   name: "ambient_koto",
   kind: :synth,
   saved: "2026-12-02T07:17:27Z",
@@ -21,7 +21,7 @@ voice = synth(midi, voices: 4) { |v|
   sig.pm(body + tine) * v.env(0.004, decay, 0.0, 1.6, gm: false) * (v.velocity * 0.5 + 0.5)
 }
 sig = (voice * 0.11).pan(-0.15)
-sig2 = sig.and_then(silence(12)) + sig.reverb(room_size: 0.7, decay: 6, damping: 0.55, predelay: 0.03, dry: 0, wet: 1) * space
+sig2 = sig.and_then(silence(12)) + sig.reverb(room_size: 0.7, decay: 6, damping: 0.55, predelay: 0.03, dry: 0, wet: 1, level: 12.84243412.db) * space
 sig3 = drift(1.3, range: -0.0007..0.0007, smooth: :smoothstep, from: 0.0, seed: drawn_seed(3969543146641149120))
 fx = wear.aease(->(t) { (2**((5 * t + 25 * t * t) / 6.0) - 1) / 31.0 }, out: 0.00048828125..0.015625)
 sig4 = sig2.sounding(hold: 1, fade: 0.3)

@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 36,
+graph 53,
   name: "dnb_neuro",
   kind: :synth,
   saved: "2026-12-21T05:40:01Z",
@@ -22,7 +22,7 @@ synth(midi, voices: 1, seed: drawn_seed(900450186894289455)) { |v|
   src = sig + pitch.transpose(12).square * 0.4
   lfo = v.lfo(1.n16, shape: :square, depth: 1.3)
   jump = 2 ** lfo
-  env = v.env(0.002, decay, 0.6, 0.04, gm: false).legato
+  env = v.env(0.002, decay, 0.6, 0.04, gm: false).legato(:touching)
   ladder = src.diode(cutoff * jump * 2 ** (env * 2), resonance: 0.55)
   ratio = (env * 4 + lfo * 1.5 + 3.5).aclip(2, 9)
   buzz = (pitch.pulse(0.3) + 1) * 0.5

@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 37,
+graph 53,
   name: "steel_pan",
   kind: :synth,
   saved: "2026-12-24T04:14:41Z",

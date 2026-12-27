@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 37,
+graph 53,
   name: "wobble_bass",
   kind: :synth,
   saved: "2026-12-24T04:14:42Z",
@@ -21,7 +21,7 @@ param :sub, (0.0..1.0).at(0.5), description: "Level of the clean sine under it"
 
 synth(midi, voices: 1, legato: :touching) { |v|
   f = v.hz.glide(0.04, legato: true)
-  amp = v.amp_env(0.004, 0.3, 0.9, 0.06, gm: false).legato
+  amp = v.amp_env(0.004, 0.3, 0.9, 0.06, gm: false).legato(:touching)
   speed = (v.mod * 3).round + 1
   wobble = v.lfo((0.25 / (rate * speed)).bars, shape: :sine, unipolar: true, sync: :key, phase: 0)
   l = f.transpose(0.07).saw.free(true) + f.transpose(0.05).square.free(true) * 0.5

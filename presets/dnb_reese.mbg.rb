@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 17,
+graph 53,
   name: "dnb_reese",
   kind: :synth,
   saved: "2026-12-02T07:16:28Z",
@@ -25,7 +25,7 @@ synth(midi, voices: 1, seed: drawn_seed(900450186894289455)) { |v|
     p.saw
   }
   lfo = 2 ** v.lfo(lfo_bars.bars, shape: :sine, depth: lfo_depth)
-  amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato
+  amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato(:touching)
   reese = (saws.filter(:lowpass, cutoff: cutoff * lfo, resonance: resonance, slope: slope) * drive).softclip(0.35, 0.95) * amp
   reese.filter(:highpass, cutoff: low_cut, quality: 0.7).filter(:highpass, cutoff: low_cut, quality: 0.7)
 }.at(1.0.db)

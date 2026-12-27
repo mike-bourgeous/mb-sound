@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 17,
+graph 53,
   name: "dnb_sub",
   kind: :synth,
   saved: "2026-12-02T07:16:31Z",
@@ -15,7 +15,7 @@ param :release, (0.001..10.0).at(0.05), description: "Release in seconds (sub 0.
 
 synth(midi, voices: 1) { |v|
   pitch = v.hz.glide(0.035, legato: true)
-  env = v.env(0.003, 0.3, 0.9, release, gm: false).legato
+  env = v.env(0.003, 0.3, 0.9, release, gm: false).legato(:touching)
   upper = pitch.transpose(12).sine * 0.2 + pitch.transpose(19.019550008653873).sine * 0.1
   ((pitch.sine * env).filter(:lowpass, cutoff: cutoff, quality: 0.7) + upper * env) * 0.9759000729485331
 }.at(-5.3.db)

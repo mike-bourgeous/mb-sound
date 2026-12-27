@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 17,
+graph 53,
   name: "jungle_flute",
   kind: :synth,
   saved: "2026-12-02T07:17:10Z",
@@ -18,4 +18,4 @@ param :echo, (0.0..1.0).at(0.3), description: "Flute echo send 0..1 (0.3)"
   p = v.hz.glide(glide, legato: true).vibrato(5.2, depth: 15.cents, delay: 0.25)
   air = noise.filter(:bandpass, cutoff: 2600, quality: 1.2) * 0.05
   (p.triangle.free(true) * 0.6 + p.sine.free(true) * 0.5 + air) * v.env(attack, 0.3, 0.8, 0.25, gm: false)
-} * 0.17).delay(1.n8.dotted, feedback: 0.35, wet: echo, dry: 1).reverb(:hall, mix: 0.25).at(8.3.db)
+} * 0.17).delay(1.n8.dotted, feedback: 0.35, wet: echo, dry: 1).reverb(:hall, mix: 0.25, level: -18.6068.db).at(8.3.db)

@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 37,
+graph 53,
   name: "growl_bass",
   kind: :synth,
   saved: "2026-12-22T07:07:08Z",
@@ -21,7 +21,7 @@ param :sub, (0.0..1.0).at(0.5), description: "Level of the clean sine under it"
 
 synth(midi, voices: 1, legato: :touching) { |v|
   f = v.hz.glide(0.04, legato: true)
-  amp = v.amp_env(0.004, 0.3, 0.85, 0.07, gm: false).legato
+  amp = v.amp_env(0.004, 0.3, 0.85, 0.07, gm: false).legato(:touching)
   move = v.env(talk * 0.4, talk, 0.35, 0.1, gm: false)
   lean = (v.mod + v.aftertouch).aclip(0, 1)
   index = growl * (move + lean * 0.7)

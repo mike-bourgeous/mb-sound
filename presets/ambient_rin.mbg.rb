@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 17,
+graph 53,
   name: "ambient_rin",
   kind: :synth,
   saved: "2026-12-02T07:17:20Z",
@@ -16,4 +16,4 @@ param :decay, (0.1..60.0).at(24.0), description: "Decay in seconds (bowl and rin
 sig = (synth(midi, voices: 4) { |v|
   v.trigger.resonate(:bowl, v.freq * 1.0, decay: decay, beat: 1.6, normalize: false)
 } * 0.08).pan(0.15)
-(sig.and_then(silence(14)) + sig.reverb(room_size: 0.9, decay: 7, damping: 0.55, predelay: 0.03, dry: 0, wet: 1) * space).at(-2.2.db)
+(sig.and_then(silence(14)) + sig.reverb(room_size: 0.9, decay: 7, damping: 0.55, predelay: 0.03, dry: 0, wet: 1, level: 12.7.db) * space).at(-2.2.db)

@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 37,
+graph 53,
   name: "garage_bass",
   kind: :synth,
   saved: "2026-12-24T04:14:43Z",
@@ -22,7 +22,7 @@ synth(midi, voices: 1, legato: :touching) { |v|
   f = v.hz.glide(glide, legato: true)
   fall = v.env(0.003, sweep, 0, 0.08, gm: false).sensitivity(0.3..1)
   index = warp * (hold + (1 - hold) * fall) + (v.cc(1) + v.aftertouch).aclip(0, 1) * 3
-  amp = v.env(0.004, 0.5, 0.8, 0.06, gm: false).sensitivity(0.6..1).legato
+  amp = v.env(0.004, 0.5, 0.8, 0.06, gm: false).sensitivity(0.6..1).legato(:touching)
   mids = channels(f.sine.free(true).pm((f.transpose(12.0).sine.free(true) * index).radians) + f.transpose(12).sine.free(true).pm((f.transpose(24.0).sine.free(true) * index * 0.5).radians) * 0.5, f.sine.free(true).pm((f.transpose(12.07).sine.free(true) * index).radians) + f.transpose(12).sine.free(true).pm((f.transpose(23.93).sine.free(true) * index * 0.5).radians) * 0.5).width(width).filter(:highpass, cutoff: 150, quality: 0.7).filter(:lowpass, cutoff: 5200, quality: 0.6)
   sub2 = f.sine.free(true) * sub * amp * 0.75
   (mids * amp * 1.1).softclip(0.35, 0.8) * 0.7 + channels(sub2, sub2)

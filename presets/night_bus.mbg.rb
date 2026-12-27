@@ -1,6 +1,6 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 46,
+graph 53,
   name: "night_bus",
   kind: :set,
   saved: "2026-12-24T08:24:24Z",

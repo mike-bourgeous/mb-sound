@@ -1,6 +1,6 @@
 # mb-sound rack document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 17,
+graph 53,
   name: "dub_echo",
   kind: :effect,
   rack: :arack,

@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 17,
+graph 53,
   name: "dnb_pluck",
   kind: :synth,
   saved: "2026-12-02T07:16:42Z",
@@ -18,4 +18,4 @@ synth(midi, voices: 2) { |v|
   fenv = v.env(0.001, 0.18, 0.0, 0.1, gm: false)
   tone = v.hz.square.lp4(cutoff * 2 ** (fenv * 3), resonance: 0.3)
   tone * v.env(0.002, decay, 0.0, 0.15, gm: false) * 0.5
-}.delay(1.n8.dotted, feedback: 0.4, wet: echo, dry: 1).reverb(:plate, mix: 0.25, output_channels: 2).at(5.0.db)
+}.delay(1.n8.dotted, feedback: 0.4, wet: echo, dry: 1).reverb(:plate, mix: 0.25, output_channels: 2, level: 5.09.db).at(5.0.db)

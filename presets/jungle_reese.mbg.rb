@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 17,
+graph 53,
   name: "jungle_reese",
   kind: :synth,
   saved: "2026-12-02T07:16:59Z",
@@ -20,5 +20,5 @@ param :release, (0.001..10.0).at(0.15), description: "Release in seconds (sub 0.
   }
   breath = 1.bar.hz.transpose(-12).lfo.at(260..700)
   body = saws.lp4(breath, resonance: 0.2)
-  (body * 0.9 + p.sine.free(true) * 0.6) * v.env(0.02, 0.3, 0.9, release, gm: false).legato
+  (body * 0.9 + p.sine.free(true) * 0.6) * v.env(0.02, 0.3, 0.9, release, gm: false).legato(:touching)
 }.softclip(0.5, 0.95) * 0.32).at(6.2.db)

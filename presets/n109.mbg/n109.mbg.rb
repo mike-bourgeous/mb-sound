@@ -1,6 +1,6 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 46,
+graph 53,
   name: "n109",
   kind: :set,
   saved: "2026-12-24T08:26:21Z",
@@ -82,10 +82,10 @@ master { |mix|
   (mix.mono_below(120) * 12.db).softclip(0.6, 0.94).limit(ceiling: -0.5.db)
 }
 bus(:hall) { |sig|
-  sig.filter(:highpass, cutoff: 400).reverb(:hall, mix: 1)
+  sig.filter(:highpass, cutoff: 400).reverb(:hall, mix: 1, level: -18.6068.db)
 }
 bus(:plate) { |sig|
-  sig.filter(:highpass, cutoff: 600).reverb(:plate, mix: 1)
+  sig.filter(:highpass, cutoff: 600).reverb(:plate, mix: 1, level: 5.09.db)
 }
 bus(:dub) { |sig|
   sig.ping_pong(3.n16, feedback: 0.5).filter(:lowpass, cutoff: 2400).filter(:highpass, cutoff: 400)

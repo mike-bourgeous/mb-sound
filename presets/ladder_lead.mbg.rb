@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 17,
+graph 53,
   name: "ladder_lead",
   kind: :synth,
   saved: "2026-12-02T07:18:52Z",
@@ -19,5 +19,5 @@ param :glide, (0.0..1.0).at(0.06), description: "Glide between legato notes in s
 
 synth(midi, voices: 1) { |v|
   sig = v.hz.glide(glide, legato: true)
-  ((sig.saw + sig.transpose(0.09).saw + sig.transpose(-12).square * 0.6) * 0.35).lp4((cutoff * 2 ** ((v.number - 60) / 24.0 + fenv * v.env(0.003, fdecay, 0.15, 0.2, gm: false).legato)).aclip(20, 18000), resonance: reso) * v.env(0.003, 0.4, 0.8, 0.15, gm: false).legato * 1.0
+  ((sig.saw + sig.transpose(0.09).saw + sig.transpose(-12).square * 0.6) * 0.35).lp4((cutoff * 2 ** ((v.number - 60) / 24.0 + fenv * v.env(0.003, fdecay, 0.15, 0.2, gm: false).legato(:touching))).aclip(20, 18000), resonance: reso) * v.env(0.003, 0.4, 0.8, 0.15, gm: false).legato(:touching) * 1.0
 }.at(0.2.db)

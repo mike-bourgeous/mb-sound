@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 44,
+graph 53,
   name: "nylon_pluck",
   kind: :synth,
   saved: "2026-12-24T10:45:00Z",

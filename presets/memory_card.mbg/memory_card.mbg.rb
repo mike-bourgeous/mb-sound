@@ -1,6 +1,6 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 46,
+graph 53,
   name: "memory_card",
   kind: :set,
   saved: "2026-12-24T08:26:18Z",
@@ -55,7 +55,7 @@ track(:perc) { |kit|
 track(:sub, level: 0.3) { |clip|
   synth(clip, voices: 1) { |v|
     p = v.hz.glide(0.05, legato: true)
-    (p.sine.free(true) + p.transpose(12).sine.free(true) * 0.15) * v.env(0.006, 0.2, 0.85, 0.12, gm: false).legato
+    (p.sine.free(true) + p.transpose(12).sine.free(true) * 0.15) * v.env(0.006, 0.2, 0.85, 0.12, gm: false).legato(:touching)
   }
 }
 track(:reese, level: 0.32) { |clip|
@@ -66,7 +66,7 @@ track(:reese, level: 0.32) { |clip|
     }
     breath = 1.bar.hz.transpose(-12).lfo.at(260..700)
     body = saws.lp4(breath, resonance: 0.2)
-    (body * 0.9 + p.sine.free(true) * 0.6) * v.env(0.02, 0.3, 0.9, 0.15, gm: false).legato
+    (body * 0.9 + p.sine.free(true) * 0.6) * v.env(0.02, 0.3, 0.9, 0.15, gm: false).legato(:touching)
   }.softclip(0.5, 0.95)
 }
 track(:keys, level: 0.853574116818683) { |clip|
@@ -80,7 +80,7 @@ track(:keys, level: 0.853574116818683) { |clip|
     bar2 = f.transpose(12).sine.free(true) * v.env(0.001, 1.4, 0, 0.3, gm: false).no_velocity * 0.12
     x = (body + bell * 0.3 + bar2) * v.amp_env(0.001, 4.5, 0, 0.35, curve: [12, 40, 40])
     x * (x * (sig * 0.5 * 0.5) + 1)
-  }.filter(:highpass, cutoff: 30, quality: 0.7) * 0.18).softclip(0.8, 0.95) * 1.8).pan(4.6.hz.lfo.at(0.22)).reverb(:hall, mix: 0.22)
+  }.filter(:highpass, cutoff: 30, quality: 0.7) * 0.18).softclip(0.8, 0.95) * 1.8).pan(4.6.hz.lfo.at(0.22)).reverb(:hall, mix: 0.22, level: -18.6068.db)
 }
 track(:pad, level: 0.085) { |clip|
   synth(clip, voices: 4, seed: drawn_seed(2691271404617651954)) { |v|
@@ -88,14 +88,14 @@ track(:pad, level: 0.085) { |clip|
       c.saw
     }
     saws.filter(:lowpass, cutoff: 2400, quality: 0.6) * v.env(1.2, 1.0, 0.8, 1.8, gm: false)
-  }.filter(:highpass, cutoff: 180, quality: 0.7).chorus(:juno12).reverb(:hall, mix: 0.35)
+  }.filter(:highpass, cutoff: 180, quality: 0.7).chorus(:juno12).reverb(:hall, mix: 0.35, level: -18.6068.db)
 }
 track(:lead, level: 0.17) { |clip|
   synth(clip, voices: 1, seed: drawn_seed(3460373255228701271)) { |v|
     p = v.hz.glide(0.04, legato: true).vibrato(5.2, depth: 15.cents, delay: 0.25)
     air = noise.filter(:bandpass, cutoff: 2600, quality: 1.2) * 0.05
     (p.triangle.free(true) * 0.6 + p.sine.free(true) * 0.5 + air) * v.env(0.04, 0.3, 0.8, 0.25, gm: false)
-  }.delay(1.n8.dotted, feedback: 0.35, wet: space, dry: 1).reverb(:hall, mix: 0.25)
+  }.delay(1.n8.dotted, feedback: 0.35, wet: space, dry: 1).reverb(:hall, mix: 0.25, level: -18.6068.db)
 }
 track(:riser, fade: 1/8r) { |_clip|
   noise(seed: drawn_seed(2615250280207662552)).filter(:bandpass, cutoff: tween([400, 8000], 4.bars, log: true, loop: false), quality: 2.0) * tween([0.02, 0.12], 4.bars, loop: false)
