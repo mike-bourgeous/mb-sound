@@ -73,6 +73,17 @@ RSpec.describe('Where a play ends', :aggregate_failures) do
     expect(last).to be > 2
   end
 
+  it 'ends a drum head struck by a clip, with no synth, which rang on for ever' do
+    frames, out = render(as_play: true) { MB::Sound::L.inst.membrane_thud }
+    expect(@will).to eq(true)
+    expect(frames / 48000.0).to be < 6
+    expect(out.map { |c| c.abs.max }.max).to be > 0.05
+  end
+
+  it 'ends every kind of effect tail: a loop, a drift, a time in beats' do
+    expect_whole(wait: 6) { MB::Sound::L.inst.jungle_flute }
+  end
+
   it 'listens before the master: turned down, a play loses no more of its tail' do
     expect_whole(gain: 0.01) { MB::Sound.synth(hit) { |v| v.hz.saw * v.amp_env(0.001, 0.1, 0.5, 3) } }
   end
