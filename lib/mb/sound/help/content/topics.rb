@@ -3444,8 +3444,11 @@ module MB
         a big scope (`vis spectrum: true`: a spectrum; `graphical: true`:
         inline images).  With the tiled screen up, a plot shows in a plot
         pane beside the console, at the pane's size (the next plot
-        replaces it; q in it, or `ui.plot false`, closes it).  `node.draw`
-        draws a graph by rank: boxes from the inputs on the left to the node
+        replaces it; q in it, or `ui.plot false`, closes it).  There
+        `plot :bass` (a track's sound) and `plot :"bass/wave"` (a drawn
+        curve or wave in it) follow the track as its knobs turn.
+
+        `node.draw` draws a graph by rank: boxes from the inputs on the left to the node
         on the right, typed wires (audio solid, control dotted, notes
         dashed, feedback double), constants on their inputs.
 

@@ -81,6 +81,7 @@ require_relative 'session/racks'
 require_relative 'session/slots'
 require_relative 'session/ui_feed'
 require_relative 'session/audio_stats'
+require_relative 'session/track_scope'
 require_relative 'session/warming'
 require_relative 'session/carry'
 require_relative 'session/set_clear'
@@ -166,6 +167,7 @@ module MB
       include SafetyLimiter
       include UIFeed
       include AudioStatsHooks
+      include TrackScope::Watching
       include Warming
       include Rows
       include Links
@@ -544,6 +546,7 @@ module MB
         @taps = []
         @heard_taps = nil # (see #add_tap)
         @audio_stats = nil # (per-second levels; AudioStats)
+        @track_scope = nil # (one player's last samples, for a plot; TrackScope)
         @master_chains = []
         @order = []
         @next_serial = 0
@@ -599,10 +602,10 @@ module MB
         @reverb_makeup = true
         @echo_dry = nil
         @old_points = false
+        @old_blocks = false
         @stems = nil
         @master_block = nil
         @master_preset = nil
-        @old_blocks = false
         @mastering_override = nil
         @mastering_trim = nil
         @mastering_tilt = nil
@@ -1359,13 +1362,13 @@ module MB
         @scheduler.schedule(time, period: period, description: description, epoch: epoch, owner: owner, label: label, exact: exact, held: held, seq: seq, &block)
       end
 
-      # Starts the background rendering thread of a realtime session (and
-      # opens its output) if it isn't running, so scheduled blocks run even
-      # before anything plays (e.g. a song form's first section).
       # A place among what was typed, for a block scheduled now; nil where nobody
       # typed it (in a scheduled block), and in an older take (#old_blocks).
       def typed_seq = old_blocks || Session.context&.source == :schedule ? nil : @journal.next_seq
 
+      # Starts the background rendering thread of a realtime session (and
+      # opens its output) if it isn't running, so scheduled blocks run even
+      # before anything plays (e.g. a song form's first section).
       def ensure_running
         return unless @realtime && !@closed
         output
@@ -1656,13 +1659,13 @@ module MB
       # were typed, not where they land (LaterLines#later).
       attr_accessor :old_points
 
-      # Stops calling a block given to #add_tap.
-      def remove_tap(block)
-        @mutex.synchronize {
       # True while a take from before 2026-12-27 replays: `undo` steps over a
       # scheduled block typed last, and a repeating one that raises goes on.
       attr_accessor :old_blocks
 
+      # Stops calling a block given to #add_tap.
+      def remove_tap(block)
+        @mutex.synchronize {
           @taps.delete(block)
           @heard_taps&.delete(block)
         }
@@ -3109,6 +3112,7 @@ module MB
               len = MB::M.min(d.length, frames)
               r = pans ? pans[c] : ramp
               @audio_stats&.add(p.name, c, d, base + offset, len, r) # (a copy for the per-second levels)
+              @track_scope&.add(p.name, c, d, base + offset, len, r) # (`plot :bass`)
               # (Kernels.add_at: the same float steps without views)
               next if Kernels.add_at(m, offset, d, len, r)
               d = d[0...len]

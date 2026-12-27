@@ -1150,6 +1150,7 @@ module MB
             # gain when panned; Faders#pan_ramps)
             post = pans && c < 2 ? pans[c] : ramp
             @audio_stats&.add(p.name, c, d, @frame + offset, len, post) # (a copy for the per-second levels; Session::AudioStats)
+            @track_scope&.add(p.name, c, d, @frame + offset, len, post) # (`plot :bass`)
             next if meter.nil? && deliver_fast(d, len, post, reader, m, stem&.[](c), tap&.[](c), sends, c, offset)
             raw = d[0...len]
             d = post ? raw * post[0...len] : raw
