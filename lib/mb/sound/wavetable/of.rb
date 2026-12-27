@@ -153,6 +153,8 @@ module MB
         # The spectrum of one cycle of +curve+ (see .from_curve), up to half of
         # +size+.
         public def curve_spectrum(curve, size, call: :wavetable, at: 0)
+          # (a flat one is silent, with nothing to stretch)
+          return Numo::DComplex.zeros((size - 1) / 2 + 1) if curve.points && curve.fit? && curve.leveled(-1.0, 1.0).nil?
           c = Curve::Reading.cycle(curve, call: call, at: at, values: -1.0..1.0)
           rows = c.respond_to?(:polynomials) && c.polynomials
           return polynomial_spectrum(rows, (size - 1) / 2) if rows

@@ -51,7 +51,7 @@ module MB
         include SampleRateHelper
         include OctaveRange
         # (its antialiasing state moves to a rebuilt shaper: #carry_adopt)
-        node_traits memory: :short, carry: :adopt
+        node_traits memory: :short, carry: :adopt, slept: :slept
 
         # Declared parameters (live knobs M5; GraphNode::Declared), each from
         # the next block on: the ends of the input and output ranges, and what
@@ -164,8 +164,8 @@ module MB
           @input = input ? CurveShaper.range(input, 'input') : CurveShaper.own_input(@curve)
           @stretched = !input.nil? # (over a range of its own, whatever its x)
           # (a phase goes round: what joins the points sees the first after the last)
-          @goes_round = @edges == :wrap || (@input == (0.0..1.0) && CurveShaper.phase?(source))
-          @curve = @curve.closed if @curve.points && @curve.through? && @goes_round
+          @phase = @curve.points && CurveShaper.phase?(source)
+          @curve = @curve.closed if @curve.points && @curve.through? && (@edges == :wrap || (@phase && @input == (0.0..1.0)))
           @code_input = @input
           @output = CurveShaper.range(output || (0.0..1.0), 'output')
 
@@ -224,6 +224,14 @@ module MB
         end
         private :look, :look=
 
+        # (NodeTraits: a voice that slept) What turned meanwhile is there from the
+        # next sample, with no fade from what played before.
+        def slept(_frames)
+          @played = false
+          @was = nil
+          @left = 0
+        end
+
         # The curve its points make now, before a block: faded to, unless
         # nothing has played yet.
         def follow_points
@@ -234,14 +242,15 @@ module MB
           was = look
           r = @redraw.(@handles.curve)
           curve = r.is_a?(MB::Sound::Curve) ? r : r.curve
-          curve = curve.closed if curve.points && curve.through? && @goes_round
+          round = @edges == :wrap || (@phase && (@stretched ? @input : CurveShaper.own_input(curve)) == (0.0..1.0))
+          curve = curve.closed if curve.points && curve.through? && round
           @curve = curve
           @input = CurveShaper.own_input(curve) unless @stretched
           refresh
-          return if first
           # (the state's inputs are in shares of the range)
           lo, scale = was.values_at(5, 6)
           @state = @state.each_with_index.map { |x, i| i < 3 ? (x / scale + lo - @in_lo) * @in_scale : x } unless lo == @in_lo && scale == @in_scale
+          return if first
           @state = @state.dup
           @was = was
           @left = fade_length
@@ -420,7 +429,7 @@ module MB
           NodeTraits.swap_ivars(self, old, ADOPT_IVARS)
         end
 
-        ADOPT_IVARS = %i[@state @played].freeze
+        ADOPT_IVARS = %i[@state].freeze
 
         def sample(count)
           follow_settings(count) if @follows

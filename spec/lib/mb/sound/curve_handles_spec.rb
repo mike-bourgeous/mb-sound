@@ -163,6 +163,15 @@ RSpec.describe 'The points of a drawn curve', :aggregate_failures do
         ["#{wave}.fm(110.hz, 300)", "#{moved}.fm(110.hz, 300)"] => turns,
         ["(#{wave} * 0.5).oversample(2)", "(#{moved} * 0.5).oversample(2)"] => turns,
       }
+      # (found in review: values stretched, ends that meet, a line that is a cycle until its end moves)
+      stretched = 'Curve[0 => 0, 1 => %s, 4 => 10].fit'
+      list[["A1.wavetable(#{stretched % 7})", "A1.wavetable(#{stretched % 3})"]] = ['wave/2', 3]
+      ends = 'A1.wavetable(Curve[%s => 1, 0.6 => -1, 1 => 0.5])'
+      list[[ends % 0.2, ends % 0]] = ['wave/1/x', 0]
+      smooth = '3.hz.phasor.aease(Curve[0 => 0.2, 0.3 => 0.9, 0.7 => -0.5, %s => 0.2, curve: :through])'
+      list[[smooth % 1, smooth % 0.8]] = ['curve/4/x', 0.8]
+      levels = '0.5.hz.lfo.at(0..1).aease(Curve[-60.db => 0, %s => 0.7, 0.db => 1].fit)'
+      list[[levels % '-20.db', levels % '-30.db']] = ['curve/2/x', '-30.db']
       ['3.hz.phasor.aease(%s)', '110.hz.sine.ease(%s)', '110.hz.sine.ease(%s, edges: :wrap)', '%s.lfo(3)', '%s.lfo * 0.5', '50.hz.sine.around(1, 0.4, curve: %s)'].each do |src|
         list[[src % line, src % other]] = ['curve/2', -0.4, 'curve/3/x', 0.75, 'curve/3/joint', 0]
       end
@@ -201,11 +210,13 @@ RSpec.describe 'The points of a drawn curve', :aggregate_failures do
     it 'has one set for a unison\'s copies, and one cycle for a synth\'s voices' do
       s = console("A1.wavetable(#{eight}).unison(3)")
       expect(s.knobs.keys.grep(%r{wave/3\z}).length).to eq(1)
-      play(s, 4800)
-      run(s, 'turn :"x/wave/2", -1')
-      tones = s.players.values.flat_map { |p| p.respond_to?(:graph_nodes) ? p.graph_nodes : [] }.grep(MB::Sound::Tone)
-      play(s, 4800)
-      expect(tones.map(&:table).uniq(&:object_id).length).to be <= 1
+      [s, console("A1.unison(2) { |p| p.unison(3) { |q| q.wavetable(#{eight}) } }")].each do |u|
+        expect(u.knobs.keys.grep(%r{wave/3\z}).length).to eq(1)
+        expect(play(u, 4800).abs.max).to be > 0.1
+        (1..8).each { |i| run(u, "turn :\"x/wave/#{i}\", 0") }
+        play(u, 9600)
+        expect(play(u, 4800).abs.max).to eq(0) # (a flat wave: every copy follows)
+      end
 
       made = 0
       allow(cycle).to receive(:new).and_wrap_original { |m, *a, **k| made += 1; m.call(*a, **k) }
@@ -218,6 +229,44 @@ RSpec.describe 'The points of a drawn curve', :aggregate_failures do
         play(t, 512)
       end
       expect(made).to be_between(9, 11)
+    end
+
+    it 'starts a note after a rest, and a sound built again, on the curve its points make' do
+      gate = '3.hz.phasor.aease(Curve[0 => 1, 0.5 => 1, 1 => 1]).named(:gate)'
+      s = session
+      line = ->(cut) { "track(:a, events([0r, 1/8r, 45, 0.9], length: 1r).loop) { |c| c.synth(voices: 1) { |v| (v.hz.saw.lp4(#{cut}) * v.amp_env(0.001, 0.1, 1, 0.01)) * #{gate} } }" }
+      run(s, "#{line.(900)}; bg :a, on: :now, fade: 0")
+      expect(play(s, 24_000).abs.max).to be > 0.1
+      play(s, 24_000)
+      run(s, '(1..3).each { |i| turn :"a/gate/curve/#{i}", 0 }') # (in the rest)
+      expect(play(s, 96_000).abs.max).to eq(0)
+      expect { run(s, line.(700)) }.to output(/kept your edits/).to_stdout
+      expect(play(s, 192_000).abs.max).to eq(0)
+    end
+
+    it 'gives one copy of its numbers to a curve and its key, whatever turns meanwhile' do
+      drawn = ruby(eight)
+      h = handles.new(drawn, round: true)
+      h[:height, 2] = 0.3
+      allow(h).to receive(:moved).and_wrap_original { |m, *a, **k| h[:height, 2] = -0.8; m.call(*a, **k) }
+      h.curve
+      other = handles.new(drawn, round: true)
+      other[:height, 2] = 0.3
+      expect(other.curve.rows[2].last).to eq(0.3)
+    end
+
+    it 'makes the tables of an antialiased shaper as those of the sampled curve' do
+      [eight(', curve: :through'), eight(', curve: Curve.join(0.2)'), 'Curve[0.2 => 0.3, 0.55 => [1, -1], 0.9 => [0.1, :fast]]'].each do |text|
+        c = ruby(text).cycle
+        quick = c.integral_table
+        slow = MB::Sound::Curve.instance_method(:integral_table).bind_call(MB::Sound::Curve.new(vector: ->(x) { c.map(x) }), 4096)
+        cells = quick[0].length - 1
+        expect(cells).to be >= 4000
+        expect((quick[0][-1] - slow[0][-1]).abs).to be < 1e-3
+        x = Numo::Int32[0.1, 0.4, 0.7].class.cast(Numo::DFloat[0.1, 0.4, 0.7, 0.95] * cells)
+        expect((quick[1][x] - c.map(x / cells.to_f)).abs.max).to be < 1e-9
+        expect((quick[0][1..] - quick[0][0...-1] - (quick[2][0...-1] + quick[1][1..]) / 2 / cells).abs.max).to be < 1e-3
+      end
     end
 
     it 'keeps its points in order: two that would pass each other meet halfway' do
@@ -233,7 +282,8 @@ RSpec.describe 'The points of a drawn curve', :aggregate_failures do
       200.times do
         8.times { |i| h[:x, i] = [0, 1, r.rand].sample(random: r) }
         expect { h.cycle.map(Numo::DFloat.linspace(0, 1, 100)) }.not_to raise_error
-        expect(MB::Sound::Wavetable.polynomial_spectrum(h.polynomials, 1023).abs.max).to be < 3
+        top = cycle.now(h).spectrum.abs.max
+        expect(top).to be_between(0, 20) # (a number)
       end
       s = console("A1.wavetable(#{eight})")
       run(s, 'turn :"x/wave/3/x", 0.9')

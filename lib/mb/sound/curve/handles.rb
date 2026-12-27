@@ -82,7 +82,7 @@ module MB
           at, c = @curve
           return c if at == @turns
           at = @turns
-          (@curve = [at, Handles.kept([@written, @now]) { moved(@now) }])[1]
+          (@curve = [at, Handles.kept(@written, now) { |n| moved(n) }])[1]
         end
 
         # #curve as one cycle (Points#cycle), for what goes round.
@@ -91,23 +91,29 @@ module MB
           return c if at == @turns
           at = @turns
           # (made as that at once: its points make another curve otherwise)
-          c = if at == 0 || !@round || @joints[-1].nil? then curve.cycle
-              else Handles.kept([@written, @now, :cycle]) { moved(@now, wraps: true) }
+          c = if at == 0 || !@round || @joints[-1].nil? || @written.fit? then curve.cycle
+              else
+                Handles.kept(@written, n = now, :cycle) {
+                  xs = apart(n[:x])
+                  xs[0] == 0 && xs[-1] == 1 ? moved(n).cycle : moved(n, wraps: true)
+                }
               end
           (@cycle = [at, c])[1]
         end
 
-        # #cycle as polynomials (Points#polynomials), without making it: a wave
-        # under a hand asks every few milliseconds.  Nil where only the curve
-        # itself says what it is (values to be stretched, a jump, a shape of
-        # another kind).
-        def polynomials
-          return nil if !@round || @now[:joint].any?(&:nil?) || @written.unit || @written.fit? || @written.rows.any? { |_, a, b| a != b }
-          Joiner.polynomials(apart(@now[:x]), @now[:height], @now[:joint])
+        # The cycle of settings +n+ (#now) as polynomials (Points#polynomials),
+        # without making it: a wave under a hand asks every few milliseconds.
+        # Nil where only the curve itself says what it is (values to be
+        # stretched, a jump, a shape of another kind, ends that are one place).
+        def polynomials(n = now)
+          return nil if !@round || n[:joint].any?(&:nil?) || @written.unit || @written.fit? || @written.rows.any? { |_, a, b| a != b }
+          xs = apart(n[:x])
+          Joiner.polynomials(xs, n[:height], n[:joint]) unless xs[0] == 0 && xs[-1] == 1
         end
 
-        # What the settings are now, for what is made of them.
-        def key = [@written.object_id, @now[:height].dup, @now[:x].dup, @now[:joint].dup].freeze
+        # The settings as they are now, { kind => numbers by point }: one copy, for
+        # a key and what is made under it, while another thread may turn them.
+        def now = @now.transform_values(&:dup)
 
         # The written curve with the settings of +now+ ({ kind => numbers by
         # point }; what isn't in it, or is nil, as written), its points as they
@@ -126,7 +132,7 @@ module MB
         # from the next.  Two that would pass each other meet halfway, whichever
         # moved.
         def apart(xs)
-          return xs if xs.each_cons(2).all? { |a, b| b - a >= @gap } && @span.cover?(xs[0]) && @span.cover?(xs[-1]) && !shut?(xs)
+          return round_apart(xs) if xs.each_cons(2).all? { |a, b| b - a >= @gap } && @span.cover?(xs[0]) && @span.cover?(xs[-1])
           high = -Float::INFINITY
           up = xs.map { |x| high = [high, x].max }
           low = Float::INFINITY
@@ -134,9 +140,8 @@ module MB
           out = up.zip(down).map { |a, b| a == b ? a : (a + b) / 2 }
           last = nil
           out = out.map { |x| last = last.nil? ? [x, @span.begin].max : [x, last + @gap].max }
-          top = @span.end - (@round && @span.begin == 0 && out[0] < @gap && @xs[-1] < @span.end ? @gap - out[0] : 0)
           n = count
-          out.each_with_index.map { |x, i| [x, top - @gap * (n - 1 - i)].min }
+          round_apart(out.each_with_index.map { |x, i| [x, @span.end - @gap * (n - 1 - i)].min })
         end
 
         # True where points +xs+ in this order are how #curve has them.
@@ -147,8 +152,8 @@ module MB
 
         # The range of its x: all of the curve, in the units it was written in.
         def x_range(i)
-          lo, hi = [@span.begin, @span.end].map { |x| shown(x) }
-          x = shown(@xs[i])
+          lo, hi = [@span.begin, @span.end].map { |x| read(x) }
+          x = read(@xs[i])
           case @written.x_unit
           when :key then (lo.hz..hi.hz).at(x.hz)
           when :db then (lo.db..hi.db).at(x.db)
@@ -157,13 +162,10 @@ module MB
           end
         end
 
-        # The unit of an x knob where its range doesn't say one.
-        def x_unit = (:beats if @written.x_unit == :bars)
-
         # What a panel draws of it (Plot::Panels::CurveView), plain values: the
         # line, the points, how each reads, and the setting that turned last.
         def preview
-          c = @round ? cycle : curve
+          c = @round && !@written.fit? ? cycle : curve
           unit = @written.unit
           lo, hi = @span.begin, @span.end
           hi = lo + 1 if hi == lo
@@ -176,9 +178,9 @@ module MB
           ends = [show.(ends[0]), show.(ends[1])] unless unit == :hz
           ends = [ends[0] / 1.2, ends[1] * 1.2] if unit == :hz
           {
-            kind: :curve, x: x.to_a.map { |v| shown(v) }, y: y, points: rows.map { |px, _, py| [shown(px), show.(py)] },
+            kind: :curve, x: x.to_a.map { |v| read(v) }, y: y, points: rows.map { |px, _, py| [read(px), show.(py)] },
             range: ends, log: unit == :hz, unit: Points::UNITS[unit], x_label: { bars: 'beats', key: 'Hz', seconds: 's', db: 'dB' }[@written.x_unit],
-            texts: rows.each_index.map { |i| "#{MB::M.sigfigs(show.(rows[i][2]), 3)}#{" #{Points::UNITS[unit]}" if unit} at #{MB::M.sigfigs(shown(rows[i][0]), 3)}#{", #{Handles.joint_text(@now[:joint][i])}" if @now[:joint][i]}" },
+            texts: rows.each_index.map { |i| "#{MB::M.sigfigs(show.(rows[i][2]), 3)}#{" #{Points::UNITS[unit]}" if unit} at #{MB::M.sigfigs(read(rows[i][0]), 3)}#{", #{Handles.joint_text(@now[:joint][i])}" if @now[:joint][i]}" },
             touched: @touched,
           }
         end
@@ -231,6 +233,15 @@ module MB
           [had || (shared[[key, n]] = new(curve, **options)), !had.nil?]
         end
 
+        # What the copies of a new unison share (.sharing): one in a copy of
+        # another shares with the same one in the others.
+        def self.shared_by_copies
+          shared, seen = Thread.current[:mb_sound_shared_curves]
+          return {} if shared.nil?
+          n = seen[:unison] = (seen[:unison] || 0) + 1
+          shared[[:unison, n]] ||= {}
+        end
+
         # Runs the block, a copy of a unison, with the Handles that the copies
         # before it left in +shared+ (a Hash).
         def self.sharing(shared, &) = Internal.with_local(:mb_sound_shared_curves, [shared, {}], &)
@@ -280,14 +291,23 @@ module MB
 
         private
 
-        def shut?(xs) = @round && @span.begin == 0 && @xs[-1] < @span.end && xs[0] + 1 - xs[-1] < @gap
+        # +xs+ of a cycle, whose last point and first are neighbors too: nearer
+        # than the gap they are one place, the cycle's start and end.
+        def round_apart(xs)
+          return xs unless @round && @span == (0.0..1.0) && xs.length > 1 && xs[0] + 1 - xs[-1] < @gap
+          [0.0, *xs[1...-1], 1.0]
+        end
 
         def movable?(i) = @span.begin < @span.end && !(@still && i == count - 1)
 
-        # x +x+ as its knob counts it: beats, seconds, Hz, dB, or as it is.
+        # x +x+ as it reads: beats, seconds, Hz, dB, or as it is.
+        def read(x) = @written.x_unit == :db ? x : shown(x)
+
+        # x +x+ as its knob counts it: a level as a gain (Param.magnitude).
         def shown(x)
           case @written.x_unit
           when :bars then x * 4.0
+          when :db then 10**(x / 20.0)
           when :key then Points.middle_c * 2.0**x
           else x
           end
@@ -298,6 +318,7 @@ module MB
           v = v.to_f
           case @written.x_unit
           when :bars then v / 4
+          when :db then 20 * Math.log10([v, 1e-10].max)
           when :key then Math.log2([v, 1e-3].max / Points.middle_c)
           else v
           end
@@ -305,7 +326,7 @@ module MB
 
         # x +x+ as a point would have it.
         def typed_x(x)
-          n = MB::M.sigfigs(shown(x), 6)
+          n = MB::M.sigfigs(read(x), 6)
           n = n.round if n == n.round
           case @written.x_unit
           when :bars then n.beats
@@ -379,11 +400,13 @@ module MB
         # The curves made last ({ [written, numbers] => Points }).
         KEPT = 64
 
-        def self.kept((written, now, what))
-          key = [written.object_id, now[:height].dup, now[:x].dup, now[:joint].dup, what].freeze
+        # The one of +written+ at the settings +now+ (#now) for +what+, else the
+        # block's of them.
+        def self.kept(written, now, what = nil)
+          key = [written.object_id, now, what].freeze
           hit = @lock.synchronize { @kept[key] }
           return hit[1] if hit
-          made = yield
+          made = yield now
           @lock.synchronize {
             @kept[key] = [written, made] # (which keeps its id its own)
             @kept.shift while @kept.length > KEPT

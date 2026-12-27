@@ -470,8 +470,8 @@ module MB
         def extent(points = 2001)
           (@extents ||= {})[points] ||= begin
             y = @rows.flat_map { |_, a, b| [a, b] }
-            # (only a shape of its own can leave the points' values)
-            y.concat(map(Numo::DFloat.linspace(@domain.begin, @domain.end, points)).minmax) unless @columns
+            # (only a shape that turns back can leave the points' values)
+            y.concat(map(Numo::DFloat.linspace(@domain.begin, @domain.end, points)).minmax) unless @stretches.all? { |s| s.curve.nil? || s.curve.monotonic? }
             y.minmax.freeze
           end
         end
@@ -488,7 +488,47 @@ module MB
           end.freeze
         end
 
-        def integral_table(cells = nil) = progress? ? super : progress.integral_table(cells)
+        def integral_table(cells = nil)
+          return progress.integral_table(cells) unless progress?
+          cells = Integer(cells || @cells || 4096)
+          (@integral_tables ||= {})[cells] ||= polynomial_table(cells) || super
+        end
+
+        # #integral_table for stretches that are polynomials: exact, and a tenth of
+        # the work, since a point under a hand makes one every few milliseconds.
+        def polynomial_table(cells)
+          rows = polynomials or return nil
+          rows = [[rows[-1][0] - 1, *rows[-1].drop(1)], *rows] if @wraps && @rows[0][0] > 0
+          left, right, integral = Array.new(3) { Numo::DFloat.zeros(cells + 1) }
+          sum = 0.0
+          before = nil
+          rows.each do |x0, w, c|
+            from = [x0, 0.0].max
+            to = [x0 + w, 1.0].min
+            a = (from * cells - 1e-7).ceil
+            b = (to * cells + 1e-7).floor
+            # (the integral over the stretch, from its start)
+            whole = c.each_with_index.map { |v, m| v * w / (m + 1) }
+            area = ->(t) { whole.reverse.reduce(0.0) { |y, v| (y + v) * t } }
+            start = area.((from - x0) / w)
+            if a <= b
+              t = (((Numo::DFloat.new(b - a + 1).seq + a) / cells - x0) / w).clip(0.0, 1.0)
+              y = c.reverse.reduce(0.0) { |s, v| s * t + v }
+              y = Numo::DFloat.new(t.length).fill(y) if y.is_a?(Numeric)
+              i = whole.reverse.reduce(0.0) { |s, v| (s + v) * t }
+              left[a..b] = y
+              right[a..b] = y
+              left[a] = before if before && (a - from * cells).abs < 1e-6
+              integral[a..b] = i - start + sum
+            end
+            sum += area.((to - x0) / w) - start
+            before = c.sum # (where this one comes to)
+          end
+          left[0] = right[0]
+          right[-1] = @ends_at[1]
+          [integral, left, right].map(&:freeze).freeze
+        end
+        private :polynomial_table
 
         # The table of #lookup (positions from 0 to 1, whatever its x are),
         # with the slope on each side of a point.

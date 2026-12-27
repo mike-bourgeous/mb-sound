@@ -40,7 +40,7 @@ module MB
       class MapNode
         include GraphNode
         include SampleRateHelper
-        node_traits memory: :none
+        node_traits memory: :none, slept: :slept
 
         # The curves (see the class description).
         CURVES = [:linear, :pitch, :db].freeze
@@ -79,6 +79,11 @@ module MB
           @bent = CurveShaper.new(source, curve: @shape, antialias: false, branch: source, reading: @reading, points: turning_points).get_sampler
         end
         private :moving
+
+        # (NodeTraits: a voice that slept)
+        def slept(frames)
+          GraphNode.climb_tee_tree(@bent).slept(frames) if @bent && @handles
+        end
 
         # The points of #shape (Curve::Handles), or nil.
         def curve_handles = (@handles unless @shared)

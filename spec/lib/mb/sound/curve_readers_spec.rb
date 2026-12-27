@@ -142,7 +142,7 @@ RSpec.describe 'What reads a drawn curve', :aggregate_failures do
         '1.constant.ease(Curve[0 => 0, 4 => 1].fit)' => /can't tell how far a signal goes/,
         '1.constant.ease(Curve[0 => 0, 1.bar => 1].fit)' => /bars.*ease can't tell how far a signal goes.*in: 0\.\.1/,
         'Curve[C2 => 0, C6 => 1].fit.lfo' => /notes.*lfo\(1\.bar\)/,
-        '110.hz.wavetable(Curve[0 => 3.hz, 1 => 3.hz].fit)' => /flat/,
+        '110.hz.sine.tremolo(3, shape: Curve[0 => 3.hz, 1 => 3.hz].fit)' => /flat/,
         'noise.compand(Curve[0 => 0, 1.bar => 1].fit)' => /levels in dB both ways.*its x are bars/,
       }.each { |code, message| expect { ruby(code) }.to raise_error(ArgumentError, message), code }
     end

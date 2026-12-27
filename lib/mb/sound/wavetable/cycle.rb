@@ -139,9 +139,10 @@ module MB
         # The Cycle that +handles+ (Curve::Handles) make now.
         def self.now(handles)
           return of(handles.written) if handles.turns == 0
-          keep(handles.key, handles.written) {
-            rows = handles.polynomials
-            rows ? Wavetable.polynomial_spectrum(rows, (SIZE - 1) / 2) : Wavetable.curve_spectrum(handles.cycle, SIZE)
+          now = handles.now
+          keep([handles.written.object_id, now].freeze, handles.written) {
+            rows = handles.polynomials(now)
+            rows ? Wavetable.polynomial_spectrum(rows, (SIZE - 1) / 2) : Wavetable.curve_spectrum(handles.written.fit? ? handles.curve : handles.cycle, SIZE)
           }
         end
 

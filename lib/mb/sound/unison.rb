@@ -206,7 +206,7 @@ module MB
         # layout so the layout is the same with or without them
         copy_seed = rng.rand(1 << 30)
 
-        curves = {} # (a drawn curve's points are the same in every copy: one set of knobs)
+        curves = Curve::Handles.shared_by_copies # (a drawn curve's points are the same in every copy: one set of knobs)
         copies = pitches.each_with_index.map { |p, i|
           p.unison_phase = phase
           p.unison_copy = Copy.new(i, count, copy_seed)
