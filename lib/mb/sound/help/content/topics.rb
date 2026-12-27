@@ -2190,6 +2190,9 @@ module MB
         Named values that graphs read (`knob(:cut)`) and you turn, with
         ramps, launch points, MIDI learn, snapshots, and crossfades.
 
+        Tab completes knob names, a section at a time: `turn :lead/` and
+        Tab puts in the quotes, `turn :"lead/env/` lists what is in it.
+
         MIDI learn: `learn :cut` (or a parameter, `learn
         :"pad/filter/cutoff"`) binds the next panel control moved on any
         device (a keyboard's knob or slider, a BCF2000 fader, a controller
