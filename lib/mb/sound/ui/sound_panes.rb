@@ -1410,7 +1410,7 @@ module MB
             @playhead = !n&.live.nil?
             why = nil
             key = nil
-            if n && Preview.tone?(n)
+            if n && Preview.tone?(n) && !Preview.drawn?(n)
               key, why = tone_key(n, s, state)
             elsif n&.preview
               key = node_key(n)
@@ -1448,6 +1448,10 @@ module MB
           # True if NodeInfo +n+ is an oscillator (its preview is one cycle,
           # UI::ToneCycle).
           def self.tone?(n) = !n.params.node_class.nil? && n.params.node_class <= Tone
+
+          # True for a row that plays a drawn curve: its picture is the curve,
+          # points and all (Plot::Panels::CurveView).
+          def self.drawn?(n) = n.params.respond_to?(:preview) && n.params.preview.is_a?(Hash) && n.params.preview[:kind] == :curve
 
           # The chart for +key+ (#tone_key's or #node_key's) of row +n+, or
           # nil.  Pure (no pane state): ChartWorker threads call it.

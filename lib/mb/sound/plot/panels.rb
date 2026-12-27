@@ -1,4 +1,5 @@
 require_relative 'envelope_view'
+require_relative 'curve_view'
 
 module MB
   module Sound
@@ -164,6 +165,7 @@ module MB
         # without one (nothing rendered yet).  The x axis is milliseconds,
         # the y axis symmetric around zero at the cycle's peak.
         register('MB::Sound::Tone') do |params, chart, live|
+          next CurveView.draw(params.preview, chart, focus: live&.[](:focus)) if params.preview.is_a?(Hash) && params.preview[:kind] == :curve
           c = live.is_a?(Hash) ? live[:cycle] : nil
           next nil unless c && c.length > 1
           rate = live[:rate].to_f
@@ -178,6 +180,15 @@ module MB
           chart.y Scale::Symmetric.new(-peak..peak, label: nil)
           chart.line c, x: x, label: live[:label]
           chart.title live[:label] if live[:label]
+        end
+
+        # Drawn curves: as their points are now (CurveView).
+        %w[MB::Sound::GraphNode::CurveShaper MB::Sound::GraphNode::MapNode].each do |name|
+          register(name) do |params, chart, live|
+            d = params.preview
+            next nil unless d.is_a?(Hash) && d[:kind] == :curve
+            CurveView.draw(d, chart, focus: live&.[](:focus))
+          end
         end
 
         # Shapers: the transfer curve over inputs -2..2, with the input as a
