@@ -265,13 +265,15 @@ module MB
         # `ring:`), :set (the set's rings table), :param (the param's own
         # kind, RingStyle.kind), :generic (nothing better), :unbound (no
         # param), :frame (the master column's encoder 8: a level), :mod (a
-        # cable's amount on the MOD page: centered).
+        # cable's amount on the MOD page: centered), :learned (the knob the
+        # encoder is learned to, whatever the page and focus).
         # +b+ and +p+: another page's encoder bindings and Page (see
         # #aligned_ring_kinds).
         def ring_kinds(b = nil, p = page)
           b ||= @lock.synchronize { @bindings[:encoders].dup }
           table = @ring_table&.call || {}
           (1..8).to_h do |n|
+            next [n, learned_ring(@learned[ENCODER_IDS[n]], table)] if learned?(ENCODER_IDS[n])
             # (its empty column in DESIGN keeps the style: an upload less)
             next [n, %i[level frame]] if n == 8 && (@focus.tracks? || !b[n])
 
@@ -300,6 +302,19 @@ module MB
           end
         end
 
+        # The ring of an encoder learned to +knob+: the set's for it, else its
+        # param's own kind, a cutoff's filter read from its path
+        # (:"lead/lp4/cutoff": nothing else says it off its own page).
+        private def learned_ring(knob, table)
+          nm = Session::Name[knob]
+          if (k = table[nm.owner]&.[](nm.leaf))
+            return [k, :set]
+          end
+
+          filter = nm.parts.length > 2 ? nm.parts[-2].sub(/_\d+\z/, '') : nil
+          [@side.ring_kind(knob, filter: filter), :learned]
+        end
+
         # A track focus's ring kinds decided per encoder across its pages
         # (the maintainer, 2026-12-13: "Try to assign encoders such that they
         # don't have to change styles across pages; otherwise generic if
@@ -312,6 +327,7 @@ module MB
 
           per_page = @focus.pages.map { |pg| ring_kinds(track_encoders(pg), pg) }
           (1..8).to_h do |n|
+            next [n, per_page[0][n]] if learned?(ENCODER_IDS[n])
             bound = per_page.map { |k| k[n] }.reject { |_, src| src == :unbound }
             next [n, %i[generic unbound]] if bound.empty?
             next [n, bound.first] if bound.map(&:first).uniq.length == 1
@@ -598,7 +614,7 @@ module MB
           if @focus.tracks? && now - @last_state >= STATE_POLL
             @last_state = now
             enqueue { poll_state }
-            enqueue { refresh if learned_changed? }
+            enqueue { refresh(:focus) if learned_changed? } # (:focus: its ring too)
           end
           if !@focus.tracks? && now - @last_diff >= DIFF_POLL
             @last_diff = now
@@ -606,7 +622,7 @@ module MB
             enqueue { follow_track }
             # (a bind's rebuild landed, a new instrument: the pages again)
             enqueue { refresh if @track && @side.respond_to?(:sections_changed?) && @side.sections_changed?(@track) }
-            enqueue { refresh if learned_changed? }
+            enqueue { refresh(:focus) if learned_changed? } # (:focus: its ring too)
           end
         end
 
