@@ -55,6 +55,13 @@ RSpec.describe(ParallelSpecs) do
     expect(JSON.parse(File.read(times_path))).to eq('spec/part_1_spec.rb' => 0.75, 'spec/part_2_spec.rb' => 1.0)
   end
 
+  it "names a failed or slow shared example by its id: its line is in a file that runs nothing" do
+    write_json(0, [example('spec/support/shared.rb', 5.0, 'failed').merge('id' => './spec/part_1_spec.rb[1:2:1]'), example('spec/a_spec.rb', 0.1, 'failed').merge('id' => './spec/a_spec.rb[1:1]')])
+    _, output = report([['spec/part_1_spec.rb', 'spec/a_spec.rb']], [status(code: 1)])
+    expect(output).to include("rspec './spec/part_1_spec.rb[1:2:1]' # ", 'rspec ./spec/a_spec.rb:3 # ', "5.00 s './spec/part_1_spec.rb[1:2:1]' ")
+    expect(output).not_to include('shared.rb:3')
+  end
+
   it 'reports errors outside examples, such as a spec file that does not load (dropouts-2)' do
     write_json(0, [example('spec/a_spec.rb', 0.5)])
     File.write(File.join(out_dir, '1.json'), JSON.generate('examples' => [example('spec/b_spec.rb', 0.25)], 'summary' => { 'errors_outside_of_examples_count' => 1 }))
@@ -162,6 +169,15 @@ RSpec.describe(ParallelSpecs) do
       expect(output).to include('Over their time budgets')
       expect(output).to match(%r{2\.40 s >   2\.0 s  spec/a_spec\.rb$})
       expect(output).to match(%r{1\.50 s >   1\.0 s  spec/a_spec\.rb:3 spec/a_spec\.rb works})
+    end
+
+    it "gives a shared example its spec file's budget" do
+      shared = example('spec/support/shared.rb', 1.5).merge('id' => './spec/a_spec.rb[1:1]')
+      own = yaml + "files:\n  spec/a_spec.rb:\n    file: 5\n    example: 4\n    reason: renders a whole song\n"
+      expect(budget_report([shared], own).first).to eq(true)
+      ok, output = budget_report([shared], yaml)
+      expect(ok).to eq(false)
+      expect(output).to include("1.50 s >   1.0 s  './spec/a_spec.rb[1:1]'")
     end
 
     it "takes a file's own budget with a reason, and refuses one without" do

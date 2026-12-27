@@ -56,10 +56,11 @@ RSpec.describe(MemcheckParallel) do
         { 'file_path' => './spec/a_spec.rb', 'run_time' => 1.5 },
         { 'file_path' => './spec/a_spec.rb', 'run_time' => 0.5 },
         { 'file_path' => 'spec/b_spec.rb', 'run_time' => 3.0 },
+        { 'file_path' => './spec/support/shared.rb', 'id' => './spec/b_spec.rb[1:1]', 'run_time' => 0.5 }, # (a shared example)
       ] }
       expect(MemcheckParallel.file_times_from_json(json)).to eq(
         'spec/a_spec.rb' => { 'seconds' => 2.0, 'examples' => 2 },
-        'spec/b_spec.rb' => { 'seconds' => 3.0, 'examples' => 1 },
+        'spec/b_spec.rb' => { 'seconds' => 3.5, 'examples' => 2 },
       )
     end
   end

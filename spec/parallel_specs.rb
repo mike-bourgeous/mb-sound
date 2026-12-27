@@ -241,6 +241,14 @@ module ParallelSpecs
     (example['id'] || example['file_path']).delete_prefix('./').sub(/\[[\d:]+\]\z/, '')
   end
 
+  # What rspec takes to run +example+ alone: its file and line, or for a shared
+  # example its id (its line is in a support file, which runs nothing).
+  def rerun(example)
+    return "#{example['file_path']}:#{example['line_number']}" if spec_file(example) == example['file_path'].delete_prefix('./')
+
+    "'#{example['id']}'"
+  end
+
   # Prints the summary of a run of +groups+ (lists of files), whose
   # processes ended with +statuses+ (Process::Status), and writes the
   # measured file times.  A process without a readable JSON report crashed
@@ -294,14 +302,14 @@ module ParallelSpecs
     slow_examples = examples.select { |e| e['run_time'] > SLOW_EXAMPLE }.sort_by { |e| -e['run_time'] }
     unless slow_examples.empty?
       puts "Examples over #{SLOW_EXAMPLE} s:"
-      slow_examples.first(15).each { |e| puts format('  %6.2f s %s:%d %s', e['run_time'], e['file_path'].delete_prefix('./'), e['line_number'], e['full_description'][0, 90]) }
+      slow_examples.first(15).each { |e| puts format('  %6.2f s %s %s', e['run_time'], rerun(e).delete_prefix('./'), e['full_description'][0, 90]) }
     end
 
     report_rss(groups.length, out_dir)
     report_transport(groups.length, out_dir)
     within_budget = check_budgets(file_times, examples, budgets_path, scale: budget_scale, load: load)
 
-    failed.each { |e| puts "rspec #{e['file_path']}:#{e['line_number']} # #{e['full_description']}" }
+    failed.each { |e| puts "rspec #{rerun(e)} # #{e['full_description']}" }
     # (dropouts-2: a spec file with a syntax error printed "0 failures"; its
     # examples never ran)
     outside.each { |i, n| puts "spec:parallel: process #{i} had #{n} error#{n == 1 ? '' : 's'} outside examples (a file that didn't load?; see #{display_path(File.join(out_dir, "#{i}.log"))})" }
@@ -344,11 +352,10 @@ module ParallelSpecs
       over << format('  %6.2f s > %5.1f s  %s', t, b, f) if t > b
     end
     examples.each do |e|
-      f = e['file_path'].delete_prefix('./')
-      b = budget.(f, 'example')
+      b = budget.(spec_file(e), 'example')
       next unless e['run_time'] > b
 
-      over << format('  %6.2f s > %5.1f s  %s:%d %s', e['run_time'], b, f, e['line_number'], e['full_description'].to_s[0, 60])
+      over << format('  %6.2f s > %5.1f s  %s %s', e['run_time'], b, rerun(e).delete_prefix('./'), e['full_description'].to_s[0, 60])
     end
     return true if over.empty?
 
