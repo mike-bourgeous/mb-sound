@@ -113,9 +113,21 @@ module MB
 
         # True if player +p+ holds as a whole while paused: nothing in it
         # holds its place by itself (a clip source releases its notes, a
-        # loop or region player fades and holds, a tween stands with the song).
+        # loop or region player fades and holds, a tween stands with the song,
+        # but its player holds while it fades out in bars: it would stay at the
+        # level it had).
         def holds_whole?(p)
-          p.timeline_nodes.none? { |n| n.is_a?(MIDI::ClipSource) || n.is_a?(Sequence::TimelineHoldFade) || n.is_a?(Sequence::Tween) }
+          tween = !waits_to_fade?(p)
+          p.timeline_nodes.none? { |n| n.is_a?(MIDI::ClipSource) || n.is_a?(Sequence::TimelineHoldFade) || (tween && n.is_a?(Sequence::Tween)) }
+        end
+
+        # True if player +p+ fades out in bars, which a pause holds.
+        def waits_to_fade?(p) = p.fading_out && fade_in_bars?(p.fade_out)
+
+        # Holds player +p+ as a whole from session frame +frame+ on.
+        def hold_whole(p, frame)
+          p.pause_whole = true
+          p.pause_ramp = Fades::Ramp.after(p.pause_ramp, p.pause_level || 1.0, 0.0, frame, pause_fade_frames)
         end
 
         # True if player +p+ is left alone by a pause: it is ending (ringing
@@ -123,7 +135,7 @@ module MB
         # song, silent) or it plays live input (a track's
         # monitor: the keyboard plays on).
         def pause_exempt?(p)
-          p.ring&.active || ((p.fading_out || !p.stop_at.nil?) && !fade_in_bars?(p.fade_out)) || Name[p.name].monitor?
+          p.ring&.active || ((p.fading_out || !p.stop_at.nil?) && !fade_in_bars?(p.fade_out)) || (Name[p.name].monitor? && !waits_to_fade?(p))
         end
 
         # True if player +p+ plays on a paused transport standing at +from+
@@ -156,12 +168,10 @@ module MB
           @tp_paused = true
           frame = @landing_frame || @frame
           @tp_frame = frame
-          k = pause_fade_frames
           @mutex.synchronize { @players.values }.each do |p|
             next if pause_exempt?(p) || !holds_whole?(p)
 
-            p.pause_whole = true
-            p.pause_ramp = Fades::Ramp.after(p.pause_ramp, p.pause_level || 1.0, 0.0, frame, k)
+            hold_whole(p, frame)
           end
           hold_timeline_nodes
           # Live notes held on the MIDI inputs release too (their monitors

@@ -154,6 +154,20 @@ RSpec.describe MB::Sound::Sequence::BarMove do
       expect(arrival(out, 0)).to be_within(2).of(480_000)
     end
 
+    # (a tween stands with the song, so its player plays on through a pause;
+    # fading in bars, it would have stayed at the level it had)
+    it 'is silent with a tween in it too, and when stopped in the pause', :aggregate_failures do
+      [[[96_800, 'stop :x, fade: 4, on: :now'], [192_800, 'pause'], [288_800, 'unpause']], [[96_800, 'pause'], [192_800, 'stop :x, fade: 4, on: :now'], [288_800, 'unpause']]].each do |lines|
+        s = session
+        run(s, 'bg :x, 1.constant * tween([1.0, 1.0001], 4.bars), on: :now, fade: 0')
+        out = play(s, lines, 1_000_000)
+        expect(out[96_000]).to be_within(1e-3).of(1)
+        expect(out[193_600...288_000].abs.max).to eq(0)
+        expect(out[290_000]).to be_within(0.03).of(lines[0][1] == 'pause' ? 1 : 0.75)
+        expect(arrival(out, 0)).to be_within(2).of(288_800 + (lines[0][1] == 'pause' ? 384_000 : 288_000))
+      end
+    end
+
     it 'fades out in seconds through a pause, as before' do
       s = session
       run(s, TONE)

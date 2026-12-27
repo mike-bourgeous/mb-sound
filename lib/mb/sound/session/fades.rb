@@ -204,6 +204,8 @@ module MB
         def start_fade_out(p, frame, bars, rate)
           p.ramp = Ramp.after(p.ramp, p.gain, 0.0, frame, fade_length(bars, rate), paced: true)
           p.fading_out = true
+          # (stopped in a pause, and still heard: it waits like the others)
+          hold_whole(p, frame) if @tp_paused && !p.pause_whole && waits_to_fade?(p) && holds_whole?(p)
         end
 
         # Returns a Numo::SFloat of per-frame gains for +frames+ frames from
