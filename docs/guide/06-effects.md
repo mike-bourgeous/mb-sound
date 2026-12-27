@@ -215,6 +215,34 @@ bg :pad, (A2.saw + E3.saw).lp4(900).at(-28.db).duck(:drums, only: :kick, amount:
 `duck(:drums, only: :kick)` listens to the kick of the part named
 `:drums`, wherever it plays.
 
+## Sounds that follow a sound's level
+
+`envelope` measures how loud a sound is and gives that as a signal, for
+anything to follow.  Here it is the level of some hiss, so the hiss
+breathes with the chords:
+
+<!-- check: bars=2 -->
+```ruby
+stop :pad, fade: 0
+stop :drums, fade: 0
+clip = seq([C4, Eb4, G4], rest, [Ab3, C4, F4], rest).n4.loop
+keys = (clip.tone.triangle * clip.amp_env(0.003, 0.5, 0.2, 0.4)).at(-16.db)
+bg :keys, keys + noise.hp1(3000) * keys.envelope(release: 0.3) * 0.3
+```
+
+`release:` is how long the level takes to fall: 0.05 follows every note
+closely, 1 leaves the hiss hanging in the gaps.  `attack:` is how long it
+takes to rise.  The level goes from 0 (silence) to about 1 (as loud as
+it gets), so multiply it by what you need.  Here each drum hit opens a
+filter, from 150 Hz up:
+
+<!-- check: bars=2 -->
+```ruby
+stop :keys, fade: 0
+beat = tr808(grid(16, kick: 'x...x...x...x...', snare: '....x.......x...').loop).at(-17.db)
+bg :beat, beat + (55.hz.saw + 110.hz.saw).at(-22.db).lp4(150 + beat.envelope(release: 0.15) * 10_000)
+```
+
 ## Sounds that follow a sound's shape
 
 `detect` finds moments in a sound's shape (where it crosses zero, each
@@ -224,8 +252,7 @@ octave pedal:
 
 <!-- check: bars=2 -->
 ```ruby
-stop :pad, fade: 0
-stop :drums, fade: 0
+stop :beat, fade: 0
 bass = seq(E2, E2, G2, E2, A2, E2, D3, B2).n8.loop.then { |c| c.tone.saw.lp4(1400) * c.amp_env * 0.7 }
 ev = bass.detect(detect: bass.filter(:lowpass, cutoff: 160, quality: 0.6), hysteresis: 0.02)
 bg :bass, (ev.dry + ev.flip.lp4(700) * ev.dry.abs.lp1(25) * 1.3).at(-16.db)

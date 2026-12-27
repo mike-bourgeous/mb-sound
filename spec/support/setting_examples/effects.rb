@@ -31,6 +31,7 @@ SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Compand', 'compan
 }
 SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Limit', 'limit', after: true) { |x| x.limit(ceiling: -12.3.db, release: 30.ms) }
 SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Transients', 'transients', after: true) { |x| x.transients(attack: 6.3.db, sustain: -5.1.db, attack_time: 0.012) }
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Follower', 'envelope', after: true) { |x| x * x.envelope(attack: 0.012, release: 0.23, detector: :rms, rms: 0.021) }
 SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::MonoBelow', 'mono_below', after: true) { |x| x.haas(0.0043).mono_below(310.3) }
 RIDE_LEAVES = %w[target range down up gate].to_h { |n| ["ride/#{n}", 'the gain rides on from where the turn left it'] }
 SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Ride', 'ride', after: true, leaves: RIDE_LEAVES,

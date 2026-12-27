@@ -871,6 +871,10 @@ module GraphSweep
         c.sig.transients(attack: 6.db, sustain: -6.db) + c.stereo_sig.transients(attack: c.mod(0.5, 4), sustain: 3.db, link: false).mixdown +
           (c.sig * c.trigger).transients(attack: -9.db, sustain: c.mod(1, 3), attack_time: 2.ms)
       }],
+      ['envelope (EnvelopeFollower: each detector, live times, linked and unlinked, dB)', ->(c) {
+        c.sig * c.trigger.envelope(release: c.mod(0.001, 0.1)) + c.stereo_sig.envelope(detector: :hilbert, attack: c.mod(0.0, 0.02), link: false).mixdown +
+          c.stereo_sig.envelope(detector: :rms, rms: c.mod(0.001, 0.05), db: true) * 0.01
+      }],
       ['compress, expand, duck with live threshold, ratio, mix (delays-2)', ->(c) {
         c.stereo_sig.compress(threshold: c.mod(0.02, 0.3), ratio: c.mod(1, 8), mix: c.mod(0, 1), makeup: :auto).mixdown.expand(threshold: c.mod(0.001, 0.05), ratio: c.mod(1, 4)).duck(c.trigger, threshold: c.mod(0.01, 0.2))
       }],

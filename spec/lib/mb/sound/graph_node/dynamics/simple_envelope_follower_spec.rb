@@ -4,8 +4,8 @@ RSpec.describe(MB::Sound::GraphNode::Dynamics::SimpleEnvelopeFollower) do
     out = f.process(Numo::DFloat[0.5, -1.0] .concatenate(Numo::DFloat.zeros(100)))
     expect(out[0]).to eq(0.5)
     expect(out[1]).to eq(1.0) # (the absolute value)
-    expect(out[101]).to be_within(1e-9).of(-6.0.db.to_f)
-    expect(out[51]).to be_within(1e-9).of(-3.0.db.to_f)
+    expect(out[101]).to be_within(1e-7).of(-6.0.db.to_f)
+    expect(out[51]).to be_within(1e-7).of(-3.0.db.to_f)
   end
 
   it 'reads Decibels decays and resets' do

@@ -7,12 +7,9 @@ module MB
         # (`sig.filter(Dynamics::SimpleEnvelopeFollower.new(sample_rate:
         # 48000))`).
         #
-        # The maintainer's 2021 code, moved here from Filter in omnibus18
-        # (2026-10-30; his note: "should be used/moved/extended in
-        # follower-type effect code"): the base to grow for the effects
-        # round's `follow`/swell (anti-duck) work (dynamics.md, Later).  The
-        # compander's own detector (peak/RMS in dB, in fast_dynamics) is a
-        # different design, so nothing duplicates it today.
+        # The maintainer's 2021 code, the base GraphNode#envelope grew from:
+        # it runs that one's kernel (FastDynamics.follower) with no attack,
+        # so there is one follower.  Values are float32, as sound is.
         class SimpleEnvelopeFollower < MB::Sound::Filter
           # (its level moves to a rebuilt follower: #carry_adopt; effects-4,
           # since the flanger's :jet preset hisses through one per side)
@@ -20,21 +17,29 @@ module MB
 
           attr_reader :decay_db, :decay_s, :decay_per_sample, :sample_rate
 
+          # The kernel's settings: peaks, one channel, linear.
+          PARAMS = Numo::DFloat[0, 1, 0].freeze
+
+          # The phase difference network's coefficients, which peaks don't
+          # use (one section a chain is the kernel's least).
+          NO_NETWORK = Numo::DFloat[0, 0].freeze
+
           # Initializes a simple envelope follower.  Peaks decay +:decay_db+
           # decibels every +decay_s+ seconds, with the given +:sample_rate+.
           def initialize(sample_rate:, decay_db: -5.0, decay_s: 0.1)
-            @sample_rate = sample_rate.to_f
             @decay_db = decay_db.is_a?(Decibels) ? decay_db.db_value : decay_db.to_f
             @decay_s = decay_s.to_f
-            @decay_per_sample = @decay_db.db ** (1.0 / (@decay_s * @sample_rate))
-
-            @v = 0.0
+            self.sample_rate = sample_rate
+            reset
           end
 
           # Keeps the decay time in seconds at a new sample rate.
           def sample_rate=(rate)
             @sample_rate = rate.to_f
             @decay_per_sample = @decay_db.db ** (1.0 / (@decay_s * @sample_rate))
+            # (attack, release, and rms in samples: the kernel's factor is
+            # exp(-1 / release))
+            @times = [0.0, -1.0 / Math.log(@decay_per_sample), 0.0]
           end
 
           # Session::Carry's adoption (NodeTraits' +carry+ :adopt): true if
@@ -49,21 +54,28 @@ module MB
           end
 
           # The running state #carry_adopt swaps.
-          ADOPT_IVARS = %i[@v].freeze
+          ADOPT_IVARS = %i[@state].freeze
 
           # Resets the envelope to 0, or to the given value.
           def reset(initial_value = 0)
-            @v = initial_value
+            @state = Numo::DFloat.zeros(EnvelopeFollower::STATES + 2 * NO_NETWORK.length + 1)
+            @state[0] = initial_value
           end
 
           # Processes the given array of samples, updating the state of the
           # envelope along the way.  Supports in-place processing of NArray.
           def process(samples)
-            @v = Finite.value(@v)
-            samples.map { |v|
-              v = v.abs
-              @v = v > @v ? v : @v * @decay_per_sample
-            }
+            return samples if samples.empty?
+
+            in_place = samples.is_a?(Numo::NArray) && samples.inplace?
+            direct = in_place && samples.is_a?(Numo::SFloat) && samples.contiguous?
+            out = direct ? samples : Numo::SFloat.zeros(samples.length)
+            Kernels.follower([out], [samples.is_a?(Numo::NArray) ? samples : Numo::SFloat.cast(samples)], PARAMS, @times, NO_NETWORK, @state)
+            return out if direct || (!in_place && samples.is_a?(Numo::SFloat))
+            return samples.class.cast(out) unless in_place
+
+            samples[true] = out
+            samples
           end
         end
       end

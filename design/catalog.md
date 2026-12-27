@@ -55,7 +55,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `peq(pairs, ...)` Parametric peaking EQ (a serial FilterBank)
 - `peq_series(fundamental_hz, count:, ratio:, ...)` Serial peaks at harmonics of fundamental_hz
 - `bandpass_series(fundamental_hz, count:, ratio:, ...)` Parallel bandpasses at harmonics of fundamental_hz
-- `hilbert_iir(sample_rate:)` A complex analytic signal from an IIR phase difference network (Hilbert)
+- `hilbert_iir/hilbert(sample_rate:)` A complex analytic signal from an IIR Hilbert network
 - `clip_rate(max_rise, max_fall, reset:, sample_rate:)` Limits this node's slope to max_rise and max_fall units per second
 - `inertia(rate, substeps:, mode:)` Follows this node with its acceleration limited (GraphNode::Inertia)
 - `smooth(length, reset:, curve:, ...)` Smooths this node over length with an S-curve step (Filter::Smooth)
@@ -111,6 +111,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `duck/sidechain_duck(sidechain, amount:, threshold:, ...)` Sidechain ducking: turns this signal down while sidechain is loud
 - `swell/anti_duck(sidechain, amount:, threshold:, ...)` #duck mirrored: turns this up while sidechain is loud
 - `transients/transient_shaper(attack:, sustain:, ...)` A transient shaper: attack and sustain levels
+- `envelope(attack:, release:, ...)` This sound's level (envelope follower)
 - `squeeze(preset, depth:, time:, ...)` Multiband upward + downward compression ("squeeze it to eleven")
 - `room_smash(preset, ...)` Drum smash: wet room, deep compressor, softclip
 - `bands/multiband(*frequencies, order:)` Splits this signal into Linkwitz-Riley bands for the block to process
