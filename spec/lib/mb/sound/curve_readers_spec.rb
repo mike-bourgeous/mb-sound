@@ -314,9 +314,9 @@ RSpec.describe 'What reads a drawn curve', :aggregate_failures do
       expect([straight.round(3), held]).to eq([0.5, 1])
       table = MB::Sound::GraphNode::TremoloMethods.drawn_table(ruby('Curve[0 => 0, 0.5 => [1, :hold]]'))
       expect(table.frames[0, 12_000]).to eq(1)
-      # (a first point after 0: straight across the wrap, or there by its end and waiting)
+      # (a first point after 0: across the wrap)
       drawn = ->(text) { [ruby("Curve[#{text}].lfo(1.hz)").sample(48_000), MB::Sound::GraphNode::TremoloMethods.drawn_table(ruby("Curve[#{text}]")).frames[0, true]] }
-      { '0.25 => 1, 0.5 => -1' => [-1 / 3.0, 1 / 3.0], '0.25 => 1, 0.5 => [-1, :hold]' => [-1, 1] }.each do |text, want|
+      { '0.25 => 1, 0.5 => -1' => [-1 / 3.0, 1 / 3.0], '0.25 => 1, 0.5 => [-1, :hold]' => [-1, -1], '0.25 => 1, 0.5 => [-1, :bounce]' => [-1 + 2 * MB::Sound::Curve[:bounce].(0.5), 1] }.each do |text, want|
         lfo, trem = drawn.(text)
         expect([lfo[36_000], lfo[0]].map { |v| v.round(3) }).to eq(want.map { |v| v.round(3) }), text
         expect([trem[12_000], trem[0]].map { |v| v.round(3) }).to eq(want.map { |v| v.round(3) }), text
@@ -341,7 +341,8 @@ RSpec.describe 'What reads a drawn curve', :aggregate_failures do
       run(s, 'track(:lead, seq(A2).n4.loop) { |c| c.synth(voices: 1) { |v| v.hz.saw.lp4(Curve[0 => 200.hz, 1 => 900.hz].lfo) * 1.hz.lfo.at(20..120).aease(Curve[0 => 0, 2 => 1].fit) * v.amp_env } }; bg :lead, on: :now')
       run(s, 'design :lead')
       s.process_buffer
-      expect(s.knobs.keys.grep(/cutoff\/lfo/)).to be_empty
+      # (its points; its length, the last one's x, is the code's)
+      expect(s.knobs.keys.grep(/cutoff\/lfo/)).to match_array(%w[1 1/joint 1/x 2].map { |n| :"lead/lp4/cutoff/lfo/curve/#{n}" })
       high = s.knobs.keys.grep(/aease.*in_high/)
       expect(high.length).to eq(1)
       run(s, "turn #{high[0].inspect}, 100")

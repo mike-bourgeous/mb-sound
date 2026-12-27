@@ -206,13 +206,14 @@ module MB
         # layout so the layout is the same with or without them
         copy_seed = rng.rand(1 << 30)
 
+        curves = {} # (a drawn curve's points are the same in every copy: one set of knobs)
         copies = pitches.each_with_index.map { |p, i|
           p.unison_phase = phase
           p.unison_copy = Copy.new(i, count, copy_seed)
           # Each copy's own randomness (random phases, noise, drift LFOs)
           # derives from the unison's seed, like synth lanes (seed + index,
           # since 2026-10-10), so one seed: rebuilds the whole unison
-          node = MB::Sound.with_seed(seed + 1 + i) { block_given? ? yield(p, i) : p.saw }
+          node = Curve::Handles.sharing(curves) { MB::Sound.with_seed(seed + 1 + i) { block_given? ? yield(p, i) : p.saw } }
           node = node.signal if node.is_a?(Pitch)
           raise ArgumentError, "A unison block must return a graph node (got #{node.inspect})" unless node.respond_to?(:sample)
           raise ArgumentError, "A unison block must return one channel (got #{node.channel_count})" if node.channel_count != 1

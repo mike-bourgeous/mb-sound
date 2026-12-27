@@ -76,14 +76,31 @@ module MB
           return source if @shape.nil?
           return @bent if @bend.equal?(source)
           @bend = source
-          @bent = CurveShaper.new(source, curve: @shape, antialias: false, branch: source, reading: @reading).get_sampler
+          @bent = CurveShaper.new(source, curve: @shape, antialias: false, branch: source, reading: @reading, points: turning_points).get_sampler
         end
         private :moving
+
+        # The points of #shape (Curve::Handles), or nil.
+        def curve_handles = (@handles unless @shared)
+
+        # What a shaper of #shape needs to follow its points (CurveShaper).
+        def turning_points
+          @handles ? [[@handles, true], ->(c) { MB::Sound::Curve::Reading.signal(c, @source_node, call: :around, at: :curve) }] : false
+        end
+        private :turning_points
+
+        # Call +c+ (`around(..., curve: Curve[...])`) with its points as
+        # +values+ have them.
+        def print_setting_call(c, values)
+          return nil unless curve_handles && c.kwargs[:curve].is_a?(MB::Sound::Curve)
+          c.dup.tap { |d| d.kwargs = c.kwargs.merge(curve: @handles.printed(values, :curve)) }
+        end
 
         # What #shape makes of source value +x+.
         def bend(x)
           return x if @shape.nil?
-          @bender ||= CurveShaper.new(@source_node, curve: @shape, antialias: false, branch: 0.constant, reading: @reading)
+          return CurveShaper.new(@source_node, curve: @handles.curve, antialias: false, branch: 0.constant, points: false).plain(Numo::DFloat[x.to_f])[0] if @handles && @handles.turns > 0
+          @bender ||= CurveShaper.new(@source_node, curve: @shape, antialias: false, branch: 0.constant, reading: @reading, points: false)
           @bender.plain(Numo::DFloat[x.to_f])[0]
         end
 
@@ -120,9 +137,11 @@ module MB
             end
             @shape = curve
             @reading = MB::Sound::Curve::Reading.signal(curve, source, call: :around, at: :curve)
+            @handles, @shared = MB::Sound::Curve::Handles.for(curve) if curve.points
             curve = nil
           else
             @shape = nil
+            @handles = @shared = nil
             @reading = nil
           end
           @bender = nil # (#bend)
@@ -485,6 +504,8 @@ module MB
         include Declared
         param :base, ->(n) { n.base_declaration }, role: :mod, place: { around: 0, nil => nil }, description: 'The value the source moves around'
         param :amount, ->(n) { n.amount_declaration }, role: :mod, off: 0.0, place: { around: 1, nil => nil }, description: 'How far the source moves it'
+        # (the points of the curve that bends the source)
+        MB::Sound::Curve::Handles.declare(self, :curve)
 
         exempt :curve, "the amount's unit: along another curve the same amount is another distance"
 

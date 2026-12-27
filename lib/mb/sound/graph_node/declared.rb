@@ -214,7 +214,7 @@ module MB
         class Family
           attr_reader :word, :member, :count, :owner
 
-          def initialize(owner:, word:, member:, declaration:, count:, read:, write:, place:, kind:, tier:, role:, off:, description:, deliver:, options:)
+          def initialize(owner:, word:, member:, declaration:, count:, read:, write:, place:, kind:, tier:, role:, off:, description:, deliver:, options:, named: nil)
             @owner = owner
             @word = word
             @member = member
@@ -223,6 +223,7 @@ module MB
             @read = read
             @write = write
             @place = place
+            @named = named || ->(i) { :"#{word}[#{i}]/#{member}" }
             @settings = { kind: kind, tier: tier, role: role, off: off, deliver: deliver, options: options }
             @description = description
             @at = []
@@ -241,8 +242,8 @@ module MB
               read = @read
               write = @write
               Declaration.new(
-                name: :"#{@word}[#{i}]/#{@member}", declaration: @declaration, reader: -> { instance_exec(i, &read) },
-                writer: write && ->(v) { instance_exec(v, i, &write) }, description: @description && "#{@description} (#{@word} #{i})",
+                name: @named.(i), declaration: @declaration, reader: -> { instance_exec(i, &read) },
+                writer: write && ->(v) { instance_exec(v, i, &write) }, description: @description.respond_to?(:call) ? @description.(i) : @description && "#{@description} (#{@word} #{i})",
                 place: @place.respond_to?(:call) ? @place.call(i) : @place, owner: @owner, family: @word, member: @member, index: i, **@settings
               )
             end
@@ -319,12 +320,14 @@ module MB
           # many: :"band[0]/gain", :"band[1]/gain", ...  Its +declaration+,
           # +read+, +write+, and +place+ Procs take the member's index
           # (+read+ -> (i) { }, +write+ ->(node, i) { }, +place+ ->(i) { }).
+          # +named+ (a Proc of the index) gives the members other names
+          # (:"wave/3"), and +description+ may be one too.
           def param(name, declaration, role:, tier: :live, off: nil, description: nil, read: nil, write: nil, place: nil,
-                    per: nil, count: nil, aliases: [], deliver: false, pace: nil, **options)
+                    per: nil, named: nil, count: nil, aliases: [], deliver: false, pace: nil, **options)
             note_declares
             if per
               return declare_family(name, declaration, kind: :param, role: role, tier: tier, off: off, description: description,
-                                    read: read, write: write, place: place, per: per, count: count, deliver: deliver, options: options)
+                                    read: read, write: write, place: place, per: per, named: named, count: count, deliver: deliver, options: options)
             end
             declare_own name, Declaration.new(
               name: name, declaration: declaration, kind: :param, tier: tier, role: role, off: off,
