@@ -123,7 +123,7 @@ module MB
           'MB::Sound::Wavetable::KeyMap' => %i[zones new],
           'MB::Sound::Sequence::Duration' => %i[new],
           # Tweening curves (Curve#to_ruby: `Curve[:back, overshoot: 0.3]`)
-          'MB::Sound::Curve' => %i[[]],
+          'MB::Sound::Curve' => %i[[] join],
           # Kit voice helpers (a module: kit blocks print as their source,
           # and fitted claps call Drums.decay_env on bursts; fit-patch-2)
           'MB::Sound::Drums' => %i[decay_env mix hz],

@@ -103,14 +103,17 @@ module MB
         # rows); see the class description.  With +fit+ it is #fit's, and with
         # +closed+ #closed's, +from+ the curve whose points these are: its
         # numbers are kept (a note's is another frequency in another tuning).
-        def initialize(points, curve: nil, fit: false, closed: false, from: nil)
+        # With +wraps+ it is one cycle, 0 to 1, whose last point goes on to its
+        # first a cycle later (#cycle).
+        def initialize(points, curve: nil, fit: false, closed: false, from: nil, wraps: false)
           raise ArgumentError, 'A drawn curve needs at least one point (Curve[0 => 0, 1 => 1])' if points.empty?
 
           # (what is made once it is asked for)
-          @progress = @fitted = @closed = @cycle = @from_zero = @extents = @ends = @slopes = @value_tables = @integral_tables = nil
+          @progress = @fitted = @closed = @cycle = @from_zero = @extents = @ends = @slopes = @value_tables = @integral_tables = @text = nil
           @x_unit, xs = from ? from.numbers[0..1] : Points.places(points.map(&:first))
           @fit = fit
-          @is_closed = closed
+          @is_closed = closed || wraps
+          @wraps = wraps
           read = points.zip(xs).map { |(x, v), n| [n, x, v] }
           read = read.each_with_index.sort_by { |(x, _, _), i| [x, i] }.map(&:first)
           read.each_cons(2) do |a, b|
@@ -128,7 +131,7 @@ module MB
           end
           @unit = units[0]
           @rows = values.map { |x, a, b| [x, a[1], b[1]].freeze }.freeze
-          @domain = (@rows[0][0]..@rows[-1][0]).freeze
+          @domain = wraps ? (0.0..1.0) : (@rows[0][0]..@rows[-1][0]).freeze
           @written_curve = curve.is_a?(Array) ? curve.dup.freeze : Joiner.named(curve)
           if Curve.list?(curve)
             raise ArgumentError, "A drawn curve's curve: is one shape for every stretch; a shape of its own goes in the point it starts from: Curve[0 => [0, #{(curve[0].inspect if curve[0].is_a?(Symbol)) || ':fast'}], 1 => 1]"
@@ -138,14 +141,21 @@ module MB
           @kinds = split.map { |_, _, shape| shape.nil? ? default : Points.shape(shape) }.freeze
           rise = ->(from, to) { @unit == :hz ? Math.log(to[1] / from[1]) : (@unit == :db ? to[2] - from[2] : to[1] - from[1]) }
           jumps = values.map { |_, a, b| a[1] != b[1] }
-          # (a cycle whose ends don't meet jumps there)
-          jumps[0] = jumps[-1] = jumps[0] || jumps[-1] || values[0][2][1] != values[-1][1][1] if closed
+          way = values # (the points its stretches go between)
+          if wraps
+            first = values[0]
+            way = values + [[first[0] + 1, first[1], first[2]]]
+            jumps << jumps[0]
+          elsif closed
+            # (a cycle whose ends don't meet jumps there)
+            jumps[0] = jumps[-1] = jumps[0] || jumps[-1] || values[0][2][1] != values[-1][1][1]
+          end
           joined = Joiner.curves(
-            values.map(&:first), values.each_cons(2).map { |a, b| rise.(a[2], b[1]) }, jumps,
-            @kinds[0...-1], looped: closed
+            way.map(&:first), way.each_cons(2).map { |a, b| rise.(a[2], b[1]) }, jumps,
+            @kinds[0...way.length - 1], looped: @is_closed
           )
 
-          @stretches = values.each_cons(2).with_index.map { |((x0, _, from), (x1, to, _)), i|
+          @stretches = way.each_cons(2).with_index.map { |((x0, _, from), (x1, to, _)), i|
             c = joined[i]
             y0 = from[1]
             edge = Points.edge_of(x0)
@@ -154,7 +164,11 @@ module MB
             when :db then Stretch.new(x0, y0, x1 - x0, (to[2] - from[2]) * Math.log(10) / 20, c, true, edge)
             else Stretch.new(x0, y0, x1 - x0, to[1] - y0, c, false, edge)
             end
-          }.freeze
+          }
+          # (the same way from the last point to the first, a cycle earlier)
+          @stretches.unshift(@stretches[-1].dup.tap { |s| s.x -= 1; s.edge = 0.0 }) if wraps && @rows[0][0] > 0
+          @stretches.freeze
+          @ends_at = wraps ? [@stretches[-1].at(1.0)] * 2 : [@rows[0][2], @rows[-1][2]]
           # (without shapes of their own, all in one go)
           @end_edge = Points.edge_of(@domain.end)
           @columns = @stretches.none?(&:curve) ? %i[x y width rise].map { |k| Numo::DFloat.cast(@stretches.map(&k)).freeze } : nil
@@ -164,11 +178,21 @@ module MB
             :points, kind: @stretches.length == 1 && @stretches[0].curve.nil? && !@stretches[0].log ? :linear : :in_out, monotonic: ups,
             scalar: ->(x) { value(x) }, vector: ->(x) { values(x) }, cells: cells_for(@rows.map(&:first)), key: [:points, object_id]
           )
-          if (text = to_ruby)
-            @name = "points(#{text.delete_prefix('Curve[').sub(/\](\.fit)?\z/, '')})#{'.fit' if fit}"
-            @key = [:points, text, @rows, closed].freeze # (a note's name is another frequency in another tuning)
-          end
         end
+
+        # (its text is made once it is asked for: a point under a hand makes a
+        # curve every few milliseconds)
+        def key
+          return @key if @text || (@text = to_ruby || :none) == :none
+          @key = [:points, @text, @rows, @is_closed, @wraps].freeze # (a note's name is another frequency in another tuning)
+        end
+
+        def to_s
+          key
+          return super if @text == :none
+          "points(#{@text.delete_prefix('Curve[').sub(/\](\.fit)?\z/, '')})#{'.fit' if @fit}"
+        end
+        alias name to_s
 
         # Where a signal has reached +x+: +x+, or the single-precision number
         # just under it that a signal has for it (0.7 is 0.69999999 there, and
@@ -295,11 +319,11 @@ module MB
         # The value at +x+ (a Float): at a jump the one left from, or with
         # +side+ :left the one arrived at.
         def value(x, side: :right)
-          return @rows[0][side == :left ? 1 : 2] if x < @domain.begin
+          return @wraps ? @ends_at[0] : @rows[0][side == :left ? 1 : 2] if x < @domain.begin
           if side == :left && (row = @rows.find { |r| r[0] == x })
             return row[1]
           end
-          return @rows[-1][2] if x >= @end_edge
+          return @ends_at[1] if x >= @end_edge
           (@stretches.reverse_each.find { |s| x >= s.edge } || @stretches[0]).at(x)
         end
 
@@ -336,26 +360,34 @@ module MB
         end
 
         # This curve as one cycle, a phase from 0 to 1.  From its last point it
-        # goes on to its first, a cycle later: straight, across the wrap if the
-        # first is after 0, or by the last point's shape, which is there at 1 and
-        # stays until the first.  Its x are plain and within 0 to 1.
+        # goes on to its first, a cycle later: by the last point's joint
+        # (straight unless it has one), across the wrap if the first is after 0,
+        # or by a shape of another kind, which is there at 1 and stays until the
+        # first.  Its x are plain and within 0 to 1.
         def cycle
           return closed if @domain.end == 1 && @domain.begin == 0
           @cycle ||= begin
             drawn = redrawn { |x| x }
-            first = @rows[0][1]
-            if @domain.begin > 0 && @kinds[-1].nil?
-              from = @rows[-1][2]
-              part = (1 - @domain.end) / (1 - @domain.end + @domain.begin)
-              first = @unit == :hz || @unit == :db ? from * (first / from)**part : from + (first - from) * part
-              drawn.unshift([0.0, [typed(first), :linear]])
-            elsif @domain.begin > 0
-              drawn.unshift([0.0, typed(first)])
+            if Joiner.joint(@kinds[-1])
+              Points.new(drawn, curve: @written_curve, wraps: true)
+            else
+              first = @rows[0][1]
+              drawn.unshift([0.0, typed(first)]) if @domain.begin > 0
+              drawn << [1.0, typed(first)] if @domain.end < 1
+              Points.new(drawn, curve: @written_curve, closed: true)
             end
-            drawn << [1.0, typed(first)] if @domain.end < 1
-            Points.new(drawn, curve: @written_curve, closed: true)
           end
         end
+
+        # Each point's joint to the next (Joiner.joint), nil for a shape that
+        # isn't one.
+        def joints = @kinds.map { |k| Joiner.joint(k) }
+
+        # Its +curve:+, or nil.
+        attr_reader :written_curve
+
+        # True for one cycle whose last point goes on to its first (#cycle).
+        def wraps? = @wraps
 
         # This curve from 0 to its last x, over 0 to 1, for what goes round and
         # round over that: before its first point it has its value.
@@ -397,6 +429,25 @@ module MB
           from_zero.map(x / length)
         end
 
+        # Each stretch of a cycle (#cycle) of plain values as a polynomial, for
+        # its harmonics (Wavetable.from_curve): [[x where it starts, its width,
+        # its value there and its derivatives over the whole width], ...], or nil
+        # where one has a shape that isn't a polynomial.
+        def polynomials
+          return nil if @unit
+          list = @wraps && @rows[0][0] > 0 ? @stretches.drop(1) : @stretches
+          rows = list.map { |s|
+            c = case s.curve
+                when nil then LINE
+                else s.curve.form&.first == :poly ? s.curve.form[1] : s.curve.key.is_a?(Array) && s.curve.key[0] == :partly ? [0.0, s.curve.key[1]] : Joiner.held?(s.curve) ? [0.0] : (return nil)
+                end
+            [s.x, s.width, c.each_with_index.map { |v, m| v * s.rise + (m == 0 ? s.y : 0) }]
+          }
+          rows unless rows.empty?
+        end
+        LINE = [0.0, 1.0].freeze
+        private_constant :LINE
+
         # The rows of Dynamics::Transfer.points for a curve with levels both
         # ways: [x in dB, y in dB, the stretch's curve], a jump as two rows.
         def level_rows
@@ -409,7 +460,7 @@ module MB
 
         # True if something joins its points that sees the ones beside
         # (Joiner).
-        def through? = @kinds.any?(Symbol)
+        def through? = @kinds.any? { |k| k == :through || (k.is_a?(Join) && k.joint > 0.5) }
 
         # True if its points are joined by anything but straight lines, the
         # last one's way on too.
@@ -425,7 +476,7 @@ module MB
           end
         end
 
-        def ends = @ends ||= [@rows[0][2], @rows[-1][2]].freeze
+        def ends = @ends ||= @ends_at.dup.freeze
 
         # The slopes at its ends, inside them (a jump at an end has none).
         def slopes
@@ -548,8 +599,7 @@ module MB
         # The values at every element of +x+ (a Numo::DFloat), as #value
         # gives them.
         def values(x)
-          first = @rows[0][2]
-          last = @rows[-1][2]
+          first, last = @ends_at
           return Numo::DFloat.new(x.length).fill(last) if @stretches.empty?
 
           # (a slow signal is in one stretch for most buffers)
