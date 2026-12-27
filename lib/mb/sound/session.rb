@@ -1088,7 +1088,9 @@ module MB
           }
           old = follows ? nil : @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? } }
           @planning_carry = name # (to the end: #carry_waits?)
-          carried = Carry.plan(follows ? follows.graph : old.input, nodes, found: found, clip: clip, line: line, playing: clips_of_others(name)) if follows || old
+          from = follows ? follows.graph : old&.input
+          plan = ->(found) { Carry.plan(from, nodes, found: found, clip: clip, line: line, playing: clips_of_others(name)) }
+          carried = plan.(found) if from
           # (+full_now+: a time for a swap that cuts, sooner than +time+;
           # Arrangement#rebuild_track in sound design)
           time = full_now if full_now && carried&.full?
@@ -1134,6 +1136,7 @@ module MB
           container&.had_start = true
           if carried # (see Undo#revert_step)
             c.carries = carried.old_input
+            c.recarry = -> { carried = plan.(nil) if carried.outgrown? }
             # (queued: what plays now, or the graph the start it follows plays)
             c.base = follows ? pending_state(follows) : undo_snapshot(snapshot_subject(c)) unless c.lands
           end

@@ -589,9 +589,12 @@ module MB
         def reissue_change(c, time)
           follows = c.follows && current_issue(c.follows)
           c.cable.prepare!(locked: method(:with_render_lock), again: true) if c.cable&.member? && !c.cable.attached?
+          @planning_carry = c.subject if c.recarry # (from here on no voice joins or leaves: #carry_waits?)
+          c.recarry&.call
           c.reissued = change(c.kind, c.subject, time, data: c.entry.data, undoes: c.seq, starts: c.starts, graph: c.graph, split: c.split, spill: c.spill,
                               follows: follows, knob: c.knob, restores: c.restores, rest: c.rest, &c.action)
           c.reissued.carries = c.carries
+          c.reissued.recarry = c.recarry
           c.reissued.clip = c.clip
           c.reissued.container = c.container
           c.reissued.sound = c.sound
@@ -602,6 +605,8 @@ module MB
           c.reissued.keeps = c.keeps
           c.reissued.aims = c.aims
           c.reissued
+        ensure
+          @planning_carry = nil if c.recarry
         end
 
         # True for a carrying rebuild of a player's graph (a redefined
