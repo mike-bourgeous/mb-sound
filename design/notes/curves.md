@@ -1,13 +1,14 @@
 # Tweening curves
 
 <!-- summary -->
-`MB::Sound::Curve` (`Curve[:elastic, overshoot:]`, many named easings with `_in`/`_out` variants, ACID's six fade shapes (`:linear :fast :slow :smooth :sharp :hold`), `Curve.db`/`Curve.s`, `bezier`, Procs; `#lookup` tables in C) maps progress 0..1; `Curve[0 => 0, 0.2 => 1, 1 => 0]` is drawn by its points, for `ease`, `around`, `tremolo`; all are shared by glides (`v.hz.glide(t, shape:)`), tweens (`tween([300.hz, 3000.hz], 1.bar, curve:)`: one-shot unless `loop: true`; the length is per step between keyframes, not the total; `curve: [:fast, :hold, :sharp]` gives one curve per step, cycling like the steps), `smooth(t, curve:)`, and the antialiased shaper `sig.ease(curve, ...)` (`aease` exact).  `bounce_hits(2.bars, count:, elasticity:, decay:)` makes bouncing-ball rhythms.  Demos `bin/songs/tween_song.rb`, `bin/songs/bouncing_ball.rb`.
+`MB::Sound::Curve` (`Curve[:elastic, overshoot:]`, many named easings with `_in`/`_out` variants, ACID's six fade shapes (`:linear :fast :slow :smooth :sharp :hold`), `Curve.db`/`Curve.s`, `bezier`, Procs; `#lookup` tables in C) maps progress 0..1; `Curve[0 => 0, 0.2 => [1, :fast], 1 => 0]` is drawn by its points, x plain or in units, for `ease`, `around`, `tremolo`, `wavetable`, `.lfo`, `compand` (`.fit` stretches it); all are shared by glides (`v.hz.glide(t, shape:)`), tweens (`tween([300.hz, 3000.hz], 1.bar, curve:)`: one-shot unless `loop: true`; the length is per step; `curve: [:fast, :hold]` gives one curve per step, cycling), `smooth(t, curve:)`, and the antialiased shaper `sig.ease(curve, ...)` (`aease` exact).  `bounce_hits(2.bars, count:, elasticity:, decay:)` makes bouncing-ball rhythms.  Demos `bin/songs/tween_song.rb`, `bin/songs/bouncing_ball.rb`.
 <!-- /summary -->
 
 ## Quick reference
 
 - `Curve[:elastic, overshoot: 0.4]`, `Curve.db(d)`, `Curve.bezier`, Procs; `#lookup` is the C table (`FastClip.curve_lookup`).
-- Drawn by points: `Curve[0 => 0, 0.2 => 1, 0.6 => 0.3, 1 => 0]`; `curve: :smooth` (all stretches) or `curve: [:fast, :hold]` (one each, in turn); `0.5 => [1, -1]` a jump; values in Hz, dB, or octaves; `#progress` is it over 0..1.  A drawn LFO: `1.bar.hz.phasor.aease(Curve[...])`; key scaling: `v.keytrack.around(800.hz, 1.oct, curve: Curve[-2 => -1, 0 => 0, 2 => 0.5])`; `tremolo(1.n8, shape: Curve[...])`; `plot Curve[...]`.  Code `curve/points.rb`; spec `curve_points_spec.rb`; `help :curves`.
+- Drawn by points: `Curve[0 => 0, 0.2 => [1, :fast], 0.6 => 0.3, 1 => 0]` (a shape in a point: the way from it); `curve: :smooth` or `:through` (alias `:spline`) for all; `0.5 => [1, -1]` a jump, `[1, -1, :hold]` with a shape; values in Hz, dB, or octaves; `#progress` is it over 0..1; `#at(x, round:)` its value.
+- What reads it (table below): `wob.lfo`, `wob.lfo(1.bar)`; `110.hz.wavetable(wave)`; `knob(:scrub).aease(open.fit)`; `v.keytrack.around(800.hz, 1.oct, curve: Curve[C2 => -1, C4 => 0, C6 => 0.5])`; `tremolo(1.n8, shape: Curve[...])`; `compand(Curve[-60.db => -60.db, 0.db => -12.db])`; `plot Curve[...]`.  Code `curve/points.rb`, `joiner.rb`, `reading.rb`, `misread.rb`; specs `curve_points_spec.rb`, `curve_readers_spec.rb`; `help :curves`.
 - Users: `v.hz.glide(t, shape:)` (`shape: [...]` one per note), `tween([300.hz, 3000.hz], 1.bar, curve:)` (the length is per step; `curve: [...]` one curve per step, `Curve.list`), `sig.smooth(t, curve:)`, `sig.ease(curve)` (`aease` exact), `sig.chebyshev(:drawbar)` (a polynomial curve by harmonics), `bounce_hits(2.bars, count:)`.
 - Tweens play once and hold their last value; `loop: true` repeats them (`align: :launch` matters only then).  Documents before graph format 17 and library files before format 2 load their tweens without `loop:` as `loop: true` (`Loader#old_tween_arguments`, `Library::FileLoader.upgrade`).
 - Plot or tabulate them with `bin/plot_curves.rb`; demos `bin/songs/tween_song.rb`, `bin/songs/bouncing_ball.rb`; specs `spec/lib/mb/sound/curve_spec.rb`, `spec/lib/mb/sound/tween_spec.rb`.
@@ -30,13 +31,33 @@ One vocabulary of shapes for everything that moves from one value to another (gl
 
 - **Both numbers are read as typed.**  A named curve goes from 0 to 1; a drawn one has its own x (`#domain`) and gives its own values, so `ease(Curve[36 => ..., 60 => ..., 96 => ...])` reads note numbers and `v.keytrack`'s octaves from C4 need no scaling.  `ease`'s `in:` stretches it over another range, and `out:` maps its 0 and 1 as any curve's.
 - **Where a curve is the way from one value to another** (glides, tweens, fades, smoothing, knob ramps, a tremolo's `law:`), `Curve.from` gives `#progress`, the same points over 0..1, so none of those knows about x.  A curve with a unit is refused there.
-- **Between points:** a straight line, or `curve:` as `tween` takes it: one for every stretch, or a list, one each, starting over (`Curve.list`; four numbers are a bezier).  No second vocabulary: `:hold` makes steps, `Curve.db(d)` bends.
-- **A jump** is a point with two values, `0.5 => [1, -1]`, arriving at the first and leaving from the second (`shape_db`'s spelling of a step): at its x the curve gives the second.  A Hash can't hold one x twice.
+- **Between points:** a straight line; the point's own shape, for the way from it (his pick, 2026-12-26: `0.2 => [1, :fast]`); or `curve:`, one for every point without its own.  A list after the points is refused: one way to say it.  No second vocabulary: `:hold` makes steps, `Curve.db(d)` bends.  The last point's shape counts only where a reader goes round before the end of its cycle.  `turn`'s keys take a shape the same way (`Gesture#shapes`).
+- **A jump** is a point with two values, `0.5 => [1, -1]`, arriving at the first and leaving from the second (`shape_db`'s spelling of a step; `[1, -1, :hold]` has a shape too): at its x the curve gives the second.  A Hash can't hold one x twice.
 - **Units pick how a stretch runs,** the rule of `around`: frequencies evenly in pitch (giving Hz), Decibels evenly in dB (giving a gain), octaves in octaves (a signal in octaves, `OctaveRange`).  One unit for all points.  Points themselves come out exactly.
 - **`ease` and `aease`:** the exact shaper maps the x typed, never a rescaled one, so a jump falls on its number (a note number on a jump would round to either side); a stretch begins at the single-precision number for its x where that is a hair less (0.7; `Points.edge_of`).  The antialiased one integrates a table of `#progress` (`CurveShaper.kernel_params`, form `:table`) whose cells are chosen so that points fall on their edges (`Points::CELLS`: quarters, thousandths, thirds, sevenths); no C of its own.  A phasor or saw through `ease` gets the whole curve's average for a sample at its wrap, since the antialiasing sees a jump across it; a drawn LFO uses `aease` and `phasor`.
 - **`around(base, amount, curve: Curve[...])`** bends the source before the amount, exactly; the units still pick the scale (`MapNode#curve` is that, `#shape` the Curve).  It is one cable, named by its source: the map node holds its own `CurveShaper`, which `#sources` leaves out and plans read as an input of the fused arithmetic.  Names are for scales there (`:linear :pitch :db`, and `:exp` is an old alias of `:pitch`), so a shape is given as `Curve[:smooth]`.  Live cables (`wire`) take no shape: `wire :"lead/cutoff", lfo.aease(Curve[...]), 1.oct`.
-- **`tremolo`'s drawn shapes** are these, with x the place in the cycle and the wrap a straight line from the last point to the first (chorus.md); they were rows of `[x, y]`, which play as the same samples, warn with the curve to write, and save as it.
+- **`tremolo`'s drawn shapes** are these, with x the place in the cycle and the wrap from the last point to the first by the last one's shape, straight unless given (chorus.md); they were rows of `[x, y]`, which play as the same samples, warn with the curve to write, and save as it.
+- **`:through`** (`Curve::Joiner`) is one joiner for all: smooth through the points and never past one, a cubic whose slope at a point is the weighted harmonic mean of the lines on both sides (what `turn`'s keys play).  A joiner sees one point past each end of its stretch.  Beside another kind of stretch it takes that one's slope; across a jump it sees nothing; a point that moves changes four stretches at most.  A reader that goes round says so (`Points#closed`), and the last stretch sees the first.
 - **Printing** is the points as typed, sorted by x (`Points#to_ruby`; `GraphIO::FORMATS` 53); a graph document's param in a point keeps its name.  Its text and numbers are its identity, and the last 16 drawn are kept (`Curve.drawn`), so a synth's voices share one's tables.
+
+### What reads a curve
+
+His rule, 2026-12-26: "For curves without units, the context can determine if it's not difficult", else units; and a curve whose units the place can't read is an error unless `.fit` is written, "with a dim-text pointer to use .fit if it is omitted".  A curve is a pure function (`#at`); its reader says what x is, and so what happens at the ends (`Curve::Reading`).
+
+| Word | plain x | x with units | past the ends |
+|---|---|---|---|
+| `curve.lfo` | seconds | bars, note lengths, seconds | goes round |
+| `curve.lfo(rate)`, `wavetable(curve)` | a cycle, 0 to 1 | - | goes round; one that ends before 1 goes back to its first point |
+| `tremolo(shape: curve)` | the same | - | the same |
+| `ease`, `aease`, `around(curve:)` | the signal's own numbers | notes, Hz, octaves from C4, read from `v.keytrack`, `v.freq`, `v.number`, or a knob in Hz or octaves | holds (`ease`: `edges:`) |
+| `compand`, `shape_db` | refused: a bare number there is a gain elsewhere | dB, both ways | goes on along its lines |
+| `Curve.from` (glides, fades, `curve:`) | over 0 to 1, whatever they are | - | - |
+
+- **Units of x** (`Points#x_unit`): `:bars` (whole notes inside), `:seconds`, `:key` (octaves from C4; Hz evenly in pitch), `:db`; one kind in a curve, with a plain 0 for the start of time or for C4 among octaves.
+- **`.fit`** (`Points#fit`) stretches x over all the place has: a cycle, a knob's range, an oscillator's swing, `in:` where that isn't known (`Reading.range_of`).  Values stay, but in a wave, a tremolo, and `Curve.from` they are stretched too, in their own unit's way (`Points#leveled`).  Where it can't help, the error names both sides.
+- **The error** is a `Curve::Misread`, an ArgumentError with a `#hint`: the typed line with `.fit` after the curve (found with Prism; from the curve's own text where the line isn't known).  The console prints it dim under the error, `live_error` too, and a script's trace has it in brackets.
+- **A curve as a wave** (`Wavetable.from_curve`): the DC goes and it is leveled to the library saw's loudness, by 24 dB at most, in the oscillator and never in the curve; drawn 16 times finer than the table, so corners don't alias.  `Tone#lfo` refuses one: an LFO keeps its DC.
+- **An LFO in lengths** is on the tempo's own phase, as `1.bar.lfo` is.
 
 ### ACID's six shapes
 
@@ -117,7 +138,7 @@ Dynamic cookbook cutoffs (`filter(:lowpass, cutoff: node)`) clamp to `Cookbook::
 
 ## Open and deferred
 
-- A drawn curve played over time as it stands (`Curve[0 => 1.hz, 3 => 300.hz]` as a sweep of 3 seconds), its points as knobs, and its page on the control surface: later steps of the live knobs work.
+- A drawn curve played once over the song, `tween(curve)` (tween-clock-2: `curve.at(clock's place)`), shapes in a tween's points, a curve's points as knobs, and its page on the control surface: later steps of the live knobs work.
 - A drawn curve in a tempo ramp that a take starts inside of comes back linear with a warning, as any curve with options does (`TempoMap.row_curve`).
 
 - Plain `aease` could send Proc (and other `#map`-only) curves through `#lookup`, accepting the table's error: kept exact until a profile shows a Proc curve's per-sample Ruby call mattering (the table lookup route is noted for any future curve that needs it).
