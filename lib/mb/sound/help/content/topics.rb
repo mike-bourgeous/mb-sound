@@ -666,7 +666,7 @@ module MB
       end
       example 'hiss that breathes with the chords' do
         clip = seq([C4, Eb4, G4], rest, [Ab3, C4, F4], rest).n4.loop
-        keys = (clip.tone.triangle * clip.amp_env(0.003, 0.5, 0.2, 0.4)).at(-16.db)
+        keys = (clip.tone.triangle * clip.amp_env(0.003, 0.5, 0.2, 0.4)).at(-13.db)
         bg :try, keys + noise.hp1(3000) * keys.envelope(release: 0.3) * 0.3
       end
       example 'a drone whose filter the drums open' do

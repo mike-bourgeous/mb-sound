@@ -127,6 +127,10 @@ RSpec.describe(MB::Sound::GraphNode::Dynamics::EnvelopeFollower, :aggregate_fail
     expect(each.map { |o| o[12_000..].mean.round(1) }).to eq([0.2, 0.8])
   end
 
+  it 'follows a sound through wavesets, whose own setting has that name' do
+    expect(440.hz.sine.wavesets(envelope: :rise).envelope(release: 0.2).original_source).to be_a(klass)
+  end
+
   it 'names every channel it reads as a source' do
     a = 220.hz.sine.named('a')
     b = 330.hz.sine.named('b')
