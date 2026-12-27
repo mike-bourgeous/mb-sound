@@ -137,16 +137,18 @@ module MB
           end
         end
 
-        # Waits for recordings to be written where a Session closes: as long
-        # as they get on, saying so when it takes a while.  Only a second
-        # Ctrl-C, or an ffmpeg that takes nothing for STUCK seconds, gives
-        # what is left up; the program ends either way.
+        # Waits for recordings to be written where a Session closes, saying
+        # so when it takes a while.  While any audio is queued here there is
+        # no time limit: a sleeping disk or a network folder may come back,
+        # and only a second Ctrl-C gives the rest up.  Once ffmpeg has all of
+        # it, the wait may end: ffmpeg outlives the program and finishes the
+        # file.
         module Finish
           # Seconds before the first line, and between the later ones.
           QUIET = 1
           AGAIN = 15
 
-          # Seconds without any progress before the wait ends.
+          # Seconds ffmpeg gets to finish the files once it has all the audio.
           STUCK = 30
 
           # Seconds after the first Ctrl-C's line in which another one still
@@ -175,12 +177,13 @@ module MB
                 taken = recorders.sum(&:written)
                 done = taken + recorders.count(&:written?)
                 # (a machine that slept, or a Ctrl-Z, counts as one second)
-                idle = done == progress ? idle + MB::M.min(now - last, 1) : 0
+                all_taken = left.all? { |r| r.written == r.frames }
+                idle = all_taken && done == progress ? idle + MB::M.min(now - last, 1) : 0
                 progress, last = done, now
-                return give_up(left, "ffmpeg got no further for #{STUCK} s") if idle >= STUCK
+                return give_up(left) { "ffmpeg has all of it, but hadn't finished the file after #{STUCK} s" } if idle >= STUCK
 
                 if signals.delete(:INT)
-                  return give_up(left, 'a second Ctrl-C') if asked && now - asked >= GRACE
+                  return give_up(left) { |r| "given up (a second Ctrl-C) with #{clock(r.seconds - r.seconds_left)} of #{clock(r.seconds)} written" } if asked && now - asked >= GRACE
                   next if asked
                   say "Ctrl-C: #{status(left, taken - first, now - started)}; another Ctrl-C gives up what is left"
                   asked = now
@@ -203,9 +206,10 @@ module MB
               "still writing #{names}: #{clock(to_go)} of #{clock(left.sum(&:seconds))} to go#{about}"
             end
 
-            def give_up(left, why)
+            # Ends the wait; the block says why for a Recorder.
+            def give_up(left)
               left.each do |r|
-                r.problem = "given up (#{why}) with #{clock(r.seconds - r.seconds_left)} of #{clock(r.seconds)} written"
+                r.problem = yield(r)
                 say "#{r.path} may not be whole: #{r.problem}"
               end
             end
@@ -220,20 +224,22 @@ module MB
             end
 
             # Yields an Array that Ctrl-C, TERM, and HUP (a closed terminal)
-            # add their names to instead of ending the wait.  TERM and HUP
-            # end the program after it.
+            # add their names to instead of ending the wait.  The first of
+            # them is sent again after it (TERM or HUP before Ctrl-C), to do
+            # what it would have done.
             def with_signals
               got = []
+              held = []
               return yield(got) unless Thread.current == Thread.main
 
               begin
-                old = %i[INT TERM HUP].to_h { |s| [s, Signal.trap(s) { got << s }] }
+                old = %i[INT TERM HUP].to_h { |s| [s, Signal.trap(s) { got << s; held << s }] }
                 old.each { |s, h| Signal.trap(s, h) if h == 'IGNORE' }
                 yield got
               ensure
                 old&.each { |s, h| Signal.trap(s, h || 'DEFAULT') }
-                ends = got.find { |s| s != :INT }
-                Process.kill(ends, Process.pid) if ends
+                again = held.find { |s| s != :INT } || held.first
+                Process.kill(again, Process.pid) if again
               end
             end
           end
@@ -259,7 +265,7 @@ module MB
           end
 
           raise IOError, 'Session is closed' if @closed
-          ExitClose.register(self) unless @realtime # (a realtime Session is, once it runs)
+          ExitClose.register(self) # (here already for one that isn't realtime, or never runs)
           rec = Recorder.new(path.to_s, channels: @channels, sample_rate: output_open? ? sample_rate : 48000, output: output, overwrite: overwrite)
           @recording_lock.synchronize { @unwritten = @unwritten.reject(&:written?) << rec }
           change(:record, :audio, time, data: data) { |_t|

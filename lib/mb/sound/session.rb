@@ -2144,8 +2144,23 @@ module MB
           MB::Sound::UI::Yielding.unfollow(@thread) if @thread && defined?(MB::Sound::UI::Yielding) # (yielders stop following it)
           @output.end_stream if @output.respond_to?(:end_stream) # (DeviceOutput: no concealment of the end)
         ensure
-          close_recordings # (after a Ctrl-C or an error there too: a recording is never cut short)
+          begin
+            close_recordings # (after a Ctrl-C or an error there too: a recording is never cut short)
+          ensure
+            close_rest # (after a Ctrl-C in that wait, which comes once it is over)
+          end
         end
+      end
+
+      # Returns true if #close was called.
+      def closed?
+        @closed
+      end
+
+      private
+
+      # The end of #close: what closes after the recordings.
+      def close_rest
         midi_inputs.each_value { |m| m.input = nil unless m.replaying? }
         @scheduler.close
         @plan_deferral&.close
@@ -2155,13 +2170,6 @@ module MB
         # (the graphs stay; see Strip.structure_check)
         check_structure! if Strip.structure_check
       end
-
-      # Returns true if #close was called.
-      def closed?
-        @closed
-      end
-
-      private
 
       # Remembers the inputs among +nodes+ (a graph's nodes, from #add)
       # that read from a process (FFMPEGInput's ffmpeg: file_input, a
@@ -3198,6 +3206,7 @@ module MB
       def start_thread
         return if @thread&.alive?
         return if Reconnector.waiting?(self) # (it starts the thread once the output is back)
+        first = @thread.nil?
 
         # The console measures what it plays (AudioStats.console)
         self.audio_stats = AudioStats.console if @realtime && AudioStats.console && @audio_stats.nil?
@@ -3243,6 +3252,9 @@ module MB
         # the first (`latency :low`) closed while the thread still wrote, which
         # printed "Background session stopped with an error: IOError: This
         # output is closed" at the maintainer's exit (2026-12-23)
+        # (a recording may have registered it before its output opened: anew,
+        # so that it closes before the output and what that opened)
+        ExitClose.unregister(self) if first
         ExitClose.register(self)
         ExitClose.close_after(@output, self)
       end

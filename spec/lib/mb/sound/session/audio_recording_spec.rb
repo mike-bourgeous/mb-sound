@@ -2,6 +2,10 @@ RSpec.describe(MB::Sound::Session::AudioRecording) do
   # 120 BPM at 48kHz: one bar is 96000 frames
   let(:sessions) { [] }
 
+  # (the wait's line comes after a second: here only where a spec asks, since a
+  # busy machine takes longer)
+  before { stub_const('MB::Sound::Session::AudioRecording::Finish::QUIET', 600) }
+
   after { sessions.each(&:close) }
 
   def new_session(channels: 2)
@@ -95,7 +99,6 @@ RSpec.describe(MB::Sound::Session::AudioRecording) do
       s.record_audio('1.wav', output: first)
       s.record_audio('2.wav', output: second)
       s.process_buffer(800)
-      stub_const("#{finish}::STUCK", 5)
       expect { s.close }.not_to output.to_stderr
       expect(first.closed).to eq(true)
     end
@@ -113,66 +116,122 @@ RSpec.describe(MB::Sound::Session::AudioRecording) do
       expect(s.recordings).to eq([])
     end
 
-    it 'says what it still writes and how long that may take' do
-      stub_const("#{finish}::QUIET", 0.1)
-      s = stopped_recording('/somewhere/take.wav', slow_output(0.02))
-      expect { s.close }.to output(%r{\Astill writing take\.wav: 0:00 of 0:00 to go, about 1 s \(Ctrl-C twice gives up what is left\)\n\z}).to_stderr
+    # An output that takes nothing until +gate+ (a Queue) gets something.
+    def held_output(gate)
+      open = false
+      AudioRecordingKeepOutput.new.tap { |o| o.define_singleton_method(:write) { |bufs| open ||= gate.pop; super(bufs) } }
     end
 
-    it 'keeps writing after a first Ctrl-C' do
+    # Runs the block with +handler+ for each of +signals+.
+    def with_handlers(*signals, handler)
+      old = signals.to_h { |s| [s, Signal.trap(s, handler)] }
+      yield
+    ensure
+      old&.each { |s, h| Signal.trap(s, h || 'DEFAULT') }
+    end
+
+    it 'says what it still writes and how long that may take' do
       stub_const("#{finish}::QUIET", 0.05)
-      sent = false
-      hearing(->(_) { sent ||= Process.kill(:INT, Process.pid) })
-      before = Signal.trap('INT', 'DEFAULT').tap { |h| Signal.trap('INT', h) }
-      out = slow_output(0.02)
+      gate = Thread::Queue.new
+      hearing(->(_) { gate << true })
+      s = stopped_recording('/somewhere/take.wav', held_output(gate), buffers: 120)
+      expect { s.close }.to output(/\Astill writing take\.wav: 0:02 of 0:02 to go \(Ctrl-C twice gives up what is left\)$/).to_stderr
+
+      r = instance_double(MB::Sound::Session::AudioRecording::Recorder, path: '/a/take.wav', frames: 480_000, written: 48_000, seconds: 10.0, seconds_left: 9.0)
+      expect(finish.send(:status, [r], 48_000, 2.0)).to eq('still writing take.wav: 0:09 of 0:10 to go, about 18 s')
+    end
+
+    it 'keeps writing after a first Ctrl-C, closes the rest, then ends as Ctrl-C does' do
+      stub_const("#{finish}::QUIET", 0.05)
+      gate = Thread::Queue.new
+      hearing(->(text) { text.start_with?('Ctrl-C') ? gate << true : Process.kill(:INT, Process.pid) })
+      out = held_output(gate)
       s = stopped_recording('take.wav', out)
-      expect { s.close }.to output(/^Ctrl-C: still writing take\.wav: .* to go.*; another Ctrl-C gives up what is left$/).to_stderr
+      expect(s.output).to receive(:close).and_call_original
+      with_handlers('INT', 'DEFAULT') do
+        expect { expect { s.close }.to raise_error(Interrupt) }.to output(/^Ctrl-C: still writing take\.wav: .* to go; another Ctrl-C gives up what is left$/).to_stderr
+      end
+      expect(out.closed).to eq(true)
       expect(out.channel(0).length).to eq(16000)
-      expect(Signal.trap('INT', before)).to eq(before)
     end
 
     it 'gives up what is left at a second Ctrl-C, naming the file' do
       stub_const("#{finish}::QUIET", 0.05)
       stub_const("#{finish}::GRACE", 0)
+      gate = Thread::Queue.new
       hearing(->(text) { Process.kill(:INT, Process.pid) unless text.include?('given up') })
-      s = stopped_recording('/somewhere/take.wav', slow_output(0.1), buffers: 60)
-      expect { s.close }.to output(%r{^/somewhere/take\.wav may not be whole: given up \(a second Ctrl-C\) with 0:00 of 0:01 written$}).to_stderr
+      s = stopped_recording('/somewhere/take.wav', held_output(gate), buffers: 60)
+      with_handlers('INT', 'DEFAULT') do
+        expect { expect { s.close }.to raise_error(Interrupt) }
+          .to output(%r{^/somewhere/take\.wav may not be whole: given up \(a second Ctrl-C\) with 0:00 of 0:01 written$}).to_stderr
+      end
       expect(s.recordings.first.to_s).to match(/; NOT WHOLE: given up \(a second Ctrl-C\)/)
+    ensure
+      gate << true
     end
 
     it 'writes to the end when the terminal closes or the program is told to end, which it does after' do
       stub_const("#{finish}::QUIET", 0.05)
-      out = slow_output(0.02)
-      got = []
-      old = %w[TERM HUP].to_h { |sig| [sig, Signal.trap(sig) { got << [sig, out.closed] }] }
       %w[TERM HUP].each do |sig|
-        got.clear
-        out = slow_output(0.02)
-        sent = false
-        hearing(->(_) { sent ||= Process.kill(sig, Process.pid) })
+        got = []
+        gate = Thread::Queue.new
+        out = held_output(gate)
+        hearing(->(_) { Process.kill(sig, Process.pid); gate << true })
         s = stopped_recording('take.wav', out)
-        expect { s.close }.to output(/still writing/).to_stderr
-        expect(got).to eq([[sig, true]])
+        with_handlers(sig, proc { got << out.closed }) do
+          expect { s.close }.to output(/still writing/).to_stderr
+        end
+        expect(got).to eq([true])
         expect(out.channel(0).length).to eq(16000)
       end
-    ensure
-      old&.each { |sig, h| Signal.trap(sig, h || 'DEFAULT') }
     end
 
-    it 'gives up on an ffmpeg that takes nothing more or never ends, but not on a slow one' do
+    it 'has no time limit while audio is queued: an ffmpeg that takes nothing for a while loses none' do
+      stub_const("#{finish}::QUIET", 0.05)
+      stub_const("#{finish}::AGAIN", 0.1)
+      stub_const("#{finish}::STUCK", 0.1)
+      gate = Thread::Queue.new
+      heard = 0
+      hearing(->(_) { gate << true if (heard += 1) == 5 })
+      out = held_output(gate)
+      s = stopped_recording('take.wav', out)
+      expect { s.close }.to output(/\A(still writing take\.wav: .* \(Ctrl-C twice gives up what is left\)\n){5}/).to_stderr
+      expect(out.closed).to eq(true)
+      expect(out.channel(0).length).to eq(16000)
+    end
+
+    it 'ends the wait for an ffmpeg that has all of it and never ends' do
       stub_const("#{finish}::STUCK", 0.3)
       gate = Thread::Queue.new
       stuck = AudioRecordingKeepOutput.new
       stuck.define_singleton_method(:close) { gate.pop; super() }
       s = stopped_recording('/somewhere/stuck.wav', stuck)
-      expect { s.close }.to output(%r{\A/somewhere/stuck\.wav may not be whole: given up \(ffmpeg got no further for 0\.3 s\) with 0:00 of 0:00 written\n\z}).to_stderr
-
-      slow = slow_output(0.05)
-      s = stopped_recording('slow.wav', slow, buffers: 14)
-      expect { s.close }.not_to output.to_stderr
-      expect(slow.channel(0).length).to eq(14 * 800)
+      expect { s.close }.to output("/somewhere/stuck.wav may not be whole: ffmpeg has all of it, but hadn't finished the file after 0.3 s\n").to_stderr
+      expect(stuck.channel(0).length).to eq(16000)
     ensure
       gate << true
+    end
+
+    it 'closes at the exit for a realtime session that never runs, and before what opened after the recording for one that does' do
+      old = tmp_path('there.flac')
+      File.write(old, 'a take')
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: :virtual), realtime: true).tap { |x| sessions << x }
+      s.record_audio(old, overwrite: true)
+      later = Object.new
+      MB::Sound::ExitClose.register(later)
+      expect(MB::Sound::ExitClose.objects & [s, later]).to eq([later, s])
+      s.ensure_running
+      expect(MB::Sound::ExitClose.objects & [s, later]).to eq([s, later])
+
+      idle = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: :virtual), realtime: true).tap { |x| sessions << x }
+      kept = tmp_path('kept.flac')
+      File.write(kept, 'a take')
+      idle.record_audio(kept, overwrite: true, start_time: 4r)
+      expect(MB::Sound::ExitClose.registered?(idle)).to eq(true)
+      expect { idle.close }.to output(/kept\.flac wasn't recorded/).to_stderr
+      expect(File.read(kept)).to eq('a take')
+    ensure
+      MB::Sound::ExitClose.unregister(later) if later
     end
 
     it 'says a failure at the end of the file, in recordings too' do
@@ -207,6 +266,8 @@ RSpec.describe(MB::Sound::Session::AudioRecording) do
       script = tmp_path('own.rb')
       File.write(script, <<~RUBY)
         require 'mb/sound'
+        MB::Sound::Session::AudioRecording::Finish.send(:remove_const, :QUIET)
+        MB::Sound::Session::AudioRecording::Finish::QUIET = 600
         s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
         s.record_audio(ARGV[0])
         3600.times { s.process_buffer(800) }

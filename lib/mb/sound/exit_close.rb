@@ -97,15 +97,18 @@ module MB
         # program and an #error_printer is set, prints it that way instead
         # of Ruby's backtrace (the status is still 1).
         def close_all
-          signal = nil
+          ending = nil
           objects.each do |o|
             o.close
-          rescue SignalException => e
-            signal ||= e # (a second Ctrl-C: the rest closes too, or a Session's recordings would be cut short)
           rescue StandardError
             nil
+          rescue Exception => e # rubocop:disable Lint/RescueException
+            # (a second Ctrl-C, or a script's `trap('TERM') { exit }`: the rest
+            # closes too, or a Session's recordings would be cut short; the
+            # first one's exit status stays)
+            ending ||= e
           end
-          raise signal if signal
+          raise ending if ending
 
           e = $!
           return unless error_printer && e.is_a?(StandardError)
