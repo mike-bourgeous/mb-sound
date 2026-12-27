@@ -31,6 +31,9 @@ module MB
       # keeps playing).  Tee.shared = false (MB_SOUND_SHARED_TEE=0) turns
       # sharing off.
       #
+      # A node's Tee is its outlet: the one place that makes readers of it, and
+      # the one that knows whose it is (#owner).
+      #
       # The ideal way to create a Tee is with the GraphNode#tee method or
       # GraphNode#get_sampler method.
       #
@@ -95,6 +98,10 @@ module MB
         end
 
         class << self
+          # Runs the block, which builds +container+ (a Synth::Voice): the nodes
+          # made in it, on this thread, are that one's (#owner).
+          def building(container, &) = Internal.with_local(:mb_sound_building, container, &)
+
           # Notes that +reader+ (a BufferAdapter or a Resample) reads
           # everything above +upstream+ at sizes of its own.  A Tee with
           # another reader too copies its source's buffer for them: sampling
@@ -633,6 +640,11 @@ module MB
 
         # The next upstream source that is not a Tee branch.
         attr_reader :original_source
+
+        # Whose the source is: the container that was being built as it was made
+        # (Tee.building), or nil for the Session's: whatever thread or block made
+        # it, and whoever reads it first.
+        def owner = @original_source.instance_variable_get(:@made_in)
 
         # The branches from the Tee (see GraphNode#tee).
         attr_reader :branches

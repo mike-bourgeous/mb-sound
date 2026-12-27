@@ -515,6 +515,9 @@ module MB
 
           attr_reader :synth, :frame_here
 
+          # The Synth::Voice it is.
+          attr_reader :voice
+
           def index = @voice.index
 
           # [the node old synth +o+'s voice held, the one +n+'s holds] for each
@@ -753,7 +756,9 @@ module MB
           # +given+ as a node in +holder+: a PerVoice's own there, listening to
           # the nodes in it that the Session has for all of them (#outside).
           def self.of(given, holder)
-            given.is_a?(PerVoice) ? given.build(holder.notes) { |n| holder.session_here.listener(n) } : given
+            return given unless given.is_a?(PerVoice)
+
+            GraphNode::Tee.building(holder.voice) { given.build(holder.notes) { |n| holder.session_here.listener(n) } }
           end
 
           # The PerVoice of a source named by a Symbol (`:velocity`).

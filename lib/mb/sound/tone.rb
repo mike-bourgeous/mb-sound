@@ -2591,7 +2591,7 @@ module MB
       # Tee, plan membership) and running state cleared, inputs re-branched,
       # seeds derived from the original's.
       def reset_band_copy(index)
-        GraphNode::IvarPreset.ivars_for(self.class).each { |iv| instance_variable_set(iv, nil) }
+        GraphNode::IvarPreset.ivars_for(self.class).each { |iv| instance_variable_set(iv, nil) unless iv == :@made_in }
         instance_variables.each do |iv|
           v = instance_variable_get(iv)
           case v

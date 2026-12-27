@@ -973,7 +973,7 @@ module MB
         v.quiet_check = -> { voice.quiet && (!cells? || voice.cell_quiet?) }
         v.level_check = -> { voice.peak }
         graph = Synth.with_lane(idx, count) {
-          MB::Sound.with_seed(@seed + idx) { block.call(v, idx) }
+          GraphNode::Tee.building(voice) { MB::Sound.with_seed(@seed + idx) { block.call(v, idx) } }
         }
         voice.spread = Synth.count_read?
         voice.built_for = count

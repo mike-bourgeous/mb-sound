@@ -118,11 +118,12 @@ module MB
       # ChannelDispatch and ChannelGroup).
       attr_accessor :channel_group
 
-      # Set lazily by GraphNode's modules and the plan layer (see IvarPreset).
+      # Set lazily by GraphNode's modules and the plan layer (see IvarPreset);
+      # @made_in as the node is made (see Tee#owner).
       IvarPreset.declare(
         self,
         :@node_type_name, :@graph_node_name, :@named, :@carried_meta, :@graph_recipe, :@graph_bundle, :@graph_io_document,
-        :@channel_group, :@internal_tee, :@feedback_sources, :@handled_spies,
+        :@channel_group, :@internal_tee, :@made_in, :@feedback_sources, :@handled_spies,
         :@plan_bypass, :@plan_installations, :@plan_member, :@plan_region,
         :@plan_observed, :@plan_kept, :@plan_restart, :@plan_excluded
       )

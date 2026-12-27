@@ -60,6 +60,10 @@ module MB
         module Init
           def initialize(...)
             IvarPreset.preset(self)
+            # (whose it is: Tee#owner)
+            if (container = Thread.current[:mb_sound_building])
+              @made_in = container
+            end
             super
           end
         end

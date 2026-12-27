@@ -16,7 +16,7 @@ module MB
           :@stream, :@notes, :@reader, :@start_cursor, :@buf, :@steady, :@steady_value, :@steady_others, :@slots, :@smoother, :@jumps,
           :@step, :@step_count, :@step_rate, :@rate_r, :@outs, :@bufs,
           :@node_type_name, :@graph_node_name, :@named, :@graph_recipe, :@graph_io_document, :@channel_group,
-          :@feedback_sources, :@internal_tee, :@handled_spies, :@curve, :@gm_time,
+          :@feedback_sources, :@internal_tee, :@made_in, :@handled_spies, :@curve, :@gm_time,
           :@delay, :@delay_buf, :@time_node, :@time_buf, :@time_held, :@spec, :@first_fill, :@uniform, :@render_offset, :@segment_start, :@adding, :@from,
           :@glide_bufs, # (scratch, see Glide#fill)
           :@curves, # (Glide's list of curves, fixed)
