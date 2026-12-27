@@ -75,7 +75,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `ease/shape_curve(curve, range:, edges:, ...)` Shapes this signal through a tweening curve
 - `aease/ashape_curve(curve, ...)` The plain (exact) version of #ease, for control signals
 - `shape_db(points, negative:, interpolation:, ...)` Shapes every sample through a transfer curve drawn in dB (DbShaper)
-- `ashape_db(points, ...)` The plain (exact, aliasing) version of #shape_db, for control signals
+- `ashape_db(points, ...)` The plain (exact) version of #shape_db, for control signals
 - `chebyshev(*amounts, ...)` Waveshaping by harmonic amounts (Chebyshev polynomials)
 - `sample_hold/sah(trigger, range:, seed:)` Samples and holds this node at each rising edge of trigger (SampleHold)
 - `torn_woofer/blown_speaker(preset, seed:, only:, ...)` A damaged speaker whose cone motion drives flaps, rub, pops (TornWoofer)
@@ -138,7 +138,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 ### Time, length, and units
 
 - `until/for(length)` Returns a node that plays this node for length, then ends, cutting it off
-- `clocked(clock)` Puts a tween on a clock: a tempo, a ratio, seconds, or a named clock
+- `clocked(clock)` Puts a tween on a clock: tempo, ratio, seconds, or name
 - `and_then(*sources)` Plays sources (other graph nodes) after this node runs out of data
 - `ringdown` Plays this node, then silence forever so effects ring out (Ringdown)
 - `sounding(hold:, fade:)` A gate that is 1 while this node makes sound (GraphNode::Sounding)

@@ -48,8 +48,8 @@ module MB
           @internal_tee.add_branch
         end
 
-        # Puts a tween on a clock: a tempo, a ratio, seconds, or a named clock
-        # (Sequence::Clocked).
+        # Puts a tween on a clock: tempo, ratio, seconds, or name.
+        # (See Sequence::Clocked.)
         #
         # It takes what a clip's `clocked` takes; nil is back on the song.  A
         # length of seconds (and a clock that is one) is from the first value to
