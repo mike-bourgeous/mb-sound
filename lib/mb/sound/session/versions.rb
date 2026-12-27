@@ -286,7 +286,7 @@ module MB
 
         # The gain of a graph that starts as +name+ (Player#trim), or nil: each
         # one of the version that is turned down has it while the two are compared
-        # (`stop`, `resume`, and `bg` too).
+        # (`stop`, `resume`, and `bg` of a track too).
         def version_trim(name, input)
           t = @version_trims[name] or return nil
           return nil if input.equal?(t.other)
@@ -301,7 +301,8 @@ module MB
           @version_trims.delete(name)
           db = match && louder ? louder * (side == :before ? -1 : 1) : 0
           return unless db < 0
-          here = @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? }&.input }
+          # (or the graph that `resume` would bring back)
+          here = @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? }&.input || @stopped[name]&.input }
           goes = step.changes.select { |c| player_change_of?(c, name) }.min_by(&:seq)
           rev = step.extras.find { |p, *| p.is_a?(TrackBack) }&.[](1)&.build_rev
           @version_trims[name] = Trim.new(gain: 10**(db / 20.0), input: goes && player_input(goes.before), rev: rev, other: here)

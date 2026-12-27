@@ -377,6 +377,18 @@ RSpec.describe(MB::Sound::Session::Versions, :aggregate_failures) do
     expect(level(0.5)).to be > quiet + 9
   end
 
+  it 'leaves the quieter version as it is where a flip while it was stopped is for the other' do
+    two("track(:lead, #{held}) { |c| #{dark} }", "track(:lead) { |c| (#{dark}) * 0.25 }")
+    4.times { type('compare :lead, :before, match: true', 1) }
+    quiet = level(0.5)
+    type('stop :lead', 1)
+    expect(type('compare :lead, :before', 1)).to include('BEFORE is heard')
+    type('resume :lead', 1)
+    expect(level(0.5)).to be_within(3).of(quiet)
+    type('bg :lead', 1)
+    expect(level(0.5)).to be_within(3).of(quiet)
+  end
+
   it "doesn't take what had the name before for this sound" do
     two("track(:lead, #{held}) { |c| #{dark} }", "track(:lead) { |c| #{light} }")
     type('compare :lead, :before')
