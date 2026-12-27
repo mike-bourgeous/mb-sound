@@ -262,6 +262,36 @@ static inline void mb_clip_run_dithered(const struct clip_params *cp, const floa
 	*primedp = primed;
 }
 
+// Checks a shaper's state Array: its four numbers, and two more while a
+// display watches how hard the shaper is driven (GraphNode::Shaper#watch_drive):
+// the lowest and highest input since they were last read.
+static inline void mb_clip_check_state(VALUE state)
+{
+	Check_Type(state, T_ARRAY);
+	if (RARRAY_LEN(state) != 4 && RARRAY_LEN(state) != 6) {
+		rb_raise(rb_eArgError, "Shaper state must have four elements (six while its drive is watched)");
+	}
+}
+
+// Widens the range in elements 4 and 5 of a watched shaper's +state+ to
+// hold +in+ (before the shaper runs, which may be in place); nothing for an
+// unwatched one.
+static inline void mb_clip_watch(VALUE state, const float *in, size_t length)
+{
+	if (RARRAY_LEN(state) != 6) {
+		return;
+	}
+
+	double lo = NUM2DBL(rb_ary_entry(state, 4)), hi = NUM2DBL(rb_ary_entry(state, 5));
+	for (size_t i = 0; i < length; i++) {
+		double x = in[i];
+		lo = x < lo ? x : lo;
+		hi = x > hi ? x : hi;
+	}
+	rb_ary_store(state, 4, rb_float_new(lo));
+	rb_ary_store(state, 5, rb_float_new(hi));
+}
+
 // The shaper loop without dither.
 static inline void mb_clip_run(const struct clip_params *cp, const float *in, float *out, size_t length, _Bool aa,
 		double *x1p, double *ap_x1p, double *ap_y1p, _Bool *primedp)

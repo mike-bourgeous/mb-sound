@@ -208,4 +208,60 @@ RSpec.describe(MB::Sound::Shaper) do
       expect(1.constant.asoftclip.to_s).to include('asoftclip')
     end
   end
+
+  # (ui-waves-2: the live preview's mark, UI::WaveView::ShaperDisplay)
+  describe 'its watched drive', :aggregate_failures do
+    it 'is the lowest and highest input since it was read, planned, unplanned, in the mirror, and in a loop' do
+      noise = -> { MB::Sound::Tone.new(wave_type: :sine, frequency: 1000).at(2.5) }
+      {
+        softclip: ->(x) { x.softclip(0.25, 0.8) }, asoftclip: ->(x) { x.asoftclip(0.25, 0.8) }, clip: ->(x) { x.clip(-0.2, 0.7) },
+        dithered: ->(x) { x.quantize(0.1, dither: 0.5, seed: 3) },
+      }.each do |what, build|
+        [false, true].each do |planned|
+          plain, seen = 2.times.map { build.(noise.()) }
+          seen.watch_drive(true)
+          [plain, seen].each { |g| MB::Sound::Plan.install(g) } if planned
+          same = 4.times.all? { plain.sample(300) == seen.sample(300) }
+          expect(same).to eq(true), "#{what} changed (planned: #{planned})"
+          expect([seen.take_drive(0), seen.take_drive(1)]).to match([be_within(0.03).of(-2.5), be_within(0.03).of(2.5)]), "#{what} planned: #{planned}"
+          expect([seen.take_drive(0), seen.take_drive(1)]).to eq([0.0, 0.0])
+          seen.watch_drive(false)
+          expect(seen.take_drive(1).nan?).to eq(true)
+          expect(plain.sample(300)).to eq(seen.sample(300))
+        end
+      end
+    end
+
+    it 'is the same from the kernel and its mirror, bad numbers left out' do
+      x = Numo::SFloat.cast([0.1, -3.0, Float::NAN, 2.0])
+      c = [0.0, 0.0, 0.0, 0, -0.5, 0.0]
+      r = c.dup
+      MB::Sound::FastClip.shape(x.dup, :softclip, 0.25, 1.0, false, c)
+      MB::Sound::Shaper.shape_ruby(x.dup, :softclip, 0.25, 1.0, false, r)
+      expect(c).to eq([0.0, 0.0, 0.0, 0, -3.0, 2.0])
+      expect(r).to eq(c)
+      expect { MB::Sound::FastClip.shape(x.dup, :softclip, 0.25, 1.0, true, [0.0] * 5) }.to raise_error(ArgumentError, /four elements/)
+    end
+
+    it 'is seen inside a feedback loop, which sounds the same' do
+      shaper = nil
+      build = -> { 110.hz.saw.at(0.5).feedback { |fb, x| x + (shaper = (fb.delay(0.01) * 1.5).softclip(0.25, 0.8)) * 0.6 } }
+      a = build.()
+      b = build.()
+      shaper.watch_drive(true)
+      expect(6.times.all? { a.sample(256) == b.sample(256) }).to eq(true)
+      expect(shaper.take_drive(1)).to be > 0.1
+    end
+
+    it 'stays out of a snapshot, and stays on through a restore' do
+      q = 100.hz.sine.quantize(0.1, dither: 0.5, seed: 1)
+      snap = q.plan_snapshot
+      q.watch_drive(true)
+      q.sample(128)
+      expect(q.plan_snapshot.length).to eq(snap.length)
+      q.plan_restore(snap)
+      q.sample(128)
+      expect(q.take_drive(1)).to be > 0.1
+    end
+  end
 end

@@ -165,13 +165,16 @@ module MB
       # the block gives the noise to add for input +x+ at index +i+.
       def self.run_ruby(data, cp, antialias, state)
         x1, ap_x1, ap_y1, primed = Finite.state!(state)
+        raise ArgumentError, 'Shaper state must have four elements (six while its drive is watched)' unless [4, 6].include?(state.length)
         primed = primed != 0
         fx1 = antialias && primed ? f(cp, x1) : 0.0
         lo = cp[:lo]
         hi = cp[:hi]
 
         out = Numo::SFloat.zeros(data.length)
-        Numo::SFloat.cast(data).to_a.each_with_index do |x, i|
+        input = Numo::SFloat.cast(data).to_a
+        state[4, 2] = [state[4], state[5], *input.reject(&:nan?)].minmax if state.length == 6 # (mb_clip_watch)
+        input.each_with_index do |x, i|
           unless antialias
             out[i] = f(cp, x)
             next
@@ -210,7 +213,7 @@ module MB
           out[i] = limit(dry + g + (w - 1.0) * (dry - m), lo, hi)
         end
 
-        state.replace([x1, ap_x1, ap_y1, 1]) if antialias && data.length > 0
+        state[0, 4] = [x1, ap_x1, ap_y1, 1] if antialias && data.length > 0
         Kernels.inplace_result(data, out)
       end
       private_class_method :run_ruby
