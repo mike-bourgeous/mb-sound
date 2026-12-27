@@ -344,8 +344,8 @@ module MB
         # and products: MIDI::Param::Graph), counted from +time+, so
         # #value_at can answer any position exactly (beats-timing-1).
         # +knobs+ are the knobs that the source reads (#follows_me?).
-        # +glide+ is how many frames (or a Sequence::BarMove) it takes to go over to the source from
-        # +from+ (the knob's value as it starts, unless given), in the knob's
+        # +glide+ is how many frames (or a Sequence::BarMove) it takes to go
+        # over to the source from +from+ (the knob's value as it starts, unless given), in the knob's
         # scale and along +curve+ (nil: evenly); +gate+ is how far it is,
         # and +last+ where it goes if the source ends on the way.
         Follow = Struct.new(:start, :source, :map, :timeline_nodes, :label, :time, :pure, :knobs, :glide, :from, :curve, :gate, :last)
