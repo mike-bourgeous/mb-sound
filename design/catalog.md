@@ -73,7 +73,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `decimate/crush_rate/srr(rate, jitter:, seed:, ...)` Sample-rate reduction to rate Hz, aliasing on purpose (GraphNode::Decimator)
 - `crush/bitcrush(bits:, rate:, ...)` A bitcrusher: fewer bits and a lower sample rate (GraphNode::Crusher)
 - `ease/shape_curve(curve, range:, edges:, ...)` Shapes this signal through a tweening curve
-- `aease/ashape_curve(curve, ...)` The plain (exact, aliasing) version of #ease, for control signals
+- `aease/ashape_curve(curve, ...)` The plain (exact) version of #ease, for control signals; it aliases
 - `shape_db(points, negative:, interpolation:, ...)` Shapes every sample through a transfer curve drawn in dB (DbShaper)
 - `ashape_db(points, ...)` The plain (exact, aliasing) version of #shape_db, for control signals
 - `chebyshev(*amounts, ...)` Waveshaping by harmonic amounts (Chebyshev polynomials)
@@ -198,7 +198,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `:wavetables` Wavetables and shape morphs: wavetable_of .harmonics
 - `:unison` Unison and supersaws: .unison .swarm
 - `:envelopes` Envelopes and curves: adsr env amp_env filter_env fm_env sq80_env tween bounce_hits
-- `:curves` Curves: named, and drawn by their points
+- `:curves` Curves
 - `:filters` Filters: per_harmonic
 - `:effects` Effects
 - `:dynamics` Dynamics

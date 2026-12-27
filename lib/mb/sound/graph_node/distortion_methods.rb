@@ -82,7 +82,7 @@ module MB
         end
         alias shape_curve ease
 
-        # The plain (exact, aliasing) version of #ease, for control signals.
+        # The plain (exact) version of #ease, for control signals; it aliases.
         def aease(curve = :smoothstep, **options)
           ease(curve, **options, antialias: false)
         end

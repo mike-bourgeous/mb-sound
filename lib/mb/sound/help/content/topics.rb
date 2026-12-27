@@ -375,7 +375,7 @@ module MB
       end
     end
 
-    Help.topic :curves, 'Curves: named, and drawn by their points', group: :sound do
+    Help.topic :curves, 'Curves', group: :sound do
       about <<~TEXT
         A curve is a way from one place to another.  Named ones go from 0
         to 1: `Curve[:smooth]`, `Curve[:elastic, overshoot: 0.4]`,
