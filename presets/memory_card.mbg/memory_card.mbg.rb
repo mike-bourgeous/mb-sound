@@ -30,8 +30,8 @@ clip6 = seq(Rest).n8
 clip7 = seq(As2, key: :d).n8 & seq(D3, key: :d).n8 & seq(F3, key: :d).n8 & seq(G3, key: :d).n8
 clip8 = seq(Rest).n8
 keys = (clip2 * 3 | clip | clip2 * 2 | seq(C3, key: :d).n4 & seq(E3, key: :d).n4 & seq(F3, key: :d).n4 & seq(A3, key: :d).n4 | clip2 * 3 | clip.legato(0.9) | clip2 * 4 | (clip4 * 3 | clip3 | clip4 * 2 | seq(C3, key: :d).n4 & seq(D3, key: :d).n4 & seq(F3, key: :d).n4 & seq(A3, key: :d).n4 | clip4 * 3 | clip3.legato(0.9) | clip4 * 4) | (clip6 * 3 | clip5 | clip6 * 2 | seq(C3, key: :d).n4 & seq(E3, key: :d).n4 & seq(G3, key: :d).n4 & seq(A3, key: :d).n4 | clip6 * 3 | clip5.legato(0.9) | clip6 * 4) | (clip8 * 3 | clip7 | clip8 * 2 | seq(As2, key: :d).n4 & seq(D3, key: :d).n4 & seq(F3, key: :d).n4 & seq(G3, key: :d).n4 | clip8 * 3 | clip7.legato(0.9) | clip8 * 4)).loop(align: :launch).named(:keys)
-sub = seq(D2.n2.d, D2.n8, C2.n8, D2.n1, As1.n2.d, As1.n8, C2.n8, As1.n2, F1.n2, A1.n2.d, A1.n8, C2.n8, A1.n2, G1.n4, A1.n4, C2.n2.d, C2.n8, D2.n8, C2.n2, E2.n4, G1.n4, key: :d).loop(align: :launch).named(:sub)
-roots = seq(D2, D2, As1, As1, A1, A1, C2, C2, key: :d).n1.loop(align: :launch).named(:roots)
+sub = seq(D2.n2.d, D2.n8, C2.n8, D2.n1, As1.n2.d, As1.n8, C2.n8, As1.n2, F1.n2, A1.n2.d, A1.n8, C2.n8, A1.n2, G1.n4, A1.n4, C2.n2.d, C2.n8, D2.n8, C2.n2, E2.n4, G1.n4, key: :d).legato(1).loop(align: :launch).named(:sub)
+roots = seq(D2, D2, As1, As1, A1, A1, C2, C2, key: :d).n1.legato(1).loop(align: :launch).named(:roots)
 lead = seq(A4.n4.d, G4.n8, F4.n4, D4.n4, E4.n2.d, Rest.n4, F4.n4.d, E4.n8, D4.n4, C4.n4, D4.n1, A4.n4.d, C5.n8, A4.n4, G4.n4, F4.n2, E4.n4, D4.n4, E4.n4.d, F4.n8, G4.n4, A4.n4, A4.n1, key: :d).loop(align: :launch).named(:lead)
 bar = seq(Rest).n1.loop(align: :launch).named(:bar)
 kit = grid(16, ride: "6.4.6.4.6.4.6.4.", maracas: "................", crash: "................")
@@ -54,19 +54,19 @@ track(:perc) { |kit|
 }
 track(:sub, level: 0.3) { |clip|
   synth(clip, voices: 1) { |v|
-    p = v.hz.glide(0.05, legato: true)
-    (p.sine.free(true) + p.transpose(12).sine.free(true) * 0.15) * v.env(0.006, 0.2, 0.85, 0.12, gm: false).legato
+    p = v.hz.glide(0.05)
+    (p.sine.free(true) + p.transpose(12).sine.free(true) * 0.15) * v.env(0.006, 0.2, 0.85, 0.12, gm: false)
   }
 }
 track(:reese, level: 0.32) { |clip|
   synth(clip, voices: 1, seed: drawn_seed(827948490035658087)) { |v|
-    p = v.hz.glide(0.06, legato: true)
+    p = v.hz.glide(0.06)
     saws = p.unison(2, detune: 16.cents, phase: 0.0) { |c, _i|
       c.saw.free(true)
     }
     breath = 1.bar.hz.transpose(-12).lfo.at(260..700)
     body = saws.lp4(breath, resonance: 0.2)
-    (body * 0.9 + p.sine.free(true) * 0.6) * v.env(0.02, 0.3, 0.9, 0.15, gm: false).legato
+    (body * 0.9 + p.sine.free(true) * 0.6) * v.env(0.02, 0.3, 0.9, 0.15, gm: false)
   }.softclip(0.5, 0.95)
 }
 track(:keys, level: 0.853574116818683) { |clip|
@@ -92,7 +92,7 @@ track(:pad, level: 0.085) { |clip|
 }
 track(:lead, level: 0.17) { |clip|
   synth(clip, voices: 1, seed: drawn_seed(3460373255228701271)) { |v|
-    p = v.hz.glide(0.04, legato: true).vibrato(5.2, depth: 15.cents, delay: 0.25)
+    p = v.hz.glide(0.04).vibrato(5.2, depth: 15.cents, delay: 0.25)
     air = noise.filter(:bandpass, cutoff: 2600, quality: 1.2) * 0.05
     (p.triangle.free(true) * 0.6 + p.sine.free(true) * 0.5 + air) * v.env(0.04, 0.3, 0.8, 0.25, gm: false)
   }.delay(1.n8.dotted, feedback: 0.35, wet: space, dry: 1).reverb(:hall, mix: 0.25)

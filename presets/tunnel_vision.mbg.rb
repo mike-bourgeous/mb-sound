@@ -17,8 +17,8 @@ knob :lift, (0.0..1.0).at(1.0)
 bpm 174
 key :f, :minor
 master_gain 1.0
-riff = seq(F1, Tie, Tie, Tie, Tie, Tie, Rest, F1, Tie, Rest, Gs1, Tie, F1, Tie, Rest, Rest, F1, Tie, Tie, Tie, Tie, Tie, Rest, C2, Tie, Rest, As1, Tie, Gs1, Tie, Ds1, Tie, key: :f).n16.loop(align: :launch).named(:riff)
-neuro = seq(F1, Rest, F1, F1, Rest, F1, Rest, F1, Tie, Rest, Gs1, Rest, F1, F1, Rest, Ds1, F1, Rest, F1, F1, Rest, F1, Rest, C2, Tie, Rest, As1, Gs1, Rest, Gs1, Ds1, Tie, key: :f).n16.loop(align: :launch).named(:neuro)
+riff = seq(F1, Tie, Tie, Tie, Tie, Tie, Rest, F1, Tie, Rest, Gs1, Tie, F1, Tie, Rest, Rest, F1, Tie, Tie, Tie, Tie, Tie, Rest, C2, Tie, Rest, As1, Tie, Gs1, Tie, Ds1, Tie, key: :f).n16.legato(1).loop(align: :launch).named(:riff)
+neuro = seq(F1, Rest, F1, F1, Rest, F1, Rest, F1, Tie, Rest, Gs1, Rest, F1, F1, Rest, Ds1, F1, Rest, F1, F1, Rest, F1, Rest, C2, Tie, Rest, As1, Gs1, Rest, Gs1, Ds1, Tie, key: :f).n16.legato(1).loop(align: :launch).named(:neuro)
 pad = seq(F2.n1, Cs2.n1, As1.n1, C2.n1, key: :f).bake(chord(0, 7, 15, 19, 26)).legato(0.97).loop(align: :launch).named(:pad)
 pluck = seq(C5, Gs4, F4, Ds5, Rest, C5, Gs4, G4, key: :f).n8.ghost_chords(1, 6, 4, 5, scale: scale(:minor, F4)).loop(align: :launch).named(:pluck)
 boom = seq(F1, Rest, Rest, Rest, Rest, Rest, Rest, Rest, key: :f).n1.loop(align: :launch).named(:boom)
@@ -68,34 +68,34 @@ track(:drums, send: { hall: -24.db }) { |kit|
 }
 track(:reese, send: { hall: 0.1 }) { |clip|
   synth(clip, voices: 1, seed: drawn_seed(827948490035658087)) { |v|
-    pitch = v.hz.glide(0.035, legato: true)
+    pitch = v.hz.glide(0.035)
     saws = pitch.unison(6, detune: 0.32, spread: 0.5) { |p, _i|
       p.saw
     }
     lfo = 2 ** v.lfo(2.bars, shape: :sine, depth: 0.8)
-    amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato(:touching)
+    amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false)
     reese = (saws.filter(:lowpass, cutoff: cut * lfo, resonance: 0.25, slope: 24) * 2.2).softclip(0.35, 0.95) * amp
     reese.filter(:highpass, cutoff: 150, quality: 0.7).filter(:highpass, cutoff: 150, quality: 0.7)
   }.duck(:drums, only: :kick, amount: -8.db, release: 1.n16)
 }
 track(:sub, level: 0.5) { |clip|
   synth(clip, voices: 1) { |v|
-    pitch = v.hz.glide(0.035, legato: true)
-    env = v.env(0.003, 0.3, 0.9, 0.05, gm: false).legato(:touching)
+    pitch = v.hz.glide(0.035)
+    env = v.env(0.003, 0.3, 0.9, 0.05, gm: false)
     upper = pitch.transpose(12).sine * 0.2 + pitch.transpose(19.019550008653873).sine * 0.1
     ((pitch.sine * env).filter(:lowpass, cutoff: 110, quality: 0.7) + upper * env) * 0.9759000729485331
   }.duck(:drums, only: :kick, amount: -12.db, release: 1.n16)
 }
 track(:neuro, send: { hall: 0.1 }, level: 0.85) { |clip|
   synth(clip, voices: 1, seed: drawn_seed(2691271404617651954)) { |v|
-    pitch = v.hz.glide(0.02, legato: true)
+    pitch = v.hz.glide(0.02)
     sig = pitch.unison(3, detune: 0.18) { |p, _i|
       p.saw
     }
     src = sig + pitch.transpose(12).square * 0.4
     lfo = v.lfo(1.n16, shape: :square, depth: 1.3)
     jump = 2 ** lfo
-    env = v.env(0.002, 0.12, 0.6, 0.04, gm: false).legato(:touching)
+    env = v.env(0.002, 0.12, 0.6, 0.04, gm: false)
     ladder = src.diode(600 * jump * 2 ** (env * 2), resonance: 0.55)
     ratio = (env * 4 + lfo * 1.5 + 3.5).aclip(2, 9)
     buzz = (pitch.pulse(0.3) + 1) * 0.5

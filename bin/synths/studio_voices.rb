@@ -448,7 +448,7 @@ module MB::Sound
       build: ->(v, k) {
         front = (v.env(0, 0.034, 0, 0.001, gm: false, curve: :linear).no_velocity * 100).aclip(0, 1)
         depth = k[:vibrato] * v.env(0.35, 0, 1, 0.1, gm: false).no_velocity + v.mod * 0.5
-        f = v.hz.glide(k[:glide], legato: true).transpose(front * k[:flick]).vibrato(6.5, depth: depth)
+        f = v.hz.glide(k[:glide]).transpose(front * k[:flick]).vibrato(6.5, depth: depth)
         steps = v.env(0.001, k[:decay], 0.35, 0.05, gm: false).aquantize(1.0 / 15).smooth(0.001)
         pulse = f.pwm(k[:duty] - (v.velocity - 0.75) * 0.1).square.free
         # (allpasses: they move the harmonics' phases, not their levels)

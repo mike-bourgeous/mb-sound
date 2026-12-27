@@ -306,7 +306,7 @@ module MB::Sound
       build: ->(v, k) {
         # (straight: a curved fall spent most of its semitones in 20 ms, a chirp)
         dive = v.env(0, k[:fall], 0, 0.05, gm: false, curve: :linear).no_velocity * k[:dive]
-        f = v.hz.glide(k[:glide], legato: true).transpose(dive)
+        f = v.hz.glide(k[:glide]).transpose(dive)
         rate = v.mod.around(3.7.hz, 1.5.oct)
         depth = k[:swirl] * 0.42
         upper = f.square.pwm(rate.tone.sine.lfo * depth + 0.5).free
@@ -314,7 +314,7 @@ module MB::Sound
         oscs = (upper + lower) * 0.8 + f.transpose(0.11).saw.free * 0.7 + f.transpose(-24.05).square.free * 0.35
         shut = v.env(0, k[:fall] * 0.53, 0, 0.05, gm: false, curve: :linear).no_velocity * k[:dark] * -2.5
         (oscs * 0.35).lp4(shut.around(played_cutoff(v, k[:cutoff], keys: 0.3, wheel: 0), 1.oct), resonance: 0.12) *
-          v.env(k[:attack], 0.4, 0.85, k[:release], gm: false).legato(:touching)
+          v.env(k[:attack], 0.4, 0.85, k[:release], gm: false)
       },
       after: ->(out, _notes, _k) { out.filter(:highpass, cutoff: 90, quality: 0.7071).chorus(:juno2) },
     },
@@ -325,7 +325,7 @@ module MB::Sound
              'steady; one mono voice that slides between overlapping notes, the mod wheel a slow finger vibrato',
       tags: %i[bass mono round fretless warm],
       voices: 1,
-      level: 0.5278,
+      level: 0.3737, # (3 dB down since every note of a plain line plucks)
       knobs: {
         cutoff: [600.0, 60.0..5000.0, 'Lowpass cutoff in Hz at C4 before the pluck and the mwah'],
         mwah: [0.6, 0.0..1.0, 'The second opening: how far (0: a plain plucked bass)'],
@@ -335,13 +335,13 @@ module MB::Sound
         release: [0.12, 0.01..2.0, 'Release in seconds'],
       },
       build: ->(v, k) {
-        f = v.hz.glide(k[:glide], legato: true).vibrato(4.6, depth: v.mod * 0.35)
+        f = v.hz.glide(k[:glide]).vibrato(4.6, depth: v.mod * 0.35)
         pluck = v.env(0.001, 0.08, 0, 0.05, gm: false).no_velocity
         mwah = v.env(0.17, 0.55, 0.1, k[:release], gm: false, curve: [-24, 24, 24]).no_velocity # (a slow start: the pluck closes first)
         cut = mwah.around(pluck.around(played_cutoff(v, k[:cutoff], keys: 0.5, wheel: 0), 2.5.oct), k[:mwah] * 2.4, curve: :pitch)
         # (free: a note taking over a sounding one keeps the phase, no click)
         strings = (f.saw.free * 0.6 + f.triangle.free * 0.5).lp4(cut, resonance: k[:mwah] * 0.15)
-        (strings * (k[:mwah] * 0.25 + 1) + f.sine.free * k[:sub]) * v.env(0.004, k[:decay], 0.5, k[:release], gm: false).legato(:touching)
+        (strings * (k[:mwah] * 0.25 + 1) + f.sine.free * k[:sub]) * v.env(0.004, k[:decay], 0.5, k[:release], gm: false)
       },
     },
   }.freeze

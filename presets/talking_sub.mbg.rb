@@ -16,7 +16,7 @@ param :cutoff, (100.0..2000.0).at(420.0), description: "Lowpass cutoff in Hz"
 
 lfo = 4.bars.hz.lfo.at(0.1..1.0)
 synth(midi, voices: 1) { |v|
-  f = v.hz.glide(60.ms)
+  f = v.hz.glide(60.ms, retrigger: 0)
   grunt = v.env(0.004, 0.22, 0.3, 0.05)
   f.fm(f.transpose(19.019550008653873).at(90) * grunt + f.transpose(24).at(150) * lfo * grunt) * v.amp_env(attack, 0.1, 1.0, 0.1)
 }.filter(:lowpass, cutoff: cutoff).at(-3.1.db)

@@ -186,7 +186,7 @@ module MB::Sound
     # settles onto the fret instead of jumping)
     glide_time = hammer ? hammer_glide : glide
     glide_time = glide_time.to_f if glide_time.is_a?(MB::Sound::Length)
-    freq = glide_time > 0 ? v.hz.glide(glide_time, legato: true).freq : v.freq
+    freq = glide_time > 0 ? v.hz.glide(glide_time).freq : v.freq
     period = glide_time > 0 ? 1 / freq : v.period
 
     # How much of the clean voice (0 = bright, 1 = clean): a number, or a
@@ -323,7 +323,7 @@ module MB::Sound
       attack = mix.is_a?(Numeric) ? 1 + mix : mix + 1
     end
     env = pluck_output_env(v, release: release, attack: attack, attack_shape: attack_shape, delay: mix, period: period)
-    env = env.legato(hammer ? :touching : true) if hammer || glide > 0
+    env = env.legato if hammer || glide > 0
 
     # Makeup gain to the level of the other synth scripts (a plucked string
     # spends most of its time decaying)

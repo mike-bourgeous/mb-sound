@@ -14,11 +14,11 @@ param :glide, (0.0..0.5).at(0.06), description: "Legato glide in seconds (reese 
 param :release, (0.001..10.0).at(0.15), description: "Release in seconds (sub 0.12, reese 0.15, pad 1.8)"
 
 (synth(midi, voices: 1, seed: drawn_seed(900450186894289455)) { |v|
-  p = v.hz.glide(glide, legato: true)
+  p = v.hz.glide(glide)
   saws = p.unison(2, detune: 16.cents, phase: 0.0) { |c, _i|
     c.saw.free(true)
   }
   breath = 1.bar.hz.transpose(-12).lfo.at(260..700)
   body = saws.lp4(breath, resonance: 0.2)
-  (body * 0.9 + p.sine.free(true) * 0.6) * v.env(0.02, 0.3, 0.9, release, gm: false).legato
+  (body * 0.9 + p.sine.free(true) * 0.6) * v.env(0.02, 0.3, 0.9, release, gm: false)
 }.softclip(0.5, 0.95) * 0.32).at(6.2.db)

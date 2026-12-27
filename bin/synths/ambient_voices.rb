@@ -450,10 +450,10 @@ module MB::Sound
       level: 0.95,
       build: ->(v, k) {
         shake = (k[:vibrato] + ambient_lean(v) * 0.7) * v.env(1.1, 0, 1, 0.2, gm: false, curve: :swell).no_velocity
-        find = v.env(0, 0.13, 0, 0.05, gm: false).no_velocity.legato(:touching)
-        pitch = v.hz.glide(k[:glide], legato: true).transpose(find * k[:scoop] * -1).vibrato(4.6 - k[:blend] * 0.3, depth: shake)
+        find = v.env(0, 0.13, 0, 0.05, gm: false).no_velocity.legato
+        pitch = v.hz.glide(k[:glide]).transpose(find * k[:scoop] * -1).vibrato(4.6 - k[:blend] * 0.3, depth: shake)
         f = pitch.freq
-        blow = v.env(k[:attack], 0.5, 0.8, k[:release], gm: false).no_velocity.legato(:touching)
+        blow = v.env(k[:attack], 0.5, 0.8, k[:release], gm: false).no_velocity
         hard = 0.35 + 0.65 * v.velocity
         windy = k[:blend]
         flutter = 1 - drift(11, range: 0..0.3) * k[:breath] * windy

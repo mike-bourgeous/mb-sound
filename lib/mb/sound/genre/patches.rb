@@ -18,14 +18,10 @@ module MB
         # (Library::Former).
         OLD_LEVELS = { acid: -4.6 }.freeze
 
-        # ...and with its touching notes one long one (the same).
-        HELD_LEVELS = { acid: -5.3 }.freeze
-
         module_function
 
         # +node+ at patch +name+'s library level (LEVELS; OLD_LEVELS where it
-        # plays as it was: +old+; HELD_LEVELS where touching notes don't
-        # strike: Library::Former).
+        # plays as it was: +old+; Library::Former).
         def leveled(name, node, old: false)
           db = level(name, old: old)
           db ? node.at(db.db) : node
@@ -34,7 +30,7 @@ module MB
         # The level of #leveled in dB, or nil (also for the code Library::Source
         # prints, while it builds).
         def level(name, old: false)
-          (old && OLD_LEVELS[name]) || (Library::Former.held? && HELD_LEVELS[name]) || LEVELS[name]
+          (old && OLD_LEVELS[name]) || LEVELS[name]
         end
 
         # A noise riser that ignores its notes: a resonant bandpass sweeping
@@ -165,15 +161,15 @@ module MB
         def acid(source, cutoff: 300, reso: 0.6, env_mod: 3.0, glide: 0.06, drive: 1.5, gain: 3.0)
           old = Library::Former.old?
           out = MB::Sound.synth(source, voices: 1) { |v|
-            pitch = v.hz.glide(glide, legato: true) # only slides (~A2) glide
+            pitch = v.hz.glide(glide) # slides (~A2) and joined notes glide
             acc = v.accent # 1 on accented notes (!A2)
-            meg = v.acid_env # opens the filter on each note, faster on accents
+            meg = v.acid_env.retrigger # opens the filter, from zero on each note, faster on accents
             # accents in a row push the filter higher each time
             sweep = v.accent_sweep(meg, resonance: reso.respond_to?(:sample) ? 0.6 : reso)
             octaves = meg * (1 - acc * 0.5) * env_mod + sweep * (0.8 * 5.25)
             cut = ((2 ** octaves) * cutoff).clip(20, 16000)
             # the level: a slow fall, held through slides
-            veg = v.env(0.002, 3.5, 0.0, 0.008, sensitivity: 1.0..1.0, curve: [0, 30, 0], gm: false).legato
+            veg = v.env(0.002, 3.5, 0.0, 0.008, sensitivity: 1.0..1.0, curve: [0, 30, 0], gm: false).retrigger
             amp = veg * (acc * 0.36 + sweep * 0.112 + 0.55)
             # The resonance opens with the note and shuts with its gate, in
             # 2 ms (slides hold it), or the envelope's jump sweeps the
@@ -184,7 +180,7 @@ module MB
             # 2026-12-24).  The sweep falls through a long or slid accent,
             # and the ring with it.
             ring = old ? reso : (v.gate.smooth(2.ms) - 1 - acc * (1 - sweep) * 0.13).around(reso, 60.db)
-            (pitch.saw.diode(cut, resonance: ring, drive: drive, **(old ? { drive_mode: :input } : {})) * amp * gain).filter(:highpass, cutoff: 35, quality: 0.7).softclip(0.6, 0.95)
+            (pitch.saw.retrigger.diode(cut, resonance: ring, drive: drive, **(old ? { drive_mode: :input } : {})) * amp * gain).filter(:highpass, cutoff: 35, quality: 0.7).softclip(0.6, 0.95)
           }
           leveled(:acid, out, old: old)
         end
@@ -223,11 +219,11 @@ module MB
           gain = 1.0 + 1.2 * drive
           threshold = 0.9 - 0.55 * drive
           out = MB::Sound.synth(source, voices: 1) { |v|
-            pitch = v.hz.glide(0.035, legato: true)
+            pitch = v.hz.glide(0.035)
             # six saws, spread 0.32 semitones apart
             saws = pitch.unison(6, detune: 0.32, spread: 0.5) { |p, _i| p.saw }
             lfo = 2 ** v.lfo(2.bars, shape: :sine, depth: 0.8)
-            amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato(:touching)
+            amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato(false) # (every note strikes)
             ((saws.lp4(cutoff * lfo, resonance: 0.25) * gain).softclip(threshold, 0.95) * amp)
               .filter(:highpass, cutoff: 150, quality: 0.7).filter(:highpass, cutoff: 150, quality: 0.7)
           }

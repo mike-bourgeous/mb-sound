@@ -18,10 +18,10 @@ param :hold, (0.0..1.0).at(0.4), description: "Level kept while the key is held:
 param :glide, (0.0..0.5).at(0.04), description: "Glide between touching notes in seconds"
 param :echo, (0.0..0.9).at(0.25), description: "Level and length of the echo (0: dry)"
 
-synth(midi, voices: 1, legato: :touching) { |v|
-  f = v.hz.glide(glide, legato: true).vibrato(5.6, depth: (v.cc(1) + v.aftertouch).aclip(0, 1) * 0.6)
-  drop = v.env(0.0, 0.05, 0, 0.01, gm: false).no_velocity.legato
-  shape = (tone * v.env(0.001, 1.5, 0.6, 0.1, gm: false).sensitivity(0.4..1.2).legato).aclip(0, 1)
-  amp = v.env(0.002, decay, hold, 0.06, gm: false).sensitivity(0.4..1).legato
+synth(midi, voices: 1) { |v|
+  f = v.hz.glide(glide).vibrato(5.6, depth: (v.cc(1) + v.aftertouch).aclip(0, 1) * 0.6)
+  drop = v.env(0.0, 0.05, 0, 0.01, gm: false).no_velocity.legato(false)
+  shape = (tone * v.env(0.001, 1.5, 0.6, 0.1, gm: false).sensitivity(0.4..1.2).legato(false)).aclip(0, 1)
+  amp = v.env(0.002, decay, hold, 0.06, gm: false).sensitivity(0.4..1).legato(false)
   f.transpose(drop * blip).wavetable(wavetable_of(:sine, [1, 0.06, 0.3, 0, 0.12, 0, 0.05], [1, 0.12, 0.45, 0, 0.28, 0, 0.2, 0, 0.15, 0, 0.12, 0, 0.1], normalize: nil), scan: shape).free(true) * amp * 0.8
-}.ping_pong(3.n16, feedback: echo * 0.7, wet: echo * 0.8, spread: 0.7, low_cut: 300, high_cut: 4500).at(-0.6.db)
+}.ping_pong(3.n16, feedback: echo * 0.7, wet: echo * 0.8, spread: 0.7, low_cut: 300, high_cut: 4500).at(-2.6.db)

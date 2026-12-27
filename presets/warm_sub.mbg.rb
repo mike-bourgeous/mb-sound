@@ -17,9 +17,9 @@ param :glide, (0.0..0.5).at(0.05), description: "Glide in seconds into a note th
 param :attack, (0.002..0.5).at(0.006), description: "Attack in seconds"
 param :release, (0.01..2.0).at(0.08), description: "Release in seconds"
 
-synth(midi, voices: 1, legato: :touching) { |v|
-  f = v.hz.glide(glide, legato: true)
-  amp = v.amp_env(attack, 0.4, 0.9, release, gm: false).legato
+synth(midi, voices: 1) { |v|
+  f = v.hz.glide(glide)
+  amp = v.amp_env(attack, 0.4, 0.9, release, gm: false)
   rise = v.env(bloom, 0.9, 0.6, release, gm: false).no_velocity
   lean = (v.mod + v.aftertouch).aclip(0, 1)
   hum = (warmth * (v.velocity * 0.8 + 0.4) + lean * 0.6) * rise

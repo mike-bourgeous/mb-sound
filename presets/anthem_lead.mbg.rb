@@ -19,10 +19,10 @@ param :glide, (0.0..0.6).at(0.05), description: "Glide in seconds into a note th
 param :attack, (0.001..1.0).at(0.006), description: "Attack in seconds"
 param :release, (0.01..3.0).at(0.2), description: "Release in seconds"
 
-synth(midi, voices: 1, legato: :touching) { |v|
+synth(midi, voices: 1) { |v|
   scoop2 = v.env(0.0, 0.07, 0, 0.05, gm: false).no_velocity
   vibrato = (v.mod * 0.35 + 0.04) * v.env(0.5, 0, 1, 0.1, gm: false).no_velocity
-  f = v.hz.glide(glide, legato: true).vibrato(5.6, depth: vibrato).transpose(scoop2 * scoop * -1)
+  f = v.hz.glide(glide, retrigger: 0).vibrato(5.6, depth: vibrato).transpose(scoop2 * scoop * -1)
   core = f.saw + f.square * 0.4 + f.transpose(-12).square * 0.3
   sig = f.unison(6, detune: detune, spread: 1, detune_mode: :interp) { |p|
     p.saw

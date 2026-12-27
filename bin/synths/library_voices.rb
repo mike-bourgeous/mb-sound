@@ -176,12 +176,12 @@ module MB::Sound
       level: 0.55,
       dc_block: 20,
       build: ->(v, k) {
-        f = v.hz.glide(k[:glide], legato: true).vibrato(5.2, depth: 0.15)
+        f = v.hz.glide(k[:glide]).vibrato(5.2, depth: 0.15)
         # (every note restarts the sweep and the amplitude envelope, legato
         # or not; glide still slides between overlapping notes)
-        ratio = k[:sync] + k[:sweep] * v.env(0.0, k[:sweep_decay], 0, 0.1, gm: false).no_velocity
+        ratio = k[:sync] + k[:sweep] * v.env(0.0, k[:sweep_decay], 0, 0.1, gm: false).no_velocity.legato(false)
         saw = f.ramp.sync(ratio: ratio)
-        saw.lp4(k[:cutoff], resonance: 0.1) * v.env(0.004, 0.3, 0.85, 0.12, gm: false)
+        saw.lp4(k[:cutoff], resonance: 0.1) * v.env(0.004, 0.3, 0.85, 0.12, gm: false).legato(false)
       },
     },
 
@@ -270,10 +270,10 @@ module MB::Sound
       },
       level: 1.0,
       build: ->(v, k) {
-        f = v.hz.glide(k[:glide], legato: true)
+        f = v.hz.glide(k[:glide])
         osc = f.saw + f.transpose(0.09).saw + f.transpose(-12).square * 0.6
-        cut = k[:cutoff] * 2 ** ((v.number - 60) / 24.0 + k[:fenv] * v.env(0.003, k[:fdecay], 0.15, 0.2, gm: false).legato(:touching))
-        (osc * 0.35).lp4(cut.aclip(20, 18000), resonance: k[:reso]) * v.env(0.003, 0.4, 0.8, 0.15, gm: false).legato(:touching)
+        cut = k[:cutoff] * 2 ** ((v.number - 60) / 24.0 + k[:fenv] * v.env(0.003, k[:fdecay], 0.15, 0.2, gm: false))
+        (osc * 0.35).lp4(cut.aclip(20, 18000), resonance: k[:reso]) * v.env(0.003, 0.4, 0.8, 0.15, gm: false)
       },
     },
 
@@ -317,7 +317,7 @@ module MB::Sound
       level: 0.22,
       build: ->(v, k) {
         vib = k[:vibrato] * v.env(0.5, 0, 1, 0.1, gm: false).no_velocity
-        f = v.hz.glide(k[:glide], legato: true).vibrato(5.3, depth: vib)
+        f = v.hz.glide(k[:glide]).vibrato(5.3, depth: vib)
         puff = k[:hold] + (1 - k[:hold]) * v.env(0.005, 0.25, 0, 0.1, gm: false).no_velocity
         widths = LIBRARY_VOICE_BREATH_WIDTHS.map { |c| (1200 / Math.log(2) / c).round(2) }
         breath = noise.bandpass_series(f.freq, count: widths.length, quality: widths, normalize: true) * k[:breath] * puff

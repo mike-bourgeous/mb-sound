@@ -17,7 +17,7 @@ sig = 0.45 ** variant * 1.0
 sig2 = 1.7500000000000002 ** variant * 0.04
 sig3 = 1.2 ** variant * 0.25
 (synth(midi, voices: 1) { |v|
-  p = v.hz.glide(110.ms)
+  p = v.hz.glide(110.ms, retrigger: 0)
   osc = noise
   air = osc.filter(:highpass, cutoff: 1500)
   f = v.freq

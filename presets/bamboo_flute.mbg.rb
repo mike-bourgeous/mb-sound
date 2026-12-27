@@ -20,9 +20,9 @@ param :release, (0.02..4.0).at(0.35), description: "Release in seconds"
 param :glide, (0.0..1.0).at(0.09), description: "Slide between connected notes in seconds"
 
 synth(midi, voices: 1) { |v|
-  sig = v.hz.glide(glide, legato: true).transpose(v.env(0, 0.13, 0, 0.05, gm: false).no_velocity.legato * scoop * -1).vibrato(4.6 - blend * 0.3, depth: (vibrato + (v.mod + v.aftertouch).aclip(0, 1) * 0.7) * v.env(1.1, 0, 1, 0.2, gm: false, curve: :swell).no_velocity)
+  sig = v.hz.glide(glide).transpose(v.env(0, 0.13, 0, 0.05, gm: false).no_velocity.legato * scoop * -1).vibrato(4.6 - blend * 0.3, depth: (vibrato + (v.mod + v.aftertouch).aclip(0, 1) * 0.7) * v.env(1.1, 0, 1, 0.2, gm: false, curve: :swell).no_velocity)
   sig2 = sig.freq
-  env = v.env(attack, 0.5, 0.8, release, gm: false).no_velocity.legato
+  env = v.env(attack, 0.5, 0.8, release, gm: false).no_velocity
   sig3 = v.velocity
   sig4 = 0.35 + 0.65 * sig3
   sig5 = drift(11, range: 0..0.3)

@@ -65,7 +65,7 @@ module MB::Sound
 
   # The hook: one bar of A minor triad tones on a sixteenth grid, B as a
   # passing note (the melody reference's recipe).
-  VOCAL_HOOK = seq(A4, R, C5, A4, R, E5, R, C5, T, A4, R, B4, C5, R, E5, R).n16.loop
+  VOCAL_HOOK = seq(A4, R, C5, A4, R, E5, R, C5, T, A4, R, B4, C5, R, E5, R).n16.legato(1).loop
 
   # The bass hook: two bars of eighths in the bass octave, slower than
   # VOCAL_HOOK, with rests after three notes for the patch's pitch dives
@@ -73,7 +73,7 @@ module MB::Sound
   VOCAL_BASS_HOOK = seq(
     A1, A1, R, C2, A1, R, E2, T,
     A1, R, A1, C2, D2, C2, A1, R,
-  ).n8.loop
+  ).n8.legato(1).loop
 
   # Starts the song on the current session (live, or inside a render
   # block).  +first+ plays the first version (VOCAL_HOOK at A4 over a root
@@ -104,7 +104,7 @@ module MB::Sound
       # The talking bass: a sine sub on the same notes (the patch's 90 Hz
       # highpass leaves the fundamentals to it), an echo kept out of the low
       # end, a little hall; the hook's clip plays both, so swaps move both
-      sub = hook.synth(voices: 1) { |v| v.hz.glide(0.04, legato: true).sine * v.env(0.004, 0.3, 0.8, 0.08).legato(:touching) }
+      sub = hook.synth(voices: 1) { |v| v.hz.glide(0.04).sine * v.env(0.004, 0.3, 0.8, 0.08) }
       echo = lead.delay(1.n8.dotted, feedback: 0.3, wet: 1, dry: 0).filter(:highpass, cutoff: 400, quality: 0.7) * 0.2
       lead = (lead + echo).reverb(:hall, dry: 0.9, wet: -41.0.db, highpass: 250, output_channels: 2) * 0.56 + sub * 0.27
     else

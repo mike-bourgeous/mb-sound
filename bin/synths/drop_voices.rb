@@ -87,10 +87,10 @@ module MB::Sound
         release: [0.18, 0.02..2.0, 'Release in seconds'],
       },
       build: ->(midi, k) {
-        synth(midi, voices: 1, legato: :touching) { |v|
+        synth(midi, voices: 1) { |v|
           dip = v.env(0.0, 0.18, 0, 0.05, gm: false).legato.no_velocity
-          f = v.hz.glide(0.06, legato: true).transpose(dip * k[:bend] * -1)
-          amp = v.amp_env(0.008, 0.6, 0.85, k[:release], gm: false).legato
+          f = v.hz.glide(0.06).transpose(dip * k[:bend] * -1)
+          amp = v.amp_env(0.008, 0.6, 0.85, k[:release], gm: false)
           swell = v.env(k[:swell], 1.4, 0.5, 0.2, gm: false)
           lean = (v.mod + v.aftertouch).aclip(0, 1)
           horn = ->(p) { p.sine.free.pm((p.transpose(12).sine.free * 0.6 + p.saw.free * 1.1).radians) + p.saw.free * 0.6 }
@@ -133,9 +133,9 @@ module MB::Sound
         sub: [0.5, 0.0..1.0, 'Level of the clean sine under it'],
       },
       build: ->(midi, k) {
-        synth(midi, voices: 1, legato: :touching) { |v|
-          f = v.hz.glide(0.04, legato: true)
-          amp = v.amp_env(0.004, 0.3, 0.85, 0.07, gm: false).legato
+        synth(midi, voices: 1) { |v|
+          f = v.hz.glide(0.04)
+          amp = v.amp_env(0.004, 0.3, 0.85, 0.07, gm: false)
           move = v.env(k[:talk] * 0.4, k[:talk], 0.35, 0.1, gm: false)
           lean = (v.mod + v.aftertouch).aclip(0, 1)
           index = k[:growl] * (move + lean * 0.7)
@@ -169,9 +169,9 @@ module MB::Sound
         sub: [0.5, 0.0..1.0, 'Level of the clean sine under it'],
       },
       build: ->(midi, k) {
-        synth(midi, voices: 1, legato: :touching) { |v|
-          f = v.hz.glide(0.04, legato: true)
-          amp = v.amp_env(0.004, 0.3, 0.9, 0.06, gm: false).legato
+        synth(midi, voices: 1) { |v|
+          f = v.hz.glide(0.04)
+          amp = v.amp_env(0.004, 0.3, 0.9, 0.06, gm: false)
           speed = (v.mod * 3).round + 1
           wobble = v.lfo((0.25 / (k[:rate] * speed)).bars, shape: :sine, unipolar: true, sync: :key, phase: 0)
           l = f.transpose(0.07).saw.free + f.transpose(0.05).square.free * 0.5
@@ -197,9 +197,9 @@ module MB::Sound
         release: [0.08, 0.01..2.0, 'Release in seconds'],
       },
       build: ->(midi, k) {
-        synth(midi, voices: 1, legato: :touching) { |v|
-          f = v.hz.glide(k[:glide], legato: true)
-          amp = v.amp_env(k[:attack], 0.4, 0.9, k[:release], gm: false).legato
+        synth(midi, voices: 1) { |v|
+          f = v.hz.glide(k[:glide])
+          amp = v.amp_env(k[:attack], 0.4, 0.9, k[:release], gm: false)
           rise = v.env(k[:bloom], 0.9, 0.6, k[:release], gm: false).no_velocity
           lean = (v.mod + v.aftertouch).aclip(0, 1)
           hum = (k[:warmth] * (v.velocity * 0.8 + 0.4) + lean * 0.6) * rise
@@ -258,10 +258,10 @@ module MB::Sound
         release: [0.2, 0.01..3.0, 'Release in seconds'],
       },
       build: ->(midi, k) {
-        synth(midi, voices: 1, legato: :touching) { |v|
+        synth(midi, voices: 1) { |v|
           scoop = v.env(0.0, 0.07, 0, 0.05, gm: false).no_velocity
           vibrato = (v.mod * 0.35 + 0.04) * v.env(0.5, 0, 1, 0.1, gm: false).no_velocity
-          f = v.hz.glide(k[:glide], legato: true).vibrato(5.6, depth: vibrato).transpose(scoop * k[:scoop] * -1)
+          f = v.hz.glide(k[:glide], retrigger: 0).vibrato(5.6, depth: vibrato).transpose(scoop * k[:scoop] * -1)
           core = f.saw + f.square * 0.4 + f.transpose(-12).square * 0.3
           wall = f.unison(6, detune: k[:detune], spread: 1, detune_mode: :interp) { |p| p.saw } +
                  f.transpose(12).unison(2, detune: 0.12, spread: 1, detune_mode: :interp) { |p| p.saw } * 0.35
@@ -347,7 +347,7 @@ module MB::Sound
         synth(midi, voices: 1) { |v|
           swing = v.lfo(k[:rate] * 2 ** (v.mod * 3), shape: :triangle, sync: :key)
           turn = swing * (1 - k[:shape]) + (swing * 20).aclip(-1, 1) * k[:shape]
-          f = v.hz.glide(0.08).transpose(turn * k[:depth])
+          f = v.hz.glide(0.08, retrigger: 0).transpose(turn * k[:depth])
           cut = (k[:cutoff] * 2 ** (v.velocity * 1.5 - 1.1 + v.aftertouch * 2)).aclip(20, 18000)
           (f.square.free * 0.5 + f.triangle.free * 0.6).lp4(cut, resonance: 0.3).named('filter') * v.amp_env(0.004, 0.2, 0.9, k[:release], gm: false)
         }.ping_pong(3.n16, feedback: k[:echo], wet: k[:echo], low_cut: 350, high_cut: 2600)

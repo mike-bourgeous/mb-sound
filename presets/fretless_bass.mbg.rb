@@ -19,6 +19,6 @@ param :decay, (0.05..10.0).at(2.5), description: "Seconds a held note takes to s
 param :release, (0.01..2.0).at(0.12), description: "Release in seconds"
 
 synth(Notes.new(midi), voices: 1) { |v|
-  sig = v.hz.glide(glide, legato: true).vibrato(4.6, depth: v.mod * 0.35)
-  ((sig.saw.free(true) * 0.6 + sig.triangle.free(true) * 0.5).lp4(v.env(0.17, 0.55, 0.1, release, gm: false, curve: [-24, 24, 24]).no_velocity.around(v.env(0.001, 0.08, 0, 0.05, gm: false).no_velocity.around(v.aftertouch.around((v.velocity - 0.75).around(v.keytrack.around(cutoff, 0.5.oct), 2.0.oct), 1.5.oct), 2.5.oct), mwah * 2.4, curve: :pitch), resonance: mwah * 0.15) * (mwah * 0.25 + 1) + sig.sine.free(true) * sub) * v.env(0.004, decay, 0.5, release, gm: false).legato
-} * 0.5278
+  sig = v.hz.glide(glide).vibrato(4.6, depth: v.mod * 0.35)
+  ((sig.saw.free(true) * 0.6 + sig.triangle.free(true) * 0.5).lp4(v.env(0.17, 0.55, 0.1, release, gm: false, curve: [-24, 24, 24]).no_velocity.around(v.env(0.001, 0.08, 0, 0.05, gm: false).no_velocity.around(v.aftertouch.around((v.velocity - 0.75).around(v.keytrack.around(cutoff, 0.5.oct), 2.0.oct), 1.5.oct), 2.5.oct), mwah * 2.4, curve: :pitch), resonance: mwah * 0.15) * (mwah * 0.25 + 1) + sig.sine.free(true) * sub) * v.env(0.004, decay, 0.5, release, gm: false)
+} * 0.3737

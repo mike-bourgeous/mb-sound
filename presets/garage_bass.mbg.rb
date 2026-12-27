@@ -18,11 +18,11 @@ param :sub, (0.0..1.2).at(0.8), description: "Level of the clean sine under it"
 param :width, (0.0..1.0).at(0.4), description: "Stereo width above 150 Hz (the sine stays in the middle)"
 param :glide, (0.0..0.4).at(0.05), description: "Glide between touching notes in seconds"
 
-synth(midi, voices: 1, legato: :touching) { |v|
-  f = v.hz.glide(glide, legato: true)
+synth(midi, voices: 1) { |v|
+  f = v.hz.glide(glide)
   fall = v.env(0.003, sweep, 0, 0.08, gm: false).sensitivity(0.3..1)
   index = warp * (hold + (1 - hold) * fall) + (v.cc(1) + v.aftertouch).aclip(0, 1) * 3
-  amp = v.env(0.004, 0.5, 0.8, 0.06, gm: false).sensitivity(0.6..1).legato
+  amp = v.env(0.004, 0.5, 0.8, 0.06, gm: false).sensitivity(0.6..1)
   mids = channels(f.sine.free(true).pm((f.transpose(12.0).sine.free(true) * index).radians) + f.transpose(12).sine.free(true).pm((f.transpose(24.0).sine.free(true) * index * 0.5).radians) * 0.5, f.sine.free(true).pm((f.transpose(12.07).sine.free(true) * index).radians) + f.transpose(12).sine.free(true).pm((f.transpose(23.93).sine.free(true) * index * 0.5).radians) * 0.5).width(width).filter(:highpass, cutoff: 150, quality: 0.7).filter(:lowpass, cutoff: 5200, quality: 0.6)
   sub2 = f.sine.free(true) * sub * amp * 0.75
   (mids * amp * 1.1).softclip(0.35, 0.8) * 0.7 + channels(sub2, sub2)

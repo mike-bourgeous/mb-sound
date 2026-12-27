@@ -16,8 +16,8 @@ param :sweep, (0.0..8.0).at(5.554), description: "Octaves the mod wheel opens th
 param :glide, (0.001..1.0).at(0.035), description: "Glide time in seconds into a note that overlaps or touches the last one"
 
 notes = Notes.new(midi)
-synth(notes, voices: 1, seed: 7, legato: :touching) { |v|
-  v.hz.glide(glide, legato: true).unison(6, detune: 0.32, spread: 0.5) { |p, _i|
+synth(notes, voices: 1, seed: 7) { |v|
+  v.hz.glide(glide).unison(6, detune: 0.32, spread: 0.5) { |p, _i|
     p.saw
-  } * v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato
+  } * v.env(0.004, 0.25, 0.85, 0.06, gm: false)
 }.filter(:lowpass, cutoff: cutoff * 2 ** (sweep * notes.cc(1, default: 64, name: "Reese cutoff")), quality: 0.71).filter(:highpass, cutoff: 34.3, quality: 0.7).width(0.1).at(-3.7.db)

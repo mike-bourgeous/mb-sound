@@ -43,7 +43,7 @@
 #     n.accent                                    # 1 on accented notes, else 0
 #     meg = n.acid_env(decay: 1.3)                # the MEG (curve 30); accented notes decay in 0.52 s
 #     n.accent_sweep(meg, resonance: 0.7)         # accents build up: 0.57, 0.78, 0.86
-#     n.hz.glide(60.ms, legato: true).saw.diode(2 ** (meg * 3) * 250, resonance: 0.7, drive: 1.5)
+#     n.hz.glide(60.ms).saw.diode(2 ** (meg * 3) * 250, resonance: 0.7, drive: 1.5)
 
 require 'bundler/setup'
 require 'mb-sound'
@@ -71,11 +71,11 @@ module MB::Sound
     filter: :diode, drive: 1.5, glide: 0.06, sweep: true, env_curve: Notes::ACID_ENV_CURVE,
     accent_decay: Notes::ACID_ENV_ACCENT_DECAY, gain: ACID_GAIN
   )
-    pitch = n.hz.glide(glide, legato: true)
-    osc = wave.to_sym == :square ? pitch.square : pitch.saw
+    pitch = n.hz.glide(glide)
+    osc = (wave.to_sym == :square ? pitch.square : pitch.saw).retrigger
 
     acc = n.accent
-    meg = n.acid_env(decay: decay, accent_decay: accent_decay, curve: env_curve)
+    meg = n.acid_env(decay: decay, accent_decay: accent_decay, curve: env_curve).retrigger
     knob = reso.respond_to?(:sample) ? 0.6 : reso.to_f
     sw = sweep ? n.accent_sweep(meg, resonance: knob) : meg * acc
 
@@ -107,8 +107,9 @@ module MB::Sound
                else raise ArgumentError, "Unknown acid filter #{filter.inspect} (use :diode or :lp4)"
                end
 
-    # VEG: a gate-cut decay (slides keep it going); accents add level
-    veg = n.env(0.002, 3.5, 0.0, 0.008, sensitivity: 1.0..1.0, curve: [0, 30, 0], gm: false).legato
+    # VEG: a gate-cut decay (slides keep it going); accents add level.  Every
+    # other note starts from zero, the wave too (his pick, 2026-12-26)
+    veg = n.env(0.002, 3.5, 0.0, 0.008, sensitivity: 1.0..1.0, curve: [0, 30, 0], gm: false).retrigger
     amp = veg * (acc * (accent * 0.45) + sw * (accent * 0.14) + 0.55)
 
     # Makeup gain (+gain+; more pushes the clipper into distortion) into a
