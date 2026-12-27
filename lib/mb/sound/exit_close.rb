@@ -97,11 +97,16 @@ module MB
         # program and an #error_printer is set, prints it that way instead
         # of Ruby's backtrace (the status is still 1).
         def close_all
+          signal = nil
           objects.each do |o|
             o.close
+          rescue SignalException => e
+            signal ||= e # (a second Ctrl-C: the rest closes too, or a Session's recordings would be cut short)
           rescue StandardError
             nil
           end
+          raise signal if signal
+
           e = $!
           return unless error_printer && e.is_a?(StandardError)
 
