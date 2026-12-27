@@ -407,7 +407,7 @@ module MB
         bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz, 600.hz], 2.beats, curve: [:fast, :hold, :sharp], loop: true)).until(2.bars)
       end
       example 'a glide shape per note: :fast, then :hold, in turn' do
-        bg :try, seq(A2, E3, C3, G3).n4.loop.synth(voices: 1) { |v| v.hz.glide(150.ms, shape: [:fast, :hold]).saw.at(-18.db) * v.amp_env }.until(2.bars)
+        bg :try, seq(A2, E3, C3, G3).n4.loop.synth(voices: 1) { |v| v.hz.glide(150.ms, shape: [:fast, :hold], retrigger: 0).saw.at(-18.db) * v.amp_env }.until(2.bars)
       end
       example 'a filter that opens only while an LFO rises (its slope)' do
         bg :try, 110.hz.saw.at(-16.db).lp4(400 + 0.5.hz.lfo.derivative.aclip(0, 3.2) * 800).until(2.bars)

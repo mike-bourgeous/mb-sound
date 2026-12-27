@@ -121,6 +121,20 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
     end
   end
 
+  # (the end of each note that touches the next counted as a release: from the
+  # third on, the wave thought it came from silence and started over)
+  it 'goes on through a whole joined line, not its first two notes alone' do
+    m = MB::Sound
+    [1, 1.3].each do |share|
+      [nil, 1].each do |from|
+        clip = m.seq(m::C3, m::G3, m::Eb3, m::C3, m::C3).n8.legato(share)
+        x = samples(clip, seconds: 1.2) { |v| v.hz.glide(0.035).sine * v.amp_env(0.003, 0.3, 0.9, 0.05, gm: false).retrigger(from) }
+        bend = (x[2..] - x[1..-2] * 2 + x[0..-3]).abs
+        [12_000, 24_000, 36_000, 48_000].each { |at| expect(bend[at - 300..at + 300].max).to be < 0.002, "legato(#{share}), retrigger #{from.inspect}, note at #{at}" }
+      end
+    end
+  end
+
   it 'gives the same samples at any buffer size' do
     joins.each_value do |clip|
       voice = proc { |v| v.hz.glide(0.03, retrigger: 0.5).saw.retrigger.lp4(v.env(0.03, 0.2, 0, 0.1).around(500, 3.oct)) * v.amp_env(0.003, 0.4, 0.2, 0.05).retrigger + v.lfo(5, legato: false) * 0.1 }

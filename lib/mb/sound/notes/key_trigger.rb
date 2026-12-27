@@ -135,7 +135,7 @@ module MB
           envs = @notes.volume_envelopes
           # (the marks are another Array once a snapshot was put back)
           return @strikes if @strikes && @of_envelopes.equal?(envs) && @of_times.equal?(@strike_times)
-          @strike_times = Strikes.none(envs.length) unless @strike_times && @strike_times.length == envs.length * 2
+          @strike_times = Strikes.none(envs.length) unless @strike_times && @strike_times.length == envs.length * 4
           @strikes = envs.each_with_index.map { |e, i| Strikes.new(e, @sample_rate, @strike_times, i) }
           @of_envelopes = envs
           @of_times = @strike_times

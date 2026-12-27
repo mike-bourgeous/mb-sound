@@ -31,23 +31,26 @@ module MB
       # (KeyTrigger), whichever is computed first in a block and whatever its
       # size.  Places are samples of the stream's time at the reader's rate,
       # kept in a Hash that is the asking node's own (its state, which goes
-      # along when a graph is rebuilt), two for each envelope.  Not an Array:
+      # along when a graph is rebuilt), four for each envelope.  Not an Array:
       # Node#plan_snapshot leaves out what has a #sample, and an Array does.
       class Strikes
         # The envelope.
         attr_reader :envelope
 
         # Where nothing was struck yet: the samples where the note struck last
-        # starts (after the fade), and where it is at zero, for +count+
+        # starts (after the fade), and where it is at zero; where the last key
+        # went up, and where it would have been at zero had it not; for +count+
         # envelopes.
-        def self.none(count = 1) = (0...count * 2).to_h { |i| [i, -Float::INFINITY] }
+        def self.none(count = 1) = (0...count * 4).to_h { |i| [i, -Float::INFINITY] }
 
         def initialize(envelope, rate, marks, index = 0)
           @envelope = envelope
           @rate = rate
           @marks = marks
-          @begins = index * 2
+          @begins = index * 4
           @ends = @begins + 1
+          @up = @begins + 2
+          @kept = @begins + 3
         end
 
         # True if the envelope is above zero at sample +at+.
@@ -57,7 +60,12 @@ module MB
         # samples it fades before it strikes (0: at once), or nil if the
         # envelope goes on.
         def note_on(event, at, joined)
-          return nil if joined && @envelope.goes_on?(event)
+          if joined && @envelope.goes_on?(event)
+            # (the last note's end, on this very sample, was none: its gate
+            # stayed up)
+            @marks[@ends] = @marks[@kept] if @marks[@up] == at
+            return nil
+          end
 
           fade = at < @marks[@ends] ? (@envelope.strike_depth * Envelope::CHOKE_TIME * @rate).round : 0
           @marks[@begins] = (at + fade).to_f
@@ -68,6 +76,8 @@ module MB
         # The last key goes up at sample +at+.  Returns true if the note never
         # started: it was let go within the fade, or where it was struck.
         def let_go(at, lift = nil)
+          @marks[@up] = at.to_f
+          @marks[@kept] = @marks[@ends]
           if at <= @marks[@begins] && @marks[@begins] > -Float::INFINITY && at < @marks[@ends]
             @marks[@begins] = at.to_f
             @marks[@ends] = at + Envelope::CHOKE_TIME * @rate
