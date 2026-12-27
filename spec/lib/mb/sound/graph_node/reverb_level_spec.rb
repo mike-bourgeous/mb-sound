@@ -137,23 +137,24 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
     it 'takes its level along, at rest exactly the built one, and as one written with that time' do
       make = ->(**o) { described_class.reverb(:hall, input: input([phrases[:pluck][0]] * 2), output_channels: 2, mix: 1, **o).outputs[0].sources[:reverb] }
       r = make.(decay: 2)
-      follow = -> { r.follow_decay(2.0.constant, 2.0) && r.makeup_law }
-      expect(follow.().gain(2.0, 100)).to eq(1.0)
+      follow = -> { r.instance_variable_set(:@makeup_law, nil); r.follow_makeup(:decay, 2.0.constant) && r.makeup_law }
+      at = ->(t) { [t, *r.instance_variable_get(:@makeup_settings).values_at(:highpass, :lowpass)] }
+      expect(follow.().gain(at.(2.0), 100)).to eq(1.0)
       [0.5, 6.0, 20.0].each do |t|
         want = make.(decay: t).makeup / r.makeup
-        expect(follow.().gain(t, 100)).to be_within(want * 0.02).of(want) # (from the start: a knob turned before)
+        expect(follow.().gain(at.(t), 100)).to be_within(want * 0.02).of(want) # (from the start: a knob turned before)
         law = follow.()
-        law.gain(2.0, 100)
-        g = law.gain(t, 480)
+        law.gain(at.(2.0), 100)
+        g = law.gain(at.(t), 480)
         expect(g[0]).to be_within(0.01).of(1) # (from where it was, as fast as the new time decays)
-        20.times { g = law.gain(t, 48_000) }
+        20.times { g = law.gain(at.(t), 48_000) }
         expect(g).to be_within(want * 0.02).of(want)
       end
       # (at every buffer size the same)
-      whole, parts = [[960], [100, 460, 400]].map { |ns| l = follow.(); l.gain(2.0, 10); ns.map { |n| l.gain(5.0, n) }.reduce { |x, y| x.concatenate(y) } }
+      whole, parts = [[960], [100, 460, 400]].map { |ns| l = follow.(); l.gain(at.(2.0), 10); ns.map { |n| l.gain(at.(5.0), n) }.reduce { |x, y| x.concatenate(y) } }
       expect((whole - parts).abs.max).to be < 1e-12
       off = make.(makeup: own)
-      off.follow_decay(2.0.constant, 2.0)
+      off.follow_makeup(:decay, 2.0.constant)
       expect(off.makeup_law).to be_nil
     end
 
@@ -187,6 +188,73 @@ RSpec.describe(MB::Sound::GraphNode::Reverb, 'how loud it is (reverb-level-1)', 
       heard(s, 6)
       expect(s.player_graph(:p)).to eq(graph)
       expect(lufs(heard(s, 4))).to be_within(2.5).of(before)
+    end
+  end
+
+  # (the reverbs' settings by what the level is worked out from: a new one
+  # that turns has to be in Makeup::TURNS, or in the second list)
+  describe 'a setting that turns' do
+    counted = described_class::Makeup::TURNS
+    uncounted = %i[wet dry mix level predelay drive crush shimmer freeze threshold gate stretch shift diffusion_shift duck].freeze
+    call = '.reverb(room_size: 0.4, decay: 1.5, highpass: 123.4, lowpass: 6543.2, predelay: 0.01, gate: 0.4, stretch: 1.1, max_stretch: 2, duck: -6.db'
+
+    def turned(code, turn = nil)
+      s = session
+      run(s, "track(:p, seq(C3, R, G4, R).n8.loop) { |c| c.tone.saw.at(0.1)#{code} }; bg :p")
+      run(s, turn) if turn
+      [s, heard(s, 2)[0][24_000..]]
+    end
+
+    def saved(s) = MB::Sound::Session.with_context(session: s) { io.dump(s.arrangement) }
+    def loaded(text) = session.tap { |s| MB::Sound::Session.with_context(session: s) { io.load(text) } }
+
+    it 'is counted or not, all of them' do
+      names = ['', ', mix: 0.7'].flat_map { |o| turned("#{call}#{o})")[0].container?(:p).entries.keys.filter_map { |k| k.to_s[%r{\Areverb/(\w+)\z}, 1]&.to_sym } }.uniq
+      expect(names - uncounted).to match_array(counted)
+      expect(names).to include(:stretch, :shift, :predelay)
+    end
+
+    it 'sounds alike turned, saved, printed, and typed, and at rest as with no knobs' do
+      MB::Sound::Session::Containers.every_track = false
+      plain = turned("#{call})")[1]
+      MB::Sound::Session::Containers.every_track = true
+      expect(turned("#{call})")[1]).to eq(plain)
+
+      { decay: [5.0], highpass: [1204.0, 2000.0], lowpass: [400.0, 15_000.0], drive: [3.0], stretch: [1.7], predelay: [0.03] }.each do |name, tos|
+        tos.each do |to|
+          s, live = turned("#{call})", "turn :\"p/reverb/#{name}\", #{to}, smooth: 0")
+          level = ->(x) { 10 * Math.log10((x**2).mean / (live**2).mean) }
+          l = loaded(saved(s))
+          run(l, 'bg :p')
+          expect(level.(heard(l, 2)[0][24_000..])).to be_within(0.05).of(0), "#{name} #{to}, saved"
+          printed = MB::Sound::Session.with_context(session: s) { s.container?(:p).to_ruby }
+          expect(printed).to match(/#{name}: #{to.to_i}/)
+          p = session
+          run(p, printed.sub('track :p do', 'track :p, seq(C3, R, G4, R).n8.loop do') + "\nbg :p")
+          expect(level.(heard(p, 2)[0][24_000..])).to be_within(0.1).of(0), "#{name} #{to}, printed"
+        end
+      end
+    end
+
+    it 'has a level with a bound, however far a filter is turned' do
+      make = ->(**o) { described_class.reverb(input: input([phrases[:pluck][0]] * 2), output_channels: 2, mix: 1, **o).outputs[0].sources[:reverb].makeup }
+      [0.2, 2.0, 20.0].each do |decay|
+        # (nothing kept from pass to pass: a line gives its input once, 3 dB
+        # for the two outputs' energy)
+        expect(make.(decay: decay, highpass: 20_000)).to be_between(0.7, 0.73)
+        expect(make.(decay: decay, lowpass: 20)).to be_between(0.7, 0.73)
+        expect(make.(decay: decay, highpass: 8000)).to be < 0.73
+      end
+    end
+
+    it 'goes on from the sound before when its line is typed again with another filter' do
+      s = session
+      line = ->(hz) { "track(:p, seq(C3, G3, C4, G4).n8.loop) { |c| c.tone.saw.at(0.1).reverb(room_size: 0.8, decay: 6, mix: 1, highpass: #{hz}) }; bg :p" }
+      run(s, line.(50))
+      heard(s, 6)
+      was = heard(s, 0.5)[0]
+      run(s, line.(2000))
+      20.times { expect(10 * Math.log10((heard(s, 0.1)[0]**2).mean / (was**2).mean)).to be < 3 }
     end
   end
 

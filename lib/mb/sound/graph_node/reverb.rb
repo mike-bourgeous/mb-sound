@@ -759,7 +759,10 @@ module MB
             .tap { |n| n.named((preset || :reverb).to_s) }
           node.dry_unsaid = (options.keys & %i[mix wet dry]).empty? && !params.key?(:mix) && !(!shipped && params.key?(:dry)) &&
                             !old_session? && !(defined?(MB::Sound::Arrangement::TrackKnobs) && MB::Sound::Arrangement::TrackKnobs.loading?)
-          live_decay(cells, node, params[:decay]) if cells.live?
+          if cells.live?
+            live_decay(cells, node, params[:decay])
+            (Makeup::TURNS - [:decay]).each { |n| node.follow_makeup(n, cells.derive(params[n]) { |s| s }) if params[n].is_a?(GraphNode) }
+          end
           cells.hand(:duck, cells.signed(:duck, params[:duck])) { |v| node.network.duck = node.duck_db(v) } unless params[:duck].nil?
           cells.built(output_channels > 1 ? Channels.new(node.outputs) : node)
         end
@@ -814,7 +817,7 @@ module MB
           t = cells.live_time(:decay, written.nil? ? t0 : written)
           return unless t.is_a?(GraphNode)
           node.network.decay_power = cells.derive(t) { |s| t0 / s }
-          node.follow_decay(cells.derive(t) { |s| s }, t0)
+          node.follow_makeup(:decay, cells.derive(t) { |s| s })
         end
 
         # For internal use.  What of +params+ (#reverb's, before they turn) the
@@ -1177,7 +1180,8 @@ module MB
           @live_range = [0.0, 0.0] # (reused by #gain_values)
           @live_wet = nil
           @live_dry = nil
-          @makeup_follow = nil # (see #follow_decay)
+          @makeup_follow = nil # (see #follow_makeup)
+          @makeup_at = nil
           @makeup_law = nil
           @makeup_now = nil
           @makeup_held = nil
@@ -1406,16 +1410,28 @@ module MB
         # Whether it has one.
         def makeup? = !@makeup_settings.nil?
 
-        # Has the make-up gain go with the decay time +node+ gives (seconds;
-        # +built+ is the one built with): Makeup::Follow.
-        def follow_decay(node, built)
-          return unless @makeup_settings
-          @makeup_follow = node.get_sampler
-          @makeup_law = Makeup::Follow.new(built, feedback_delays.sum / feedback_delays.length / @sample_rate, @sample_rate) { |t|
-            Makeup.energy(@layout, rate: @sample_rate, power: t > 0 ? built / t : Float::INFINITY, **@makeup_settings)
-          }
+        # Has the make-up gain go with what +node+ gives for setting +name+
+        # (one of Makeup::TURNS; the decay in seconds, a filter in Hz):
+        # Makeup::Follow.  Not with a filter that was a signal when built,
+        # which the gain doesn't count.
+        def follow_makeup(name, node)
+          return if @makeup_settings.nil? || @layout.taps.nil?
+          i = Makeup::TURNS.index(name)
+          return unless name == :decay || @makeup_settings[name] > 0
+          @makeup_law ||= makeup_law_from([decay_time || Makeup::LONGEST, *@makeup_settings.values_at(*Makeup::TURNS.drop(1))])
+          (@makeup_follow ||= Array.new(Makeup::TURNS.length))[i] = node.get_sampler
           update_live
         end
+
+        # The Makeup::Follow of this network +built+ with these numbers
+        # (Makeup::TURNS).
+        def makeup_law_from(built)
+          @makeup_at = built.dup # (each one's latest, one Array for all blocks)
+          Makeup::Follow.new(built, feedback_delays.sum / feedback_delays.length / @sample_rate, @sample_rate) { |t, highpass, lowpass|
+            Makeup.energy(@layout, rate: @sample_rate, power: t > 0 ? built[0] / t : Float::INFINITY, **@makeup_settings, highpass: highpass, lowpass: lowpass)
+          }
+        end
+        private :makeup_law_from
 
         # Session::Carry's adoption (NodeTraits' +carry+ :adopt): true if
         # reverb +old+'s network runs the same kernel design (lines, delays,
@@ -1485,7 +1501,7 @@ module MB
               ["input_#{idx + 1}", u]
             }.to_h,
             **@network.sources,
-            **{ wet: @wet, dry: @dry, level: @level, mix: @mix, makeup: @makeup_follow, predelay: @predelay, shimmer: @shimmer_amount }.select { |_, v| v.respond_to?(:sample) },
+            **{ wet: @wet, dry: @dry, level: @level, mix: @mix, makeup: @makeup_follow&.at(0), makeup_highpass: @makeup_follow&.at(1), makeup_lowpass: @makeup_follow&.at(2), predelay: @predelay, shimmer: @shimmer_amount }.select { |_, v| v.respond_to?(:sample) },
           }
         end
 
@@ -1506,7 +1522,7 @@ module MB
             c.sample_rate = @sample_rate unless c.sample_rate == @sample_rate
           end
           # (the gains' nodes too: a knob or an LFO there counts its frames)
-          [@wet, @dry, @level, @mix, @makeup_follow].each { |g| g.sample_rate = @sample_rate if g.respond_to?(:sample_rate=) && g.sample_rate != @sample_rate }
+          [@wet, @dry, @level, @mix, *@makeup_follow].each { |g| g.sample_rate = @sample_rate if g.respond_to?(:sample_rate=) && g.sample_rate != @sample_rate }
           self
         end
 
@@ -1586,7 +1602,7 @@ module MB
 
         # Whether any output gain is a node (read every sample).
         def update_live
-          @live = [@wet, @dry, @level, @mix, @makeup_follow].any? { |v| v.respond_to?(:sample) }
+          @live = [@wet, @dry, @level, @mix, *@makeup_follow].any? { |v| v.respond_to?(:sample) }
         end
 
         # Computes the wet gain (+:wet:+ x +:mix:+ x +:level:+, before each
@@ -1603,8 +1619,13 @@ module MB
           m = m.is_a?(Numeric) ? m.clamp(0.0, 1.0) : m.clip(0.0, 1.0) unless m.nil?
           @live_wet = m.nil? ? w * l : w * m * l
           if @makeup_follow
-            t = gain_values(@makeup_follow, n)
-            g = @makeup_held || @makeup_law.gain(t.is_a?(Numeric) ? t : t[-1], n)
+            i = -1
+            while (i += 1) < @makeup_follow.length
+              next unless (node = @makeup_follow[i])
+              v = gain_values(node, n)
+              @makeup_at[i] = v.is_a?(Numeric) ? v : v[-1]
+            end
+            g = @makeup_held || @makeup_law.gain(@makeup_at, n)
             @makeup_now = g.is_a?(Numeric) ? g : g[-1]
             @live_wet *= g
           end

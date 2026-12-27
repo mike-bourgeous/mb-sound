@@ -36,6 +36,13 @@ module MB
           # (+feedback_gain: 1+, an endless decay) has the gain of this one.
           LONGEST = 60.0
 
+          # The reverb's settings that the gain counts and that turn while it
+          # plays (Follow), in the order Follow takes them.  All others that
+          # turn aren't in the gain, typed or turned, and what else is in it
+          # (room size, damping, the low cut, stages, and channels) is built
+          # into the network, so another number there is a new reverb.
+          TURNS = %i[decay highpass lowpass].freeze
+
           module_function
 
           # The linear make-up gain for a network of +layout+
@@ -108,53 +115,55 @@ module MB
             r / (1.0 + r)
           end
 
-          # The make-up gain of a reverb whose decay time turns, over the gain
-          # it was built with, a block at a time.
+          # The make-up gain of a reverb whose decay time or filters turn
+          # (TURNS), over the gain it was built with, a block at a time.
           #
           # The lines go on holding what they held: their energy moves to what
-          # the new time keeps as fast as that time decays.  The gain follows
+          # the new numbers keep as fast as the decay time there decays.  The gain follows
           # the energy, not the knob, so a turn in one move neither lets the
           # old tail jump out nor cuts it down.
           class Follow
-            # +built+ is the decay time (seconds) built with and +loop+ the
-            # loops' mean length, a trip through which passes before a line's
-            # new gain is heard; the block gives the lines' energy at a time.
+            # +built+ is what it was built with, a number for each of TURNS,
+            # and +loop+ the loops' mean length (seconds), a trip through
+            # which passes before a line's new gain is heard; the block gives
+            # the lines' energy at such numbers.
             def initialize(built, loop, rate, &energy)
               @loop = loop
-              @built = built
+              @built = built.dup.freeze
               @rate = rate
               @energy = energy
-              @base = energy.call(built)
-              @time = built
+              @base = energy.call(*built)
+              @at = built.dup
               @target = @now = nil # (energies over the built one)
             end
 
-            # The gain for +count+ samples of a block that ends with decay
-            # time +time+ in seconds: a number at rest (exactly 1 at the time
+            # The gain for +count+ samples of a block that ends with +values+
+            # (for each of TURNS): a number at rest (exactly 1 at what it was
             # built with), else a DFloat for each sample.
-            def gain(time, count)
-              unless time == @time && @target
-                @time = time
-                @target = time == @built ? 1.0 : @energy.call(time) / @base
+            def gain(values, count)
+              unless @target && values == @at
+                @at.replace(values)
+                @target = values == @built ? 1.0 : @energy.call(*values) / @base
               end
               @now ||= @target
               return @target == 1 ? 1.0 : 1.0 / Math.sqrt(@target) if @now == @target
 
-              k = Numo::NMath.exp(Numo::DFloat.new(count).seq(1) * (-1.0 / ((time.clamp(0.001, LONGEST) / 13.8155 + @loop) * @rate)))
+              k = Numo::NMath.exp(Numo::DFloat.new(count).seq(1) * (-1.0 / ((values[0].clamp(0.001, LONGEST) / 13.8155 + @loop) * @rate)))
               e = k * (@now - @target) + @target
               @now = e[-1]
               @now = @target if (@now / @target - 1).abs < 1e-5
               1.0 / Numo::NMath.sqrt(e)
             end
 
-            # Goes on from where +other+, of the same network, is.
+            # Goes on from where +other+, of the same network, is (built with
+            # other filters, its energies are over another one).
             def go_on_from(other)
-              @now = other.now
+              @now = other.now && other.now * (other.base / @base)
             end
 
             protected
 
-            attr_reader :now
+            attr_reader :now, :base
           end
         end
       end
