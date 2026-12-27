@@ -701,6 +701,10 @@ module MB
           run("compare #{track.inspect}") if sound && sound.equal?(container(track)) && sound.comparing.key?(track)
         end
 
+        # Which version of +track+'s sound is heard while two are compared
+        # (Session::Versions), or nil.
+        def version_side(track) = track && session.version_shown(track)&.side
+
         # The Session::Container of track +track+ (every track is one: live
         # knobs M1b), of a bus, or of the master, or nil for none: its COMPARE,
         # REVERT, and WRITE are the console's `compare`, `revert`, and

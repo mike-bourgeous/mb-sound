@@ -69,6 +69,8 @@ module MB
           Library.reload!(saved: path)
           committed = Git.commit_save(path, "save #{label(name)}#{' (replaced)' if existed}")
           puts "Saved #{name} to #{shown(path)}#{' (replaced)' if existed}#{' (committed)' if committed}"
+          heard = graph.is_a?(Arrangement) && graph.session.version_saved
+          puts heard if heard
           left_out.each do |n, why|
             # (his K102: said plainly, here and at the top of the file)
             asked = why == GraphIO::SetWriter::ASKED

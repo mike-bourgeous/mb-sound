@@ -49,6 +49,8 @@ module MB
             @joined = {} # (the keys both have played, until both let go)
             @clip_held = false
             @cut = false
+            @cut_keys = nil # (what #cut ended of @down)
+            @strike_cut = false # (#start_again strikes those that are still down)
             @base_frame = @base_time = nil
           end
 
@@ -71,7 +73,7 @@ module MB
           # True if a read has nothing to do here: the clip plays alone.
           def idle?
             return true if @cue && @hands.session.reading_player&.name != @hands.track
-            @hands.span_id == @seen && !@hands.clip_held && !@clip_held && @down.empty? && @kept_out.empty? && @joined.empty? && !@chain[1].pending? &&
+            !@strike_cut && @hands.span_id == @seen && !@hands.clip_held && !@clip_held && @down.empty? && @kept_out.empty? && @joined.empty? && !@chain[1].pending? &&
               (@hands.standing.empty? || !@chain[1].fresh?)
           end
 
@@ -97,9 +99,11 @@ module MB
             ring && !last ? cut(out, ring, choke) : out
           end
 
-          # The source's clip plays again after a ring-out.
-          def uncut
+          # The source's clip plays again after a ring-out.  With +again+ (an
+          # undo) the keys that ended with it and are still down are struck.
+          def uncut(again: false)
             @cut = false
+            @given = @strike_cut = true if again && @cut_keys
           end
 
           # Goes on for +old+, the Port of the source that a carrying rebuild
@@ -139,9 +143,10 @@ module MB
           KEYS_BEFORE = 60
 
           # The source's graph starts again: keys down before end, and it hears
-          # those from here on.
-          def restart
+          # those from here on (+again+: see #uncut).
+          def restart(again: false)
             @given = true
+            @strike_cut = again && !@cut_keys.nil?
           end
 
           # (for #adopt: this one starts anew if its graph comes back, by undo)
@@ -199,7 +204,10 @@ module MB
           # The synth is back: the keys it had that are still down, this track's,
           # play on, and the others end.
           def start_again(from)
-            held = (@had || @chain[1].notes_down).select { |k| @hands.down_at?(k, @hands.player_frame) }
+            struck = @strike_cut ? @cut_keys : {}
+            @strike_cut = false
+            @cut_keys = nil
+            held = ((@had || @chain[1].notes_down) | struck.keys.map { |ch, n| (ch << 7) | n }).select { |k| @hands.down_at?(k, @hands.player_frame) }
             @had = nil
             open_chain
             @tap.unsee!
@@ -210,6 +218,7 @@ module MB
             still = again.filter_map { |e| [e.channel, e.note] if e.type == :note_on }
             [@joined, @kept_out].each(&:clear)
             offs(@down.keys - still, from) +
+              struck.filter_map { |(ch, n), (_, velocity)| MIDI::Event.note_on(n, velocity, channel: ch, time: from).with(live: true) if still.include?([ch, n]) } +
               again.filter_map { |e| e.at(from) unless e.note? || (e.type == :cc && PEDALS.include?(e.note)) }
           end
 
@@ -329,6 +338,7 @@ module MB
           def cut(out, time, choke)
             ends = offs(@down.keys, time)
             @down.keys.map(&:first).uniq.each { |ch| ends << MIDI::Event.cc(MIDI::ClipSource::ALL_SOUND_OFF, 0, channel: ch, time: time) } if choke
+            @cut_keys = @down.dup unless @down.empty?
             [@down, @joined, @kept_out].each(&:clear)
             @clip = nil
             @cut = true

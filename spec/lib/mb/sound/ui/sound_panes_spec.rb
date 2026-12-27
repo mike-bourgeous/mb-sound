@@ -56,6 +56,13 @@ RSpec.describe('UI sound-design screen', :aggregate_failures) do
     expect(found).to eq([]), "class names in the sound panes: #{found.join(', ')}\n#{text.lines.grep(/\b(#{found.join('|')})\b/).first(5).join}"
   end
 
+  it 'flips the track between its last line and the one before with B, and says which is heard' do
+    flip = MB::Sound::Session::Versions::Flip.new(name: :bass, side: :before, before: 'lp4(300)', after: 'diode(2500)', texts: {}, mark: nil, louder: nil, match: false)
+    allow(MB::Sound::Session).to receive(:existing).and_return(instance_double(MB::Sound::Session, version_shown: flip, closed?: true))
+    expect(key(:inspector, { snap: snap }, :before).last.code).to eq("compare #{snap.inspector.track.inspect}, :before")
+    expect(draw(:inspector, snap)[1]).to eq('BEFORE is heard: lp4(300) (after: diode(2500))')
+  end
+
   describe 'the panes with fake data' do
     # (surface-design-params-1: a track's effect insert, `fx :bass, ...`)
     it "draws a track's effect insert as TRACK FX after the patch's FX, in the sections and the panel" do
@@ -369,7 +376,7 @@ RSpec.describe('UI sound-design screen', :aggregate_failures) do
       built, planned = ui::Panes::SoundKeys.rows
       expect(built.map(&:first)).to include('Up Down', 'Left Right', 'Enter', '0', 'm', 't T', 'n N')
       expect(built.first).to eq(ui::Panes::SoundKeys::PICKER) # (ui-scaffold-1: the library picker's keys in one line)
-      expect(built.map(&:first)).to include('b') # (hand-tune-1: the A/B planned here is built: the reference)
+      expect(built.map(&:first)).to include('b B') # (hand-tune-1: the A/B planned here is built: the reference)
       expect(built.map(&:first)).to include('S Y') # (tuner-fixes-1: S saves a fit's knobs, Y lists its saves)
       expect(planned.map(&:first)).to eq(%w[*])
       expect(draw(:sound_keys, snap, w: 50).join("\n")).to include('l          library: / find', 'Enter      type a value')

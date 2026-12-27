@@ -154,6 +154,7 @@ module MB
           compare: 'while held, plays the saved sound (the tuned one again on release)',
           audition: 'auditions the track\'s library entry (a track not playing plays, as `design` plays it)', revert_all: 'turns every param back to the saved sound',
           ab: 'switches between the tuned and the saved sound (latched compare)',
+          before: 'switches between the version before the sound\'s last line and the one after',
           save: 'saves the tuned sound as a new preset (a bumped name)', save_over: 'saves the tuned sound over the loaded preset',
           reset: 'turns the encoder\'s param back to the saved value (pushes)',
         }.freeze
@@ -161,7 +162,7 @@ module MB
         # What a focus key's action is called on the panel map and in names
         # (#role): short, in capitals.
         ROLES = {
-          revert: 'REVERT', prev: 'PREV', next: 'NEXT', compare: 'COMPARE', audition: 'AUDITION', revert_all: 'REV ALL', ab: 'A/B',
+          revert: 'REVERT', prev: 'PREV', next: 'NEXT', compare: 'COMPARE', audition: 'AUDITION', revert_all: 'REV ALL', ab: 'A/B', before: 'BEFORE',
           save: 'SAVE', save_over: 'SAVE OVER', reset: 'RESET',
         }.freeze
 
@@ -2188,10 +2189,10 @@ module MB
 
         # The keys a track's container answers (live knobs M1a; every
         # track's since M1b): REVERT per column and REV ALL (`revert`),
-        # COMPARE held and A/B (`compare`), and SAVE held (WRITE: `update!`,
+        # COMPARE held and A/B (`compare`), BEFORE (`compare :x, :before`), and SAVE held (WRITE: `update!`,
         # the edits become the sound's definition; SHIFT + SAVE still saves
         # over the library entry).  Each a console line, journaled.
-        CONTAINER_ACTIONS = %i[revert reset revert_all compare ab save].freeze
+        CONTAINER_ACTIONS = %i[revert reset revert_all compare ab before save].freeze
 
         # A focus key's action on a designed track (see CONTAINER_ACTIONS).
         def act_container(action, control, track)
@@ -2203,6 +2204,7 @@ module MB
           when :revert_all then act_job(action) { said(@side.run("revert #{track.inspect}").to_s); refresh }
           when :compare then start_compare(track)
           when :ab then @compare ? end_compare : start_compare(track, latched: true)
+          when :before then act_job(action) { said(@side.run("compare #{track.inspect}, :before").to_s); refresh }
           when :save then act_job(action) { said(@side.run("update! #{track.inspect}").to_s); refresh }
           end
         end
@@ -2236,19 +2238,43 @@ module MB
         # definition, its live cables off, through `compare` (one path
         # for every track: Session#compare_sound).  With no edits it says
         # so on the pane, as the console does.
+        #
+        # A sound without edits goes to the version before its last line instead
+        # (Session#compare_versions), or back from it: letting go flips again,
+        # where nothing else did.
         def start_compare(track, latched: false)
+          was = version_side(track)
           line = @side.run("compare #{track.inspect}").to_s
           return refuse(:key, line) if line.include?('nothing to compare')
 
+          if (is = version_side(track)) != was
+            @compare = [:version, track, is]
+            say(line)
+            return compare_lights(latched)
+          end
           @compare = [:container, track, (@side.container(track) if @side.respond_to?(:container))]
-          led(:lower3, latched ? :fast : :on) unless @mod # (MOD: LFO 1's key)
-          led(:lower6, :fast) if latched
+          compare_lights(latched)
           say(latched ? "B: #{track} as defined (A/B again: your edits)" : "#{track} as defined while held")
         end
+
+        def compare_lights(latched)
+          led(:lower3, latched ? :fast : :on) unless @mod # (MOD: LFO 1's key)
+          led(:lower6, :fast) if latched
+        end
+
+        # Which version of +track+'s sound is heard while two are compared
+        # (:before or :after), or nil.
+        def version_side(track) = @side.respond_to?(:version_side) ? @side.version_side(track) : nil
 
         def end_compare
           return unless @compare
 
+          if @compare[0] == :version
+            _, track, side = @compare
+            @compare = nil
+            say(@side.run("compare #{track.inspect}, :before").to_s) if version_side(track) == side
+            return poll_diff
+          end
           @side.respond_to?(:end_compare) ? @side.end_compare(*@compare[1..]) : @side.run("compare #{@compare[1].inspect}")
           @compare = nil
           # (back to what they show outside a compare: lit while the track
@@ -2375,7 +2401,8 @@ module MB
           @focus.keys.each do |id, action|
             next unless DIFF_LIT.include?(action)
 
-            led(id, d.empty? ? :off : :on)
+            # (A/B blinks while the version before is heard)
+            led(id, action == :ab && version_side(@track) == :before ? :fast : d.empty? ? :off : :on)
           end
         end
 

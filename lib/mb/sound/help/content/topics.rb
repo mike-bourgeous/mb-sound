@@ -2792,7 +2792,7 @@ module MB
         places on the faders.  Eight points a page; fewer leave the rest
         dark.
         Lower row: previous and next preset of the shelf, compare (held),
-        audition, revert all, A/B, hold 1 s to save as a new preset
+        audition, revert all, A/B (SHIFT: before and after its last line), hold 1 s to save as a new preset
         (SHIFT: over the loaded one), DIM (SHIFT: motors on or off, in
         every focus).  SHIFT + fader 8 moves the listening level by as much
         as it moves, without its motor; let go of SHIFT and the fader goes
@@ -3914,7 +3914,15 @@ module MB
         cables off, and back again (`compare :"lead/filter"` one section,
         `except:` keeps some); `revert :"lead/fenv"` (or `revert :lead`)
         goes back to the definition; `update! :lead` makes your edits the
-        definition.  Saving while you compare keeps your edits.  Every
+        definition.  Saving while you compare keeps your edits.
+        `compare :lead, :before` plays the sound as it was before you typed
+        its line again, or put an effect on or took it off, in the same
+        place of the clip; again, the one after (B in the inspector, SHIFT +
+        A/B on the control surface).  Turns you make on each stay with it.  It
+        says which one is louder once you have heard both, and `match: true`
+        turns that one down while you compare.  You keep the one you hear:
+        `save` has it, and `undo` brings the other one back.  A sound
+        without edits does the same with a plain `compare :lead`.  Every
         track compares, reverts, and writes this way, designed or not: a kit's, a genre patch's, or a library
         instrument's knobs are its panel (`turn :"drums/kick/decay", 0.4`,
         then `compare :drums`), and its inner numbers are knobs too

@@ -11,8 +11,9 @@ RSpec.describe('undoing a swap made with a key down', :aggregate_failures) do
   end
 
   # The peak of each of 300 buffers (60 a second): the voice's gain doubles
-  # at buffer 90 and comes back by undo at 180.  +rows+ are [bytes, seconds].
-  def levels(rows, code)
+  # at buffer 90 and comes back by undo at 180.  +rows+ are [bytes, seconds],
+  # +more+ lines for a buffer.
+  def levels(rows, code, more = {})
     MB::Sound.rewind
     @s = s = MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, buffer_size: 800, realtime: false, raise_errors: true,
                                     transport: MB::Sound::Sequence::Transport.new(bpm: 120))
@@ -22,6 +23,7 @@ RSpec.describe('undoing a swap made with a key down', :aggregate_failures) do
     (0...300).map { |i|
       run.(format(code, 2)) if i == 90
       run.('undo on: :now') if i == 180
+      (more[i] || []).each(&run)
       s.process_buffer[0].abs.max
     }
   end
@@ -46,6 +48,17 @@ RSpec.describe('undoing a swap made with a key down', :aggregate_failures) do
   it 'plays on with a key still down' do
     heard = levels([[[0x90, 42, 90], 1], [[0x80, 42, 0], 4]], voice)
     expect(heard[182...239].uniq).to eq([42])
+    expect(heard[242..].uniq).to eq([0])
+  end
+
+  # (the voice redo! brings back rang out as undo took it: the key had ended there)
+  it 'plays on after redo! too, until it is let go, and so does a line after the undo' do
+    row = [[[0x90, 42, 90], 1], [[0x80, 42, 0], 4]]
+    heard = levels(row, voice, { 200 => ['redo! on: :now'] })
+    expect(heard[202...239].uniq).to eq([84])
+    expect(heard[242..].uniq).to eq([0])
+    heard = levels(row, voice, { 200 => [format(voice, 3).sub('(:pad)', '(:pad, on: :now)')] })
+    expect(heard[202...239].uniq).to eq([126])
     expect(heard[242..].uniq).to eq([0])
   end
 

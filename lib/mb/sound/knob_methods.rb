@@ -275,7 +275,21 @@ module MB
       #     compare :drums                         # a kit's voices and tune
       #     compare :"lead/filter"                 # one section
       #     compare :lead, except: :"lead/cutoff"  # every edit but one
-      def compare(name = nil, *rest, except: nil, **kwargs)
+      #
+      # With +:before+, the sound as it was before its line was typed last, or
+      # its effects changed, in the same place of the clip; again, the one after
+      # (Session::Versions).  Turns made on each stay with it.  So does a plain
+      # `compare` of a sound without edits.  What is heard is what a save has;
+      # `undo` brings the other one back.
+      #
+      # The line it prints says which one is louder, as they were heard; +match:
+      # true+ turns that one down while you compare (+match: false+ ends it).
+      #
+      #     compare :lead, :before                 # and again for the one after
+      #     compare :lead, :before, match: true    # as loud as each other
+      def compare(name = nil, *rest, except: nil, match: nil, **kwargs)
+        before = rest == [:before]
+        rest = [] if before
         name = name.to_sym if name.is_a?(String) && rest.empty? && kwargs.empty?
         unless name.nil? || (name.is_a?(Symbol) && rest.empty? && kwargs.empty?)
           # (analysis's compare is `distance` since live knobs M1a)
@@ -283,7 +297,10 @@ module MB
         end
         name ||= UI::Design.last or raise ArgumentError, 'compare names a sound: compare :lead (a track or a named player)'
         s = Session.current
-        s.meant { s.compare_sound(name, except: except) }
+        raise ArgumentError, "compare #{name.inspect}, :before takes no except:" if before && except
+        raise ArgumentError, "compare: match: is for two versions: compare #{name.inspect}, :before, match: true" if !match.nil? && !before
+        raise ArgumentError, "compare: match: takes true or false (got #{match.inspect})" unless [nil, true, false].include?(match)
+        s.meant { before ? s.compare_versions(name, match: match) : s.compare_sound(name, except: except) }
       end
 
       # REVERT: puts the parameters of +names+ (sounds, sections, or
