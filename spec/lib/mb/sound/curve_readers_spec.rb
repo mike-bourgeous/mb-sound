@@ -287,6 +287,24 @@ RSpec.describe 'What reads a drawn curve', :aggregate_failures do
     end
   end
 
+  describe 'in a designed track' do
+    it 'has no knobs that its line could not print, and prints a stretched one\'s range from what it had' do
+      s = session
+      run(s, 'knob :hand, 50, range: 20..120')
+      run(s, 'track(:lead, seq(A2).n4.loop) { |c| c.synth(voices: 1) { |v| v.hz.saw.lp4(Curve[0 => 200.hz, 1 => 900.hz].lfo) * knob(:hand).aease(Curve[0 => 0, 2 => 1].fit) * v.amp_env } }; bg :lead, on: :now')
+      run(s, 'design :lead')
+      s.process_buffer
+      expect(s.knobs.keys.grep(/lfo/)).to be_empty
+      high = s.knobs.keys.grep(/aease.*in_high/)
+      expect(high.length).to eq(1)
+      run(s, "turn #{high[0].inspect}, 100")
+      s.process_buffer
+      expect { run(s, 'ruby :lead') }.to output(/aease\(Curve\[0 => 0, 2 => 1\]\.fit, in: 20(\.0)?\.\.100(\.0)?\)/).to_stdout
+    ensure
+      MB::Sound::UI::Design.close
+    end
+  end
+
   describe 'a level: compand and shape_db' do
     it 'reads dB both ways, along the curve\'s own shapes' do
       points = '-60.db => -60.db, -30.db => -24.db, -12.db => -14.db, 0.db => -10.db'

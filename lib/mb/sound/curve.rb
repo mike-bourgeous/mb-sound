@@ -204,7 +204,7 @@ module MB
       def lfo(rate = nil)
         curve, rate = Reading.round(self, rate)
         source = Reading.phase(rate)
-        GraphNode::CurveShaper.new(source, curve: curve, antialias: false, reading: Reading::Signal.new(curve, 0.0..1.0, nil, nil))
+        GraphNode::CurveShaper.new(source, curve: curve, antialias: false, reading: Reading::Signal.new(curve: curve, input: 0.0..1.0, whole: true))
       end
 
       # Returns the curve's value at +x+ (a Float).

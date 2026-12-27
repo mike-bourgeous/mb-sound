@@ -65,7 +65,7 @@ module MB
         %i[in_low in_high out_low out_high].each_with_index do |name, i|
           param name, ->(node) { node.range_span(i) }, role: :level, deliver: true, place: [name],
             description: ['Input where the curve starts', 'Input where the curve ends', 'What it gives at the start', 'What it gives at the end'][i],
-            read: -> { (i < 2 ? @input : @output).then { |x| i.even? ? x.begin : x.end } unless i < 2 ? @convert : @curve.unit }, write: ->(v) { turn_range(i, v) }
+            read: -> { (i < 2 ? @input : @output).then { |x| i.even? ? x.begin : x.end } unless @whole_call || (i < 2 ? @convert : @curve.unit) }, write: ->(v) { turn_range(i, v) }
         end
         option :curve, -> { MB::Sound::Curve.names }, role: :shape, place: [:curve], description: 'Its shape', prepare: -> { MB::Sound::Curve.prepare_names },
           read: -> { @curve_name if @curve_options.empty? && @code_edges != :none }, write: ->(name) { self.curve = name }
@@ -73,9 +73,9 @@ module MB
           read: -> { @curve_options[:overshoot]&.to_f }, write: ->(v) { turn_curve(:overshoot, v) }
         param :cycles, -> { (0.5..12.0).at(3.0) }, role: :shape, deliver: true, pace: CURVE_PACE, place: [:cycles], description: 'How often the curve swings',
           read: -> { @curve_options[:cycles]&.to_f }, write: ->(v) { turn_curve(:cycles, v) }
-        option :edges, ->(node) { node.edge_choices }, role: :shape, description: 'What the curve does past its ends', read: -> { @edges }, write: ->(e) { @edges = e; refresh }
-        option :symmetric, [false, true], role: :shape, description: 'The same curve below zero, upside down', read: -> { @symmetric }, write: ->(on) { @symmetric = on; refresh }
-        option :antialias, [true, false], role: :tone, place: { nil => :antialias, aease: nil, ashape_curve: nil }, description: 'Antialiased (half a sample late), or plain', write: ->(on) { @antialias = on; refresh }
+        option :edges, ->(node) { node.edge_choices }, role: :shape, description: 'What the curve does past its ends', read: -> { @edges unless @whole_call }, write: ->(e) { @edges = e; refresh }
+        option :symmetric, [false, true], role: :shape, description: 'The same curve below zero, upside down', read: -> { @symmetric unless @whole_call }, write: ->(on) { @symmetric = on; refresh }
+        option :antialias, [true, false], role: :tone, place: { nil => :antialias, aease: nil, ashape_curve: nil }, description: 'Antialiased (half a sample late), or plain', read: -> { @antialias unless @whole_call }, write: ->(on) { @antialias = on; refresh }
         exempt :range, :input, :output, 'their ends: in_low, in_high, out_low, out_high'
         exempt :written, 'how the call said its curve'
         exempt :branch, 'its source, as the cable that makes it reads it (MapNode)'
@@ -129,6 +129,7 @@ module MB
           @curve = @reading.curve
           input = @reading.input
           @convert = !@reading.convert.nil?
+          @whole_call = @reading.whole # (a call that says all of it: no setting of this node's has a place there)
           if output && @curve.unit
             raise ArgumentError, "This curve gives #{MB::Sound::Curve::Points::UNITS[@curve.unit]} already (#{@curve.inspect}), so it takes no out: or range:"
           end
@@ -152,6 +153,7 @@ module MB
           if @curve.points && @curve.through? && (@edges == :wrap || (@input == (0.0..1.0) && CurveShaper.phase?(source)))
             @curve = @curve.closed
           end
+          @code_input = @input
           @output = CurveShaper.range(output || (0.0..1.0), 'output')
 
           refresh
@@ -234,7 +236,7 @@ module MB
           kwargs = c.kwargs.dup
           %i[in out].each { |k|
             was = c.kwargs[k] || c.kwargs[:range]
-            was = was ? CurveShaper.range(was, k.to_s) : (k == :in ? CurveShaper.own_input(@curve) : 0.0..1.0)
+            was = was ? CurveShaper.range(was, k.to_s) : (k == :in ? @code_input : 0.0..1.0)
             low, high = %i[low high].map { |e| :"#{k}_#{e}" }
             fit_pair(values, low, high, was.begin, was.end) { |lo, hi| k == :out || lo != hi }
             lo = turned_value(values, low)

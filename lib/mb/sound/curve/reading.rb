@@ -28,8 +28,11 @@ module MB
         # A curve as a signal reads it (.signal): the curve, the input range it
         # is stretched over (nil: its own x), and how the signal's numbers become
         # its x: nil as they are, :hz octaves from C4 of a frequency, :number
-        # those of a note number.
-        Signal = Data.define(:curve, :input, :convert, :middle) do
+        # those of a note number.  +whole+ is Curve#lfo's, whose call says all
+        # there is to set.
+        Signal = Data.define(:curve, :input, :convert, :middle, :whole) do
+          def initialize(curve:, input:, convert: nil, middle: nil, whole: false) = super
+
           # The x of signal values +x+ (a Numo::DFloat of the caller's, which it
           # overwrites).
           def convert!(x)
