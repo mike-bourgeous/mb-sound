@@ -9,10 +9,13 @@ module MB
       module AudioRecording
         # One recording of the master bus.  +start_frame+ and +stop_frame+
         # are session frames (+stop_frame+ nil while recording); +frames+
-        # is how many have been written so far and +peak+ the highest
-        # absolute sample.
+        # is how many have been queued so far, +written+ how many of them the
+        # output has taken, and +peak+ the highest absolute sample.
         class Recorder
-          attr_reader :path, :start_frame, :stop_frame, :frames, :peak, :channels, :sample_rate
+          attr_reader :path, :start_frame, :stop_frame, :frames, :written, :peak, :channels, :sample_rate
+
+          # Why the file isn't whole, or nil.
+          attr_accessor :problem
 
           # Opens +output+ (an object with #write and #close; by default an
           # ffmpeg file output for +path+).
@@ -23,18 +26,23 @@ module MB
             @output = output || MB::Sound.file_output(path, channels: channels, sample_rate: sample_rate, overwrite: overwrite)
             @queue = Thread::Queue.new
             @frames = 0
+            @written = 0
             @peak = 0.0
             @start_frame = nil
             @stop_frame = nil
             @finished = false
+            # (no ensure: where the program ends without waiting for this
+            # thread, a close here would wait for ffmpeg for ever, since the
+            # thread that hears of ffmpeg's end is gone by then; the pipe
+            # closes with the program, and ffmpeg ends the file by itself)
             @thread = Thread.new do
               while (bufs = @queue.pop)
                 @output.write(bufs)
+                @written += bufs[0].length
               end
+              @frames == 0 && @output.respond_to?(:discard) ? discard : @output.close
             rescue => e
-              warn "Recording to #{@path} stopped with an error: #{e.class}: #{e.message}"
-            ensure
-              @output.close rescue nil
+              fail_with(e)
             end
             @thread.name = 'MB::Sound recorder'
           end
@@ -73,7 +81,7 @@ module MB
               bufs = Array.new(@channels) { |c| mix[c % mix.length][from...to].dup }
               @peak = MB::M.max(@peak, bufs.map { |b| b.abs.max }.max.to_f)
               @frames += to - from
-              @queue << bufs
+              @queue << bufs unless @problem # (nothing takes them any more)
             end
 
             finish if @stop_frame && frame + n >= @stop_frame
@@ -87,15 +95,147 @@ module MB
             @queue << nil
           end
 
-          # Waits for the file to be written and closed.
-          def wait
+          # Waits for the file to be written and closed, up to +timeout+
+          # seconds (nil: as long as it takes).
+          def wait(timeout = nil)
             finish
-            @thread.join
+            @thread.join(timeout)
             self
           end
 
+          # True once the file is written and closed (or failed: #problem).
+          def written?
+            !@thread.alive?
+          end
+
+          # Seconds of the recording the output hasn't taken yet.
+          def seconds_left
+            (@frames - @written).to_f / @sample_rate
+          end
+
           def to_s
-            "#{@path} (#{MB::M.sigfigs(seconds, 4)} s#{@finished ? '' : ', recording'}, peak #{MB::M.sigfigs(20 * Math.log10(MB::M.max(@peak, 1e-12)), 3)} dBFS)"
+            "#{@path} (#{MB::M.sigfigs(seconds, 4)} s#{@finished ? '' : ', recording'}, peak #{MB::M.sigfigs(20 * Math.log10(MB::M.max(@peak, 1e-12)), 3)} dBFS" \
+              "#{"; NOT WHOLE: #{@problem}" if @problem})"
+          end
+
+          private
+
+          # Ends a recording that got no audio, without making its file (or
+          # touching one that was there), and says so.
+          def discard
+            @output.discard
+            why = @start_frame ? 'it stopped where it started' : 'its start never came'
+            warn "#{@path} wasn't recorded: #{why}, so nothing was written"
+          end
+
+          # Keeps and says why the file isn't whole (recorder thread).
+          def fail_with(error)
+            said = error.message.delete_prefix("Writing to #{File.expand_path(@path)} failed: ")
+            @problem = error.instance_of?(RuntimeError) ? said : "#{error.class}: #{said}"
+            warn "Recording to #{@path} failed, so the file isn't whole: #{@problem}"
+            @output.close rescue nil # (after a failed write: ffmpeg ends)
+          end
+        end
+
+        # Waits for recordings to be written where a Session closes: as long
+        # as they get on, saying so when it takes a while.  Only a second
+        # Ctrl-C, or an ffmpeg that takes nothing for STUCK seconds, gives
+        # what is left up; the program ends either way.
+        module Finish
+          # Seconds before the first line, and between the later ones.
+          QUIET = 1
+          AGAIN = 15
+
+          # Seconds without any progress before the wait ends.
+          STUCK = 30
+
+          # Seconds after the first Ctrl-C's line in which another one still
+          # counts as the first (nobody has read the line yet).
+          GRACE = 0.5
+
+          class << self
+            # Finishes +recorders+, all of them before waiting for any.
+            def wait(recorders)
+              recorders.each(&:finish)
+              return if recorders.all?(&:written?)
+              with_signals { |signals| wait_for(recorders, signals) }
+            end
+
+            private
+
+            def wait_for(recorders, signals)
+              started = last = MB::U.clock_now
+              idle = 0
+              first = progress = recorders.sum(&:written)
+              say_at = started + QUIET
+              asked = nil
+              until (left = recorders.reject(&:written?)).empty?
+                left.first.wait(0.05)
+                now = MB::U.clock_now
+                taken = recorders.sum(&:written)
+                done = taken + recorders.count(&:written?)
+                # (a machine that slept, or a Ctrl-Z, counts as one second)
+                idle = done == progress ? idle + MB::M.min(now - last, 1) : 0
+                progress, last = done, now
+                return give_up(left, "ffmpeg got no further for #{STUCK} s") if idle >= STUCK
+
+                if signals.delete(:INT)
+                  return give_up(left, 'a second Ctrl-C') if asked && now - asked >= GRACE
+                  next if asked
+                  say "Ctrl-C: #{status(left, taken - first, now - started)}; another Ctrl-C gives up what is left"
+                  asked = now
+                  say_at = now + AGAIN
+                elsif now >= say_at
+                  say "#{status(left, taken - first, now - started)} (#{asked ? 'another Ctrl-C' : 'Ctrl-C twice'} gives up what is left)"
+                  say_at = now + AGAIN
+                end
+              end
+            end
+
+            # "still writing a.flac: 8:10 of 10:00 to go, about 7 s"
+            def status(left, taken, seconds)
+              names = left.first(3).map { |r| File.basename(r.path) }.join(', ')
+              names += " and #{left.length - 3} more" if left.length > 3
+              to_go = left.sum(&:seconds_left)
+              return "waiting for ffmpeg to finish #{names}" unless to_go > 0
+
+              about = ", about #{(left.sum { |r| r.frames - r.written } * seconds / taken).ceil} s" if taken > 0
+              "still writing #{names}: #{clock(to_go)} of #{clock(left.sum(&:seconds))} to go#{about}"
+            end
+
+            def give_up(left, why)
+              left.each do |r|
+                r.problem = "given up (#{why}) with #{clock(r.seconds - r.seconds_left)} of #{clock(r.seconds)} written"
+                say "#{r.path} may not be whole: #{r.problem}"
+              end
+            end
+
+            def clock(seconds) = format('%d:%02d', *seconds.floor.divmod(60))
+
+            # (the terminal may be gone)
+            def say(text)
+              warn text
+            rescue SystemCallError, IOError
+              nil
+            end
+
+            # Yields an Array that Ctrl-C, TERM, and HUP (a closed terminal)
+            # add their names to instead of ending the wait.  TERM and HUP
+            # end the program after it.
+            def with_signals
+              got = []
+              return yield(got) unless Thread.current == Thread.main
+
+              begin
+                old = %i[INT TERM HUP].to_h { |s| [s, Signal.trap(s) { got << s }] }
+                old.each { |s, h| Signal.trap(s, h) if h == 'IGNORE' }
+                yield got
+              ensure
+                old&.each { |s, h| Signal.trap(s, h || 'DEFAULT') }
+                ends = got.find { |s| s != :INT }
+                Process.kill(ends, Process.pid) if ends
+              end
+            end
           end
         end
 
@@ -118,7 +258,10 @@ module MB
             return change(:record, :audio, time, data: data.merge(replay: true)) { |_t| }
           end
 
+          raise IOError, 'Session is closed' if @closed
+          ExitClose.register(self) unless @realtime # (a realtime Session is, once it runs)
           rec = Recorder.new(path.to_s, channels: @channels, sample_rate: output_open? ? sample_rate : 48000, output: output, overwrite: overwrite)
+          @recording_lock.synchronize { @unwritten = @unwritten.reject(&:written?) << rec }
           change(:record, :audio, time, data: data) { |_t|
             start = @landing_frame || @frame
             rec.start(start)
@@ -172,6 +315,7 @@ module MB
           @recordings = []
           @all_recordings = []
           @captures = []
+          @unwritten = [] # every Recorder of a file until it is written: waiting for its start, running, or stopped
         end
 
         # (no recorders: no Array a buffer)
@@ -202,18 +346,20 @@ module MB
           end
         end
 
-        # Finishes every recording (when the Session closes), and waits for
-        # those that stopped earlier to be written: at the program's exit Ruby
-        # ends the thread that waits for a recording's ffmpeg, and a recorder
-        # still writing then lost the end of its file and never let go.
+        # Finishes every recording (when the Session closes) and waits until
+        # each is written (see Finish), those that stopped earlier too: the
+        # program's exit ends their threads, and the rest of the file is lost.
+        # A recording whose start never came leaves no file.
         def close_recordings
-          list = @recording_lock.synchronize { @recordings.dup.tap { @recordings.clear } }
-          stopped = @recording_lock.synchronize { @all_recordings.dup }
-          stopped.each(&:wait)
-          caps = @recording_lock.synchronize { @captures.dup.tap { @captures.clear } }
-          caps.each(&:wait)
-          list.each(&:wait)
-          @recording_lock.synchronize { @all_recordings.concat(list) }
+          recs = @recording_lock.synchronize {
+            @all_recordings.concat(@recordings)
+            list = @unwritten | @recordings | @captures
+            @unwritten = []
+            @recordings = []
+            @captures = []
+            list
+          }
+          Finish.wait(recs)
         end
       end
     end
