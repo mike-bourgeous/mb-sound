@@ -60,9 +60,9 @@ What reads the song's time asks for it; nothing keeps a copy (tween-clock-2).  `
 
 - **How far it is** is the bars run since its first frame over the bars it takes, read from the clock's rows (`pieces(unit: :bars_run)`).  Bars run, not the place: a seek back would bring a faded-out pad back.  So a tempo, a ramp of it, or a meter in the middle changes its speed, never its value; a seek leaves it going on.
 - **What it counts:** `8` and `8.bars` are bars of any meter (`Duration#in_bars`); beats, notes, and `over: :section` are whole notes (`:notes_run`).
-- **What holds it:** `pause`, alone (`Bends::Row#paused`; a pad fading out in bars is silent meanwhile).  A timeline that stands because nothing plays lets it run at the tempo there is, so a knob turned with no song moves.
+- **What holds it:** `pause`, alone (`Bends::Row#paused`; a player fading out in bars is silent meanwhile, whatever is in it).  A move typed then says that it waits (`TransportPause#move_shown`); a stop typed then simply stops (`#stop_fade`).  A timeline that stands because nothing plays lets it run at the tempo there is, so a knob turned with no song moves.
 - **One place each:** `Fades#move_length` makes a length a BarMove or a number of frames; `Bends::Row#pace` says what a standing timeline counts.
-- Between two bends it is a line from its first frame (`#line`), so any buffer size gives the same samples, and a straight ramp goes through the same C kernel as one in frames (`Knob#ramp_into`: an endless ramp by its slope).  Shaped ones (`curve:`) take the Ruby path.
+- Between two bends it is a line from its first frame (`#line`), so any buffer size gives the same samples, and a straight ramp goes through the same C kernel as one in frames (`Knob#ramp_into`: an endless ramp by its slope), and a smoothstep one as a ramp of whole frames at its speed there.  Other shapes take the Ruby path.  A switch holds what it was until its bar.
 - Not moved: the crossfades of `fx`, `master`, bus chains, and slots with `fade:` (`Session::Handover`, a step a frame at the tempo where they start), `.glide(4.bars)`, `.smooth(4.bars)`, and a voice's envelopes.
 
 ### Tempo maps

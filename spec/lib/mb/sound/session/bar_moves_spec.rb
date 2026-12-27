@@ -52,7 +52,7 @@ RSpec.describe MB::Sound::Sequence::BarMove do
     'turn over: 4.bars, curved' => ["#{KNOB}turn :k, 1, over: 4.bars, curve: :smooth, at: bar(2)", 1],
     'turn over: of a cutoff' => ['knob :k, 200.hz, range: 200..8000, curve: :exp; bg :x, knob(:k) / 8000, on: :now, fade: 0; turn :k, 8000.hz, over: 4, at: bar(2)', 1],
     'turn over: to a signal' => ["#{KNOB}turn :k, 0.75.constant, over: 4, at: bar(2)", 0.75],
-    'turn over: of a switch' => ['knob :k, param: MB::Sound::Param.new(name: :k, range: %i[a b], default: :a); bg :x, knob(:k) * 1, on: :now, fade: 0; turn :k, :b, over: 4, at: bar(2)', 1],
+    'turn over: of a switch' => ['knob :k, param: MB::Sound::Param.new(name: :k, range: %i[a b c], default: :a); bg :x, knob(:k) * 0.5, on: :now, fade: 0; turn :k, :c, over: 4, at: bar(2)', 1],
     'recall over:' => ["#{SNAPS}recall :hi, over: 4, at: bar(2)", 1],
     'xfade over:' => ["#{SNAPS}xfade :lo, :hi, 1, over: 4, at: bar(2)", 1],
     'xfade over: by a signal' => ["#{SNAPS}xfade :lo, :hi, 0.75.constant, over: 4, at: bar(2)", 0.75],
@@ -87,7 +87,11 @@ RSpec.describe MB::Sound::Sequence::BarMove do
           out = play(s, [*later, *lines].sort_by(&:first), 700_000)
           at = arrival(out, to)
           expect(bar_of(s, at)).to be_within(name.include?('curved') ? 1e-3 : 3e-5).of(6) # (a curve is flat at its end)
-          expect(step(out[86_000...at])).to be < 3e-5 unless name.include?('switch') || way.include?('pause') || later
+          if name.include?('switch')
+            expect(out[0...at].abs.max).to eq(0) # (never through the choice between)
+          else
+            expect(step(out[86_000...at])).to be < 3e-5 unless way.include?('pause') || later
+          end
           out
         }
         expect(outs[0]).to eq(outs[1])
@@ -104,6 +108,28 @@ RSpec.describe MB::Sound::Sequence::BarMove do
       from = 48_000 + (2 * 60 / 90r * 48_000).round
       expect(arrival(out, to)).to be_within(1).of(from + 5 * 48_000)
     end
+  end
+
+  it 'jumps to its target for a length below zero' do
+    ['1.beat - 2.bars', '-2.seconds'].each do |over|
+      s = session
+      run(s, "#{KNOB}turn :k, 0.5, over: #{over}, at: bar(2)")
+      out = play(s, [], 120_000)
+      expect([out[95_000], out[97_000], out[-1], out.abs.max]).to eq([0, 0.5, 0.5, 0.5]), over
+    end
+  end
+
+  # (a smoothstep in bars went to Ruby: 46 objects a knob and block)
+  it 'renders shaped turns without garbage' do
+    counts = ['', ', curve: :smooth'].map { |curve|
+      s = session(128)
+      run(s, (0...20).map { |i| "knob :k#{i}, 0.0, range: 0..1; bg :x#{i}, knob(:k#{i}) * 0.01, on: :now, fade: 0; turn :k#{i}, 1, over: 64#{curve}, on: :now" }.join('; '))
+      100.times { s.process_buffer }
+      a = GC.stat(:total_allocated_objects)
+      100.times { s.process_buffer }
+      (GC.stat(:total_allocated_objects) - a) / 100.0
+    }
+    expect(counts[1]).to be < counts[0] + 5
   end
 
   it 'counts beats as beats, and bars as bars of any meter', :aggregate_failures do
@@ -154,18 +180,77 @@ RSpec.describe MB::Sound::Sequence::BarMove do
       expect(arrival(out, 0)).to be_within(2).of(480_000)
     end
 
-    # (a tween stands with the song, so its player plays on through a pause;
-    # fading in bars, it would have stayed at the level it had)
-    it 'is silent with a tween in it too, and when stopped in the pause', :aggregate_failures do
-      [[[96_800, 'stop :x, fade: 4, on: :now'], [192_800, 'pause'], [288_800, 'unpause']], [[96_800, 'pause'], [192_800, 'stop :x, fade: 4, on: :now'], [288_800, 'unpause']]].each do |lines|
-        s = session
-        run(s, 'bg :x, 1.constant * tween([1.0, 1.0001], 4.bars), on: :now, fade: 0')
-        out = play(s, lines, 1_000_000)
-        expect(out[96_000]).to be_within(1e-3).of(1)
-        expect(out[193_600...288_000].abs.max).to eq(0)
-        expect(out[290_000]).to be_within(0.03).of(lines[0][1] == 'pause' ? 1 : 0.75)
-        expect(arrival(out, 0)).to be_within(2).of(288_800 + (lines[0][1] == 'pause' ? 384_000 : 288_000))
+    # What sounds by itself in a pause: a tween stands with the song and its
+    # player plays on, a voice without an envelope and a long echo ring.
+    RINGING = {
+      'a tween' => ['bg :x, 1.constant * tween([1.0, 1.0001], 4.bars), on: :now, fade: 0', 0.03],
+      'a voice without an envelope' => ['track(:x, seq(A3).n1.loop) { |c| c.synth { |v| v.hz.saw } * 0.5 }; bg :x, on: :now, fade: 0', nil],
+      'a long echo' => ['track(:x, seq(A3, C4).n8.loop) { |c| c.synth { |v| v.hz.saw * v.amp_env(0.01, 0.1, 0.8, 0.02) }.delay(0.2, feedback: 0.98, dry: 1) * 0.2 }; bg :x, on: :now, fade: 0', nil],
+      'a loop of a sample' => ['bg :x, bounce(1.bar, bpm: 120) { 220.hz.saw.at(0.5) }.follow, on: :now, fade: 0', nil],
+    }.freeze
+
+    RINGING.each do |what, (code, near)|
+      it "is silent with #{what} in it too while it fades out, and goes on at the resume" do
+        [[[96_800, 'stop :x, fade: 4, on: :now'], [192_800, 'pause'], [288_800, 'unpause']], [[96_800, 'stop :x, fade: 4, on: :now; pause'], [288_800, 'unpause']]].each do |lines|
+          s = session
+          run(s, code)
+          out = play(s, lines, 700_000)
+          expect(out[48_000...96_000].abs.max).to be > 0.05
+          expect(out[193_600...288_000].abs.max).to eq(0)
+          expect(out[289_600...330_000].abs.max).to be > 0.02
+          expect(out[290_000]).to be_within(near).of(lines.length == 3 ? 0.75 : 1) if near
+          expect(arrival(out, 0)).to be <= 288_800 + (lines.length == 3 ? 288_000 : 384_000) + 2
+          expect(s.players).to be_empty
+        end
       end
+
+      it "simply stops when stopped in the pause, with #{what} in it" do
+        ['stop :x', 'stop :all', 'outro', 'fadeout :x', 'stop :x, fade: 4', 'stop :x, ring: true'].each do |stop|
+          next if stop.include?('ring') && what != 'a tween' # (what rings out rings)
+          s = session
+          s.fade_out = 4
+          run(s, code)
+          out = play(s, [[96_800, 'pause'], [192_800, stop], [288_800, 'unpause']], 400_000)
+          expect(out[193_600..].abs.max).to eq(0), stop
+          expect(s.players).to be_empty
+        end
+      end
+    end
+
+    it 'plays one player when typed again after a stop in the pause' do
+      s = session
+      s.fade_out = 4
+      run(s, TONE)
+      out = play(s, [[96_800, 'pause'], [192_800, 'stop :x'], [193_600, 'bg :x, 1.constant * 0.5, on: :now, fade: 0'], [288_800, 'unpause']], 400_000)
+      expect(out[193_600...288_800].abs.max).to eq(0)
+      expect(out[300_000..].minmax).to eq([0.5, 0.5])
+    end
+
+    it 'ends what `play` plays in a pause with its Ctrl-C' do
+      s = session
+      run(s, '0.constant.then { |z| bg :song, z, on: :now, fade: 0 }')
+      play(s, [[4800, 'pause']], 9600)
+      run(s, 'bg :play, 1.constant * 0.5, on: :now, fade: 0')
+      expect(play(s, [], 9600)[-1]).to eq(0.5)
+      run(s, 'stop :play, fade: PlaybackMethods::STOP_FADE')
+      out = play(s, [[s.frame + 9600, 'unpause']], 48_000)
+      expect(out[800..].abs.max).to eq(0)
+      expect(s.players.keys).to eq([:song])
+    end
+
+    it 'says that a move in bars waits, once, and that a pause is left' do
+      s = session
+      run(s, SNAPS)
+      play(s, [], 800)
+      expect(run(s, 'turn :k, 1, over: 1, on: :now').to_s).not_to include('paused')
+      run(s, 'pause')
+      waits = /paused: it moves when you play on \(start\)/
+      ['turn :k, 1, over: 1', 'level :x, 0.5, over: 2.bars', 'mute :x, fade: 1', 'recall :hi, over: 1', 'xfade :lo, :hi, 1, over: 1'].each { |l| expect(run(s, l).to_s).to match(waits), l }
+      ['turn :k, 1', 'turn :k, 1, over: 2.seconds', 'mute :x'].each { |l| expect(run(s, l).to_s).not_to match(waits), l }
+      expect { run(s, 'clear_set') }.to output(/still paused \(start plays on\)/).to_stdout
+      expect { run(s, 'panic') }.to output(/still paused \(start plays on\)/).to_stderr
+      run(s, 'unpause')
+      expect { run(s, 'clear_set') }.not_to output(/paused/).to_stdout
     end
 
     it 'fades out in seconds through a pause, as before' do

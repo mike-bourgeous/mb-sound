@@ -169,7 +169,7 @@ module MB
         def fade_for_ring(p)
           return unless reads_shared_clip?(p)
           p.ring.holds&.each(&:release_tail)
-          p.fade_out = p.ring.spill ? Fades::DECLICK : RING_DRONE_FADE
+          p.fade_out = p.ring.spill ? Fades::DECLICK : stop_fade(RING_DRONE_FADE)
           p.ring = nil
         end
 

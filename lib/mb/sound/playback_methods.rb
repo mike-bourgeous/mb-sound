@@ -125,9 +125,8 @@ module MB
         nil
       end
 
-      # The fade when Ctrl-C stops a sound #play is playing (bars, about 10
-      # ms at 120 BPM: a declick).
-      STOP_FADE = 0.005
+      # The fade when Ctrl-C stops a sound #play is playing (a declick).
+      STOP_FADE = Length::Seconds.new(0.005)
 
       # The longest a genre template plays in #play (seconds; longer forms
       # play Template#short of it).
@@ -590,6 +589,9 @@ module MB
         puts "\e[2m#{what}: the flow ends at #{at} too\e[0m" unless Session.context&.batch
       end
 
+      # What `panic` and `clear_set` say when they leave the transport paused.
+      STILL_PAUSED = 'still paused (start plays on)'
+
       # The one line #panic prints: players stopped, changes cancelled, and
       # what resetting the scheduler did (+scheduler+, or nil).
       private def panic_summary(stopped, cancelled, scheduler, disarmed = [])
@@ -597,6 +599,7 @@ module MB
         parts << "disarmed #{disarmed.map(&:inspect).join(', ')}" unless disarmed.empty?
         parts << "cancelled #{cancelled} queued change#{'s' unless cancelled == 1}" if cancelled > 0
         parts << scheduler if scheduler
+        parts << STILL_PAUSED if Session.current.transport_paused?
         parts.join('; ')
       end
 
@@ -2078,12 +2081,12 @@ module MB
           # (a turn says what it waits for only past Session::Knobs::SHOWN_WAIT)
           shown = kind == :turn ? ->(e) { session.turn_shown(e) } : ->(e) { e }
           if all
-            entries = (changes || []).select { |c| c.kind == kind }.map { |c| shown.(session.journal[c.seq]) }
+            entries = (changes || []).select { |c| c.kind == kind }.map { |c| session.move_shown(shown.(session.journal[c.seq])) }
             return value if entries.empty?
             return entries.length == 1 ? entries.first : entries
           end
           e = changes&.reverse&.find { |c| c.kind == kind }&.then { |c| session.journal[c.seq] }
-          e ? shown.(e) : value
+          e ? session.move_shown(shown.(e)) : value
         end
       end
 
@@ -2144,7 +2147,7 @@ module MB
         when :ended
           if ending.leftovers
             warn "\e[2m#{ending.reason}\e[0m"
-            Take.line_within("stop :all, fade: #{STOP_FADE}", from: 'play') { stop(:all, fade: STOP_FADE) }
+            Take.line_within("stop :all, fade: 5.ms", from: 'play') { stop(:all, fade: STOP_FADE) }
           end
         end
         nil

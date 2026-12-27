@@ -517,7 +517,7 @@ module MB
       def knob_entries(label, value)
         return value unless value.is_a?(Array) && value.all?(Session::Changes::Change)
         session = Session.current
-        KnobEntries.new(label, value.map { |c| session.journal[c.seq] })
+        KnobEntries.new(label, value.map { |c| session.move_shown(session.journal[c.seq]) })
       end
 
       # The journal entries of a recall or xfade (an Array), printed as one
@@ -537,7 +537,8 @@ module MB
           when_text = lands.length == 1 ? "#{length == 1 ? 'lands' : 'land'} #{lands.first}" : "land #{lands.first}..#{lands.last}"
           states = map(&:status).uniq
           queued = states == [:queued] ? ' (queued)' : ''
-          "#{@label}: #{length} knob#{'s' unless length == 1} #{when_text}#{queued} (#{names.first(6).join(', ')}#{length > 6 ? ', ...' : ''})"
+          note = filter_map { |e| e.data[:shown_note] }.first
+          "#{@label}: #{length} knob#{'s' unless length == 1} #{when_text}#{queued}#{", #{note}" if note} (#{names.first(6).join(', ')}#{length > 6 ? ', ...' : ''})"
         end
 
         def inspect = "#<#{summary}>"

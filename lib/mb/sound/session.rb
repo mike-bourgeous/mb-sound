@@ -1149,6 +1149,7 @@ module MB
         # due by then: see below)
         due = time
         time = nil if time && time <= @transport.position
+        fade = stop_fade(fade) if time.nil?
 
         @render_lock.synchronize {
           names = @mutex.synchronize { names_in_use } if names.empty?
@@ -2395,7 +2396,7 @@ module MB
               unless start_ringing(p, time || @transport.position, keys: keys)
                 stop = time || @transport.position
                 p.stop_at = MB::M.min(p.stop_at || stop, stop)
-                p.fade_out = RING_DRONE_FADE
+                p.fade_out = stop_fade(RING_DRONE_FADE)
                 p.fading_out = false
               end
             elsif ring && !p.current?

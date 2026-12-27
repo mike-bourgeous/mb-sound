@@ -170,7 +170,7 @@ module MB
         what = s.set_summary
         return nil if s.clear_set.nil?
 
-        puts "clear_set: #{what.empty? ? 'the set was empty' : "cleared #{what}"} (undo puts it back)"
+        puts "clear_set: #{what.empty? ? 'the set was empty' : "cleared #{what}"} (undo puts it back)#{"; #{PlaybackMethods::STILL_PAUSED}" if s.transport_paused?}"
         true
       end
 
@@ -711,7 +711,7 @@ module MB
         return value unless value.is_a?(Array) && value.all?(Session::Changes::Change)
 
         session = Session.current
-        entries = value.map { |c| session.journal[c.seq] }
+        entries = value.map { |c| session.move_shown(session.journal[c.seq]) }
         entries.length == 1 ? entries.first : entries
       end
 
@@ -778,7 +778,7 @@ module MB
         return value unless value.is_a?(Array) && value.all?(Session::Changes::Change)
 
         session = Session.current
-        entries = value.map { |c| session.journal[c.seq] }
+        entries = value.map { |c| session.move_shown(session.journal[c.seq]) }
         entries.length == 1 ? entries.first : entries
       end
     end
