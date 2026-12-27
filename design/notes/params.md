@@ -197,7 +197,7 @@ What a class writes so its settings are knobs in every track, by kind.  `spec/li
 | the setting | the line | the node |
 |---|---|---|
 | a number the kernel can take as a node | `param :cutoff, -> { range.at(default) }, role:` | `write:` makes it read the node; the held number must reach the kernel as a double (`GraphNode::Held`), or a cell at rest rounds differently from the number |
-| one of a list the node holds | the same with `per: :band, count: -> { }`; `read:`, `write:`, and `place:` take the index | paths `eq/band[0]/gain`, `[0]` kept |
+| one of a list the node holds | the same with `per: :band, count: -> { }` (or a method's name: asked at every look, so nothing is made); `read:`, `write:`, and `place:` take the index, and `named:` gives other names (`wave/3`) | paths `eq/band[0]/gain`, `[0]` kept |
 | a choice or a flag, the kernel keeping its state across it | `option :mode, -> { %i[lp4 lp2] }`, `default:` when it isn't the first | `write:` takes the choice, on the render thread, before the block; an error there keeps the old choice and is said once |
 | a number the kernel reads once a block | `param ..., deliver: true` | `write:` takes the number; a ramp moves in steps of a block |
 | a choice after which the kernel must start again | `tier: :swap`, no `write:` | no cell yet: a rebuild, crossfaded, later |

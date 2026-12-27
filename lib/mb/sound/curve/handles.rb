@@ -185,6 +185,13 @@ module MB
           }
         end
 
+        # A point's settings, in the order a row lists them.
+        KINDS = %i[height joint x].freeze
+
+        # The name of setting +kind+ of point +i+ (from 0) in family +word+:
+        # :"wave/3", :"wave/3/joint".
+        def self.name_of(word, i, kind) = Session::Name.join(word, i + 1, *(kind unless kind == :height)).to_sym
+
         # [the path of its curve, its point from 0, :height, :joint, or :x] where
         # +name+ is the knob of a curve's point (:"bass/wavetable/wave/3/x"), or
         # nil.
@@ -202,15 +209,19 @@ module MB
 
         # What a node whose curve has points shows of itself (#curve_handles).
         module Shown
+          # How many points it has (0 for most: asked on every look at a node's
+          # settings, so a method, where a Proc makes objects).
+          def curve_point_count = curve_handles&.count || 0
+
           # The points' settings, after the node's own: all heights, then the
           # joints, then the places.
           def param_info
             h = curve_handles or return super
             word = declared.each_value.find { |d| %i[wave curve].include?(d.respond_to?(:family) && d.family) }&.family or return super
             points = {}
-            { height: '', joint: '/joint', x: '/x' }.each do |kind, leaf|
+            KINDS.each do |kind|
               h.count.times do |i|
-                name = :"#{word}/#{i + 1}#{leaf}"
+                name = Handles.name_of(word, i, kind)
                 k = cell_of(name)
                 points[name] = GraphNode::Traversable.describe_param(k) if k.is_a?(GraphNode::Knob)
               end
@@ -251,11 +262,10 @@ module MB
         # :"wave/3/joint".  A node says which it has with #curve_handles (nil:
         # none), and writes them into its call with .print.
         def self.declare(owner, word)
-          count = -> { curve_handles&.count || 0 }
           owner.include(Shown)
           what = { height: ['Height of point ', ''], joint: ['How point ', ' goes to the next: 0 held, 0.5 straight, 1 smooth through both'], x: ['Place of point ', ' in x'] }
-          { height: '', joint: '/joint', x: '/x' }.each do |kind, leaf|
-            owner.param kind, ->(node, i) { node.curve_handles.range(kind, i) }, per: word, named: ->(i) { :"#{word}/#{i + 1}#{leaf}" }, count: count,
+          KINDS.each do |kind|
+            owner.param kind, ->(node, i) { node.curve_handles.range(kind, i) }, per: word, named: ->(i) { name_of(word, i, kind) }, count: :curve_point_count,
               role: :shape, deliver: true, place: ->(_) { [:points] }, description: ->(i) { what[kind].join((i + 1).to_s) },
               read: ->(i) { curve_handles[kind, i] }, write: ->(v, i) { curve_handles[kind, i] = v }
           end
@@ -276,15 +286,15 @@ module MB
         def printed(values, word)
           now = { height: [], x: [], joint: [] }
           count.times do |i|
-            now[:height][i] = values[:"#{word}/#{i + 1}"]&.to_f
-            now[:joint][i] = values[:"#{word}/#{i + 1}/joint"]&.to_f
-            now[:x][i] = values[:"#{word}/#{i + 1}/x"]&.then { |v| place(v) }
+            now[:height][i] = values[Handles.name_of(word, i, :height)]&.to_f
+            now[:joint][i] = values[Handles.name_of(word, i, :joint)]&.to_f
+            now[:x][i] = values[Handles.name_of(word, i, :x)]&.then { |v| place(v) }
           end
           # (points that would pass each other: their knobs say where they are)
           xs = @xs.each_index.map { |i| now[:x][i] || @xs[i] }
           unless stand?(xs)
             now[:x] = []
-            count.times { |i| values.delete(:"#{word}/#{i + 1}/x") }
+            count.times { |i| values.delete(Handles.name_of(word, i, :x)) }
           end
           moved(now)
         end

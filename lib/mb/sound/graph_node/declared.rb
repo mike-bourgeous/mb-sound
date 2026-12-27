@@ -228,8 +228,9 @@ module MB
             @description = description
             @at = []
             # (a method, not the Proc run on the node: every build and landing
-            # asks each node several times)
-            @counter = :"declared count #{word}.#{member}"
+            # asks each node several times; the name of one makes no objects)
+            @counter = count.is_a?(Symbol) ? count : :"declared count #{word}.#{member}"
+            return if count.is_a?(Symbol)
             owner.define_method(@counter, &count)
             owner.send(:private, @counter)
           end
@@ -316,7 +317,8 @@ module MB
           # that costs much to work out: Declaration#pace).
           #
           # A family (+per: :band+) declares the setting once for every
-          # member of a list the node holds, +count+ (a Proc) saying how
+          # member of a list the node holds, +count+ (a Proc, or a
+          # method's name) saying how
           # many: :"band[0]/gain", :"band[1]/gain", ...  Its +declaration+,
           # +read+, +write+, and +place+ Procs take the member's index
           # (+read+ -> (i) { }, +write+ ->(node, i) { }, +place+ ->(i) { }).
@@ -427,7 +429,7 @@ module MB
           end
 
           def declare_family(name, declaration, per:, count:, read:, **settings)
-            raise ArgumentError, "param #{name.inspect}, per: #{per.inspect} needs count: (a Proc giving how many) and read:" unless count && read
+            raise ArgumentError, "param #{name.inspect}, per: #{per.inspect} needs count: (a Proc giving how many, or a method's name) and read:" unless count && read
             Declared.family_words << per.to_s
             own_families[[per, name]] = Family.new(owner: self, word: per, member: name, declaration: declaration, count: count, read: read, **settings)
             Declared.declaring!
