@@ -345,8 +345,9 @@ module MB
         one an envelope starts from where it is, lower the slower its
         attack (`retrigger:` from 0, where it is, to 1, zero), a wave
         starts over only from silence (`.saw.retrigger`: also where its
-        volume starts from zero), and a glide jumps (`retrigger: 0`: it
-        slides).  Each is a knob: `turn :"bass/env/retrigger", 1`.
+        volume starts from zero), an LFO on the keys (`v.lfo(5)`) starts
+        over at every one (`retrigger: false`: only from silence), and a
+        glide jumps (`retrigger: 0`: it slides).  Each is a knob: `turn :"bass/env/retrigger", 1`.
         An envelope that decays to zero (sustain 0) strikes at joined
         notes too, or a line would die away: `.legato` on it lets it ring
         through, and `~` always does.
