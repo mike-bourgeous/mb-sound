@@ -554,6 +554,10 @@ module MB
         def to_s
           "Transport(#{@bpm} BPM, bar #{bar} beat #{beat})"
         end
+
+        # Short, since the console prints it after `rewind`: a set's tempo
+        # bends and fills would be pages.
+        def inspect = "#<#{self}>"
       end
     end
   end
