@@ -1,7 +1,7 @@
 # Tempo sync
 
 <!-- summary -->
-`Sequence::Duration` lengths (`3.n16`, `2.bars`) work wherever lengths do; `1.beat.hz` is a Pitch from a `Sequence::TempoNode` whose tones lock their phase to the timeline, and `sig.delay(1.n8.dotted)` follows the tempo.  `Session` finds `TimelineNode`s in every graph.  The Transport's tempo is a `Sequence::TempoMap` of steps, ramps, and followed sources; "bpm = base, tempo = live": `bpm 140` sets the base (the tempo before the first change; later changes stay), `tempo 140, over: 4.bars` (`accel`, `rit`, `tempo :pace`) changes it from a position on; all journaled and undoable, landing on exact frames, the same at any buffer size; seeks read the map at their target (into a ramp, the ramp plays on); `transport.position(frame)` says where it was or will be; meters are a map too (`meter 7, 8`).  Build-time conversions read `Sequence.current_transport`.
+`Sequence::Duration` lengths (`3.n16`, `2.bars`) work wherever lengths do; `1.beat.hz` is a Pitch from a `Sequence::TempoNode` whose tones lock their phase to the timeline, and `sig.delay(1.n8.dotted)` follows the tempo.  `Session` finds `TimelineNode`s in every graph.  The Transport's tempo is a `Sequence::TempoMap` of steps, ramps, and followed sources; "bpm = base, tempo = live": `bpm 140` sets the base (the tempo before the first change; later changes stay), `tempo 140, over: 4.bars` (`accel`, `rit`, `tempo :pace`) changes it from a position on, all journaled and undoable; seeks read the map at their target (into a ramp, the ramp plays on); `transport.position(frame)` says where it was or will be; moves in bars (`turn over:`, fades) arrive on their bar; meters are a map too (`meter 7, 8`).  Build-time conversions read `Sequence.current_transport`.
 <!-- /summary -->
 
 ## Quick reference
@@ -50,9 +50,20 @@ What reads the song's time asks for it; nothing keeps a copy (tween-clock-2).  `
 
 - **Kept once:** `Sequence::Bends`, a row wherever the line bends or jumps (a tempo, a pause and its end, a seek, a meter, and in a ramp every 800 frames): frame, run frame, odometer, position, the song's seconds, speed, meters.  The Session writes it at each span, before the knobs move (`Session::Clocks#note_bend`); clocks read their tempo points from it.  `Bends::LIMIT` 4,096 rows: a whole set at steady tempos, 68 s of a tempo that never rests, and as many cells of a clock whose speed moves (`Clock::MAX_CELLS`).  An older frame raises in scripts and specs; live, the oldest row answers and it is said once.
 - **What comes** is walked through the tempo map as the Session will play it (`Transport#tempo_cells`, also `frames_to_position`), as if nothing were typed meanwhile.  A tempo or a clock that follows a knob can't be read ahead: it stays what it is.
-- **Units:** whole notes, bars (through the meter map there was at that frame), and the song's seconds, which go on from bend to bend and are read from the tempo map after a seek (`Bends::Ruler`, kept with the rows it is for).  `pieces(frames, unit: :seconds, since: place)` counts them from a place, by the same ruler at both ends: what a tween in seconds asks, so `bpm`, a followed tempo, or a late tempo line may change the map's past under it.
+- **Units:** whole notes, bars (through the meter map there was at that frame), bars and whole notes run (Moves in bars), and the song's seconds, which go on from bend to bend and are read from the tempo map after a seek (`Bends::Ruler`, kept with the rows it is for).  `pieces(frames, unit: :seconds, since: place)` counts them from a place, by the same ruler at both ends: what a tween in seconds asks, so `bpm`, a followed tempo, or a late tempo line may change the map's past under it.
 - Outside a Session, `Clock::Free` keeps the same log of the frames read.
 - Measured on 240 random histories (tempos, ramps, a followed tempo, pauses, seeks, meters, waiting lines) in random buffers: 1.5 million frames asked afterwards, all as the Session had them then.
+
+### Moves in bars: `Sequence::BarMove`
+
+`turn over:`, `recall`, `xfade`, `level over:`, and the fades of `bg`, `stop`, `mute`, `fadeout`, `fadein`, and CUE, given in bars or beats, arrive on the bar they were written for; `over: 10.seconds` takes ten seconds.
+
+- **How far it is** is the bars run since its first frame over the bars it takes, read from the clock's rows (`pieces(unit: :bars_run)`).  Bars run, not the place: a seek back would bring a faded-out pad back.  So a tempo, a ramp of it, or a meter in the middle changes its speed, never its value; a seek leaves it going on.
+- **What it counts:** `8` and `8.bars` are bars of any meter (`Duration#in_bars`); beats, notes, and `over: :section` are whole notes (`:notes_run`).
+- **What holds it:** `pause`, alone (`Bends::Row#paused`; a pad fading out in bars is silent meanwhile).  A timeline that stands because nothing plays lets it run at the tempo there is, so a knob turned with no song moves.
+- **One place each:** `Fades#move_length` makes a length a BarMove or a number of frames; `Bends::Row#pace` says what a standing timeline counts.
+- Between two bends it is a line from its first frame (`#line`), so any buffer size gives the same samples, and a straight ramp goes through the same C kernel as one in frames (`Knob#ramp_into`: an endless ramp by its slope).  Shaped ones (`curve:`) take the Ruby path.
+- Not moved: the crossfades of `fx`, `master`, bus chains, and slots with `fade:` (`Session::Handover`, a step a frame at the tempo where they start), `.glide(4.bars)`, `.smooth(4.bars)`, and a voice's envelopes.
 
 ### Tempo maps
 

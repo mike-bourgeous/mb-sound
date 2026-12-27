@@ -104,7 +104,8 @@ module MB
 
       # Turns knob +name+ (see Session::Knobs#turn): to a number (right
       # away with a short glide, or at a launch point: +on:+, +in:+,
-      # +at:+), over +over:+ (bars, a Duration, or a Length) shaped by
+      # +at:+), over +over:+ (bars or beats: it is there on that bar whatever
+      # the tempo does on the way; `10.seconds` takes ten seconds) shaped by
       # +curve:+ (from where it is, or +from:+ a value), or following a node
       # or another knob's name until it is turned again.  Returns the change's journal entry.  Also available
       # as #move.

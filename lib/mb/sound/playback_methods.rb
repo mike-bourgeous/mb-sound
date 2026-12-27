@@ -454,7 +454,8 @@ module MB
       # everything, exactly as #outro.  (gen-ux-1, the maintainer,
       # 2026-11-17: "I'd like fadeout to accept a track name".)
       #
-      # - +fade:+ the fade's length in bars (4 by default; 0 stops at once),
+      # - +fade:+ the fade's length in bars (4 by default; 0 stops at once;
+      #   it ends on that bar whatever the tempo does on the way),
       #   or +over:+ the same as a length (`over: 8.bars`, `over: 6.seconds`:
       #   the word `level`, `turn`, and `feed` use for a span).
       # - +on:+, +in:+, +at:+ when the fade starts (a launch point: `on:
