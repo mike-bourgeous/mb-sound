@@ -337,7 +337,7 @@ the same place of the clip, and again as it is after:
 
 <!-- check: bars=2 -->
 ```ruby
-fx :bass, L.fx.chorus
+fx :bass, ->(sig) { sig.phaser }
 ```
 
 <!-- check: bars=1 -->
