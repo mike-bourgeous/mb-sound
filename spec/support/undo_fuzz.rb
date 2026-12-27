@@ -397,10 +397,13 @@ module UndoFuzz
     def settle
       quiet do
         (BARS * BAR / BUFFER).times { @session.process_buffer }
-        # (the timeline stands still while nothing plays)
+        # (the timeline stands still while nothing plays: it never gets there, and
+        # two of five waits were such, two bars each)
         (2 * BAR / BUFFER).times {
           break if (@session.now % 1 - AT).between?(0, @session.transport.whole_notes_per_frame(RATE) * BUFFER)
+          was = @session.now
           @session.process_buffer
+          break if @session.now == was
         }
       end
     end
