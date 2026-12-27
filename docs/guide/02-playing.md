@@ -10,9 +10,13 @@ at once.
 prompt back right away, so you can keep building while it plays.
 
 `play` is for listening to one thing: it goes straight to your speakers
-(or your headphones, if your output has a CUE; chapter 7), past the
-effects on the mix, and no recording of the mix has it.  `bg` sounds are
-the mix.  Give it a name first:
+(or your headphones, if your output has a CUE; chapter 7), and no
+recording of the mix has it.  It skips the effects on the mix, so a master
+chain you use as a volume doesn't turn it down; `master_gain` does.  A
+sound is as loud as it would be in the mix, and a sound file as loud as it
+was recorded, until you turn `master_gain` below the -10 dB it starts at.
+
+`bg` sounds are the mix.  Give it a name first:
 
 <!-- check: bars=2 -->
 ```ruby

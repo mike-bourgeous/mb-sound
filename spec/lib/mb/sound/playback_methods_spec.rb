@@ -95,7 +95,8 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
       expect(out.channel(0).length).to be >= arp.length
     end
 
-    it 'keeps a recording at full scale under the ceiling of the live output' do
+    it 'keeps full scale under the ceiling of the live output' do
+      MB::Sound.master_gain(1)
       play_quietly([1.0] * 480)
       expect(out.channel(0).max).to be_within(1e-6).of(MB::Sound::Session::SafetyLimiter::SAFETY_CEILING.to_f)
 
@@ -144,7 +145,7 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
         MB::Sound::Session.monitor_gain = 1
       end
 
-      it 'is as loud as on a track, a recording as it is, and goes back into the mix with Session.play_output = :main' do
+      it 'is as loud as on a track, and goes back into the mix with Session.play_output = :main' do
         level = MB::Sound.master_gain
         MB::Sound.master(on: :now) { |mix| mix * 0.25 }
         play_quietly(tone.())
@@ -156,15 +157,95 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
         expect(out.channel(0).max).to be_within(1e-6).of(0.5 * level * 0.25)
         MB::Sound::Session.play_output = :level
 
-        # (a recording as it is)
-        out.written.clear
-        play_quietly([0.5] * 2400)
-        expect(out.channel(0).max).to be_within(1e-3).of(0.5)
         expect { MB::Sound::Session.play_output = :phones }.to raise_error(ArgumentError, /:level, :output, :main/)
       end
 
+      let(:file) { 'spec/test_data/arp_a7.flac' }
+      let(:file_peak) { MB::Sound.read(file).map { |c| c.abs.max }.max }
+
+      # The peak of the live output while +sound+ plays.
+      def play_peak(sound)
+        out.written.clear
+        MB::Sound.seed(1)
+        play_quietly(sound)
+        out.written.flatten.map { |c| c.abs.max }.max || 0.0
+      end
+
+      # (review: with the master gain at -30 dB, `play 'x.flac'` came out
+      # 30 dB over the set, and at 0 it still played)
+      it 'turns a file down with a master gain under its starting level, moved while it plays too' do
+        { 0.db => 1, -10.db => 1, -16.db => -6.db, -30.db => -20.db, 0.0 => 0 }.each do |gain, want|
+          MB::Sound.master_gain(gain)
+          expect(play_peak(file)).to be_within(1e-4).of(file_peak * want.to_f), "at #{gain}"
+        end
+
+        MB::Sound.master_gain(-10.db)
+        sample = MB::Sound::Sample[tmp_path('steady.wav').tap { |f| MB::Sound.write(f, [[0.5] * 48000], sample_rate: 48000) }]
+        s = MB::Sound::Session.current
+        out.written.clear
+        thread = Thread.new { play_quietly(sample) }
+        wait_until! { out.written.length > 2 }
+        s.master_gain = -30.db.to_f
+        thread.join(20)
+        played = out.channel(0)
+        expect(played[0]).to be_within(1e-3).of(0.5)
+        expect(played.to_a.last).to be_within(1e-3).of(0.05)
+      end
+
+      it 'takes what was read from a file for a recording, and nothing else' do
+        s = MB::Sound::Sample[file]
+        files = [file, s, MB::Sound::Sample[file, root: 50], s.trim(0...2400), s.reverse, s.slices(4), s.bits(12)]
+        made = [
+          s.node, s.node.lp4(800), MB::Sound::Sample[s.to_a], s.to_a, MB::Sound.bounce(440.hz.sine, 0.1.seconds),
+          MB::Sound.breakbeat, MB::Sound.breakbeat.trim(0...2400), MB::Sound.breakbeat.slices(4), 'spec/test_data/c_major.mid',
+        ]
+        expect(files.map { |x| described_class.recording?(x) }).to all(eq(true))
+        expect(made.map { |x| described_class.recording?(x) }).to all(eq(false))
+      end
+
+      it 'plays a graph and its bounce as loud as each other' do
+        pad = -> { 440.hz.sine.at(0.5).until(0.1.seconds) }
+        expect(play_peak(MB::Sound.bounce(pad.(), 0.1.seconds, gain: 1))).to be_within(1e-3).of(play_peak(pad.()))
+      end
+
+      # Ordinary lines: none louder than in the mix (how all of them played
+      # before 2026-12-26), except files.
+      {
+        '440.hz.sine' => -> { 440.hz.sine.until(0.1.seconds) },
+        'two sines' => -> { (154.hz.sine + 123.hz.sine).until(0.1.seconds) },
+        'a filtered saw' => -> { MB::Sound::A1.saw.lp4(600).until(0.1.seconds) },
+        'noise' => -> { MB::Sound.noise.at(-8.db).until(0.1.seconds) },
+        'a stereo pair' => -> { MB::Sound.stereo(220.hz.sine, 330.hz.sine).until(0.1.seconds) },
+        'a clip' => -> { MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n16 },
+        'a grid' => -> { MB::Sound.grid(4, kick: 'x..x', hat: '.x.x') },
+        'an envelope' => -> { MB::Sound.adsr(0.01, 0.05, 0.5, 0.05) },
+        'an array' => -> { Numo::NMath.sin(Numo::SFloat.new(4800).seq * 0.05) },
+        'a bounce' => -> { MB::Sound.bounce(440.hz.sine, 0.1.seconds) },
+        'a break' => -> { MB::Sound.breakbeat.trim(0...9600) },
+        "a break's slices" => -> { MB::Sound.breakbeat.trim(0...9600).slices(2) },
+        "a file's node" => -> { MB::Sound::Sample['spec/test_data/arp_a7.flac'].node },
+        'a library instrument' => -> { MB::Sound::L.inst.acid.(MB::Sound.seq(MB::Sound::A1).n16) },
+        'a file' => -> { 'spec/test_data/arp_a7.flac' },
+        'a Sample of a file' => -> { MB::Sound::Sample['spec/test_data/arp_a7.flac'] },
+      }.each do |what, sound|
+        it "plays #{what} #{what.end_with?('a file') ? '10 dB louder than' : 'as loud as'} in the mix" do
+          before = begin
+            MB::Sound::Session.play_output = :main
+            play_peak(instance_exec(&sound))
+          ensure
+            MB::Sound::Session.play_output = :level
+          end
+          now = play_peak(instance_exec(&sound))
+          expect(before).to be > 0.001
+          expect(20 * Math.log10(now / before)).to be_within(0.05).of(what.end_with?('a file') ? 10 : 0)
+        end
+      end
+
       it 'says so when a master chain or a recording makes a difference' do
-        expect { MB::Sound.play(tone.(), plot: false) }.not_to output(/bg plays it/).to_stderr
+        expect { MB::Sound.play(tone.(), plot: false) }.to output(satisfy { |t| t.include?('as loud as on a track') && !t.include?('bg plays it') }).to_stderr
+        expect { MB::Sound.play(file, plot: false) }.to output(/as loud as it was recorded\e/).to_stderr
+        MB::Sound.master_gain(-30.db)
+        expect { MB::Sound.play(file, plot: false) }.to output(/a recording, turned down 20 dB with the master gain/).to_stderr
         MB::Sound.master(on: :now) { |mix| mix * 0.25 }
         expect { MB::Sound.play(tone.(), plot: false) }.to output(/past the master effects \(bg plays it in the mix\)/).to_stderr
       end

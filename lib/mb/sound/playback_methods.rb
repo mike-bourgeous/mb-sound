@@ -23,11 +23,14 @@ module MB
       # (and returns to the prompt).
       # It goes to the phones when the output has a CUE (see
       # CueMethods#cue_output), else straight to the output: no master
-      # effects, only the monitor trim (#monitor_gain) and a limiter at
-      # -1 dBFS, and #rec_audio and buses don't hear it (see Session::Aside; a
-      # sidechain naming :play still does).  A recording (a sound file, a
-      # Sample) plays as loud as it is; anything else is turned down by the
-      # master gain, as loud as on a track.  `bg x` plays in the mix.  Genre
+      # effects (a master chain used as a volume isn't heard), only the
+      # monitor trim (#monitor_gain) and a limiter at -1 dBFS, and
+      # #rec_audio and buses don't hear it (see Session::Aside; a sidechain
+      # naming :play still does).  The master gain turns it down as it does a
+      # track, so it is as loud as on one.  A recording read from a file
+      # (`play 'x.flac'`, `Sample['x.flac']` and its trims and slices) plays
+      # as loud as it is, and goes down with a master gain under its
+      # starting -10 dB, to silence at 0.  `bg x` plays in the mix.  Genre
       # templates and tracker modules set up tracks, so they play in the mix.
       # Session.play_output = :output plays everything by the monitor trim
       # alone, and :main (or PLAY_OUTPUT=main) puts every play in the mix.
@@ -74,6 +77,7 @@ module MB
         end
         point = LaunchPoint.of(binding) or return nil
         return start(at: point) if no_sound
+        given = sound # (a recording on a clock is still one: .recording?)
         sound = Sequence::Clocked.apply(sound, clock) if clock
         foreground = Session.context&.session.nil? && Session.current.realtime?
 
@@ -114,8 +118,8 @@ module MB
         header += "\e[2m#{playable.note}\e[0m\n" if playable.note
         header += "\e[33mPress Ctrl-C to stop\e[0m\n" unless playable.ends
         session = Session.current
-        aside = PlaybackMethods.play_aside(sound)
-        if aside && (where = PlaybackMethods.aside_note(session))
+        aside = PlaybackMethods.play_aside(given)
+        if aside && (where = PlaybackMethods.aside_note(session, aside))
           header += "\e[2m#{where}\e[0m\n"
         end
         nodes = session.transport_paused? ? session.timeline_nodes_in(playable) : nil
@@ -136,33 +140,47 @@ module MB
         nil
       end
 
-      # How a foreground #play of +sound+ goes beside the mix (:direct as it
-      # is, :level by the master gain; see Session::Aside), or nil for one in
-      # the mix.
+      # How a foreground #play of +sound+ goes beside the mix (one of
+      # Session::Aside::ASIDES), or nil for one in the mix.
       def self.play_aside(sound)
         case Session.play_output
         when :main then nil
         when :output then :direct
-        else recording?(sound) ? :direct : :level
+        else recording?(sound) ? :recording : :level
         end
       end
 
-      # True if +sound+ is a recording: its level was set when it was made.
+      # True if +sound+ is a recording, read from a file: its path, or a
+      # Sample read from it, with what was cut or edited from that (#trim,
+      # #slices, #stretch, ...).  Its #node, or an effect on it, is a graph,
+      # as loud as on a track.  So is audio made in the session (a #bounce,
+      # an array, #capture_audio), and a #breakbeat, which is the library's.
       def self.recording?(sound)
-        sound.is_a?(Sample) || sound.is_a?(Sample::Slices) || Playable.audio_data?(sound) ||
-          (sound.is_a?(String) && Playable.sound_file?(sound))
+        sound = sound.sample if sound.is_a?(Sample::Slices)
+        return sound.from_file? && !(sound.origin.file && SamplerMethods.breakbeat_name(sound.origin.file)) if sound.is_a?(Sample)
+        sound.is_a?(String) && Playable.sound_file?(sound)
       end
 
-      # What #play says about where it plays: on CUE, or, when that differs
-      # from what the mix is or keeps, past the master or a recording.  Nil
-      # otherwise.
-      def self.aside_note(session)
+      # What #play says about how loud a sound beside the mix is (+aside+: see
+      # .play_aside), and, when that differs from what the mix is or keeps,
+      # where it plays: on CUE, past the master effects, in no recording.
+      def self.aside_note(session, aside)
+        down = 20 * Math.log10(session.master_gain / Session::DEFAULT_MASTER_GAIN) if session.master_gain > 0
+        level = case aside
+                when :level then 'as loud as on a track'
+                when :recording
+                  if down.nil? then 'silent: the master gain is 0'
+                  elsif down < -0.05 then format('a recording, turned down %.0f dB with the master gain', -down)
+                  else 'as loud as it was recorded'
+                  end
+                end
         parts = []
         parts << 'on CUE, in the phones' if session.cue_heard?
         parts << 'past the master effects' if session.master_active?
         parts << 'not in the recording' unless session.recording_audio.empty?
-        return nil if parts.empty?
-        "#{parts.join(', ')} (bg plays it in the mix)"
+        note = [level, *parts].compact.join(', ')
+        note += ' (bg plays it in the mix)' unless parts.empty?
+        note.empty? ? nil : note
       end
 
       # The fade when Ctrl-C stops a sound #play is playing (bars, about 10

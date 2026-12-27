@@ -171,6 +171,16 @@ RSpec.describe(MB::Sound::Session::Aside, :aggregate_failures) do
     expect(s.aside?(:play)).to eq(true)
   end
 
+  it 'keeps a :recording as it is down to the starting master gain, and turns it down from there, at once' do
+    s = session
+    play(s, 0.4.constant, :recording)
+    start = MB::Sound::Session::DEFAULT_MASTER_GAIN
+    { 1.0 => 0.4, start => 0.4, start / 2 => 0.2, start / 10 => 0.04, 0.0 => 0.0 }.each do |gain, want|
+      s.master_gain = gain
+      expect(run(s, 1)[0][0][0]).to be_within(1e-6).of(want)
+    end
+  end
+
   it 'takes the master gain at :level, not its effects' do
     s = session
     s.master(on: :now) { |mix| mix * 0.1 }
