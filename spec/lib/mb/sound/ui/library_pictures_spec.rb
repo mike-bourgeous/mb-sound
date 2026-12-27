@@ -34,6 +34,18 @@ RSpec.describe('Every library sound in the design panes', :aggregate_failures) d
     MB::Sound.rewind
   end
 
+  # A row whose setting something moves turns its base (Inspect::Bases), and
+  # so does the control in its column.
+  def expect_bases(info)
+    info.nodes.each do |n|
+      n.bases.each do |name, knobs|
+        next unless knobs.length == 1 && (page, column = n.columns[name])
+        slot = info.slots.pages[n.section][page - 1].slots[column - 1]
+        expect(slot.name).to eq(knobs[0]), "#{n.label} #{name}: column #{page}.#{column} turns #{slot.name}, the row #{knobs[0]}"
+      end
+    end
+  end
+
   it 'has the library to go through' do
     expect(sounds.length).to be > 100
   end
@@ -42,7 +54,9 @@ RSpec.describe('Every library sound in the design panes', :aggregate_failures) d
     it "#{entry.kind} #{entry.name}", **tier do
       s = session_for(entry)
       MB::Sound::UI::Inspect.target = { track: :t, node: nil }
-      source = MB::Sound::UI::Poll.new(s).call([:inspect, :render]).first.render_source
+      slow = MB::Sound::UI::Poll.new(s).call([:inspect, :render]).first
+      expect_bases(slow.inspector)
+      source = slow.render_source
       next expect(source.note).to match(WHY_NOT) if source.synth.nil?
 
       pr = MB::Sound::UI::PatchRender

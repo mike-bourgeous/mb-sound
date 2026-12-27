@@ -3740,7 +3740,11 @@ module MB
         step from box to box, Enter opens one large).  Small screens get fewer
         panes: the voice, its preview, and the console at 80x24.
 
-        `ui.waves :live` (a prototype, off by default; `ui.waves :off`
+        A cutoff that an envelope moves (`cutoff  300 Hz  <- env  base
+        lead/cutoff`) turns where it starts: the arrows, a typed value, and
+        its encoder.
+
+        `ui.waves :on` (a prototype, off by default; `ui.waves :off`
         goes back, `ui.waves` says which) draws the preview every frame
         from what the playing voice used in its latest buffer, the way a
         wavetable synth's display moves: an oscillator's cycle with its
