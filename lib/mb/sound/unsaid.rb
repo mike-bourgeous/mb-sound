@@ -8,6 +8,10 @@ module MB
     module Unsaid
       GraphNode::IvarPreset.declare(self, :@unsaid)
 
+      # What setting +name+'s knob was made at where nobody said the setting,
+      # else nil: at that number it goes by the rule.
+      def unsaid_at(name) = @unsaid&.dig(name, 0)
+
       private
 
       # Setting +name+ as its knob reads it: +given+, or where that is nil, or

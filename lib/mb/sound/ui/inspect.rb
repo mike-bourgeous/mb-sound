@@ -1343,10 +1343,10 @@ module MB
         end
 
         # { :legato or :retrigger => why +clip+ doesn't make it heard } of part
-        # +obj+ (Notes::MeetSettings), row +n+: no note is legato; none is
+        # +obj+ (Notes::MeetSettings, or a Synth that says it for its parts), row +n+: no note is legato; none is
         # struck while the last still sounds.
         def meet_unheard(n, obj, clip, knobs)
-          return {} unless clip && obj.is_a?(Notes::MeetSettings)
+          return {} unless clip && (obj.is_a?(Notes::MeetSettings) || obj.is_a?(Synth))
           names = %i[legato retrigger].select { |x| n.params.values.key?(x) }
           return {} if names.empty?
 

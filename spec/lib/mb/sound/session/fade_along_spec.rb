@@ -30,7 +30,8 @@ RSpec.describe('Changes of a track inside its fade-in', :aggregate_failures) do
   end
 
   track = 'track(:d) { |c| c.gate * 0.5 }'
-  start = 'bg :d, seq(C3.n1).loop, on: :now, fade: 4'
+  # (one note after another without a gap: the output is the level throughout)
+  start = 'bg :d, seq(C3.n1).legato(1).loop, on: :now, fade: 4'
   fx = 'fx :d, ->(s) { s.lp1(2000) }, on: :now' # (crossfades: a filter that starts fresh)
   fx2 = 'fx :d, ->(s) { s.lp1(3000).lp1(5000) }, on: :now'
   cut = 'fx :d, ->(s) { s * 1 }, on: :now' # (cuts in)

@@ -84,6 +84,12 @@ module MB
             nodes.nil?
           end
 
+          # The Synths in the chain (Session#align_grids), listed as it is
+          # built, so that the render thread doesn't walk the graph.
+          def synths
+            @synths ||= (nodes ? GraphNode.graphs(nodes).uniq.grep(MB::Sound::Synth) : []).freeze
+          end
+
           # The frames this chain hears its input late: how far its nodes
           # read ahead of their output (a #resample's filter lookahead; see
           # GraphNode::ReadAhead), 0 for most chains.  The same at any
@@ -425,6 +431,7 @@ module MB
 
           with_render_lock { listen_to_held(chain.nodes.uniq) } if Container::Run.enabled
           chain.timeline_nodes = GraphNode.graphs(chain.nodes.uniq).grep(Sequence::TimelineNode).uniq
+          chain.synths
           found = graph_nodes(chain.nodes.uniq).uniq(&:__id__)
           read_by_name(found, chain.container&.name)
           knob_readers_of(chain, found) if @wire_taps
@@ -585,16 +592,17 @@ module MB
 
         # Starts a chain whose time has come, handing over from the older
         # chains at the frame where it starts in this buffer.
-        def activate_master(chains, from, to, per_sample, rate)
+        # +frame+ is the Session's at the buffer's start.
+        def activate_master(chains, from, to, per_sample, rate, frame = @frame)
           # (the lock taken only when a chain may start: the return from
           # inside the block made an imemo every buffer)
           chain = chains.last
           return if chain.started
-          @mutex.synchronize { activate_master_locked(chains, from, to, per_sample, rate) }
+          @mutex.synchronize { activate_master_locked(chains, from, to, per_sample, rate, frame) }
         end
 
         # #activate_master with the lock held.
-        def activate_master_locked(chains, from, to, per_sample, rate)
+        def activate_master_locked(chains, from, to, per_sample, rate, frame)
           begin
             chain = chains.last
             return if chain.started || (chain.start >= to && @players.any?)
@@ -604,6 +612,8 @@ module MB
             start = Sequence::Transport.position_at(from, offset, per_sample)
             launch = chain.start >= to ? start : MB::M.max(chain.start, start)
             start_master_chain(chain, start, launch: launch)
+            # (a synth in a bus frees its voices as a player's does)
+            align_grids(chain, frame + offset)
             chain.skip = offset > 0 ? offset : nil
             chain.timeline_nodes.each { |n| n.start_at(start, origin: start, launch: launch, transport: @transport) }
 

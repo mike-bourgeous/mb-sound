@@ -297,6 +297,11 @@ module MB
           given = unmoved(@base_times.fetch(name, t.length))
           k = GraphNode::Declared.knob_of(given) || GraphNode::Declared.knob_of(t.node)
           return Length.seconds(given, sample_rate: @sample_rate).to_f if k.nil? && (given.is_a?(Numeric) || (given.is_a?(Length) && given.fixed?))
+          # (a number that a script's `param` or a document holds in a node)
+          if k.nil?
+            n = GraphNode.climb_tee_tree(given.respond_to?(:sample) ? given : t.node)
+            return n.is_a?(GraphNode::Constant) ? n.constant.to_f / (t.unit == :samples ? @sample_rate : 1) : nil
+          end
           v = knob_value(k, as_code)
           return nil unless v.is_a?(Numeric)
           k.spec.param&.type == :duration ? Sequence.current_transport.seconds_of(v).to_f : v.to_f

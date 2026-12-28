@@ -2825,7 +2825,7 @@ module MB
             p.swap = Fades::Ramp.new(0.0, 1.0, base + offset, fade_length(p.swap_in, rate))
             p.swap_in = nil
           end
-          align_grids(p, base + offset)
+          align_grids(p.input, base + offset)
           catch_up_kept(p, base + offset) # a graph kept since it stopped
           catch_up_started(p, offset) # a graph that waited to start
         end
@@ -3193,15 +3193,15 @@ module MB
         end
       end
 
-      # Aligns the grids of the Synths in player +p+'s graph with the
-      # Session's frames (see Synth#align_grid), +frame+ being the player's
-      # first frame.
-      def align_grids(p, frame)
+      # Aligns the grids of the Synths in +graph+ (a player's input, or a
+      # bus's or the master's chain) with the Session's frames (see
+      # Synth#align_grid), +frame+ being its first.
+      def align_grids(graph, frame)
         synths =
-          if p.input.respond_to?(:synths)
-            p.input.synths
+          if graph.respond_to?(:synths)
+            graph.synths
           else
-            nodes = p.input.respond_to?(:nodes) ? p.input.nodes : []
+            nodes = graph.respond_to?(:nodes) ? graph.nodes : []
             GraphNode.graphs(nodes).uniq.grep(Synth)
           end
         synths.each do |n|

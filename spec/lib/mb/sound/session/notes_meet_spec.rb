@@ -289,6 +289,15 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
     expect(f[14_400]).to be_between(m::C3.frequency + 5, m::E3.frequency - 5)
   end
 
+  # (talking_sub was 0.1 dB louder in a script than on a track)
+  it 'goes by an attack that a node holds as by the number' do
+    m = MB::Sound
+    line = m.seq(m::C3, m::C3, m::C3).n16
+    number, node = [0.05, 0.05.constant].map { |a| samples(line) { |v| v.amp_env(a, 0.1, 0.8, 0.2) } }
+    expect(number[6100..6400].min).to be < 0.3 # (it dips before the strike)
+    expect((number - node).abs.max).to be < 1e-5
+  end
+
   it 'takes the last of a wave\'s free and retrigger, and says so' do
     m = MB::Sound
     sync = nil
