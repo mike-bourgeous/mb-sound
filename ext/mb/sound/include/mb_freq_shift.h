@@ -2,9 +2,11 @@
  * The single-sideband frequency shifter of FastFilter.freq_shift
  * (GraphNode::FrequencyShifter; see the description in fast_filter.c),
  * shared by fast_filter.c and fast_loop.c (the shifter inside feedback
- * loops, freq-shift-2) so both run the same operations.  Ruby mirror:
+ * loops, freq-shift-2) so both run the same operations.  Its network,
+ * mb_hilbert_step, is the envelope follower's too (FastDynamics.follower,
+ * detector: :hilbert).  Ruby mirror:
  * MB::Sound::GraphNode::FrequencyShifter.process_ruby.  Built with
- * -ffp-contract=off in both extensions.
+ * -ffp-contract=off in every extension.
  *
  * Two chains of first-order allpasses (Filter::HilbertIIR's network) give
  * I and Q, 90 degrees apart; the output is (1 - mix) x + mix (I cos - Q sin)
@@ -25,6 +27,35 @@
 
 // Most allpass sections per chain
 #define MB_FREQ_SHIFT_MAX_SECTIONS 16
+
+// One sample +xi+ through the phase difference network: +bc+ and +bs+ are
+// the cosine and sine chains' coefficients (+sections+ each), +st+ their
+// 4 * +sections+ states (see above).  Gives I and Q in +re+ and +im+.
+static inline void mb_hilbert_step(const double *bc, const double *bs, double *st, long sections, double xi, double *re, double *im)
+{
+	double *cx = st;
+	double *cy = st + sections;
+	double *sx = st + 2 * sections;
+	double *sy = st + 3 * sections;
+
+	double u = xi;
+	for (long j = 0; j < sections; j++) {
+		double y = bc[j] * (cy[j] - u) + cx[j];
+		cx[j] = u;
+		cy[j] = y;
+		u = y;
+	}
+	*re = u;
+
+	u = xi;
+	for (long j = 0; j < sections; j++) {
+		double y = bs[j] * (sy[j] - u) + sx[j];
+		sx[j] = u;
+		sy[j] = y;
+		u = y;
+	}
+	*im = u;
+}
 
 struct mb_freq_shift {
 	const double *bc, *bs; // the cosine and sine chains' coefficients
@@ -64,30 +95,8 @@ static inline void mb_freq_shift_open(struct mb_freq_shift *s, const double *coe
 static inline double mb_freq_shift_step(struct mb_freq_shift *s, double xi, double f, double m)
 {
 	long sections = s->sections;
-	double *cx = s->st;
-	double *cy = s->st + sections;
-	double *sx = s->st + 2 * sections;
-	double *sy = s->st + 3 * sections;
-	const double *bc = s->bc;
-	const double *bs = s->bs;
-
-	double u = xi;
-	for (long j = 0; j < sections; j++) {
-		double y = bc[j] * (cy[j] - u) + cx[j];
-		cx[j] = u;
-		cy[j] = y;
-		u = y;
-	}
-	double re = u;
-
-	u = xi;
-	for (long j = 0; j < sections; j++) {
-		double y = bs[j] * (sy[j] - u) + sx[j];
-		sx[j] = u;
-		sy[j] = y;
-		u = y;
-	}
-	double im = u;
+	double re, im;
+	mb_hilbert_step(s->bc, s->bs, s->st, sections, xi, &re, &im);
 
 	double two_pi = 2.0 * M_PI;
 	double angle = two_pi * s->phase;

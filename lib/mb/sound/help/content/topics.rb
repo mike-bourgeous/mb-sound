@@ -548,9 +548,13 @@ module MB
         or a list.  `per_harmonic(0.2.hz.lfo, phase: 0...1, rate: 1..2)`
         gives each band its own copy of an LFO (phases spread around the
         cycle, rates spread), so pans move per band.
+
+        `hilbert` (`hilbert_iir`) makes a complex signal whose `.abs` is
+        the sound's envelope and `.arg` its phase; for a level to move
+        other things by, see `envelope` (`help :dynamics`).
       TEXT
       commands :per_harmonic
-      dsl :filter, :lp1, :hp1, :lp4, :diode, :filter_bank, :bandpass_series, :peq_series, :peq, :formant, :smooth
+      dsl :filter, :lp1, :hp1, :lp4, :diode, :filter_bank, :bandpass_series, :peq_series, :peq, :formant, :smooth, :hilbert_iir
       note :filters
       note :filter_bank
       see :knobs
@@ -777,6 +781,13 @@ module MB
         above a fast one marks a decaying tail.  Each is turned up or down
         by its amount, at any level.
 
+        `envelope` gives the level itself, as a signal for anything to
+        follow: `noise * keys.envelope(release: 0.3)` is noise as loud as
+        the keys.  It rises over `attack:` and falls over `release:`, and
+        measures peaks, `detector: :rms` (power: steadier on low notes), or
+        `detector: :hilbert` (a pure tone's exact level).  Stereo gives one
+        level unless `link: false`; `db: true` gives dB.
+
         `auto_makeup: true` on compress, compand, or squeeze gives back
         the gain change at -18 dBFS, so moving the threshold or ratio
         keeps a steady level where it was (off by default).  `room_smash`
@@ -787,12 +798,21 @@ module MB
         `clip:` (:firm, :soft for full-scale attacks, :hard or :crush for
         lower ones).
       TEXT
-      dsl :compress, :expand, :noise_gate, :duck, :swell, :transients, :compand, :limit, :bands, :squeeze, :room_smash, :loudness_meter
+      dsl :compress, :expand, :noise_gate, :duck, :swell, :transients, :envelope, :compand, :limit, :bands, :squeeze, :room_smash, :loudness_meter
       note :dynamics
       see :mixing
       example 'punchier drums, shorter tails' do
         beat = tr808(grid(16, kick: 'x...x...x...x...', snare: '....x.......x...', hat: 'x.x.x.x.x.x.x.x.').loop)
         bg :try, beat.transients(attack: 6.db, sustain: -6.db).at(-12.db)
+      end
+      example 'hiss that breathes with the chords' do
+        clip = seq([C4, Eb4, G4], rest, [Ab3, C4, F4], rest).n4.loop
+        keys = (clip.tone.triangle * clip.amp_env(0.003, 0.5, 0.2, 0.4)).at(-13.db)
+        bg :try, keys + noise.hp1(3000) * keys.envelope(release: 0.3) * 0.3
+      end
+      example 'a drone whose filter the drums open' do
+        beat = tr808(grid(16, kick: 'x...x...x...x...', snare: '....x.......x...').loop).at(-17.db)
+        bg :try, beat + (55.hz.saw + 110.hz.saw).at(-22.db).lp4(150 + beat.envelope(release: 0.15) * 10_000)
       end
       example 'a drum room smash, half parallel' do
         beat = tr909(grid(16, kick: 'x...x...x...x...', snare: '....x.......x...', hat: 'x.x.x.x.x.x.x.x.').loop)

@@ -65,7 +65,10 @@ module MB
               notes.public_send(m, attack, decay, sustain, release, gm: gm, **options)
             }
           end
-          alias envelope env
+
+          # Says that it's #env (see EnvelopeMethods#envelope).
+          def envelope(*, **) = EnvelopeMethods.not_env('clip.')
+
           alias amp_envelope amp_env
           alias fm_envelope fm_env
           alias filt_env filter_env

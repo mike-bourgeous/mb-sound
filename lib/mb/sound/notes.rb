@@ -736,7 +736,9 @@ module MB
       def env(attack = nil, decay = nil, sustain = nil, release = nil, **options)
         note_envelope(:env, attack, decay, sustain, release, **options)
       end
-      alias envelope env
+
+      # Says that it's #env (see EnvelopeMethods#envelope).
+      def envelope(*, **) = EnvelopeMethods.not_env('v.')
 
       # An amplitude envelope (see #env and EnvelopeMethods#amp_env).
       def amp_env(attack = nil, decay = nil, sustain = nil, release = nil, **options)

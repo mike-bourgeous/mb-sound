@@ -1,13 +1,15 @@
 /*
  * Dynamics kernels for MB::Sound::GraphNode::Dynamics (compressors,
  * expanders, gates, ducking, companders), Dynamics::Limiter (lookahead
- * brickwall), Dynamics::Crossover (Linkwitz-Riley band splitting), and
- * Dynamics::TransientShaper (attack and sustain from envelope followers).
+ * brickwall), Dynamics::Crossover (Linkwitz-Riley band splitting),
+ * Dynamics::TransientShaper (attack and sustain from envelope followers),
+ * and Dynamics::EnvelopeFollower (a level from sound).
  * See design/notes/dynamics.md.
  *
  * Every kernel has an exact Ruby mirror (Dynamics.process_ruby,
  * Dynamics::Limiter.process_ruby, Dynamics::Crossover.process_ruby,
- * Dynamics::TransientShaper.process_ruby) doing
+ * Dynamics::TransientShaper.process_ruby,
+ * Dynamics::EnvelopeFollower.process_ruby) doing
  * the same double operations in the same order (built with
  * -ffp-contract=off), so specs compare them for equality.  Signal inputs
  * are read as float32 values (see mb_read_signal_input).
@@ -20,6 +22,7 @@
 
 #include "mb_ext_helpers.h"
 #include "mb_dynamics.h"
+#include "mb_freq_shift.h"
 
 // Filter states smaller than this are flushed to zero.
 #define DYN_FLUSH 1e-30
@@ -538,6 +541,209 @@ static VALUE ruby_transient(VALUE self, VALUE outs, VALUE ins, VALUE params, VAL
 	return outs;
 }
 
+// Envelope follower settings (see ruby_follower and
+// Dynamics::EnvelopeFollower#kernel_params).
+enum ef_param {
+	EF_DETECTOR, // enum ef_detector
+	EF_LINK, // 1: one level for every channel (one output)
+	EF_DB, // 1: the output in dB
+	EF_COUNT
+};
+
+enum ef_detector {
+	EF_PEAK,
+	EF_RMS,
+	EF_HILBERT,
+};
+
+// Envelope follower time signals (samples).
+enum ef_time {
+	ET_ATTACK,
+	ET_RELEASE,
+	ET_RMS,
+	ET_COUNT
+};
+
+// States per detector: the held peak, the level, the mean square.
+#define EF_STATE 3
+
+/*
+ * call-seq:
+ *   MB::Sound::FastDynamics.follower(outs, ins, params, times, coeffs, state) -> outs
+ *
+ * An envelope follower (Dynamics::EnvelopeFollower,
+ * Dynamics::SimpleEnvelopeFollower): each sample, the detector reads |x|, the
+ * root of a one-pole mean square, or the magnitude of the analytic signal
+ * (mb_hilbert_step); the largest of the channels' with params[EF_LINK].  A
+ * held peak p rises to it at once and falls by the release's one-pole
+ * factor; the level y rises to p over the attack and falls with it.  The
+ * output is y, or 20 log10(y) with a floor of DYN_FLOOR_DB.
+ *
+ * +outs+ is an Array of contiguous Numo::SFloats (one linked, else one per
+ * channel; each may be its channel's input, in place).  +ins+ is an Array of
+ * signals, +params+ a DFloat of EF_COUNT settings, +times+ an Array of
+ * ET_COUNT signals in samples (0: instant).  +coeffs+ is the network's
+ * coefficients (Filter::HilbertIIR#allpass_coefficients).  +state+ is a
+ * DFloat of EF_STATE values per detector, then the network's 2 *
+ * coeffs.length per channel, then the samples since the last flush grid
+ * point and the detector the state is from: another detector goes on from
+ * the level, not from what its own state held when it last ran.  The exact
+ * Ruby mirror is
+ * Dynamics::EnvelopeFollower.process_ruby.
+ */
+static VALUE ruby_follower(VALUE self, VALUE outs, VALUE ins, VALUE params, VALUE times, VALUE coeffs, VALUE state)
+{
+	long n = dyn_check_outputs(outs);
+	Check_Type(ins, T_ARRAY);
+	long nch = RARRAY_LEN(ins);
+	const double *par = dyn_dfloat_read(params, EF_COUNT, "Params");
+	int detector = (int)par[EF_DETECTOR];
+	int link = par[EF_LINK] != 0;
+	int db = par[EF_DB] != 0;
+	long ndet = link ? 1 : nch;
+	if (nch < 1) {
+		rb_raise(rb_eArgError, "At least one input is required");
+	}
+	if (RARRAY_LEN(outs) != ndet) {
+		rb_raise(rb_eArgError, "Expected %ld outputs (got %ld)", ndet, RARRAY_LEN(outs));
+	}
+	Check_Type(times, T_ARRAY);
+	if (RARRAY_LEN(times) != ET_COUNT) {
+		rb_raise(rb_eArgError, "Expected %d times", ET_COUNT);
+	}
+
+	const double *co = dyn_dfloat_read(coeffs, 2, "Coefficients");
+	long ncoef = (long)RNARRAY_SIZE(coeffs);
+	if (ncoef % 2 != 0 || ncoef > 2 * MB_FREQ_SHIFT_MAX_SECTIONS) {
+		rb_raise(rb_eArgError, "The coefficients must be two chains of 1 to %d values", MB_FREQ_SHIFT_MAX_SECTIONS);
+	}
+	long sections = ncoef / 2;
+	long nstate = ndet * EF_STATE + nch * 4 * sections;
+	double *st = dyn_dfloat_ptr(state, nstate + 2, "State");
+	mb_finite_state(st, (size_t)(nstate + 2));
+	double *net = st + ndet * EF_STATE;
+	if (st[nstate + 1] != detector) {
+		st[nstate + 1] = detector;
+		for (long d = 0; d < ndet; d++) {
+			double *ds = st + d * EF_STATE;
+			ds[2] = ds[1] * ds[1];
+		}
+		for (long j = 0; j < nch * 4 * sections; j++) {
+			net[j] = 0.0;
+		}
+	}
+	long fk = st[nstate] >= 0 && st[nstate] < MB_FLUSH_GRID ? (long)st[nstate] : 0;
+
+	VALUE *in_v = ALLOCA_N(VALUE, nch);
+	struct mb_signal *in = ALLOCA_N(struct mb_signal, nch);
+	float **out = ALLOCA_N(float *, ndet);
+	double *lv = ALLOCA_N(double, nch);
+	for (long c = 0; c < nch; c++) {
+		in_v[c] = rb_ary_entry(ins, c);
+		mb_signal_input(&in_v[c], n, "Input", &in[c]);
+	}
+	for (long d = 0; d < ndet; d++) {
+		out[d] = mb_sfloat_ptr(rb_ary_entry(outs, d));
+	}
+	VALUE time_v[ET_COUNT];
+	struct mb_signal tim[ET_COUNT];
+	for (long t = 0; t < ET_COUNT; t++) {
+		time_v[t] = rb_ary_entry(times, t);
+		mb_signal_input(&time_v[t], n, "Time", &tim[t]);
+	}
+
+	// (NAN never compares equal, so the first sample computes them)
+	double last_t[ET_COUNT] = { NAN, NAN, NAN };
+	double coef[ET_COUNT] = { 0, 0, 0 };
+
+	for (long i = 0; i < n; i++) {
+		for (long t = 0; t < ET_COUNT; t++) {
+			double v = mb_signal_at(&tim[t], i);
+			if (v != last_t[t]) {
+				last_t[t] = v;
+				coef[t] = mb_dyn_coef(v);
+			}
+		}
+
+		for (long c = 0; c < nch; c++) {
+			double x = mb_signal_at(&in[c], i);
+			if (detector == EF_HILBERT) {
+				double re, im;
+				mb_hilbert_step(co, co + sections, net + c * 4 * sections, sections, x, &re, &im);
+				lv[c] = sqrt(re * re + im * im);
+			} else {
+				lv[c] = detector == EF_RMS ? x * x : fabs(x);
+			}
+		}
+
+		for (long d = 0; d < ndet; d++) {
+			double l = 0.0;
+			long last = link ? nch : d + 1;
+			for (long c = link ? 0 : d; c < last; c++) {
+				// (a value that isn't finite reads as silence)
+				if (lv[c] > l && isfinite(lv[c])) {
+					l = lv[c];
+				}
+			}
+
+			double *ds = st + d * EF_STATE;
+			if (detector == EF_RMS) {
+				double ms = ds[2] * coef[ET_RMS] + (1.0 - coef[ET_RMS]) * l;
+				if (ms < DYN_FLUSH) {
+					ms = 0.0;
+				}
+				ds[2] = ms;
+				l = sqrt(ms);
+			}
+
+			double p = ds[0] * coef[ET_RELEASE];
+			if (l > p) {
+				p = l;
+			}
+			double y = ds[1];
+			y = p > y ? p + (y - p) * coef[ET_ATTACK] : p;
+			if (p < DYN_FLUSH) {
+				p = 0.0;
+			}
+			if (y < DYN_FLUSH) {
+				y = 0.0;
+			}
+			ds[0] = p;
+			ds[1] = y;
+
+			if (db) {
+				out[d][i] = (float)(y > DYN_FLOOR_LIN ? 20.0 * log10(y) : DYN_FLOOR_DB);
+			} else {
+				out[d][i] = (float)y;
+			}
+		}
+
+		if (++fk >= MB_FLUSH_GRID) {
+			fk = 0;
+			for (long j = 0; j < nch * 4 * sections; j++) {
+				mb_flush_value(&net[j]);
+			}
+		}
+	}
+
+	st[nstate] = (double)fk;
+
+	for (long c = 0; c < nch; c++) {
+		RB_GC_GUARD(in_v[c]);
+	}
+	for (long t = 0; t < ET_COUNT; t++) {
+		RB_GC_GUARD(time_v[t]);
+	}
+	RB_GC_GUARD(outs);
+	RB_GC_GUARD(ins);
+	RB_GC_GUARD(params);
+	RB_GC_GUARD(times);
+	RB_GC_GUARD(coeffs);
+	RB_GC_GUARD(state);
+
+	return outs;
+}
+
 // Crossover program rows (see ruby_crossover).
 #define XO_ROW 9
 enum xo_kind {
@@ -695,4 +901,5 @@ void Init_fast_dynamics(void)
 	rb_define_module_function(fast_dynamics, "limit", ruby_limit, 6);
 	rb_define_module_function(fast_dynamics, "crossover", ruby_crossover, 7);
 	rb_define_module_function(fast_dynamics, "transient", ruby_transient, 5);
+	rb_define_module_function(fast_dynamics, "follower", ruby_follower, 6);
 }

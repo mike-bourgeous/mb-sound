@@ -1576,7 +1576,7 @@ module MB
         # own (synth lanes), by class name.
         CLASS_LABELS = {
           'FourPole' => 'lp4', 'DiodeLadder' => 'diode', 'NoteEnvelope' => 'env', 'Envelope' => 'env', 'Unison' => 'unison',
-          'Reverb' => 'reverb', 'Chorus' => 'chorus', 'Dynamics' => 'dynamics', 'Limiter' => 'limit', 'Formant' => 'formant', 'FilterBank' => 'filter_bank',
+          'Reverb' => 'reverb', 'Chorus' => 'chorus', 'Dynamics' => 'dynamics', 'Limiter' => 'limit', 'EnvelopeFollower' => 'envelope', 'Formant' => 'formant', 'FilterBank' => 'filter_bank',
           'SampleWrapper' => 'filter', 'Decimator' => 'decimate', 'ModalResonator' => 'resonate', 'Resonator' => 'ping',
         }.freeze
 

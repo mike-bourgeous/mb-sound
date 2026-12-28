@@ -1,7 +1,7 @@
 # Dynamics (compressor, compander, ducking, limiter, multiband)
 
 <!-- summary -->
-One compander core (`GraphNode::Dynamics`, `fast_dynamics`, exact mirrors): a dB peak/RMS detector (linked, any `sidechain:`), a transfer curve, a log-domain smoother, `lookahead:`, `makeup:`, `mix:`; same output at any buffer size.  `threshold:`, `ratio:`, and `mix:` take nodes (knobs) read every sample.  Faces `compress`, `expand`, `noise_gate`, `duck(kick)`, `swell(kick)` (duck mirrored), `compand(...)`, `limit(ceiling: -1.db, true_peak: true)`, `bands(200.hz, 2000) { |lo, mid, hi| [...] }`, `mono_below`, `squeeze`, `room_smash` (wet room, deep compressor, softclip); opt-in `auto_makeup:` keeps a -18 dBFS level as thresholds move; trigger tracks (`sidechain :pump, clip`) key ducks.  Levels and gains are `-12.db`; bare numbers are linear gains, bare negatives raise.  The same points drive `shape_db`, a dB-domain waveshaper.  `transients(attack:, sustain:)`: envelope followers.
+One compander core (`GraphNode::Dynamics`, `fast_dynamics`, exact mirrors): a dB peak/RMS detector (linked, any `sidechain:`), a transfer curve, a log-domain smoother, `lookahead:`, `makeup:`, `mix:`; same output at any buffer size.  `threshold:`, `ratio:`, and `mix:` take nodes (knobs) read every sample.  Faces `compress`, `expand`, `noise_gate`, `duck(kick)`, `swell(kick)` (duck mirrored), `compand(...)`, `limit(ceiling: -1.db, true_peak: true)`, `bands(200.hz, 2000) { |lo, mid, hi| [...] }`, `mono_below`, `squeeze`, `room_smash` (wet room, deep compressor, softclip); opt-in `auto_makeup:` keeps a -18 dBFS level as thresholds move; trigger tracks (`sidechain :pump, clip`) key ducks.  Levels and gains are `-12.db`; bare numbers are linear gains, bare negatives raise.  `shape_db`: the same points as a waveshaper.  `transients(attack:, sustain:)`; `envelope(release:)`: a sound's level.
 <!-- /summary -->
 
 ## Quick reference
@@ -11,7 +11,7 @@ One compander core (`GraphNode::Dynamics`, `fast_dynamics`, exact mirrors): a dB
 - Trigger tracks: `sidechain :pump, grid(16, 'x...x...').loop` (aliases `pump`, `trigger_track`, `trigger_line`) is heard only by readers: `duck(:pump)`, `bus(:pump)`, `compress(sidechain: :pump)`; set documents print `sidechain(:pump) { |clip| ... }`; `shape: :gate` is the default; templates write `sidechain :pump, clip` (dnb's `genre(:dnb) { sidechain :pump, :pump }`).
 - dB rule: graph documents before format 3 load bare dynamics levels and gains with the old dB meaning and a warning.
 - `sig.shape_db(-84.db => -60.db, 0.db => -6.db, negative:, interpolation:, below:, above:, mix:, table:)` (presets `L.fx.shape_db`; `ashape_db` exact) and `sig.inertia(rate, mode: :musical | :hardware)` (an acceleration limit; the DirectX Distortion's slew): sections below, with the plug-in's chain as a recipe.
-- Cost per stereo 800-sample buffer (Measurements below): ~0.2% of realtime for a compressor, 0.4% for the limiter, 0.7% for squeeze.
+- `noise * keys.envelope(release: 0.3)`: a sound's level as a signal.  Cost per stereo 800-sample buffer (Measurements below): ~0.2% of realtime for a compressor, 0.4% for the limiter, 0.7% for squeeze.
 
 ## Intent
 
@@ -121,6 +121,19 @@ genre(:dnb) { sidechain :pump, :pump }                        # a template trigg
 - `attack:`/`sustain:` are dB amounts (Decibels exactly; bare numbers are linear gains, `2` = +6 dB, bare negatives raise) or nodes (knobs: linear gains, read as dB every sample through `aclip(...).log10 * 20`).  Times are fixed lengths (seconds, `5.ms`, Durations at the build's tempo).  No latency, no lookahead (an attack boost starts on the onset's first sample, as the follower sees it); same output at any buffer size; ends with its input; carried by adoption (`carry: :adopt`, its follower states).
 - One band is `drums.bands(200.hz) { |lo, hi| [lo, hi.transients(attack: 6.db)] }` (bands' allpass compensation keeps the sum flat), so there is no `bands:` option.
 - Sweeps: graph sweep factory, carry sweep entry, the kernel compared with its mirror over linked/unlinked stereo and moving amounts.
+
+### Envelope follower
+
+`envelope(attack: 5.ms, release: 100.ms, detector: :peak, rms: 10.ms, link: true, db: false)` (`Dynamics::EnvelopeFollower`, a Channels node like the transient shaper, kernel `FastDynamics.follower` with the exact Ruby mirror `EnvelopeFollower.process_ruby`, Kernels `:follower`) gives a sound's level as a signal, where `env` and `adsr` make one from a note.
+
+- **Detector**, option names and meanings as the companders': `:peak` (|x|), `:rms` (the root of a one-pole mean square over `rms:`; a full-scale sine reads 0.71), and `:hilbert`, the magnitude of the analytic signal through `Filter::HilbertIIR`'s network (`mb_hilbert_step`, shared with the frequency shifter).  The first two ripple at twice a low note's frequency when the release is short.  The magnitude doesn't on one sine, but it follows the beats between harmonics, so on a rich low note `:rms` is the steadier one (Measurements), and it goes above 1 (1.7 on a full-scale saw).  Turned to another detector, a follower goes on from its level (the kernel's state says which detector it is from).  A complex input is read by its magnitude, whatever the detector.
+- **Release, then attack.**  A held peak rises to the detector at once and falls by the release's factor (the maintainer's 2021 `SimpleEnvelopeFollower`); the level rises to that over the attack and falls with it.  So a slow attack never slows the fall, and with `attack: 0` it is his follower.  A plain one-pole that switches coefficients on |x| would settle far below the peaks instead, by an amount that depends on both times.
+- **One follower.**  `SimpleEnvelopeFollower` (a Filter; the flanger's `noise:` reads one) runs the same kernel with no attack.  The compander's detector (dB, no smoothing of its own), the transient shaper's three followers, and the reverb's stay inside their kernels: each is a line or two of a loop that does something else with it.
+- **Channels**: linked, one level for every channel (the loudest's), so it is one channel wide and multiplies anything; `link: false` gives one per channel.
+- Linear by default because a level is mostly multiplied by; `db: true` has the companders' floor of -200 dB.
+- Times are read every sample (knobs, LFOs, tempo lengths).  No latency; the same output at any buffer size; ends with its input (`ringdown` before it lets the release run on); carried by adoption; a plan boundary.
+
+**A linear-phase Hilbert** isn't a word, because two that exist make one: with `h` the windowed FIR (2 / (pi n) at odd n, `half` samples each side), `x.delay(half.samples, smooth: false) + x.convolve(h, wet: 1, normalize: false) * 1i`.  Its real part is the input itself, only later, so it can be summed with the (delayed) dry sound; `hilbert_iir`'s two parts are 90 degrees apart but both turned from the input by an amount that varies with frequency.  Channels that all go through `hilbert_iir` keep their phase to each other, which is what matrix encoding and decoding compare.  The price is delay (Measurements).
 
 ### Room smash
 
@@ -232,18 +245,26 @@ A/B: the private Bench set omnibus4 (pump_old_default vs pump_new_default vs the
 
 **Listening sets** (private, not published): dynamics-1 (`render_bench.rb`, `bench_set.py`, `levels.json`: pumping bass/pad ducked by a kick, a drum bus plain, compressed, parallel, and compand glue, squeeze on the bus and on a mix (LUFS-matched), a hot mix through softclip vs the limiter, an expander on a noisy pluck; his picks: the deep pump, parallel compression on the drum bus, softclip into the limiter on the hot mix); omnibus4 (duck defaults); `db-shaper-1-2026-11-04` (the presets on a saw bass, a saw pad, and a CC0 drum loop against softclip at -20 LUFS, the fuzz with mix); room-smash-1 (set room-smash-1-2026-11-29: the acoustic kit (Black Pearl) and the 909, a rock beat and a jungle-ish break; dry, his chain, the defaults in his place, as an insert, smash 0.4 / 1, punch 25 ms, blend 0.5; loudness-matched per item), room-smash-2 (set room-smash-2-2026-11-29: punch and drive, with his chain as reference and the jungle break's ride on other kits), room-smash-3 (set room-smash-3-2026-11-29: clip curves).
 
+**Envelope follower** (Mac container, YJIT, thread CPU ns per sample over the source, mono, 800 frames, best of 3 x 2000 buffers): `envelope` 36 (0.17% of realtime), `:rms` 42, `:hilbert` 72, a moving release 77; `hilbert_iir.abs` 425.  Ripple on a 55 Hz note with `attack: 0, release: 5.ms`, by peaks, power, and magnitude: a sine 8.5, 1.3, and 0.0 dB; a saw 16.3, 3.0, and 11.8; a saw through `lp4(400)` 15.4, 2.7, and 10.1.
+
+**FIR Hilbert** (Blackman window; lowest level read from a full-scale sine, 1 being right): 5.3 ms of delay 0.94 at 160 Hz; 21 ms 0.94 at 40 Hz and 0.9999 at 80; 43 ms 0.94 at 20 Hz and 0.9999 at 40.  `hilbert_iir`, with no delay: 0.94 at 20 Hz, 0.999 from 40 Hz to 5 kHz, 0.993 at 18 kHz.
+
 ## Open and deferred
+
+- The word `envelope`: waiting for his word (`follower`, `level_of`; `follower` is taken on Tones and Pitches, `follow` by clocks).  `envelope` is also the long alias of `env` on clips, on a voice's notes, and in the console, where it makes an ADSR: `clip.envelope(...)` is one thing and `clip.tone.envelope(...)` another.
+- Channels that end at different times (any multichannel dynamics node): a block takes the shortest live channel's length and drops the rest of the others', so the end's length depends on the buffer size.
+- Lookahead on `envelope`, and a sidechain-style name (`envelope(:drums)`): when a patch wants one.
 
 - Names waiting for his word: `shape_db`, `inertia`, `room_smash` (family `:smash`), `auto_makeup:`, `anti_duck`.  Rejected for trigger tracks: `impulse` (an existing generator, `GenerationMethods#impulse`), `click` (a Hit layer, `h.click`, and a beater or metronome word), `key_track`/`key_line` (`key` is the session key).
 - `shape_db`: the below-first-point default, a node `mix:`, a `step_width:` option vs `table:` (the plug-in's 0.1 dB ramp; `table:` stays off by default until he chooses), the plug-in's lowpass on the dry path, and other sample rates (the reference renders were 48 kHz only, so the slew mapping at other rates is a guess): each waits on his listening or more reference renders.
 - Room smash: the -18 dBFS reference, the mono lows (the one deliberate change from his chain, on the Bench), the smash range, more presets, and `:firm` vs `:hard` (his picks split): wait for Bench verdicts.
 - Whether a master limiter or softclip runs by default in renders: reevaluate in an effects project (master_effects.md has the live safety limiter).
-- Limiters, crossover bands, transient shapers, and trigger tracks stay plan boundaries; triggers as a plan input (`p.param`) would let a keyed duck fuse.  Comes back when a profile shows the boundary's cost.
+- Limiters, crossover bands, transient shapers, envelope followers, and trigger tracks stay plan boundaries; triggers as a plan input (`p.param`) would let a keyed duck fuse.  Comes back when a profile shows the boundary's cost.
 - Crossover frequencies as nodes (the SVF rows could take per-sample coefficients): when a sweeping multiband is wanted.
 - Upward compression with live threshold or ratio nodes (raises today: both corners move together): needs a second shift per corner.
 - The limiter's window loops are O(lookahead): a monotonic deque and a running sum (recomputed periodically against drift) would make long lookaheads cheap, if a long lookahead is ever needed.
 - Program-dependent limiter release, and metering nodes for gain reduction (the kernel could write the gain into a port): not asked for yet.
 - A de-esser face: `bands` + `compress` covers it (example above); a dedicated preset if a vocal workflow wants one.
 - Reverb `duck:` with free times: the duck node does it today; a reverb option only if the chain form proves awkward live.
-- Giannoulis's "smooth decoupled" peak detector (a release stage inside the attack stage) was not built, since its equations weren't reverified; the branching smoother serves.  Comes back if pumping artifacts point at the detector.
+- Giannoulis's "smooth decoupled" peak detector (a release stage inside the attack stage) was not built in the compander, since its equations weren't reverified; the branching smoother serves.  Comes back if pumping artifacts point at the detector.
 - A `bands:` option on `transients` (one band is a `bands` block today).
