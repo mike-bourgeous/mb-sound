@@ -286,9 +286,11 @@ module MB
 
         # Called by a Tee when its reader +branch+ stops reading at +tee+: it is
         # gone, or reads elsewhere from now on (a Port took its place).  That
-        # matters to a plan that reads this very branch, or computes what +tee+
-        # splits; to all others on +tee+ nothing changed, however many they are
-        # (`$l` with a voice of each track on it).  In a block of .changes_as
+        # matters to a plan that has this very branch in its graph and reads by it,
+        # or computes what it reads; to all others on +tee+ nothing changed, however
+        # many they are (`$l` with a voice of each track on it).  (Nor is the plan told
+        # that computes a source which only others' readers have left: it could run it
+        # with what follows again, and does from its next rebuild on.)  In a block of .changes_as
         # that plan is told as the block says.  A new reader is another matter
         # (+structure: :branch+).
         def reader_moved(branch, tee)
