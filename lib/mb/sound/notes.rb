@@ -361,14 +361,13 @@ module MB
       # on without a new strike (the notes `v.hz.glide(t)` glides; e.g. a
       # pinged resonator voice, as the melodic 808 is).
       #
-      # With nil the voice says it (Synth's +legato:+), else it is true, as an
-      # envelope's is.
+      # With nil the voice says it, as it plays (Synth's +legato:+, a knob:
+      # :"bass/synth/legato"), else it is true, as an envelope's is.
       #
       #     v.trigger(legato: true).ping(v.hz.glide(0.08).freq, decay: 2)
       def trigger(legato: false)
         raise ArgumentError, "Trigger legato: is true (legato notes give none), false, or nil (as the voice says) (got #{legato.inspect})" unless [true, false, nil].include?(legato)
-        legato = @part_legato != false if legato.nil?
-        return memo(:legato_trigger) { LegatoTrigger.new(note_stream, notes: self, sample_rate: @sample_rate) } if legato
+        return memo([:legato_trigger, legato]) { LegatoTrigger.new(note_stream, notes: self, legato: legato, sample_rate: @sample_rate) } if legato != false
 
         memo(:trigger) { Trigger.new(note_stream, notes: self, sample_rate: @sample_rate) }
       end

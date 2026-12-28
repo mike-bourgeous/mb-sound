@@ -443,12 +443,18 @@ module MB
       class LegatoTrigger < Trigger
         include Joins
 
-        def initialize(stream, notes: nil, sample_rate: 48000)
+        # +legato+ nil goes by the voice's, as it plays (Synth's +legato:+,
+        # else true): false, and legato notes strike too.
+        def initialize(stream, notes: nil, legato: true, sample_rate: 48000)
           super(stream, notes: notes, sample_rate: sample_rate)
+          @legato = legato
           @stack = NoteStack.new
           @ended_at = nil
           @node_type_name = 'Notes Legato Trigger'
         end
+
+        # Whether legato notes go on without a strike, as it plays.
+        def goes_on? = @legato.nil? ? @notes&.part_legato != false : @legato
 
         private
 
@@ -477,7 +483,7 @@ module MB
           when :note_on
             legato = joined?(event)
             @stack.note_on(event)
-            legato ? nil : event.velocity
+            legato && goes_on? ? nil : event.velocity
           when :note_off
             note_ended(event) if @stack.note_off(event)
             nil
