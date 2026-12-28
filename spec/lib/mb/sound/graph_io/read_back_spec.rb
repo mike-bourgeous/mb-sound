@@ -328,8 +328,13 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
     run_in(s) { MB::Sound.turn(:"lead/env[1]/retrigger", 0.4) }
     4.times { s.process_buffer }
     expect(read_back(s)).to eq([])
-    held = JSON.parse(JSON.generate(MB::Sound::Session::Holdings.of(s, without: [])))
-    expect(held.to_s).to include('lead/env[1]/retrigger')
+    s.close
+
+    # (a turn that waits for its bar is one, though the knob is at its rule's number yet)
+    s = set("track :lead, L.inst.hoover, seq(C3, E3).n8.loop\nbg :lead")
+    run_in(s) { MB::Sound.turn(:"lead/env[1]/retrigger", 0.4, at: MB::Sound.bar(9)) }
+    4.times { s.process_buffer }
+    expect(read_back(s).join).to include('was on its way to 0.4')
     s.close
   end
 

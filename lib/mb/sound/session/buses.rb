@@ -1473,6 +1473,7 @@ module MB
           c.bad_warned = true # (its bus says so)
           prepare_bus_chain(bus, c)
           start_master_chain(c, @transport.position)
+          align_grids(c, @frame) # (as #activate_master does its bus's)
           sh.chains << c
           list[bus] = sh
           @routes[bus]&.edges&.each { |_, to| stem_shadow(track, to) } # (what it feeds)

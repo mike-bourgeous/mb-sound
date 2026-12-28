@@ -429,6 +429,7 @@ module MB
             (was.keys | now.keys).filter_map { |f|
               a, b = was[f], now[f]
               next if same?(a, b)
+              next if f == 'by rule' || (was['by rule'] && %w[value definition].include?(f)) # (nobody's number)
               next if kind == 'knob' && f == 'value' && (was['follows'] || now['follows']) # (said as what it follows)
               next if f == 'definition' && a.nil? # (a voice the live kit hasn't built)
               next if f == 'on its way' || f == 'moves' || (was['moves'] && f == 'value')

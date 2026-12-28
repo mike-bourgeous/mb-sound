@@ -245,6 +245,8 @@ RSpec.describe 'Buffer size invariance (samplers, drums, Synth lanes)' do
           MB::Sound.seed(1)
           s = MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 1, sleep: false), transport: MB::Sound::Sequence::Transport.new(bpm: 120), channels: 1, buffer_size: size, realtime: false, raise_errors: true)
           s.exact_lanes = true
+          dir = tmp_path("stems#{size}")
+          s.stems = stems = MB::Sound::Session::Stems::Writer.new(dir, format: :wav, channels: 1, sample_rate: 48_000, overwrite: true, gain: 0.25, buses: true)
           MB::Sound::Session.with_context(session: s) do
             MB::Sound.module_eval(<<~RUBY)
               #{where} { |sig| seq([E2, G2, B2], [C2, E2, G2]).n1.loop.synth(voices: 4) { |v| (sig * 0.01).ping(v.freq, decay: 0.3) * v.gate.smooth(4.ms) } }
@@ -253,7 +255,12 @@ RSpec.describe 'Buffer size invariance (samplers, drums, Synth lanes)' do
               bg :t, on: :now
             RUBY
           end
-          SpecBuffers.join(Array.new((3.0 * 48_000 / size).ceil) { s.process_buffer[0].dup })[0...140_000]
+          mix = SpecBuffers.join(Array.new((3.0 * 48_000 / size).ceil) { s.process_buffer[0].dup })
+          stems.close(mix.length)
+          # (the track's stem goes through a copy of the bus: the one track is the mix)
+          stem = MB::Sound.read(File.join(dir, 't.wav'))[0]
+          expect((stem[0...140_000] - mix[0...140_000] * 0.25).abs.max).to be < 1e-3 unless where == 'master'
+          mix[0...140_000]
         ensure
           s&.close
         end
