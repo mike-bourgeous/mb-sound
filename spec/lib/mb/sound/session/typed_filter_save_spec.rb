@@ -189,4 +189,26 @@ RSpec.describe('settings saved and printed where their call takes them', :aggreg
     expect(hits[0].abs.max).to be > 0.01
     expect((hits[0] - hits[1]).abs.max).to be > 0.01
   end
+
+  it 'records and replays a patch with a filter by type' do
+    s = session
+    take = MB::Sound::Take.new(session: s)
+    run_line = ->(code) { within(s) { take.line(code, MB::Sound::Take.console_binding) } }
+    run_line.('track(:lead, seq(C3, E3).n8.loop) { |c| c.hz.saw.filter(:lp4, cutoff: 900, resonance: 0.7) * c.amp_env(0.005, 0.2) }')
+    run_line.('bg :lead')
+    live = Numo::SFloat.hstack(Array.new(60) { s.process_buffer[0].dup })
+    text = take.to_ruby
+    expect(text).to include('filter(:lp4, cutoff: 900, resonance: 0.7)')
+
+    replay = nil
+    allow(MB::Sound::Take::Replay).to receive(:new).and_wrap_original { |m, **o, &b| replay = m.call(**o, &b) }
+    MB::Sound.module_eval(text[/^MB::Sound::Take::Replay\.new.*^end/m])
+    heard = []
+    replay.render(MB::Sound::NullOutput.new(channels: 2, sleep: false), buffer_sizes: [512], tail: 0) { |b| heard << Numo::SFloat.cast(b[0]).dup }
+    out = Numo::SFloat.hstack(heard)
+    n = [out.length, live.length].min
+    expect(n).to be > 20000
+    expect(live.abs.max).to be > 0.05
+    expect((out[0...n] - live[0...n]).abs.max).to be < 1e-6
+  end
 end
