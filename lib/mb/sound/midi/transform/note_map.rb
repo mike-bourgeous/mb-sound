@@ -72,12 +72,13 @@ module MB
           end
 
           # How long to hold note-on +e+, due after +delay+, so that it comes
-          # after the ends of the notes let go before it.
+          # after the ends of the notes let go before it (not of one that a grid
+          # moved to the same place, which begins there with it).
           def struck_delay(e, delay)
             @let_go.reject! { |l| l[1] < e.time - SAMPLE }
             @let_go.each { |l|
               late = MB::M.min(l[1] - e.time, 0r) + SAMPLE
-              delay = late if l[0] < e.time && l[7] <= e.time && delay < late
+              delay = late if l[0] < e.time && l[7] <= e.time && l[3] < e.time && delay < late
             }
             delay
           end

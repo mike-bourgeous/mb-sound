@@ -99,8 +99,10 @@ RSpec.describe('rhythm and groove templates') do
       feel = take.groove
       st = s.grid(16, 'xxxx').loop.stream(transport: MB::Sound::Sequence::Transport.new(bpm: 120)).groove(feel)
       ons = st.reader.next(1/2r).select(&:note_on?)
-      # (offbeats a 128th = 1/64 s late; early downbeats can't move earlier)
-      expect(ons.map(&:time)).to eq([0r, 1/8r + 1/64r, 1/4r, 3/8r + 1/64r])
+      # (offbeats a 128th = 1/64 s late; early downbeats can't move earlier; the
+      # third a sample late, so that it strikes: the end before it, late too,
+      # falls on it)
+      expect(ons.map(&:time)).to eq([0r, 1/8r + 1/64r, 1/4r + MB::Sound::MIDI::Transform::NoteMap::SAMPLE, 3/8r + 1/64r])
       expect(ons.map { |e| e.velocity.round(3) }).to eq([1.0, 0.643, 0.643, 0.643])
     end
 
