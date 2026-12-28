@@ -107,9 +107,10 @@ module MB::Sound
                else raise ArgumentError, "Unknown acid filter #{filter.inspect} (use :diode or :lp4)"
                end
 
-    # VEG: a gate-cut decay (slides keep it going); accents add level.  Every
-    # other note starts from zero, the wave too (his pick, 2026-12-26)
-    veg = n.env(0.002, 3.5, 0.0, 0.008, sensitivity: 1.0..1.0, curve: [0, 30, 0], gm: false).retrigger
+    # VEG: a gate-cut decay to half (slides and joined notes keep it going;
+    # the start of a 303's 3.5 s fall to nothing); accents add level.  Every
+    # other note starts from zero, the wave too
+    veg = n.env(0.002, 0.671, 0.5, 0.008, sensitivity: 1.0..1.0, curve: [0, 5.75, 0], gm: false).retrigger
     amp = veg * (acc * (accent * 0.45) + sw * (accent * 0.14) + 0.55)
 
     # Makeup gain (+gain+; more pushes the clipper into distortion) into a

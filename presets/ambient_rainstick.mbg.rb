@@ -13,7 +13,7 @@ inputs midi: :notes
 param :tip, (0.1..10.0).at(2.8), description: "Rain stick swell in seconds (2.8)"
 
 (synth(midi, voices: 1, seed: drawn_seed(900450186894289455)) { |n|
-  swell = n.env(tip, 5, 0, 1.5, curve: :gentle, gm: false)
+  swell = n.env(tip, 5, 0, 1.5, curve: :gentle, gm: false).legato(false).retrigger(0)
   clicks = dust(700)
   osc = noise
   pitch = osc.sample_hold(clicks) * 1800 + 4200

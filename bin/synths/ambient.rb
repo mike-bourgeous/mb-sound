@@ -239,7 +239,7 @@ module MB::Sound
       low = ratios.map.with_index { |r, i|
         hit.ping(f * r * (1 + fall * glide), decay: 24.0 / (1 + i * 0.35)) * (0.6 / (1 + i * 0.25))
       }.reduce(:+)
-      swell = n.env(2.2, 7, 0, 3, curve: :swell, gm: false)
+      swell = n.env(2.2, 7, 0, 3, curve: :swell, gm: false).legato(false).retrigger(0) # (every note is a stroke, on what still rings)
       band = noise.filter(:bandpass, cutoff: up ? ambient_walk(0.7, 2400, 5200) * up : ambient_walk(0.7, 2400, 5200), quality: 1.5)
       if ring > 0
         top = up ? f * up : f
@@ -348,7 +348,7 @@ module MB::Sound
   # moving right to left across the field over +across+ seconds.
   def self.ambient_rainstick_voice(midi, tip: 2.8, across: 9, level: 1.6)
     stick = synth(midi, voices: 1) { |n|
-      swell = n.env(tip, 5, 0, 1.5, curve: :gentle, gm: false)
+      swell = n.env(tip, 5, 0, 1.5, curve: :gentle, gm: false).legato(false).retrigger(0) # (every note tips it, while it still runs)
       clicks = dust(700)
       pitch = noise.sample_hold(clicks) * 1800 + 4200
       where = adsr(0, across, 0, 0, trigger: n.trigger, curve: :linear) * 1.4 - 0.7 # right to left

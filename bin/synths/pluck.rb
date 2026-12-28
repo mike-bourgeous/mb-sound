@@ -282,7 +282,11 @@ module MB::Sound
                    else
                      v.env(0, bright_pick, 0, bright_pick, gm: false, sensitivity: 0.3..1.0)
                    end
-      bright_env = bright_env.legato if glide > 0
+      if glide > 0
+        bright_env = bright_env.legato
+      elsif v.mono_voice?
+        bright_env = bright_env.legato(false) # (one string: every note plucks it)
+      end
       bright_cutoff = bright_by_velocity ? 1500 * pluck_sweep(7.0, brightness_amount) : brightness_amount * 9000 + 1500
       bright = bright_noise.filter(:lowpass, cutoff: bright_cutoff, quality: 0.6) * bright_env * pluck_bright_gain(freq)
       bright *= bright_share unless bright_share == 1

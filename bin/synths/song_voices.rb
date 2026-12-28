@@ -174,12 +174,12 @@ module MB::Sound
   # A pulse bass: a pulse wave (pwm 0.3) highpassed at 60 Hz through lp4
   # (+reso+) at +cutoff+ Hz plus a short filter envelope of +fenv+ Hz, a
   # quick attack and a dotted-eighth decay to 0.1, mono (the notes as one
-  # line, not a synth's voices).
+  # line, not a synth's voices); every note strikes, joined to the last or not.
   def self.pulse_bass(midi, cutoff: 160.0, fenv: 1400.0, reso: 0.3)
     n = song_voice_notes(midi)
     osc = n.hz.square.pwm(0.3).filter(:highpass, cutoff: 60, quality: 0.7)
-    env = n.amp_env(0.002, 1.n8.dotted, 0.1, 0.04)
-    filter_env = n.filter_env(0.002, 0.12, 0.0, 0.05)
+    env = n.amp_env(0.002, 1.n8.dotted, 0.1, 0.04).legato(false)
+    filter_env = n.filter_env(0.002, 0.12, 0.0, 0.05).legato(false)
     osc.lp4(filter_env * fenv + cutoff, resonance: reso) * env * 0.5
   end
 

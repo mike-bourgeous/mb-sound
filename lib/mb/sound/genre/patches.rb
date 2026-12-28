@@ -136,10 +136,11 @@ module MB
         def house_bass(source, cutoff: 200, env: 2.5, resonance: 0.3, body: 0.7, decay: 1.n8.dotted, sustain: 0.25,
                        filter_decay: 0.12, filter_sustain: 0.08, level: 1.0)
           out = MB::Sound.synth(source, voices: 1) { |v|
-            # the filter opens env octaves on each note and falls back
-            fenv = v.env(0.001, filter_decay, filter_sustain, 0.04, gm: false)
+            # the filter opens env octaves on each note, joined to the last
+            # or not, and falls back
+            fenv = v.env(0.001, filter_decay, filter_sustain, 0.04, gm: false).legato(false)
             # the level, a little louder for harder notes
-            amp = v.env(0.002, decay, sustain, 0.04, gm: false) * (v.velocity * 0.4 + 0.6)
+            amp = v.env(0.002, decay, sustain, 0.04, gm: false).legato(false) * (v.velocity * 0.4 + 0.6)
             saw = v.hz.saw.lp4(2 ** (fenv * env) * cutoff, resonance: resonance)
             tone = body == 0 ? saw : saw + v.hz.sine * body
             (tone * amp).softclip(0.7, 0.97)
@@ -168,8 +169,10 @@ module MB
             sweep = v.accent_sweep(meg, resonance: reso.respond_to?(:sample) ? 0.6 : reso)
             octaves = meg * (1 - acc * 0.5) * env_mod + sweep * (0.8 * 5.25)
             cut = ((2 ** octaves) * cutoff).clip(20, 16000)
-            # the level: a slow fall, held through slides
-            veg = v.env(0.002, 3.5, 0.0, 0.008, sensitivity: 1.0..1.0, curve: [0, 30, 0], gm: false).retrigger
+            # the level: a slow fall to half, held through slides and joined
+            # notes, so a joined line goes on (the start of a 303's fall to
+            # nothing in 3.5 s along 30 dB, cut off where it is at half)
+            veg = v.env(0.002, 0.671, 0.5, 0.008, sensitivity: 1.0..1.0, curve: [0, 5.75, 0], gm: false).retrigger
             amp = veg * (acc * 0.36 + sweep * 0.112 + 0.55)
             # The resonance opens with the note and shuts with its gate, in
             # 2 ms (slides hold it), or the envelope's jump sweeps the
@@ -195,9 +198,10 @@ module MB
         # noise and/or reverb, clashes with 808 kick").  Stereo.
         def roller(source, cutoff: 120, noise: 1.0, tone: 24, room: 0.35, level: 1.0)
           dry = MB::Sound.synth(source, voices: 1) { |v|
-            # the low end, and a tick of noise so small speakers hear the rhythm
+            # the low end, and a tick of noise on every note, joined or not,
+            # so small speakers hear the rhythm
             sub = (v.hz.sine * v.env(0.002, 0.14, 0.5, 0.04, gm: false)).filter(:lowpass, cutoff: cutoff, quality: 0.7)
-            tick = MB::Sound.noise.filter(:bandpass, cutoff: v.freq * tone, quality: 1.4) * v.env(0.001, 0.05, 0, 0.03, gm: false)
+            tick = MB::Sound.noise.filter(:bandpass, cutoff: v.freq * tone, quality: 1.4) * v.env(0.001, 0.05, 0, 0.03, gm: false).legato(false)
             sub + tick * noise
           } * level
           # only what is above 250 Hz goes to the room: the sub stays dry
