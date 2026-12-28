@@ -3341,6 +3341,13 @@ module MB
         L.kit.tr909` a kit with each drum's.  A comment says what stays
         inside (a recording, a voice that is one word).
 
+        From a preset on a track to a sound of your own: `ruby :pad,
+        expand: true` prints track `:pad` with its instrument written out,
+        your clip, effects, and level on its line and the values you turned
+        in its code.  Paste it while it plays: a held note goes on, the
+        knobs and cables stay, and every number is yours to change (`undo`
+        brings the preset back).
+
         Generators are entries too: `L.gen.beat.techno(seed: 3, energy:
         knob(:energy))` is the demo songs' evolving beat as a clip (a word
         given keywords builds; `L.gen.beat.techno.()` at the defaults,
@@ -3923,7 +3930,8 @@ module MB
         cables off, and back again (`compare :"lead/filter"` one section,
         `except:` keeps some); `revert :"lead/fenv"` (or `revert :lead`)
         goes back to the definition; `update! :lead` makes your edits the
-        definition.  Saving while you compare keeps your edits.
+        definition (`ruby :lead, expand: true` prints it as code).  Saving
+        while you compare keeps your edits.
         `compare :lead, :before` plays the sound as it was before you typed
         its line again, or put an effect on or took it off, in the same
         place of the clip; again, the one after (B in the inspector, SHIFT +

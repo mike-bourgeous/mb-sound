@@ -80,16 +80,24 @@ module MB
             return "# #{entry.head_path}#{": #{entry.about}" if entry.about}\n# (a #{kind}: this line uses it; help #{entry.head_path} has its settings)\n#{entry.to_ruby}"
           end
           parts = parts_of(entry)
+          block(entry, parts, open_line(entry, parts)).join("\n")
+        end
+
+        # The lines of +entry+'s +parts+ as the block that +open+ begins, what
+        # it is and what stays inside as comments above.
+        def block(entry, parts, open)
+          effect = entry.kind == :effect
           code = [*parts.params, *([''] unless parts.params.empty?), *parts.body]
           inside = INSIDE.filter_map { |re, about| (m = code.join("\n").match(re)) && about.(m) }
-          lines = ["# #{entry.head_path}#{": #{entry.about}" if entry.about}".gsub(/\s*\n\s*/, ' ')]
-          lines << "# (#{TRACK.inspect} is the track it goes on)" if kind == :effect
-          lines.concat([*parts.notes, *inside].map { |n| "# (#{n})" })
-          lines << open_line(entry, parts)
-          lines.concat(code.map { |l| l.empty? ? l : "  #{l}" })
-          lines << (kind == :effect ? '}' : 'end')
-          lines.concat(parts.after)
-          lines.join("\n")
+          [
+            "# #{entry.head_path}#{": #{entry.about}" if entry.about}".gsub(/\s*\n\s*/, ' '),
+            *("# (#{TRACK.inspect} is the track it goes on)" if effect),
+            *[*parts.notes, *inside].map { |n| "# (#{n})" },
+            open,
+            *code.map { |l| l.empty? ? l : "  #{l}" },
+            effect ? '}' : 'end',
+            *parts.after,
+          ]
         end
 
         # The line that opens the block.
@@ -227,7 +235,9 @@ module MB
 
         # A kit: its voices' settings, one line each, on the entry (the
         # voices are blocks of drum code, their own files).
-        def kit(entry)
+        #
+        # +head+ is the line's start, before the kit, +tail+ what comes after it.
+        def kit(entry, head: "track #{TRACK.inspect}, #{kit_clip(entry)}", tail: ", level: #{LEVEL}")
           voices = {}
           tune = nil
           entry.params.each do |k, p|
@@ -235,14 +245,21 @@ module MB
             voice, setting = Session::Name.split(k)
             setting ? (voices[voice] ||= {})[setting] = v : tune = v
           end
-          args = ["tune: #{value(tune)}", *voices.map { |n, h| "#{n}: { #{h.map { |k, v| "#{k}: #{value(v)}" }.join(', ')} }" }]
+          # (what else it was given: `shuffle: 2`, a node inside a drum)
+          own = {}
+          entry.given.except(*KitEntry::OWN).each do |k, v|
+            if v.is_a?(Hash) then v.each { |x, y| (voices[k.to_s] ||= {})[x] = y unless entry.params.key?(:"#{k}/#{x}") }
+            elsif !entry.params.key?(k) then own[k] = v
+            end
+          end
+          args = ["tune: #{value(tune)}", *own.map { |k, v| "#{k}: #{value(v)}" }, *voices.map { |n, h| "#{n}: { #{h.map { |k, v| "#{k}: #{value(v)}" }.join(', ')} }" }]
           bare = entry.given.empty? ? entry : entry.copy(given: {})
           where = entry.family == :installed ? 'it plays recordings, which stay inside; a sampler plays yours (help :sampler)' : 'the voices are drum code of their own, in lib/mb/sound/drums/; kit { voice(:kick) { |h| ... } } makes one (help :drums)'
-          head = "track #{TRACK.inspect}, #{kit_clip(entry)}, #{bare.head_path}.with("
+          head = "#{head}, #{bare.head_path}.with("
           moved = ".transpose(#{entry.given[:transpose]})" if entry.given[:transpose]
-          return ["# #{entry.head_path}: #{entry.about}", "# (#{where})", "#{head}#{args[0]})#{moved}, level: #{LEVEL}"].join("\n") if args.length == 1
+          return ["# #{entry.head_path}: #{entry.about}", "# (#{where})", "#{head}#{args[0]})#{moved}#{tail}"].join("\n") if args.length == 1
           ["# #{entry.head_path}#{": #{entry.about}" if entry.about}", "# (#{where})",
-           head, *args.map { |a| "  #{a}," }, ")#{moved}, level: #{LEVEL}"].join("\n")
+           head, *args.map { |a| "  #{a}," }, ")#{moved}#{tail}"].join("\n")
         end
 
         # `sig.reverb(:hall, decay: 3.5, ...)`, on lines of about 100
@@ -263,3 +280,4 @@ end
 
 require_relative 'source/patch_method'
 require_relative 'source/document_text'
+require_relative 'source/turned'

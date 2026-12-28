@@ -1,3 +1,5 @@
+require_relative 'set_writer/expanded'
+
 module MB
   module Sound
     module GraphIO
@@ -45,6 +47,8 @@ module MB
       # a loaded set plays the same every time, while the set it came from
       # draws new seeds for each build.
       class SetWriter < Writer
+        include Expanded
+
         # Warnings (parts left out).
         attr_reader :warnings
 
@@ -113,8 +117,14 @@ module MB
         # group's, after the `knob` lines of the knobs they read.  Returns
         # nil for a name the set doesn't print; raises DumpError (with the
         # code it could print) like #to_s.
-        def piece(name)
+        #
+        # With +expand: true+, a track's library instrument is written out as
+        # the track's own block (Expanded).
+        def piece(name, expand: false)
+          @expand = expand
           building { piece_text(name.to_sym) }
+        ensure
+          @expand = false
         end
 
         # Track +name+'s effect insert as Ruby, the value its track line's
@@ -166,7 +176,8 @@ module MB
           body =
             if (tr = @arrangement.tracks[name])
               own = track_clip(tr)
-              wired((own ? @clip_lines[own] : []) + tracks(only: name) + row_lines(only: name) + wire_lines(only: name) + edit_turns(name), follow_lines(only: name), only: name)
+              typed = -> { (own ? @clip_lines[own] : []) + tracks(only: name) }
+              @expand ? typed.() + kept_lines(name) : wired(typed.() + row_lines(only: name) + wire_lines(only: name) + edit_turns(name), follow_lines(only: name), only: name)
             elsif name == Session::ChainSounds::MASTER || @session.bus_definitions.key?(name)
               lines = name == Session::ChainSounds::MASTER ? master : buses(only: name)
               wired(lines + edit_turns(name), follow_lines(only: name), only: name) unless lines.empty?
@@ -629,6 +640,7 @@ module MB
           # play it, so a trigger track with a clip is a track(..., trigger: true))
           own = track_clip(tr)
           clip_text = own ? [@clip_names[own]] : []
+          return fx_vars + expanded_lines(name, tr, opts, clip_text, own) if @expand
           fx_vars + if tr.trigger && tr.patch && own.nil? && (opts.keys - %i[q fade nudge]).empty?
             # A trigger track (SidechainMethods#sidechain): its patch as a block
             block_statement(:sidechain, [name], opts, tr.patch, [probe_clip(name, tr)], "trigger track #{name.inspect}", values: definitions(name), copies: held_copies(name))

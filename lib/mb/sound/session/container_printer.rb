@@ -82,6 +82,34 @@ module MB
           ->(o, c, config: false) { print_values(o, c, config: config, defined: placed) }
         end
 
+        # A RubyWriter +values:+ hook printing this container's cells at their
+        # values now where their nodes' calls take them; +shown+ (a Set) gets
+        # the knobs whose values the code then holds.
+        def values_now(shown)
+          lambda do |o, c, config: false|
+            before = @shown
+            @shown = shown
+            print_values(o, c, config: config)
+          ensure
+            @shown = before
+          end
+        end
+
+        # The calls that made this sound's nodes, as [path, call, the call with
+        # the values its cells have now, those of its knobs that +away+ (a
+        # block) picks], those with any first.
+        def calls_now(&away)
+          nodes = @session.player_graph(@name) || (@session.arrangement.idle_graph(@name) rescue nil)
+          all = Container.walk(Array(nodes))
+          all += all.filter_map { |n| GraphNode::Recipe.bundle_of(n) }
+          all.uniq(&:object_id).filter_map { |n|
+            call = GraphNode::Recipe.call_of(n) or next
+            now = values_now(shown = Set.new.compare_by_identity).call(n, call)
+            own = section_of(n) || n
+            [own.respond_to?(:container_path) && own.container_path || n.object_id, call, now, shown.select(&away)]
+          }.partition { |x| x[3].any? }.flatten(1)
+        end
+
         private
 
         # The bundle whose outputs are +nodes+ (what `sig.filter_bank(...,
