@@ -102,6 +102,9 @@ module MB
             Internal.with_local(:mb_sound_building, container[0], &block)
           end
 
+          # The container that was being built as +node+ was made, or nil.
+          def maker_of(node) = node.instance_variable_get(:@made_in)
+
           # The outputs of the node that +node+ is one channel of, or nil.
           def channels(node)
             return nil if node.is_a?(Port) || node.is_a?(Branch)
@@ -319,6 +322,7 @@ module MB
             @ear = nil
             @port = nil
             @inlet = @reads_for = nil
+            @made_by = Tee.building
             @own_copy = nil
             @held_window = nil
             @replay_held = nil
@@ -335,6 +339,9 @@ module MB
 
           # The Port that reads it, or nil.
           attr_accessor :port
+
+          # The voice that was being built as it was made, or nil.
+          attr_reader :made_by
 
           # The container that reads by it what another one took (Tee#come_in), or
           # nil.
@@ -554,7 +561,7 @@ module MB
         # Whose the source is: the container that was being built as it was made
         # (Tee.building), or nil for the Session's: whatever thread or block made
         # it, and whoever reads it first.
-        def owner = @original_source.instance_variable_get(:@made_in)
+        def owner = Tee.maker_of(@original_source)
 
         # The branches from the Tee (see GraphNode#tee).
         attr_reader :branches

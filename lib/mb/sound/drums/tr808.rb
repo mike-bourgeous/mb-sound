@@ -137,7 +137,13 @@ module MB
         # source) tunes PITCHED voices by each hit's pitch mark; +reversed+
         # (Drums.reversed?) plays reverse-marked hits as a swell
         # (MIDI::Transform::Swell: the 808 has nothing to play backwards).
-        def voice(name, source, accent: DEFAULT_ACCENT, velocity_curve: nil, choke: nil, metal: nil, skip_idle: true, pitched: false, reversed: false, accents: nil, **knobs)
+        def voice(name, source, **)
+          own = Voice::Own.new
+          Voice.new(own: own, **own.building { voice_parts(name, source, **) })
+        end
+
+        # What #voice gives its Voice.
+        private def voice_parts(name, source, accent: DEFAULT_ACCENT, velocity_curve: nil, choke: nil, metal: nil, skip_idle: true, pitched: false, reversed: false, accents: nil, **knobs)
           key = voice_name(name) || raise(ArgumentError, "Unknown TR-808 voice #{name.inspect} (voices: #{VOICES.keys.join(', ')})")
           k = Drums.knobs(key, VOICES[key], knobs)
 
@@ -175,12 +181,10 @@ module MB
           end
           extra[:metal] = metal if metal && [:closed_hat, :open_hat, :cymbal].include?(key)
 
-          graph = nil
-          built = GraphNode::Tee.collect_branches { graph = Build.public_send(key, trigger, **tuned, **extra) }
-          Voice.new(
-            graph, name: key, machine: :tr808, inputs: inputs, notes: notes,
-            knobs: k.merge(accent: accent, velocity_curve: velocity_curve), skip_idle: skip_idle, built: built
-          )
+          {
+            graph: Build.public_send(key, trigger, **tuned, **extra), name: key, machine: :tr808, inputs: inputs, notes: notes,
+            knobs: k.merge(accent: accent, velocity_curve: velocity_curve), skip_idle: skip_idle
+          }
         end
 
         VOICES.each_key do |v|

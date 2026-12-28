@@ -956,9 +956,6 @@ module MB
         @heard_at = was
       end
 
-      # Where in the block at hand what is read now is heard.
-      attr_reader :heard_at
-
       # True for a mono synth whose code says how its parts take a joined note
       # (+legato:+), whatever it was turned to since.
       def says_legato? = @says_legato && @allocator.mono?
@@ -2488,8 +2485,8 @@ module MB
   end
 end
 
-require_relative 'synth/voice'
 require_relative 'synth/port'
+require_relative 'synth/voice'
 require_relative 'synth/growth'
 MB::Sound::Synth.include(MB::Sound::Synth::Growth)
 MB::Sound::Synth.include(MB::Sound::Synth::Inlets)

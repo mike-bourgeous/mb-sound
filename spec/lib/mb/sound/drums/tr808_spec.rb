@@ -315,15 +315,16 @@ RSpec.describe(MB::Sound::Drums::TR808, :aggregate_failures) do
     it "isn't changed by unread nodes made while building the voice" do
       outs = [false, true].map { |extra|
         MB::Sound.seed(3)
-        tap = MB::Sound::Drums::Voice::Tap.new('trigger')
-        graph = nil
-        built = MB::Sound::GraphNode::Tee.collect_branches {
+        tap = nil
+        own = MB::Sound::Drums::Voice::Own.new
+        graph = own.building {
+          tap = MB::Sound::Drums::Voice::Tap.new('trigger')
           band = MB::Sound.noise.filter(:bandpass, cutoff: 3000, quality: 1.5)
           _unread = band * 0.5 if extra # never read
-          graph = band * MB::Sound::Drums.decay_env(tap, 0.05)
+          band * MB::Sound::Drums.decay_env(tap, 0.05)
         }
         v = MB::Sound::Drums::Voice.new(
-          graph, name: :noise, machine: :test, inputs: [[MB::Sound::Notes.new(sparse).trigger, tap]], built: built
+          graph: graph, name: :noise, machine: :test, inputs: [[MB::Sound::Notes.new(sparse).trigger, tap]], own: own
         )
         sleeping = []
         out = 150.times.map { b = v.sample(800).dup; sleeping << v.sleeping?; b }

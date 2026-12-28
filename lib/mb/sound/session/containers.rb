@@ -1629,7 +1629,7 @@ module MB
           done = {}.compare_by_identity
           split = per_channel(keys)
           split_names(keys, split, done)
-          keys.each do |node, key|
+          each_for_its_owner(keys) do |node, key|
             next if node.is_a?(GraphNode::MapNode) || node.is_a?(GraphNode::Strip)
             node.container_path = Name.join(@name, key)
             kind = node.named? ? :named : :role
@@ -1650,7 +1650,7 @@ module MB
             end
             adopt_strip(node, key, kind, done, replan, split, shared: shared)
           end
-          keys.each do |node, key|
+          each_for_its_owner(keys) do |node, key|
             # (a sum feeding no declared parameter or input, a voice's mix
             # of two oscillators: its wires' levels by its own key,
             # :"lead/mix/saw.level"; his answer, every wire into a sum has
@@ -1658,7 +1658,7 @@ module MB
             next unless node.is_a?(GraphNode::Strip) && !done.key?(node) && !node.lone? && @inner
             adopt_affine(node, key, kind_for(node), done, replan, split, nil, input: true, shared: shared)
           end
-          keys.each do |node, key|
+          each_for_its_owner(keys) do |node, key|
             next unless node.is_a?(GraphNode::MapNode) && !done.key?(node)
             next if node.derived?
             # (written arithmetic driving no parameter keeps its numbers:
@@ -1669,6 +1669,12 @@ module MB
           end
           @loops&.each(&:cells_attached!)
           @loops = nil
+        end
+
+        # Yields each of +keys+ ([[node, key], ...]); what is made there for a node is
+        # of the voice that node is of, or of none (GraphNode::Tee.building).
+        def each_for_its_owner(keys)
+          keys.each { |node, key| GraphNode::Tee.building(GraphNode::Tee.maker_of(node)) { yield node, key } }
         end
 
         # Has +node+, in a voice after the first, read the cell that the first

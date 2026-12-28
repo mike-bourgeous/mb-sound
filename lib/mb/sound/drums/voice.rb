@@ -109,6 +109,22 @@ module MB
           end
         end
 
+        # Whose the nodes of a voice's graph are: made before the Voice, as its graph
+        # is (#building), and then the Voice's (Synth::Reads).
+        class Own
+          include Synth::Reads
+
+          # The one node its outside reads (Synth::Inlets asks).
+          attr_accessor :outputs
+
+          # (its graph has no Notes of its own: the hits come through Taps)
+          def notes = nil
+
+          def initialize = owns_from(GraphNode::Tee.building)
+        end
+
+        include Synth::Inlets
+
         # The voice name (e.g. :kick).
         attr_reader :name
 
@@ -136,10 +152,9 @@ module MB
         # reads.  The first input wakes a skipped voice.  A third element
         # :held marks a held value (a hit's pitch or reverse mark,
         # Notes#pitch_mark; chop-gen-2), which never ends, so it doesn't
-        # count for the voice's end.  +built+ (from
-        # GraphNode::Tee.collect_branches around the graph's build) tells
-        # branches made while building the graph and left unread from
-        # readers elsewhere (see #boundary).
+        # count for the voice's end.  +own+ is the Own that +graph+ was built for:
+        # what that didn't make, the voice reads once a block through Ports, asleep
+        # or awake (Synth::Inlets).
         #
         # Kits are mono: a voice whose graph has several channels (a stereo
         # Sample, `h.sample(Sample['snare.flac'])` or `voice :thud,
@@ -147,9 +162,18 @@ module MB
         # average), as a sampler's mono outs would (omnibus17: it raised
         # "undefined method 'get_sampler' for Channels", Kez's K5 and
         # Odile's F12).  Pan or widen the kit after it.
-        def initialize(graph, name:, machine:, inputs:, notes: [], knobs: {}, params: {}, skip_idle: true, sample_rate: 48000, built: nil)
+        def initialize(graph:, name:, machine:, inputs:, notes: [], knobs: {}, params: {}, skip_idle: true, sample_rate: 48000, own: Own.new)
           graph = graph.mono if graph.is_a?(GraphNode::Channels) || (graph.respond_to?(:channel_count) && graph.channel_count > 1)
-          @graph = graph.get_sampler
+          @own = own
+          @graph = own.building { graph.get_sampler }
+          own.outputs = [@graph].freeze
+          @outer = own.outer
+          @voice_list = [own].freeze
+          @inlets = [].freeze
+          @buses = {}
+          @bus_lock = Mutex.new
+          @heard_at = 0
+          @ports_open = false
           @name = name
           @bufs = []
           @machine = machine
@@ -173,7 +197,6 @@ module MB
           @node_type_name = "#{machine} #{name}"
           @skip_idle = !!skip_idle
           @skippable = nil
-          @built = built
           @slept = 0 # (frames slept since the random streams caught up; #catch_up)
           @catch_ups = nil
         end
@@ -216,6 +239,7 @@ module MB
           end
           @frame = start + count
 
+          read_inlets(count) unless @inlets.empty?
           if @skippable
             buf = sample_skipping(count, bufs)
             return nil if buf.nil?
@@ -228,6 +252,15 @@ module MB
           end
 
           check_end(buf, start)
+        end
+
+        # Gives the voice its Ports, once every reader is there: as a plan first reads
+        # its graph, or before its first buffer.
+        def open_ports
+          return if @ports_open
+
+          @ports_open = true
+          place_ports(@voice_list)
         end
 
         # True while the voice skips its graph (see the class description).
@@ -357,7 +390,7 @@ module MB
                 # their next read starts at the knob's next span)
                 list = boundary
                 list = (@boundary_cache[2] ||= list.reject { |n| n.is_a?(GraphNode::Knob::Reader) && n.knob.session }) if hit.nil? && !list.empty?
-                list.each { |n| n.is_a?(GraphNode::Knob::Reader) ? n.advance(stop - o) : n.sample(stop - o) }
+                list.each { |n| n.is_a?(GraphNode::Knob::Reader) || n.is_a?(Synth::Port) ? n.advance(stop - o) : n.sample(stop - o) }
                 unless @catch_ups.empty?
                   @slept += stop - o
                   catch_up if @slept >= MB::Sound::NodeTraits::CATCH_UP_CHUNK
@@ -379,6 +412,7 @@ module MB
             # The earliest grid point where the voice could fall asleep
             # (cells not yet rendered might be silent)
             stop = run.split_point(pos, o, count)
+            @heard_at = o
 
             if o == 0 && stop == count
               b = @graph.sample(count)
@@ -403,6 +437,8 @@ module MB
 
           @position += count
           whole || @out
+        ensure
+          @heard_at = 0
         end
 
         # Moves the random streams of the voice's own nodes (noise, dust,
@@ -461,12 +497,12 @@ module MB
           out
         end
 
-        # Finds whether the graph may be skipped, and what it still reads
-        # while skipped: the Tee branches it shares with other graphs (so the
-        # Tees stay in step) and its Notes nodes (so their stream readers
-        # do), leaving out nodes that others of these read.
+        # Gives the voice its Ports, and finds whether the graph may be skipped, and
+        # what it still reads while skipped: its Notes nodes (so their stream readers
+        # stay in step), leaving out nodes that others of these read.
         def setup_skipping(enabled)
-          nodes = @graph.graph(include_tees: true)
+          open_ports
+          nodes = @graph.graph(include_tees: true).reject { |n| @own.outside?(n) }
           # (clip sources only make events: NodeTraits' timeline :events)
           skippable = !!enabled && nodes.none? { |n| MB::Sound::NodeTraits.blocks_sleep?(n) }
           unless skippable
@@ -503,27 +539,20 @@ module MB
         end
         public :prime_render
 
-        # What the voice reads while skipped (see #setup_skipping): its
-        # branches of Tees read elsewhere (another voice, e.g. a kit's metal
-        # bank, or any graph outside the voice, whose branch may be made
-        # later) and its Notes nodes (e.g. a knob following a clip's notes),
-        # leaving out nodes that others of these read.  Branches made while
-        # building the voice's graph and read by nothing in it (e.g. an
-        # unused `band * 0.5`; see GraphNode::Tee.collect_branches) don't
-        # count: reading for them would run the voice's nodes while it
-        # sleeps.  Decided when skipping, and cached until one of its Tees'
-        # branches change (GraphNode::BranchWatch).
+        # What the voice reads or moves on while skipped (see #setup_skipping): its
+        # Ports, its Notes nodes, and what of its own is read outside it (a kit's
+        # metal bank, made with its first hat; Synth::Reads#lend), leaving out nodes
+        # that others of these read.  Cached until the readers of what is lent
+        # change (GraphNode::BranchWatch).
         def boundary
           return [] unless @skippable
 
-          return @boundary_cache[1] if @boundary_cache && @boundary_cache[0].current?
+          return @boundary_cache[1] if @boundary_cache && @boundary_cache[3] == @own.lent? && @boundary_cache[0].current?
 
-          watch = GraphNode::BranchWatch.new(@tee_branches.map(&:owner_tee))
+          lent = @own.lent? ? @tee_branches : []
+          watch = GraphNode::BranchWatch.new(lent.map(&:owner_tee))
           set = @set
-          built = @built
-          shared = @tee_branches.select { |n|
-            n.owner_tee.readers.any? { |b| !set[b.__id__] && !(built && built[b]) }
-          }
+          shared = lent.select { |n| n.owner_tee.readers.any? { |b| !set[b.__id__] && !@own.made?(b.made_by) } }
           upstream = {}
           shared.each { |n| n.graph(include_tees: true).each { |u| upstream[u.__id__] = true unless u.equal?(n) } }
           shared.reject! { |n| upstream[n.__id__] }
@@ -540,7 +569,7 @@ module MB
           # first frames, so a ramp landed differently by buffer size)
           knobs = @knob_readers.reject { |n| upstream[n.__id__] }
 
-          list = shared + notes_nodes + knobs
+          list = shared + notes_nodes + knobs + @own.ports
 
           # The random streams that pause with the voice (not read through
           # the list above; see #catch_up)
@@ -549,7 +578,7 @@ module MB
           list.each { |n| n.graph(include_tees: true).each { |u| read[u] = true } }
           @catch_ups = MB::Sound::NodeTraits.catching_up(@graph.graph(include_tees: true).reject { |n| read[n] })
 
-          @boundary_cache = [watch, list]
+          @boundary_cache = [watch, list, nil, @own.lent?]
           list
         end
       end

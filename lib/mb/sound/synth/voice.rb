@@ -15,6 +15,8 @@ module MB
       # The allocator's half, which note a voice has, is its LaneState
       # (MIDI::Allocator#lane_state).
       class Voice
+        include Reads
+
         # Its MIDI::Allocator::Lane, and its place among the voices.
         attr_reader :lane, :index
 
@@ -82,10 +84,6 @@ module MB
         # (Synth#rewire_lane).
         attr_accessor :node_ids, :through, :unread, :added
 
-        # Its Ports (Synth#place_ports), and those of them that its Notes nodes
-        # read, which do so while it sleeps too ({ port => true }).
-        attr_reader :ports, :ports_through
-
         # The nodes that follow it (Synth#follow_lane; nil for none), the
         # frame they were last moved at.
         attr_accessor :followers, :followed
@@ -102,11 +100,8 @@ module MB
 
         # +outer+ is the voice (of another synth) it is in, or nil.
         def initialize(lane, outer = nil)
+          owns_from(outer)
           @lane = lane
-          @outer = outer
-          @ports = [].freeze
-          @ports_through = {}.compare_by_identity
-          @lent = false
           @index = lane.index
           @notes = @roots = @outputs = nil
           @graph = @parts = @plan = nil
@@ -134,60 +129,6 @@ module MB
           @got = []
           @joined_bufs = []
           @piece_bufs = []
-        end
-
-        # The voice of another synth that it is in, or nil.
-        attr_reader :outer
-
-        # Runs the block, in which nodes are made for this voice: as its block runs,
-        # as its container takes it, as it is prepared or changed.  The one place
-        # that says whose they are (GraphNode::Tee.building, for this thread).
-        def building(&) = GraphNode::Tee.building(self, &)
-
-        def open_port(port, through)
-          @ports = [*@ports, port].freeze
-          @ports_through[port] = true if through
-          @boundary_cache = nil
-        end
-
-        def close_port(port)
-          @ports = @ports.reject { |p| p.equal?(port) }.freeze
-          @ports_through.delete(port)
-          @boundary_cache = nil
-        end
-
-        # Its nodes are played no more.
-        def close_ports = @ports.each { |p| p.inlet.ports.delete(p) }
-
-        # True if node +n+ is behind one of its Ports.
-        def outside?(n) = @ports.any? { |p| p.inlet.behind.key?(n.__id__) }
-
-        # Something of its own has a reader outside it (`$e = v.amp_env` in its
-        # block): it plays that on while it sleeps (Synth#boundary).  Told as the
-        # reader is made (GraphNode::Tee#add_branch).
-        def lend
-          @lent = true
-          @boundary_cache = nil
-        end
-
-        def lent? = @lent
-
-        # True if +owner+ (Tee#owner) is this voice or one inside it.
-        def made?(owner)
-          owner = owner.outer while owner && !owner.equal?(self)
-          !owner.nil?
-        end
-
-        # True if what +tee+ is of is this voice's own.  A node of its Notes is,
-        # whoever asked for it first (a wire may); a controller, which all notes
-        # follow, is not, but for a wire's, which the synth moves on (#followers).
-        # A knob's reader finds its frame by itself, whoever made it.
-        def own?(tee)
-          node = tee.sources[:input]
-          return true if node.is_a?(GraphNode::Knob::ByFrame)
-          return made?(tee.owner) unless node.is_a?(Notes::Node) && !node.notes.equal?(@notes)
-
-          node.notes.nil? ? !@followers.nil? && @followers.any? { |f| f.equal?(node) } : made?(tee.owner)
         end
 
         # (its graph and plan printed whole are a million characters)

@@ -315,7 +315,13 @@ module MB
         # (MIDI::Transform::Swell).  Marks need one Notes source (a voice
         # several grid rows play keeps its pitch and plays forwards).
         # +kit_tune+ is the whole kit's tune in semitones (see #kit).
-        def build_voice(spec, source, chokers, accent:, velocity_curve:, flam:, flams: false, pitched: false, reversed: false, skip_idle: true, kit_tune: 0,
+        def build_voice(spec, source, chokers, **)
+          own = Voice::Own.new
+          Voice.new(own: own, **own.building { voice_parts(spec, source, chokers, **) })
+        end
+
+        # What #build_voice gives its Voice.
+        private def voice_parts(spec, source, chokers, accent:, velocity_curve:, flam:, flams: false, pitched: false, reversed: false, skip_idle: true, kit_tune: 0,
                         accents: nil, **knobs)
           own = knobs.slice(*COMMON_KNOBS)
           k = Drums.knobs(spec.name, spec.defaults, knobs.except(*COMMON_KNOBS))
@@ -348,24 +354,18 @@ module MB
           soft, soft_gain = spec.note_level
           loud_tap = soft && played.any?(&:first) ? Voice::Tap.new('loud notes') : nil
 
-          # Branches made while building (unread ones don't keep a sleeping
-          # voice reading; see Voice#boundary)
-          graph = nil
-          hit = nil
-          built = GraphNode::Tee.collect_branches {
-            hit = Hit.new(trigger, knobs: k, name: spec.name, machine: @name, pitch: pitch_tap, reverse: reverse_tap, kit_tune: kit_tune)
-            b = spec.block
-            graph = b.arity == 0 ? hit.instance_exec(&b) : b.call(hit)
-            graph = Drums.mix(graph.flatten) if graph.is_a?(Array)
-            unless graph.respond_to?(:sample)
-              raise ArgumentError, "The #{spec.name} block returned #{graph.inspect}, not a graph node"
-            end
-            level = k[:level]
-            graph = graph * level unless level.is_a?(Numeric) && level == 1
-            graph = graph * NoteLevel.new(tap, loud_tap, soft_gain) if loud_tap
-            graph = graph * ChokeGate.new(tap, choke_tap) if choke_tap
-            graph = graph.named("#{@name} #{spec.name}")
-          }
+          hit = Hit.new(trigger, knobs: k, name: spec.name, machine: @name, pitch: pitch_tap, reverse: reverse_tap, kit_tune: kit_tune)
+          b = spec.block
+          graph = b.arity == 0 ? hit.instance_exec(&b) : b.call(hit)
+          graph = Drums.mix(graph.flatten) if graph.is_a?(Array)
+          unless graph.respond_to?(:sample)
+            raise ArgumentError, "The #{spec.name} block returned #{graph.inspect}, not a graph node"
+          end
+          level = k[:level]
+          graph = graph * level unless level.is_a?(Numeric) && level == 1
+          graph = graph * NoteLevel.new(tap, loud_tap, soft_gain) if loud_tap
+          graph = graph * ChokeGate.new(tap, choke_tap) if choke_tap
+          graph = graph.named("#{@name} #{spec.name}")
 
           # (a voice that played no sample hears reversed hits as a swell)
           swell = reversed && !hit.sampled?
@@ -383,10 +383,10 @@ module MB
           inputs << [marks.pitch_mark, pitch_tap, :held] if hit.pitch_used?
           inputs << [marks.reverse_mark, reverse_tap, :held] if hit.reverse_used?
 
-          Voice.new(
-            graph, name: spec.name, machine: @name, inputs: inputs, notes: notes,
-            knobs: k.merge(accent: accent, velocity_curve: velocity_curve), params: spec.params || {}, skip_idle: skip_idle, built: built
-          )
+          {
+            graph: graph, name: spec.name, machine: @name, inputs: inputs, notes: notes,
+            knobs: k.merge(accent: accent, velocity_curve: velocity_curve), params: spec.params || {}, skip_idle: skip_idle
+          }
         end
 
         # The notes that play voice +v+ with +map+ (see #kit).

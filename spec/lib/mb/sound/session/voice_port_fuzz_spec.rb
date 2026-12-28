@@ -14,6 +14,7 @@ RSpec.describe('what voices read that is not theirs') do
     'a bus read in the voice block' => [%i[fused bus], [], 800],
     'a bus read in the voice block, as voices join' => [%i[sleeper bus], [[:voices, 0.9]], 800],
     'an LFO that the first voice to be built makes for all' => [%i[sleeper lazy], [[:voices, 0.9], [:voices, 0.1], [:voices, 0.6]], 800],
+    'a shared LFO and a bus in the drums of a kit' => [%i[kit all], [:again, :mute, :unmute], 800],
     'all of them, as the line is typed again under held notes' => [%i[delayed all], [:again, [:voices, 0.7], :again], 367],
   }.each do |what, (kind, steps, size)|
     it "is as it is after them: #{what}" do

@@ -343,10 +343,86 @@ module MB
         end
       end
 
+      # A voice's side: which nodes are its own, and its Ports.  (Of a Synth's Voice,
+      # and of a drum's: Drums::Voice::Own.)
+      module Reads
+        # Its Ports (Inlets#place_ports), and those of them that its Notes nodes
+        # read, which do so while it sleeps too ({ port => true }).
+        attr_reader :ports, :ports_through
+
+        # The voice (of another synth, or of a drum kit) that it is in, or nil.
+        attr_reader :outer
+
+        # Runs the block, in which nodes are made for this voice: as its block runs,
+        # as its container takes it, as it is prepared or changed.  The one place
+        # that says whose they are (GraphNode::Tee.building, for this thread).
+        def building(&) = GraphNode::Tee.building(self, &)
+
+        def open_port(port, through)
+          @ports = [*@ports, port].freeze
+          @ports_through[port] = true if through
+          @boundary_cache = nil
+        end
+
+        def close_port(port)
+          @ports = @ports.reject { |p| p.equal?(port) }.freeze
+          @ports_through.delete(port)
+          @boundary_cache = nil
+        end
+
+        # Its nodes are played no more.
+        def close_ports = @ports.each { |p| p.inlet.ports.delete(p) }
+
+        # True if node +n+ is behind one of its Ports.
+        def outside?(n) = @ports.any? { |p| p.inlet.behind.key?(n.__id__) }
+
+        # Something of its own has a reader outside it (`$e = v.amp_env` in its
+        # block): it plays that on while it sleeps (Synth#boundary).  Told as the
+        # reader is made (GraphNode::Tee#add_branch).
+        def lend
+          @lent = true
+          @boundary_cache = nil
+        end
+
+        def lent? = @lent
+
+        # True if +owner+ (Tee#owner) is this voice or one inside it.
+        def made?(owner)
+          owner = owner.outer while owner && !owner.equal?(self)
+          !owner.nil?
+        end
+
+        # True if what +tee+ is of is this voice's own.  A node of its Notes is,
+        # whoever asked for it first (a wire may); a controller, which all notes
+        # follow, is not, but for a wire's, which the synth moves on (#followers).
+        # A knob's reader finds its frame by itself, whoever made it.
+        def own?(tee)
+          node = tee.sources[:input]
+          return true if node.is_a?(GraphNode::Knob::ByFrame)
+          return made?(tee.owner) unless node.is_a?(Notes::Node) && !node.notes.equal?(@notes)
+
+          node.notes.nil? ? !@followers.nil? && @followers.any? { |f| f.equal?(node) } : made?(tee.owner)
+        end
+
+        private
+
+        # In +outer+, or in no voice; nothing is read yet.
+        def owns_from(outer)
+          @outer = outer
+          @ports = [].freeze
+          @ports_through = {}.compare_by_identity
+          @lent = false
+          @boundary_cache = nil
+        end
+      end
+
       # The Synth's side: which sources are outside its voices, and their Ports.
       module Inlets
         # The sources read once a block for all voices.
         attr_reader :inlets
+
+        # Where in the block at hand what is read now is heard.
+        attr_reader :heard_at
 
         private
 

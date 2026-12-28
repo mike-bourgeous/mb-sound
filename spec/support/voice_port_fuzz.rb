@@ -38,6 +38,10 @@ module VoicePortFuzz
     delayed: '(v.hz.sine * v.amp_env(0.01, 0.1, 0.6, 0.1)).delay(0.003)',
   }.freeze
 
+  # A kit's drums sleep between their hits, each by itself.
+  HITS = "grid(16, kick: 'X.......X.......', snare: '....X...........', hat: 'x.x.x...........').loop".freeze
+  DRUMS = { kick: '60.hz.sine * h.env(0.2)', snare: 'h.noise * h.env(0.05) * 0.3', hat: '900.hz.sine * h.env(0.03) * 0.3' }.freeze
+
   # { source => [before the synth, where it is read] }
   SOURCES = {
     lfo: ['', '($l * 0.3 + 0.5)'],
@@ -49,7 +53,7 @@ module VoicePortFuzz
     all: ['b = bus(:k).mono; l = 3.hz.lfo; ', '($l * 0.3 + b + l * 0.2 + knob(:g))'],
   }.freeze
 
-  KINDS = VOICES.keys.product(SOURCES.keys).freeze
+  KINDS = [*VOICES.keys, :kit].product(SOURCES.keys).freeze
 
   # (what he does as he makes a track comes most: the number of voices, the
   # line again, knobs)
@@ -63,9 +67,14 @@ module VoicePortFuzz
   module_function
 
   def track_x(kind, inside)
-    voice = VOICES.fetch(kind[0])
     before, source = SOURCES.fetch(kind[1])
     read = " * #{source}"
+    if kind[0] == :kit
+      drums = DRUMS.map { |n, c| "voice(#{n.inspect}) { |h| #{c}#{read if inside} }" }.join('; ')
+      return "track(:x, #{HITS}) { |c| #{before}kit(c, seed: 3) { #{drums} }#{read unless inside} }"
+    end
+
+    voice = VOICES.fetch(kind[0])
     "track(:x, #{NOTES}) { |c| #{before}c.synth(voices: 3, seed: 3) { |v| #{voice}#{read if inside} }#{read unless inside} }"
   end
 
@@ -178,7 +187,8 @@ module VoicePortFuzz
       turned = 0
       @steps.filter_map { |st|
         l = case st.op
-            when :voices then (turned += 1) && "turn :\"x/voices\", #{1 + (st.arg * 7).floor}"
+            when :voices # (a kit has the drums it has)
+              (turned += 1) && "turn :\"x/voices\", #{1 + (st.arg * 7).floor}" unless @kind[0] == :kit
             when :turn then (turned += 1) && "turn :g, #{(0.3 + st.arg * 0.6).round(2)}"
             when :undo then (turned -= 1) && 'undo' if turned > 0
             when :again then :again

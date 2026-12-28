@@ -1038,6 +1038,7 @@ module MB
             next if seen.key?(obj)
 
             seen[obj] = true
+            obj.open_ports if obj.is_a?(Drums::Voice) # (before anyone plans what it reads)
             srcs = sources_of(obj)
             srcs.each do |s|
               list = readers[s]

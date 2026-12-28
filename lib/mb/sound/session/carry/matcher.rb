@@ -86,6 +86,9 @@ module MB
                 old_list = old_list.reject { |x| @own[x.__id__] }
               end
               next unless old_list.length == list.length
+              # (what both read goes on as itself, wherever it is in the lists)
+              both = old_list.to_h { |o| [o.__id__, true] }
+              list.each { |x| pair(x, x) if both.key?(x.__id__) && !@seen[x.__id__] && !@taken[x.__id__] && !x.is_a?(Synth) }
               list.zip(old_list).each do |x, o|
                 next if @seen[x.__id__] || @taken[o.__id__]
                 anew = o.is_a?(Synth) && Voices.for?(o, x)
