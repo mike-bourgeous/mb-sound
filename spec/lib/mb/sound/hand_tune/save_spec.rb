@@ -191,6 +191,8 @@ RSpec.describe('MB::Sound::HandTune.save_fit', :aggregate_failures) do
       'a typo' => [->(t) { "#{t}\n(((" }, /line \d+: syntax error: /],
       'half of it' => [->(t) { t[0, t.rindex('(') + 1] }, /line \d+: syntax error: /],
       'a newer format' => [->(t) { t.sub(/^graph \d+/, "graph #{newer}") }, /line \d+: the document is format #{newer}, newer than this mb-sound reads/],
+      # (old-forms-1: his tuned fits are of format 9, and tune read them as never tuned)
+      'an older format' => [->(t) { t.sub(/^graph \d+/, 'graph 9') }, %r{line \d+: this is graph format 9, older .* bin/convert_saved\.rb --to DIR \S+ writes it in today's}],
     }
 
     # The error +line+ raises in session +s+ (nil: none), whatever it prints.
@@ -235,7 +237,7 @@ RSpec.describe('MB::Sound::HandTune.save_fit', :aggregate_failures) do
         said = /\A#{Regexp.escape(fit_file)} can't be read, so nothing was written: #{why}/
 
         other = new_session
-        expect(refused(SV_TUNE, s: other)).to match(said).and match(/; mend it, .*as: :another_name.*fresh: true/)
+        expect(refused(SV_TUNE, s: other)).to match(said).and match(/; #{what == 'an older format' ? 'convert' : 'mend'} it, .*as: :another_name.*fresh: true/)
         other.close
         ["turn :\"lead/cutoff\", 900\nsave_fit :lead", 'retune :lead', "retune :lead, #{SV_CODE.sub('CLIP', 'midi').inspect}", "retune :lead, document: #{bad.inspect}",
          'restore_fit :lead, 1', "fit_patch :lead_fit, #{SV_CODE.inspect}, #{SV_PARAMS}"].each do |line|
@@ -244,6 +246,15 @@ RSpec.describe('MB::Sound::HandTune.save_fit', :aggregate_failures) do
         end
         expect(Dir.children(fits.dir).sort).to eq(beside)
         expect(session.process_buffer[0].abs.max).to be > 0
+
+        # (another sound under its name, and it as the source of one: the tuner's lines)
+        copy = File.join(fits.dir, 'versions', 'lead_fit-0.mbg.rb')
+        File.write(copy, bad)
+        expect(refused("tune :lead, #{copy.inspect}, as: :lead_fit")).to match(said)
+        expect(refused("tune :lead, #{copy.inspect}, as: :lead_fit, fresh: true")).to match(/lead_fit-0\.mbg\.rb isn't a graph document/)
+        expect(refused('tune :lead, L.inst.house_bass, as: :lead_fit')).to be_nil # (no fit: nothing is written)
+        expect(File.read(fit_file)).to eq(bad)
+        File.delete(copy)
 
         expect(refused("#{SV_TUNE}, as: :other_fit")).to be_nil
         expect(File.read(fit_file)).to eq(bad)
