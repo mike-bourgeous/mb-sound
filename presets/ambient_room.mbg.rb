@@ -11,4 +11,4 @@ graph 53,
 inputs input: :audio
 param :space, (0.0..1.0).at(0.5), description: "Room level 0..1"
 
-input.and_then(silence(16)) + input.reverb(room_size: 0.9, decay: 8, damping: 0.55, predelay: 0.03, dry: 0, wet: 1, level: 13.149.db) * space
+input.and_then(silence(16)) + input.reverb(room_size: 0.9, decay: 8, damping: 0.55, predelay: 0.03, dry: 0, wet: 1).at(13.149.db) * space
