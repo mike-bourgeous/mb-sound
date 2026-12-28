@@ -422,7 +422,12 @@ module MB
           unless list.length == @channels
             raise ArgumentError, "The #{label == 'master' ? 'master block' : "bus(#{label.to_sym.inspect}) block"} returned #{list.length} channels for a #{@channels}-channel session"
           end
-          chain.nodes = list
+          # (a branch of each, as a player's strip reads its nodes: the block may
+          # give a sound that something else plays too, `master { |m|
+          # channels(m.left, $y.left) }` beside a track with $y, and read
+          # directly it ran once more each buffer, at double speed)
+          branches = {}.compare_by_identity
+          chain.nodes = list.map { |n| n.is_a?(GraphNode::MixSource::Channel) ? n : branches[n] ||= n.get_sampler }
           # Nodes that read ahead of their output (resamplers) find written
           # frames (see GraphNode::ReadAhead; fix-bus-resample-1)
           # (resamplers given no mode read nothing ahead instead, live and
