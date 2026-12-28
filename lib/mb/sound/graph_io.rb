@@ -64,7 +64,7 @@ module MB
       # does (+reader+) and the line that converts it.
       def self.too_old(how, path = nil, reader: LAST_READER)
         "this #{how}, older than mb-sound reads now (commit #{reader} is the last that does): " \
-          "bin/convert_saved.rb --to DIR #{path || 'FILE'} writes it in today's"
+          "bin/convert_saved.rb --to DIR #{path ? path.to_s.shellescape : 'FILE'} writes it in today's"
       end
 
       # The file extension of graph documents.

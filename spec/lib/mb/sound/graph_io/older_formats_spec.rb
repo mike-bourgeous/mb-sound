@@ -79,5 +79,19 @@ RSpec.describe('files of older formats', :aggregate_failures) do
     expect(fit).to include("# mine, by ear\ngraph #{io::FORMAT},").and include('.at(300.0)')
     expect(MB::Sound::FitPatch.tuned_at(fit)).to eq('2026-11-08T01:45:15Z')
     expect(io.load(text, inputs: { input: 220.hz.saw })).to be_a(MB::Sound::GraphNode)
+
+    # (its own folder, and one with a newer file of that name: neither is
+    # written over; the same again is fine)
+    File.write(File.join(to, 'fit.mbg.rb'), "#{fit}# turned since\n")
+    [File.dirname(path), to].each do |dir|
+      was = Dir[File.join(dir, '*.rb')].to_h { |f| [f, File.read(f)] }
+      out, status = Open3.capture2e(env, File.join(root, 'bin/convert_saved.rb'), '--seconds', '0', '--to', dir, File.dirname(path), chdir: root)
+      expect([status.success?, out]).to match([false, /fit\.mbg\.rb \(graph 9\): NOT WRITTEN: \S+fit\.mbg\.rb is there and says something else/])
+      expect(Dir[File.join(dir, '*.rb')].to_h { |f| [f, File.read(f)] }).to eq(was)
+    end
+  end
+
+  it 'names a file so that the line runs as it is, spaces and all' do
+    expect(io.too_old('is graph format 9', '/tmp/Application Support/a.mbg.rb')).to include('--to DIR /tmp/Application\\ Support/a.mbg.rb writes')
   end
 end

@@ -27,6 +27,7 @@
 # and this one as it is now, --seconds of it (4) and of each scene of a set.  The
 # line says how far apart they are, in dB below the peak; one further apart than
 # --apart (-80) is not written, nor is one that this mb-sound doesn't load.
+# --to never writes over a file that says something else.
 #
 # Examples:
 #     $0 ~/my_sets
@@ -69,7 +70,12 @@ MB::Sound.script(
 
   counts = Hash.new(0)
   converter.new(seconds: p.seconds, apart: p.apart).convert(files.keys).each do |r|
+    target = p.in_place ? r.path : File.join(p.to, files[r.path])
+    text = r.converted || (File.read(r.path) if p.to)
     how = if r.problem then "NOT CONVERTED: #{r.problem}"
+          elsif p.to && text && File.exist?(target) && File.read(target) != text
+            # (the file itself, where --to is its own folder, or a newer one)
+            "NOT WRITTEN: #{target} is there and says something else (give --to another folder, or move it away)"
           elsif !r.changed? then 'as it is written now'
           elsif r.apart && r.apart > p.apart then "NOT WRITTEN: #{r.apart.round(1)} dB apart (--apart #{r.apart.ceil} writes it)"
           elsif r.apart.nil? then 'converted, not compared'
@@ -79,14 +85,12 @@ MB::Sound.script(
     puts "#{r.path} (#{r.kind} #{r.format}): #{how}"
     next if how.start_with?('NOT')
 
-    target = p.in_place ? r.path : File.join(p.to, files[r.path])
     if p.to
       FileUtils.mkdir_p(File.dirname(target))
       assets = File.join(File.dirname(r.path), 'assets')
       FileUtils.cp_r(assets, File.dirname(target)) if File.dirname(r.path).end_with?('.mbg') && File.directory?(assets)
     end
-    text = r.converted || (File.read(r.path) if p.to)
-    File.write(target, text) if text
+    MB::Sound::Internal.replace_file(target, text) if text
   end
   puts counts.map { |k, n| "#{n} #{k}" }.join(', ')
   stop.('Some files were left as they are') if counts.keys.any? { |k| k.start_with?('NOT') }
