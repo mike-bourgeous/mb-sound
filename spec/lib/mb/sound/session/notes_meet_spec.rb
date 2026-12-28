@@ -298,6 +298,8 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
         .to output(/#{last} overrides #{first}/).to_stderr
       expect(sync).to eq(last == :free ? [true, false] : [false, true])
     end
+    # (a synced wave starts over with its master: nothing to win)
+    expect { samples(joined, seconds: 0.1) { |v| v.hz.saw.free.sync(ratio: 2).retrigger } }.not_to output(/overrides/).to_stderr
     expect { samples(joined, seconds: 0.1) { |v| v.hz.sine.free } }.not_to output(/overrides/).to_stderr
   end
 

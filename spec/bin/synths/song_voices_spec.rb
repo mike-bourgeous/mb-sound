@@ -75,7 +75,8 @@ RSpec.describe('bin/synths/song_voices.rb') do
     [:pulse_bass, 'Munro\'s bass', {}, nil, ->(clip) {
       cutoff = 160
       n = clip.notes
-      osc = n.hz.square.pwm(0.3).filter(:highpass, cutoff: 60, quality: 0.7)
+      # (the wave started over at each note of a track, so the voice says it)
+      osc = n.hz.square.pwm(0.3).retrigger.filter(:highpass, cutoff: 60, quality: 0.7)
       env = n.amp_env(0.002, 1.n8.dotted, 0.1, 0.04)
       fenv = n.filter_env(0.002, 0.12, 0.0, 0.05)
       osc.lp4(fenv * 1400 + cutoff, resonance: 0.3) * env * 0.5

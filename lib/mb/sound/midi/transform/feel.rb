@@ -81,6 +81,12 @@ module MB
           end
         end
 
+        # How far past a step a note still counts as on it for a grid that only
+        # delays (whole notes: 61 us at 120 BPM): a transform before it may
+        # have made the note a sample late (NoteMap::SAMPLE), and a whole step
+        # is no answer to that.
+        LATE = 1/32768r
+
         # Delays notes to the next step of a timeline grid (see
         # Stream#quantize; the steps are Sequence::Feel's, shared with
         # Clip#quantize).
@@ -108,7 +114,7 @@ module MB
           end
 
           def map_on(e)
-            target = Sequence::Feel.quantize_step(timeline_at(e.time), @grid, direction: :next, window: @window)
+            target = Sequence::Feel.quantize_step(timeline_at(e.time) - LATE, @grid, direction: :next, window: @window)
             return [[e, 0r]] if target.nil?
 
             delay = (stream_time_at(target) - e.time) * amount_at(e.time)
@@ -167,7 +173,7 @@ module MB
           end
 
           def map_on(e)
-            target, i = @template.target(timeline_at(e.time), direction: :next)
+            target, i = @template.target(timeline_at(e.time) - LATE, direction: :next)
             delay = (stream_time_at(target) - e.time) * @amount
             v = Sequence::Groove.level(e.velocity, @template.levels[i], @velocity)
             e = e.with_velocity(v) if v != e.velocity

@@ -105,8 +105,8 @@ module MB
         # A clip with +clip+'s notes moved +amount+ of the way to the
         # template's positions (the nearest step plus its offset) and their
         # velocities scaled +velocity+ of the way to its levels (by default
-        # the same as +amount+).  Lengths stay, but where a gap to the next
-        # note would close or open (Feel.keep_gaps); loops wrap.
+        # the same as +amount+).  Lengths stay, but notes meet
+        # as they did (Feel.keep_gaps); loops wrap.
         def apply(clip, amount: 1, velocity: nil)
           Feel.check_fraction('Groove amount', amount)
           velocity = amount if velocity.nil?

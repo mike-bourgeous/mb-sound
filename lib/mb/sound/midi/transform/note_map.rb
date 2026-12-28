@@ -39,8 +39,17 @@ module MB
             @chains = {} # [channel, played note] => Array of chains, each an Array of [note, channel, id, delay, played time, planned]
             # Subclasses that move note-offs recompute length hints
             @moves_offs = method(:note_off_time).owner != NoteMap
+            @exact_times = false # (#exact_times!)
             @begun = [] # [played time, time sent] of the notes on whose time may still count
             @let_go = [] # [played end, end sent, id, start sent, note, channel, velocity, the earliest end] of those off, still waiting
+          end
+
+          # For an arpeggiator that reads this one, near or far: no note-on a
+          # sample late to be struck (#struck_delay).  Its steps are on the
+          # grid, a note a sample after one waits for the next, and what it
+          # plays strikes by its own gate.
+          def exact_times!
+            @exact_times = true
           end
 
           private
@@ -53,6 +62,7 @@ module MB
           # of those that end on its very moment to where it is now.
           def meet_note(e, start)
             @let_go.each do |l|
+              next if l[1] < e.time # (out already, or not, by the read size)
               gap = MB::M.min(e.time - l[0], KEPT_GAP)
               if gap <= 0
                 stop = start if l[1] < start
@@ -75,6 +85,7 @@ module MB
           # after the ends of the notes let go before it (not of one that a grid
           # moved to the same place, which begins there with it).
           def struck_delay(e, delay)
+            return delay if @exact_times
             @let_go.reject! { |l| l[1] < e.time - SAMPLE }
             @let_go.each { |l|
               late = MB::M.min(l[1] - e.time, 0r) + SAMPLE

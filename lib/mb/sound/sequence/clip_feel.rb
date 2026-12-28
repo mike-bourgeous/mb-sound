@@ -123,9 +123,10 @@ module MB
         # Integer note division like 16, a Duration, or Rational whole
         # notes), or +:amount+ (0..1) of the way there.  Notes more than
         # +:window+ (a length; nil for any distance) from their step stay
-        # where they are.  Lengths stay, but where a gap to the next note would
-        # close or open (Feel.keep_gaps), unless +:ends+ is true (note ends
-        # move to the grid too, at least one step after the start).  Notes
+        # where they are.  Lengths stay, unless +:ends+ is true (note ends
+        # move to the grid too, at least one step after the start).  Either way
+        # notes meet as they did (Feel.keep_gaps): one that ended where the
+        # next began still does, and one with a gap after it keeps one.  Notes
         # of a looping clip wrap around its length.  MIDI::Stream#quantize
         # takes the same options, moving live notes to the next step.
         #

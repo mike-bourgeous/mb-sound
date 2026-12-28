@@ -119,11 +119,12 @@ module MB
             e.with(start: start, length: MB::M.max(stop - start, 0r), last: last)
           end
 
-          # #keep_gaps of notes that wrap around a loop of +length+ (nil:
+          # #keep_gaps (and Clip.rejoined, so that `.legato(1)` still joins the
+          # line) of notes that wrap around a loop of +length+ (nil:
           # that don't move before 0).
           def moved_notes(events, moved, length)
             moved = moved.map { |e| e.start < 0 ? e.with(start: 0r) : e } unless length
-            moved = keep_gaps(events, moved, length)
+            moved = keep_gaps(events, Clip.rejoined(events, moved, length) { moved }, length)
             length && length > 0 ? moved.map { |e| e.start.between?(0, length) && e.start != length ? e : e.with(start: e.start % length) } : moved
           end
 
