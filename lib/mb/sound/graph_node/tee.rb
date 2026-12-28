@@ -318,7 +318,7 @@ module MB
             @sources = { tee: @tee }
             @ear = nil
             @port = nil
-            @inlet = nil
+            @inlet = @reads_for = nil
             @own_copy = nil
             @held_window = nil
             @replay_held = nil
@@ -335,6 +335,10 @@ module MB
 
           # The Port that reads it, or nil.
           attr_accessor :port
+
+          # The container that reads by it what another one took (Tee#come_in), or
+          # nil.
+          attr_accessor :reads_for
 
           # The Synth::Inlet whose place at the source it is, or nil.
           attr_accessor :inlet
@@ -592,8 +596,22 @@ module MB
         end
 
         # For internal use: +branch+, made on the way out of the source, reads that
-        # itself after all, at the rate it has.
-        def come_in(branch) = branch.move_to(self)
+        # itself after all, at the rate it has; for +by+, another container that reads
+        # the sound the first one took (its line typed again), from where that is
+        # heard: it will read ahead of that itself.
+        def come_in(branch, by = nil)
+          branch.reads_for = by
+          branch.move_to(self)
+        end
+
+        # The frames read of a taken source that aren't heard yet, for +branch+ of a
+        # container that hasn't read ahead itself (#come_in).
+        private def heard_later(branch)
+          by = branch.reads_for
+          return 0 if by.nil? || @container.nil?
+
+          MB::M.max(((@container.ahead - by.ahead) * sample_rate).round, 0)
+        end
 
         # For internal use by #port: has +new+ read from where +old+ was to.
         def swap(old, new)
@@ -764,9 +782,10 @@ module MB
         def start_with_others(branch)
           return if branch.index.nil? # (parked: #take_in comes here)
           return ChannelFrames.of(@source)&.join(@source) if @branches.length == 1
-          return unless @branches.any? { |b| !b.equal?(branch) && (b.port || b.inlet) }
+          later = heard_later(branch)
+          return unless later > 0 || @branches.any? { |b| !b.equal?(branch) && (b.port || b.inlet) }
 
-          lag = @branches.filter_map { |b| b.lag if !b.equal?(branch) && !b.reader.overflowed? }.min
+          lag = @branches.filter_map { |b| b.lag + later if !b.equal?(branch) && !b.reader.overflowed? }.min
           return if lag.nil? || lag > @cbuf_size
           # (one that was alone read the source itself, past what was buffered)
           @buffered = false if @branches.length == 2
@@ -969,6 +988,7 @@ module MB
             end
             return 0 if lead.nil?
 
+            lead += heard_later(branch)
             r = branch.reader
             if r.overflowed?
               r.restart(lead)

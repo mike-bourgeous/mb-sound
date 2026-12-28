@@ -268,6 +268,19 @@ RSpec.describe(MB::Sound::GraphNode::Port) do
       expect(ports.max).to be <= 1
     end
 
+    # (19 frames, 0.4 ms, further on each time: where the last one had read to)
+    it 'begins a line typed again where the sound it took is heard' do
+      ev = ->(l) { MB::Sound::Session.with_context(session: session) { MB::Sound::Take.console_binding.eval(l) } }
+      ev.('$y = 1.hz.ramp.pan(0.0)')
+      ev.('bg :r, channels(0.constant, $y.right), on: :now')
+      late = Array.new(4) {
+        ev.('bg :l, channels($y.left.oversample(2), 0.constant), on: :now')
+        l, r = Array.new(170) { session.process_buffer.map(&:dup) }.last
+        (l[100] - r[100]) / ((r[-1] - r[0]) / (r.length - 1))
+      }
+      expect(late).to all(be_within(0.2).of(0))
+    end
+
     it 'keeps a shared LFO at its rate as voices join a synth in `.oversample`' do
       l = 2.hz.lfo
       s = nil

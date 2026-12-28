@@ -166,7 +166,7 @@ module MB
               source = tee.sources[:input].branch.owner_tee
               mine = tee.branches.dup
               mine.each { |b| reached.delete(b) }
-              mine.each { |b| source.come_in(b) }
+              mine.each { |b| source.come_in(b, container) }
               source.port(mine, rate, mode: mode, container: container) unless source.sample_rate.to_f == rate.to_f
             }
             reached.each_key.group_by(&:owner_tee).each { |tee, branches|
@@ -176,6 +176,7 @@ module MB
             # its first reader set the node's rate, and that of what is in here)
             inside.keys.each { |tee|
               tee.container = container
+              tee.keep_tail unless tee.owner # (a line typed later may read it: #come_in)
               ChannelFrames.of(tee.sources[:input])&.tees&.each { |t| t.container = container }
             } if container
             Internal.with_local(:mb_sound_port_bring, true) { nodes.each { |n| n.sample_rate = rate } }
