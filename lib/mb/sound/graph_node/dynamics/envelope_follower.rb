@@ -74,8 +74,6 @@ module MB
             @db = !!db
             self.detector = detector
             @times_list = []
-            @sampled = Array.new(frame_channels, false)
-            @frame = nil
             @buffer_sets = nil # (Framed.next_buffers)
             @frame_data = Array.new(@inputs.length) # (Framed#next_frame)
             @buffer_index = nil
@@ -86,6 +84,7 @@ module MB
             reset_state
 
             super(Array.new(frame_channels) { |i| Output.new(owner: self, index: i, inputs: @link ? @inputs : [@inputs[i]]) })
+            @channel_frames = ChannelFrames.new(@outputs)
           end
 
           # Another detector from the next block on.
