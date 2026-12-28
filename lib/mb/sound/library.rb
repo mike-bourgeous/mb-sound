@@ -31,12 +31,11 @@ module MB
       }.freeze
 
       # The library file format's version (`library 11` at the top of a file;
-      # optional, a file without it is read as the current format), and the
-      # oldest that loads.  Older files are refused, as older graph documents
-      # are (GraphIO::OLDEST): what 1 to 10 changed is in GraphIO::LAST_READER's
-      # copy of this file.
+      # optional, a file without it is read as the current format).  Raising it
+      # takes a GraphIO::Step, and older files are refused, as older graph
+      # documents are: what 1 to 10 changed is in GraphIO::LAST_READER's copy of
+      # this file.
       FORMAT = 11
-      OLDEST = 11
 
       # Words of graph document names that become tags (the genre prefix of
       # the persona panel's presets: dnb_reese is tagged dnb).

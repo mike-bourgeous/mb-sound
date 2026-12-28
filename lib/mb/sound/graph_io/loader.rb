@@ -609,7 +609,7 @@ module MB
                 raise error(node, "the document is format #{version}, newer than this mb-sound reads (#{GraphIO::FORMAT}); update mb-sound")
               end
               @document.format = version
-              raise error(node, GraphIO.too_old("is graph format #{version}", @path)) if version < GraphIO::OLDEST
+              raise error(node, GraphIO.too_old("is graph format #{version}", @path, reader: Step.reader(:graph, version))) if version < Step.oldest(:graph)
               @document.read_graph_line(kwargs, offsets: @header_offsets || {})
               raise error(node, GraphIO.too_old('has reverbs of graph format 49 (its reverbs: says so)', @path)) if kwargs.key?(:reverbs)
             when :inputs

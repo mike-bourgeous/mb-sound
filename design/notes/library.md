@@ -127,7 +127,7 @@ end
 clip :walk_a, seq(A2, C3, E3, G3).n8.loop, tags: %i[bass walking]
 ```
 
-Family lines are checked against the family's `keys:` (did-you-mean); rack blocks are build blocks (`build_proc`), so the Rack walks them per application; `preset :glass_keys` gives the Rack (placed in the Session by `GraphIO.place_rack`, as rack documents are) and `preset :glass_keys, midi: riff` applies it; `L.inst.glass_keys.(riff)` does the same.  A library rack's params are its literal `knob` lines (read as document knob lines).  Files are read on the first lookup after the shelves change or a reload, not on every lookup.  A file whose `library N` line is older than `Library::OLDEST` is refused (graph_io.md, One form).
+Family lines are checked against the family's `keys:` (did-you-mean); rack blocks are build blocks (`build_proc`), so the Rack walks them per application; `preset :glass_keys` gives the Rack (placed in the Session by `GraphIO.place_rack`, as rack documents are) and `preset :glass_keys, midi: riff` applies it; `L.inst.glass_keys.(riff)` does the same.  A library rack's params are its literal `knob` lines (read as document knob lines).  Files are read on the first lookup after the shelves change or a reload, not on every lookup.  A file whose `library N` line is older than `GraphIO::Step.oldest(:library)` is refused (graph_io.md, One form).
 
 ### find (`Index#find`, console `find`)
 

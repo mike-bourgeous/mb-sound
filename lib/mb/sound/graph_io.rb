@@ -32,13 +32,13 @@ module MB
     # Console (bin/sound.rb): `save :dark_hall, graph`, `preset :dark_hall,
     # input: mic, mix: 0.6`, `presets`, `ruby node` (to_ruby).
     module GraphIO
-      # The format that GraphIO.dump writes on a document's `graph` line, and
-      # the oldest that loads.  One form is read: a change to what a saved word
-      # means raises both, once the documents of this repository are converted,
-      # and a file from before is refused (.too_old) with the commit that still
-      # reads it (LAST_READER, whose loader knows every format from 1 on) and
-      # the line that converts it.  The maintainer, 2026-12-26: "breaking old
-      # files is fine if everything in-repo is updated".
+      # The format that GraphIO.dump writes on a document's `graph` line.  One
+      # form is read: a branch that changes what a saved word means raises it
+      # and adds a Step, which says how a file from before is brought to it;
+      # the oldest format that loads follows (Step.oldest), and an older file is
+      # refused (.too_old) with the commit that still reads it and the line that
+      # converts it.  The maintainer, 2026-12-26: "breaking old files is fine if
+      # everything in-repo is updated".
       #
       # FORMATS names the change each version made, for a loader that has to
       # tell two of them apart (GraphIO.since?).  What 1 to 52 changed is in
@@ -47,11 +47,9 @@ module MB
         53 => :point_curves, # curves by their points, `Curve[0 => 0, 1 => 1]`
       }.freeze
       FORMAT = FORMATS.keys.max
-      OLDEST = 53
 
-      # The last commit that reads documents before OLDEST and library files
-      # before Library::OLDEST, and converts them (its bin/convert_saved.rb,
-      # which today's runs).
+      # The last commit that reads the formats before Step::FIRST, from 1 on, and
+      # converts them to it (its GraphIO::Converter, which today's runs).
       LAST_READER = '65d4622af'
 
       # Whether documents of format +version+ have the change named
@@ -62,10 +60,10 @@ module MB
       end
 
       # What the error says of a file at +path+ (nil for text) that this
-      # mb-sound doesn't read any more: +how+ ("is set format 37"), then who
-      # does and the line that converts it.
-      def self.too_old(how, path = nil)
-        "this #{how}, older than mb-sound reads now (commit #{LAST_READER} is the last that does): " \
+      # mb-sound doesn't read any more: +how+ ("is graph format 37"), then who
+      # does (+reader+) and the line that converts it.
+      def self.too_old(how, path = nil, reader: LAST_READER)
+        "this #{how}, older than mb-sound reads now (commit #{reader} is the last that does): " \
           "bin/convert_saved.rb --to DIR #{path || 'FILE'} writes it in today's"
       end
 
@@ -903,6 +901,7 @@ module MB
   end
 end
 
+require_relative 'graph_io/step'
 require_relative 'graph_io/registry'
 require_relative 'graph_io/number_only'
 require_relative 'graph_io/document'

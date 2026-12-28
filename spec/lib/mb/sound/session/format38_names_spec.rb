@@ -5,9 +5,9 @@ require_relative '../../../../support/setting_states'
 # M5, format 38: `with(...)`, `turn` lines, takes): a name that goes is a
 # setting lost from every set that turned it.  Names here are those of the
 # state guard's examples and a few library sounds; new ones are free, and one
-# that must go needs a format step (Session::Container::OldNames did it for
-# 37's, ::PlayerWords for the words of classes that format 44 gave up: each name
-# format 38 had is still read as the number it was).
+# that must go needs a step for sets (GraphIO::Step) and a word for what is typed
+# (Session::Container::PlayerWords, for the words of classes that format 44 gave
+# up: each name format 38 had is still read as the number it was).
 RSpec.describe('the names of the numbers inside a sound stay', :aggregate_failures) do
   FORMAT38_NAMES = File.expand_path('../../../../fixtures/graph_io/format38/names.yml', __dir__)
   FORMAT44_NAMES = File.expand_path('../../../../fixtures/graph_io/format44/names.yml', __dir__)

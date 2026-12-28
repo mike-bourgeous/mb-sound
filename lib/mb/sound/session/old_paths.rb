@@ -4,7 +4,7 @@ module MB
       # The words that numbers inside a sound had before set format 44, for what
       # somebody types and for a take's lines (Container::PlayerWords): one of
       # them still finds its number.  A set of then isn't read
-      # (GraphIO::OLDEST).
+      # (GraphIO::Step.oldest).
       class Container
         # +path+ (relative, as it is named now) as it was called before
         # format 44; itself where that is the same.

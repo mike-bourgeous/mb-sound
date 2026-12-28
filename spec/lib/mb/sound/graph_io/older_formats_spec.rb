@@ -17,7 +17,7 @@ RSpec.describe('files of older formats', :aggregate_failures) do
       expect { io.load("#{head}\n1.constant\n") }.to raise_error(io::LoadError, said('has reverbs of graph format 49 \(its reverbs: says so\)')), head
     end
     expect(io.load("1.constant\n")).to be_a(MB::Sound::GraphNode) # (no format is today's)
-    expect(io.load("graph #{io::OLDEST}\n1.constant\n")).to be_a(MB::Sound::GraphNode)
+    expect(io.load("graph #{io::Step.oldest(:graph)}\n1.constant\n")).to be_a(MB::Sound::GraphNode)
   end
 
   it 'names the file, in one line' do
@@ -31,7 +31,7 @@ RSpec.describe('files of older formats', :aggregate_failures) do
     File.write(path, "library 9\nreverb :mine, room_size: 0.6\n")
     expect { lib::FileLoader.load(path, shelf: lib::Shelf.new(name: :user)) }.to raise_error(io::LoadError, said('is library format 9'))
     expect { lib::FileLoader.check_version(File.read(path), path) }.to raise_error(io::LoadError, said('is library format 9'))
-    expect(lib::FileLoader.check_version("# mine\nlibrary #{lib::OLDEST}\n", path)).to be_nil
+    expect(lib::FileLoader.check_version("# mine\nlibrary #{io::Step.oldest(:library)}\n", path)).to be_nil
     expect(lib::FileLoader.check_version("reverb :mine, room_size: 0.6\n", path)).to be_nil
   end
 
@@ -39,17 +39,19 @@ RSpec.describe('files of older formats', :aggregate_failures) do
     files = Dir[File.join(root, '{presets,spec,docs,bin,lib}/**/*.rb')]
     old = files.select { |f|
       code = File.foreach(f).lazy.map(&:strip).reject { |l| l.empty? || l.start_with?('#') }.first.to_s
-      (code =~ /\Agraph[\s(]\s*(\d+)/ && $1.to_i < io::OLDEST) || (code =~ /\Alibrary\s+(\d+)/ && $1.to_i < lib::OLDEST)
+      (code =~ /\Agraph[\s(]\s*(\d+)/ && $1.to_i < io::Step.oldest(:graph)) || (code =~ /\Alibrary\s+(\d+)/ && $1.to_i < io::Step.oldest(:library))
     }
     expect(old).to eq([])
   end
 
-  it 'knows a commit of this repository that has the converter' do
+  it 'knows a commit of this repository for each format it refuses, one that can play a file as it was' do
     skip 'not a git checkout' unless File.exist?(File.join(root, '.git'))
-    text = `git -C #{root.shellescape} show #{io::LAST_READER}:bin/convert_saved.rb 2>&1`
-    skip 'its history is not here (a shallow clone)' if text.include?('fatal:')
-    expect(text).to include('GraphIO::Converter')
-    expect(system('git', '-C', root, 'merge-base', '--is-ancestor', io::LAST_READER, 'HEAD')).to eq(true)
+    [io::LAST_READER, *io::Step::LIST.map(&:reader)].each do |commit|
+      text = `git -C #{root.shellescape} show #{commit}:lib/mb/sound/graph_io/converter.rb 2>&1`
+      skip 'its history is not here (a shallow clone)' if text.include?('fatal:') && `git -C #{root.shellescape} rev-parse --is-shallow-repository`.strip == 'true'
+      expect(text).to include('class Converter', 'def sound_of('), commit
+      expect(system('git', '-C', root, 'merge-base', '--is-ancestor', commit, 'HEAD')).to eq(true), commit
+    end
   end
 
   # (the real thing: that commit checked out, compiled, and run)
@@ -58,12 +60,16 @@ RSpec.describe('files of older formats', :aggregate_failures) do
     path = tmp_path('old/hall.mbg.rb')
     FileUtils.mkdir_p(File.dirname(path))
     File.write(path, "graph 37, name: \"hall\", kind: :effect\ninputs input: :audio\n\ninput.lp4(900, drive: 2).delay(0.1, feedback: 0.4).reverb(:hall, mix: 0.3)\n")
+    # (a set that the older mb-sound forgave, and this one doesn't load)
+    gone = File.join(File.dirname(path), 'gone.mbg.rb')
+    File.write(gone, "graph 47, name: \"gone\", kind: :set\n\nkey :c, :major\na = seq(C2, key: :c).n4.loop\ntrack :a, a, L.inst.clean_808.with(env: { sustain: 0.0 })\n")
     to = File.dirname(tmp_path('new/x'))
     env = { 'MB_SOUND_CHECKOUT_TMP' => ENV['MB_SOUND_CHECKOUT_TMP'] || File.dirname(tmp_path('reader/x')) }
     out, status = Open3.capture2e(env, File.join(root, 'bin/convert_saved.rb'), File.dirname(path), chdir: root)
-    expect([status.success?, out]).to match([true, /graph 37: 1 file$/])
+    expect([status.success?, out]).to match([true, /graph 37: 1 file\ngraph 47: 1 file$/])
     out, status = Open3.capture2e(env, File.join(root, 'bin/convert_saved.rb'), '--seconds', '1', '--to', to, File.dirname(path), chdir: root)
-    expect([status.success?, out]).to match([true, /hall\.mbg\.rb \(graph 37\): converted, /])
+    expect([status.success?, out]).to match([false, /gone\.mbg\.rb \(set 47\): NOT CONVERTED: today's mb-sound doesn't load it: .*names env: \{ sustain: \}.*hall\.mbg\.rb \(graph 37\): converted, /m])
+    expect(File.exist?(File.join(to, 'gone.mbg.rb'))).to eq(false)
     text = File.read(File.join(to, 'hall.mbg.rb'))
     expect(text).to include("graph #{io::FORMAT},", 'drive: 2, drive_mode: :input', 'feedback: 0.4, dry: 0', 'level: -18.6068.db')
     expect(File.read(path)).to start_with('graph 37')
