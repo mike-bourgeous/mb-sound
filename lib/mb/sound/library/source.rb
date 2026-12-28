@@ -248,7 +248,7 @@ module MB
           # (what else it was given: `shuffle: 2`, a node inside a drum)
           own = {}
           entry.given.except(*KitEntry::OWN).each do |k, v|
-            if v.is_a?(Hash) then v.each { |x, y| (voices[k.to_s] ||= {})[x] = y unless entry.params.key?(:"#{k}/#{x}") }
+            if v.is_a?(Hash) then v.each { |x, y| (voices[k.to_s] ||= {})[x] = y unless entry.params.key?(Session::Name.join(k, x)) }
             elsif !entry.params.key?(k) then own[k] = v
             end
           end

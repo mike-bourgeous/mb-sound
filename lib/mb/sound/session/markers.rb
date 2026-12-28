@@ -130,16 +130,16 @@ module MB
           # Its place among what was typed, or nil (Undo#last_typed_line).
           attr_reader :seq
 
-          # +schedule+ (a Proc of the Marker, its position, and #seq) returns the
+          # +block+ is what was given to run; +schedule+ (a Proc of the Marker, its position, and #seq) returns the
           # schedule handle for the block.
-          def initialize(markers, name, label, &schedule)
+          def initialize(markers, name, label, block, &schedule)
             @markers = markers
             @name = name
             @label = label
             @schedule_proc = schedule
             @schedule = nil
             @cancelled = false
-            @seq = markers.session.typed_seq
+            @seq = markers.session.typed_seq(block)
           end
 
           # Called by Markers when the marker is reached.
