@@ -22,7 +22,8 @@
 #
 # In bin/sound.rb:
 #     Curve[:elastic, overshoot: 0.4].(0.5)
-#     plot Curve[:bounce].map(Numo::DFloat.linspace(0, 1, 200))
+#     plot Curve[:bounce]
+#     overlay Curve[:smooth], Curve[0 => 0, 0.2 => 1, 0.6 => 0.3, 1 => 0]
 
 require 'bundler/setup'
 require 'mb-sound'

@@ -51,9 +51,18 @@ module MB
           top = [(LIMIT / pitch).floor, row.length - 1].min
           return 0.0 if top < 1
 
-          h = Numo::DFloat.new(top).seq(1)
-          weights = Numo::DFloat.cast(h.to_a.map { |n| k_power(n * pitch) })
-          (Numo::DFloat.cast(row[1..top].abs**2) * weights).sum * 0.5
+          (Numo::DFloat.cast(row[1..top].abs**2) * harmonic_weights(pitch)[0...top]).sum * 0.5
+        end
+
+        # The weighting of every harmonic below LIMIT at +pitch+ (kept for the
+        # default PITCHES: a curve under a hand is leveled every few
+        # milliseconds).
+        def harmonic_weights(pitch)
+          @weights ||= {}
+          return @weights[pitch] if @weights[pitch]
+          w = Numo::DFloat.cast((1..[(LIMIT / pitch).floor, 1].max).map { |n| k_power(n * pitch) }).freeze
+          @weights = @weights.merge(pitch => w).freeze if PITCHES.include?(pitch)
+          w
         end
 
         # The loudness in dB of a cycle table's frame +row+ (spectrum) over

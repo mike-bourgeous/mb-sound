@@ -68,7 +68,8 @@ module MB
             on ['P'], :view, help: 'the front panel or the sections', label: 'P F'
             on ['F'], :fixed, help: "a preset's numbers as panel cells, or not", label: 'P F'
             on ['p'], :plumbing, help: 'every node as chips, the hidden plumbing too (again: back)', label: 'p'
-            on ['b'], :ab, help: 'A/B: the reference or the patch (ab)'
+            on ['b'], :ab, help: 'A/B: the reference or the patch (ab)', label: 'b B'
+            on ['B'], :before, help: 'the version before its last line, or after (compare :x, :before)', label: 'b B'
             # (hand-tune-3: the tuner's step 3 keys, named by the tune strip)
             on ['R'], :refine, help: 'refine against the reference (again: stop; then A/B it)', label: 'R A C'
             on ['A'], :apply, help: "apply refine's proposal (one undo step)", label: 'R A C'
@@ -287,6 +288,11 @@ module MB
             x = c.text(x, 0, hd[8], :key) unless hd[8].empty?
             c.text_fit(x, 0, hd[6], [c.w - x, 0].max, :dim)
             y = 1
+            if (flip = Session.existing&.version_shown(info.track))
+              # (which of two versions is heard, and what differs)
+              c.text_fit(0, y, flip.to_s, c.w, flip.side == :before ? :key : :text)
+              y += 1
+            end
             if info.error
               c.text_fit(0, y, info.error, c.w, :warn)
               y += 1
@@ -649,6 +655,9 @@ module MB
              Panes.fmt(value)).freeze
           end
 
+          # What a row says while a held key has its knob at an end.
+          END_TAIL = '  the end of its range'
+
           # The column of row +n+'s param +name+ on its section's pages ("5",
           # "2.5" on the second), as the faders and sliders have it; '' for
           # one that is on none.
@@ -711,7 +720,8 @@ module MB
               x += 1 + vw
               x = c.text(x + 1, y, more, :dim) unless more.empty?
               tail =
-                if masked then sel ? (pm[5] ||= "  #{masked}".freeze) : NOT_HEARD_TAIL
+                if turning && k.spec.end?(value) then END_TAIL
+                elsif masked then sel ? (pm[5] ||= "  #{masked}".freeze) : NOT_HEARD_TAIL
                 elsif direct then (pm[6] ||= "  #{kn}".freeze)
                 else (pm[7] ||= "  #{n.knob_of(name) ? 'via' : 'base'} #{kn}".freeze)
                 end
@@ -1058,6 +1068,13 @@ module MB
             info = state[:snap]&.inspector
             track = info&.track or return 'nothing to inspect'
             [*flush(state), PaneKeys::Run["ab #{track.inspect}", "ab #{track}: the patch or its reference"]]
+          end
+
+          # B: flips the inspected track between its last line and the one before
+          # (Session::Versions); the header says which one is heard.
+          def key_before(state)
+            track = state[:snap]&.inspector&.track or return 'nothing to inspect'
+            [*flush(state), PaneKeys::Run["compare #{track.inspect}, :before", "compare #{track}: before or after"]]
           end
 
           # R: refine's next step for the inspected track (start a search
@@ -1419,7 +1436,7 @@ module MB
           PLAYHEAD_STEP = 1 / 240.0
 
           def initialize
-            super(:preview, rate: 8, height: 10, width: 48, needs: [:inspect, :render], title: 'preview', min_height: 3,
+            super(:preview, rate: 8, height: 10, width: 48, needs: [:inspect, :render, :preview], title: 'preview', min_height: 3,
                             description: 'the inspected node\'s preview: a filter\'s response, a shaper\'s transfer curve, an envelope\'s note with a playhead, one cycle of an oscillator')
             @playhead = false
           end
@@ -1444,7 +1461,7 @@ module MB
             @playhead = !n&.live.nil?
             why = nil
             key = nil
-            if n && Preview.tone?(n)
+            if n && Preview.tone?(n) && !Preview.drawn?(n)
               key, why = tone_key(n, s, state)
             elsif n&.preview
               key = node_key(n)
@@ -1482,6 +1499,10 @@ module MB
           # True if NodeInfo +n+ is an oscillator (its preview is one cycle,
           # UI::ToneCycle).
           def self.tone?(n) = !n.params.node_class.nil? && n.params.node_class <= Tone
+
+          # True for a row that plays a drawn curve: its picture is the curve,
+          # points and all (Plot::Panels::CurveView).
+          def self.drawn?(n) = n.params.respond_to?(:preview) && n.params.preview.is_a?(Hash) && n.params.preview[:kind] == :curve
 
           # The chart for +key+ (#tone_key's or #node_key's) of row +n+, or
           # nil.  Pure (no pane state): ChartWorker threads call it.

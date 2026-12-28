@@ -120,6 +120,7 @@ module MB
           unless mapper.focus.tracks?
             shifted = mapper.focus.pages[4]
             out << [['hold a page key: its pages on the two rows (tap the lit one: the next)', :dim]]
+            out << [['faders: the curve\'s points; the encoder above one: the way from it to the next, held, line, smooth; SHIFT + an encoder: all of them', :dim]] if mapper.joints?
             out << [["SHIFT + fader 8: the listening level#{" (#{mapper.level_text})" if mapper.level_text}  lower row 8: motors  page key 3: MOD (live cables)" \
                      "#{"  page key 4: #{shifted.name.to_s.upcase.tr('_', ' ')}" if shifted}", :dim]]
           end

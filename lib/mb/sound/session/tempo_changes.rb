@@ -44,7 +44,7 @@ module MB
           anchor = over && tempo_anchor
           data = { bpm: bpm, over: over, curve: curve&.to_ruby, follow: follow && Sequence::TempoMap.source_ruby(follow), anchor: anchor }.compact
           change(:tempo, :tempo, time, data: data) { |t|
-            @transport.tempo_change(at: [t, @transport.position].max) { |map, pos|
+            @transport.tempo_change(at: @transport.tempo_from(t)) { |map, pos|
               if follow
                 map.follow(follow, at: pos, last: @transport.bpm.to_r)
               elsif over
@@ -112,40 +112,14 @@ module MB
           rate = Rational(output.sample_rate)
           return @transport.frames_of(target - pos, rate).ceil unless @transport.tempo_moves?
 
-          wnps = @transport.whole_notes_per_second # (the tempo read for the next frame)
-          cell_size = Sequence::TempoMap::CELL
-          run = @run_frame
           key = @tempo_cell_key
-          key_cell = key && key[3] == @transport.generation ? key[0] : nil
-          key_seg = key && key[1].equal?(map) ? key[2] : nil
+          cell = key && key[3] == @transport.generation ? key[0] : nil
+          segment = key && key[1].equal?(map) ? key[2] : nil
           frames = 0
-          while true # (not loop do: an imemo each)
-            limit = nil
-            if map.quiet_after?(pos)
-              wnps = Sequence::TempoMap.whole_notes_per_second(map.bpm_at(pos))
-            elsif map.varying_at?(pos)
-              seg = map.segment_at(pos)
-              cell = run / cell_size
-              unless cell == key_cell && seg.equal?(key_seg)
-                wnps = Sequence::TempoMap.whole_notes_per_second(map.bpm_at(pos)) unless seg.is_a?(Sequence::TempoMap::Follow)
-                key_cell = cell
-                key_seg = seg
-              end
-              limit = cell_size - (run % cell_size)
-            else
-              wnps = Sequence::TempoMap.whole_notes_per_second(map.bpm_at(pos))
-            end
-            per_sample = Sequence::TempoMap.whole_notes_for(1 / rate, wnps) # (exact: Rationals, as Transport#whole_notes_per_frame)
-            if (nb = map.next_break(pos))
-              k = ((nb - pos) / per_sample).ceil
-              k = 1 if k < 1
-              limit = k if limit.nil? || k < limit
-            end
-            k = ((target - pos) / per_sample).ceil
+          @transport.tempo_cells(pos, @run_frame, @transport.whole_notes_per_frame(rate), rate, cell: cell, segment: segment) do |from, limit, per_sample|
+            k = ((target - from) / per_sample).ceil
             return frames + k if limit.nil? || k <= limit
 
-            pos = Sequence::Transport.position_at(pos, limit, per_sample)
-            run += limit
             frames += limit
           end
         end
@@ -161,9 +135,20 @@ module MB
         end
 
         # Reads a followed tempo source at timeline position +pos+ (the
-        # first frame of the span about to render).
+        # first frame of the span about to render).  A knob followed by name
+        # may be gone (`clear_set`, `untrack` of the track it was on): the
+        # tempo then stays where it was, until something has the name again
+        # (an undo, a new knob).
         def read_tempo_source(source, pos)
+          source = followed_knob(source) || (return @transport.bpm) if source.is_a?(Symbol)
           ValueSource.value_at(source, pos, frame: @frame, transport: @transport, knobs: self)
+        end
+
+        # The knob named +name+ now, or nil (none, or more than one).
+        def followed_knob(name)
+          look_up(name, to: :turn).knob
+        rescue ArgumentError
+          nil
         end
 
         def check_ramp_length(over)

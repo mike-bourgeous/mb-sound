@@ -1150,6 +1150,7 @@ module MB
             # gain when panned; Faders#pan_ramps)
             post = pans && c < 2 ? pans[c] : ramp
             @audio_stats&.add(p.name, c, d, @frame + offset, len, post) # (a copy for the per-second levels; Session::AudioStats)
+            @track_scope&.add(p.name, c, d, @frame + offset, len, post) # (`plot :bass`)
             next if meter.nil? && deliver_fast(d, len, post, reader, m, stem&.[](c), tap&.[](c), sends, c, offset)
             raw = d[0...len]
             d = post ? raw * post[0...len] : raw
@@ -1338,8 +1339,8 @@ module MB
 
           # A mute ramp ending in this span: the bus stops on its last frame
           if b.strip_ramp && b.strip_ramp.to <= 0 && !read
-            silent_from = b.strip_ramp.start + b.strip_ramp.length - frame
-            e = MB::M.clamp(silent_from, s, count)
+            silent_from = b.strip_ramp.arrival(frame + s, frame + count)
+            e = silent_from - frame if silent_from
           end
 
           # Keep clips in the chains on the timeline, which pauses while idle

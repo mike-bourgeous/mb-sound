@@ -19,17 +19,18 @@ module MB
 
           # The saved preferences (a Hash with String keys; empty if none).
           def read
-            data = JSON.parse(File.read(path))
-            data.is_a?(Hash) ? data : {}
-          rescue Errno::ENOENT, JSON::ParserError
+            Internal.json_hash(path)
+          rescue Errno::ENOENT, JSON::ParserError, ArgumentError
             {}
           end
 
-          # Merges +values+ into the saved preferences.
+          # Merges +values+ into the saved preferences.  Raises
+          # ArgumentError when their file can't be read.
           def write(**values)
+            Internal.readable!(path, instead: 'mend it or delete it') { Internal.json_hash(path) }
             data = read.merge(values.transform_keys(&:to_s)).merge('saved' => Time.now.utc.to_s)
             FileUtils.mkdir_p(File.dirname(path))
-            File.write(path, JSON.pretty_generate(data))
+            Internal.replace_file(path, JSON.pretty_generate(data))
             data
           end
 
@@ -49,7 +50,8 @@ module MB
 
           def split_warned? = read['split_warned'] == true
 
-          def note_split_warned = write(split_warned: true)
+          # (nothing he asked for: a file that can't be read is only told of)
+          def note_split_warned = (write(split_warned: true) rescue warn($!.message))
 
           # Sets Session.cue_mix_default from the saved preference (bin/sound.rb
           # at startup).  Returns it.

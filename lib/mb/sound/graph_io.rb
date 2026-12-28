@@ -100,7 +100,8 @@ module MB
       # 2026-12-01; the maintainer: "tween" as a word doesn't imply
       # looping): `tween` plays once by default, so looping tweens print
       # `loop: true`; older documents' tweens without `loop:` load with
-      # `loop: true`, as they played then (Loader#old_tween_arguments).
+      # `loop: true` (Loader#old_tween_arguments), which since tween-loop-1
+      # (2026-12-27) starts over at the last value, not a step later.
       # The same format raised the :hot mastering preset's softclipper 3 dB
       # (the maintainer, 2026-12-03); older documents' `:hot` without
       # `clip_limit:` load with `clip_limit: 0.db` (Loader#old_hot_arguments).
@@ -298,6 +299,13 @@ module MB
       # load with `dry: 0`, the echoes alone they had, and save again with it
       # (Loader#old_delay_arguments).
       #
+      # Format 53 (his pick, 2026-12-19: point curves as a Hash of x to
+      # value): curves drawn by their points, `Curve[0 => 0, 0.2 => 1, 1 =>
+      # 0]`, wherever a curve goes, and tremolo's drawn shapes as the same
+      # (`shape: Curve[0 => 1, 0.25 => [1, -1], 1 => -1]`), which were rows
+      # of [x, y].  Older documents' rows load as the curve
+      # (Loader#old_shape_arguments); older mb-sound refuses these.
+      #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
       # table.
@@ -350,6 +358,7 @@ module MB
         49 => :touching_strikes,
         50 => :even_reverbs,
         51 => :echoes_keep_dry,
+        53 => :point_curves, # (52 is unused)
       }.freeze
       FORMAT = FORMATS.keys.max
 
@@ -547,6 +556,7 @@ module MB
           assets = Assets.new
           text = dump(graph, name: name, assets: assets, left_out: left_out, **opts)
           dir = bundle_dir(path)
+          keep_unreadable!(path)
           keep_tracks!(name, path, left_out.reject { |_, why| why == SetWriter::ASKED })
 
           if assets.empty? && bundle != true
@@ -576,6 +586,13 @@ module MB
           end
           FileUtils.rm_f(path)
           File.join(dir, File.basename(path))
+        end
+
+        # Raises +error+ if the document at +path+ (or its bundle) is there and
+        # can't be read (a typo, half a file, a newer mb-sound's): a save in
+        # its place would lose what it holds without a word (fit-keep-1).
+        def keep_unreadable!(path, error: DumpError)
+          [path, bundle_document(bundle_dir(path))].compact.each { |old| Internal.readable!(old, error: error) { parse(old) } }
         end
 
         # Raises DumpError if the set document at +path+ (or its bundle) has one
@@ -994,7 +1011,9 @@ module MB
       end
 
       # Saves like #save, replacing preset +name+ if it exists (the user
-      # shelf's git history keeps the old one).
+      # shelf's git history keeps the old one), unless its file can't be read
+      # (a typo, half a file, a newer mb-sound's): then it says why and
+      # changes nothing.
       #
       #     save! :dark_hall, g
       def save!(name, graph, tags: nil, about: nil, **opts)

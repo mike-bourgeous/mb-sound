@@ -78,6 +78,16 @@ module MB
         # What a player started on a paused transport says it waits for.
         PAUSED_NOTE = 'paused: it starts when you play on (start)'
 
+        # What a move in bars that began on a paused transport waits for.
+        PAUSED_MOVE_NOTE = 'paused: it moves when you play on (start)'
+
+        # Journal entry +e+ of a move as its command returns it: while the
+        # transport is paused, saying that one in bars waits.
+        def move_shown(e)
+          return e unless @tp_paused && e.is_a?(Journal::Entry) && e.landed? && e.data.is_a?(Hash) && fade_in_bars?(e.data[:over] || e.data[:fade])
+          e.with(data: e.data.merge(shown_note: PAUSED_MOVE_NOTE).freeze)
+        end
+
         # True if a player +name+ whose timeline nodes are +nodes+ plays
         # while the transport is paused: a listen whose graph has no clip,
         # loop, or length that stands with it.
@@ -113,16 +123,27 @@ module MB
 
         # True if player +p+ holds as a whole while paused: nothing in it
         # holds its place by itself (a clip source releases its notes, a
-        # loop or region player fades and holds).
+        # loop or region player fades and holds, a tween stands with the song).
+        # One that fades out in bars holds whatever is in it: its fade waits, so
+        # a voice or an echo that rings would sound on at the level it had.
         def holds_whole?(p)
-          p.timeline_nodes.none? { |n| n.is_a?(MIDI::ClipSource) || n.is_a?(Sequence::TimelineHoldFade) }
+          waits_to_fade?(p) || p.timeline_nodes.none? { |n| n.is_a?(MIDI::ClipSource) || n.is_a?(Sequence::TimelineHoldFade) || n.is_a?(Sequence::Tween) }
         end
 
+        # True if player +p+ fades out in bars (or is about to: stopped just
+        # before the pause), which a pause holds.
+        def waits_to_fade?(p) = !p.stop_at.nil? && fade_in_bars?(p.fade_out)
+
+        # The fade of a stop that lands now: in a pause nothing sounds that
+        # could fade over bars, so it simply stops.
+        def stop_fade(fade) = @tp_paused && fade_in_bars?(fade) ? Fades::DECLICK : fade
+
         # True if player +p+ is left alone by a pause: it is ending (ringing
-        # out, fading out, or stopping) or it plays live input (a track's
+        # out, fading out in seconds, or stopping; a fade in bars waits with the
+        # song, silent) or it plays live input (a track's
         # monitor: the keyboard plays on).
         def pause_exempt?(p)
-          p.ring&.active || p.fading_out || !p.stop_at.nil? || Name[p.name].monitor?
+          p.ring&.active || ((p.fading_out || !p.stop_at.nil?) && !fade_in_bars?(p.fade_out)) || (Name[p.name].monitor? && !waits_to_fade?(p))
         end
 
         # True if player +p+ plays on a paused transport standing at +from+
@@ -155,12 +176,11 @@ module MB
           @tp_paused = true
           frame = @landing_frame || @frame
           @tp_frame = frame
-          k = pause_fade_frames
           @mutex.synchronize { @players.values }.each do |p|
             next if pause_exempt?(p) || !holds_whole?(p)
 
             p.pause_whole = true
-            p.pause_ramp = Fades::Ramp.after(p.pause_ramp, p.pause_level || 1.0, 0.0, frame, k)
+            p.pause_ramp = Fades::Ramp.after(p.pause_ramp, p.pause_level || 1.0, 0.0, frame, pause_fade_frames)
           end
           hold_timeline_nodes
           # Live notes held on the MIDI inputs release too (their monitors

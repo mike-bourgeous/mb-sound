@@ -115,16 +115,17 @@ module MB::Sound
 
     beat = [:kick, :snare, :hat, :oh]
     bg :cowbells, play_rows.(beat)
-    at_bar(3) { swap_in(:cowbells, play_rows.(beat + [:cowbell])) }
-    at_bar(5) { swap_in(:cowbells, play_rows.(beat + [:cowbell, :fm_bell])) }
-    at_bar(7) { swap_in(:cowbells, play_rows.(beat + [:cowbell, :fm_bell, :sampled])) }
-    at_bar(9) { swap_in(:cowbells, play_rows.(rows.keys)) }
-    at_bar(11) { outro fade: 2 }
+    swap_in(:cowbells, play_rows.(beat + [:cowbell]), at: bar(3))
+    swap_in(:cowbells, play_rows.(beat + [:cowbell, :fm_bell]), at: bar(5))
+    swap_in(:cowbells, play_rows.(beat + [:cowbell, :fm_bell, :sampled]), at: bar(7))
+    swap_in(:cowbells, play_rows.(rows.keys), at: bar(9))
+    outro fade: 2, at: bar(11)
   end
 
-  # Replaces player +name+'s kit with +kit+ (a new graph; cut, not faded).
-  def self.swap_in(name, kit)
-    bg name, kit, fade: 0
+  # Replaces player +name+'s kit with +kit+ (a new graph; cut, not faded) at
+  # position +at+.
+  def self.swap_in(name, kit, at:)
+    bg name, kit, fade: 0, at: at
   end
 
   if main_script?(__FILE__)

@@ -109,7 +109,8 @@ module MB
         end
 
         # Reads a cycle-mode MB::Sound::Wavetable with this node as the phase.
-        # +table+ is anything Wavetable.[] accepts, the phase is in cycles
+        # +table+ is anything Wavetable.[] accepts (a drawn curve is one cycle,
+        # without its DC and leveled), the phase is in cycles
         # (0...1 is one cycle), and +scan+ (0..1, a number or node; a Tone
         # without an amplitude scans 0..1) across its frames (clamped, or
         # wrapping around with +scan_wrap: true+ as in Tone#wavetable; +wrap+ is
@@ -148,6 +149,9 @@ module MB
         # Example:
         #     play 110.hz.sine.waveshape(:basic, scan: 0.2.hz.lfo.triangle.at(0..1)).at(-12.db)
         def waveshape(table, scan: 0, interpolation: nil, increment: nil, scan_wrap: false)
+          if table.is_a?(MB::Sound::Curve)
+            raise ArgumentError, "waveshape reads a wavetable; a signal through a curve is ease(#{table.to_ruby || 'curve'})"
+          end
           phase_table(table, scan: scan, interpolation: interpolation, wrap: :shape, increment: increment, scan_wrap: scan_wrap)
         end
       end

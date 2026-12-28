@@ -112,10 +112,15 @@ module MB
       # :echo` silences a bus that stays.  A track or player of that name goes
       # as #untrack takes it.
       #
+      # +at:+, +on:+, and +in:+ (LaunchPoint) take it out there, as #untrack.
+      #
       #     unbus :echo
       #     undo               # it's back, with its sends
-      def unbus(name)
+      #     unbus :echo, at: bar(33)
+      def unbus(name, at: nil, on: nil, in: nil)
+        point = LaunchPoint.of(binding) or return nil
         name = player_name(name)
+        return take_out('unbus', name, point) if point.given?
         session_command(name, label: "unbus #{name.inspect}", kind: :unbus) { |s, time| s.arrangement.untrack(name, word: 'unbus', start_time: time) }
       end
 

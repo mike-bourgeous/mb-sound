@@ -29,6 +29,10 @@ require 'stringio'
 # Some lines are typed right before the next, inside the bar they wait for:
 # nothing is noted between.
 #
+# Some lines have a bar to come (.timed): `resume`, `untrack`, `unbus`, `outro`,
+# and one that is canceled, put back, and taken back; and blocks wait for bars
+# far off, which `cancel` and `outro` take out.
+#
 # KNOWN lists what isn't a fault, or is one that is written down.
 module UndoFuzz
   BPM = 480
@@ -43,6 +47,8 @@ module UndoFuzz
   SETUP = 8
   # Marks a line typed right before the next one, in a failure's lines.
   QUICK = ' # (quick)'
+  # Ends a line with a bar to come.
+  TIMED = ' in: 1'.freeze
   # The part of a level that may differ (free oscillators beat).
   LEVEL_TOLERANCE = 0.25
 
@@ -76,6 +82,10 @@ module UndoFuzz
   }.freeze
   KNOBS = %w[level level pan cutoff cutoff lp4/cutoff fx/lp4/cutoff].freeze
 
+  # Tempos that a line sets while moves in bars go on (near BPM: #settle counts
+  # its bars).
+  TEMPOS = [BPM * 9 / 10, BPM * 11 / 10, BPM].freeze
+
   # { kind of line => ->(rng, name) a line } (+name+ :x or :y)
   LINES = {
     # (tried in an instrument's place: the next `sound` has its clip again)
@@ -83,7 +93,7 @@ module UndoFuzz
     track: ->(r, n) { SOUNDS.sample(random: r).call(n, RIFFS[n.to_sym].sample(random: r), UndoFuzz.options(r)) },
     sound: ->(r, n) { "track :#{n}, #{['L.inst.acid', 'L.inst.house_bass', 'L.inst.sine_sub'].sample(random: r)}" },
     bg: ->(r, n) { ["bg :#{n}", "bg :#{n}, #{RIFFS[n.to_sym].sample(random: r)}", "bg :#{n}, #{RIFFS[n.to_sym].sample(random: r)}, on: :now"].sample(random: r) },
-    stop: ->(r, n) { ["stop :#{n}, fade: 0", "stop :#{n}, fade: 0.25", "stop :#{n}, ring: true"].sample(random: r) },
+    stop: ->(r, n) { ["stop :#{n}, fade: 0", "stop :#{n}, fade: 0.25", "stop :#{n}, fade: 1", "stop :#{n}, ring: true"].sample(random: r) },
     fx: ->(r, n) { "fx :#{n}, #{['->(s) { s.lp4(1200) }', '->(s) { s.delay(0.05, feedback: 0.2, wet: 0.4) }', '->(s) { s * 0.6 }', ':off'].sample(random: r)}" },
     bus: ->(r, _) { ['bus(:verb) { |b| b.lp4(2000) }', 'bus(:verb) { |b| b * 0.5 }', 'bus(:dub) { |b| b.delay(0.05, wet: 0.5) }', 'bus(:dub, to: :verb) { |b| b * 0.8 }', 'bus :verb, to: :master'].sample(random: r) },
     unbus: ->(r, _) { "unbus :#{%w[verb dub].sample(random: r)}" },
@@ -93,9 +103,10 @@ module UndoFuzz
     cable: ->(r, n) { "#{%w[mute unmute unwire].sample(random: r)} :\"#{n}/#{%w[level pan cutoff].sample(random: r)}/lfo\"" },
     send_name: ->(r, n) { ["mute :\"#{n}>verb\"", "unmute :\"#{n}>verb\"", "unwire :\"#{n}>verb\"", "turn :\"#{n}>verb\", 0.3"].sample(random: r) },
     turn: ->(r, n) {
-      v = ['0.7', '900.hz', '0.2', '1.bars.lfo.at(0.2..0.9)', '0.5, over: 0.5'].sample(random: r)
+      v = ['0.7', '900.hz', '0.2', '1.bars.lfo.at(0.2..0.9)', '0.5, over: 0.5', '0.3, over: 1'].sample(random: r)
       "turn :\"#{n}/#{KNOBS.sample(random: r)}\", #{v}"
     },
+    tempo: ->(r, _) { ["tempo #{TEMPOS.sample(random: r)}", "tempo #{TEMPOS.sample(random: r)}, over: 0.5"].sample(random: r) },
     voices: ->(r, n) { "turn :\"#{n}/voices\", #{['1', '2', '6', '12', '1.bars.lfo.at(2..5)'].sample(random: r)}" },
     level: ->(r, n) { ["level :#{n}, -9.db", "pan :#{n}, 0.4", "level :#{n}, 1.bars.lfo.at(0.2..0.9)"].sample(random: r) },
     link: ->(r, _) { ['link :"x/level", :"y/level"', 'link :"x/cutoff", :"y/cutoff"', 'turn :"y/level", 0.6'].sample(random: r) },
@@ -112,7 +123,7 @@ module UndoFuzz
 
   # Kinds of line whose first word of a thing (a new track, scene, bus, knob, or
   # snapshot) is no step: `untrack` and its like take that back.
-  DEFINES = %i[track sound plain bus scene knob snap master].freeze
+  DEFINES = %i[track sound plain bus scene knob snap master block].freeze
 
   # (the lines whose name says that only the rest of the session is odd after)
   Known = Data.define(:why, :relation, :applies) do
@@ -137,6 +148,10 @@ module UndoFuzz
     Known.new('a linked cutoff after several steps', nil, ->(f) {
       f.lines.any?(%r{\Alink :"x/cutoff"}) && f.lines.count { |l| l.match?(/\A(undo|redo)/) } > 1 && f.detail.match?(%r{cutoff|\Achannel \d: level})
     }),
+    # (known-bugs.md, "a knob's curve is gone after two undos over a waiting line")
+    Known.new('a curve lost under a waiting line of the same instrument', :code, ->(f) {
+      f.detail.match?(/\Agone: knob [^|]*curve: :exp/) && f.lines.each_cons(2).any? { |a, b| a.end_with?(QUICK) && a.match?(/\Atrack .*L\.inst\./) && b.start_with?('bg ') }
+    }),
   ].freeze
 
   module_function
@@ -159,9 +174,29 @@ module UndoFuzz
     }
   end
 
+  # +words+ with a bar to come here and there, drawn apart: without them history
+  # +seed+ is what it was before.
+  def timed(words, seed)
+    rng = Random.new(seed + 7)
+    words.each_with_index.flat_map { |(kind, line), i|
+      line = "#{line}, in: 1" if %i[untrack unbus].include?(kind) && rng.rand < 0.6
+      more = []
+      if i >= SETUP && rng.rand < 0.4
+        n = %w[x y].sample(random: rng)
+        more = [[:resume, "resume :#{n}, fade: 0, in: 1"], [:outro, 'outro fade: 0, in: 1'], [:cancel, OUTRO_AND_BACK], *BLOCKS.map { |b| [:block, b] }, [:cancel, 'cancel']].sample(random: rng).then { |x| [x] }
+      end
+      more << [kind, line]
+    }
+  end
+
+  BLOCKS = ['at_bar(900) { nil }', 'every(700) { nil }', 'at_marker(:later) { nil }'].freeze
+
+  # An outro that waits, canceled, waiting again, and taken back: nothing.
+  OUTRO_AND_BACK = 'outro at: bar(999); cancel queued: :all, kind: :outro; undo; undo'.freeze
+
   # Runs history +seed+; returns its first Failure in a list, or none.
   def run_seed(seed, counts: Hash.new(0), known: false)
-    f = Run.new(words(seed), seed, counts: counts).failure
+    f = Run.new(timed(words(seed), seed), seed, counts: counts).failure
     return [] if f.nil?
     return [f] if known || (k = KNOWN.find { |x| x.match?(f) }).nil?
 
@@ -217,7 +252,7 @@ module UndoFuzz
       @session&.close
       MB::Sound::Session.instance_variable_set(:@default, default)
       MB::Sound.live = live
-      @session&.transport&.bpm = @was_bpm if @was_bpm
+      @session&.transport&.reset_tempo(@was_bpm) if @was_bpm
       MB::Sound.rewind
     end
 
@@ -231,7 +266,9 @@ module UndoFuzz
 
         next(line(kind, line.delete_suffix(QUICK), quick: line.end_with?(QUICK))) if @as_typed
 
-        line(kind, line, quick: i >= SETUP && @rng.rand < 0.2)
+        # (one with a bar to come is a step where it lands)
+        quick = i >= SETUP && @rng.rand < 0.2
+        line(kind, line, quick: quick && !line.end_with?(TIMED))
         next if i < SETUP
 
         back(1 + @rng.rand(3)) if @rng.rand < 0.35
@@ -254,6 +291,7 @@ module UndoFuzz
       @typed << "#{line}#{QUICK if quick}"
       error = say(line)
       settle unless quick
+      take_back_lines!
       depth = @session.undo_steps.length
       now = look unless quick
       keeps_clip!(line) unless error
@@ -275,7 +313,38 @@ module UndoFuzz
       (before + 1..depth).each { |k| @lines[k] = line }
     end
 
+    # An outro waits on where nothing plays, since the clock stands: `undo` takes
+    # it back, and is no step.  Neither is a redo of one.
+    def take_back_lines!
+      depth = @session.undo_steps.length
+      until @session.later_lines.empty?
+        say('undo')
+        fail!(:step, 'undo', 'a line that waits', "#{depth} steps, then #{@session.undo_steps.length}") unless @session.undo_steps.length == depth
+      end
+      @session.instance_variable_get(:@redo_stack).reject! { |st| st.waited || st.label.include?('queued: :all') }
+    end
+
+    # A block typed last (`every`, `at_bar`, `at_marker`) is what `undo` takes back
+    # first, and is no step either; `redo!` has it wait again.
+    def take_back_blocks!
+      while @session.send(:last_typed_line)
+        depth = @session.undo_steps.length
+        was = waiting
+        %w[undo redo! undo].each do |w|
+          say(w)
+          fail!(:step, w, 'a block typed last', "#{depth} steps, then #{@session.undo_steps.length}; #{was} waited, now #{waiting}") unless
+            @session.undo_steps.length == depth && waiting.length == was.length - (w == 'undo' ? 1 : 0)
+        end
+        @counts[:block_back] += 1
+        @looks[depth] = nil
+        @session.instance_variable_get(:@redo_stack).reject!(&:waited)
+      end
+    end
+
+    def waiting = @session.scheduled.map(&:to_s) + @session.markers.waits.map(&:to_s)
+
     def step(word)
+      take_back_blocks! if word == 'undo'
       from = @session.undo_steps.length
       return if (word == 'undo' ? @session.undo_steps : @session.redo_steps).empty?
 
@@ -348,10 +417,13 @@ module UndoFuzz
     def settle
       quiet do
         (BARS * BAR / BUFFER).times { @session.process_buffer }
-        # (the timeline stands still while nothing plays)
-        (BAR / BUFFER).times {
-          break if (@session.now % 1 - AT).between?(0, Rational(BUFFER, BAR))
+        # (the timeline stands still while nothing plays: it never gets there, and
+        # two of five waits were such, two bars each)
+        (2 * BAR / BUFFER).times {
+          break if (@session.now % 1 - AT).between?(0, @session.transport.whole_notes_per_frame(RATE) * BUFFER)
+          was = @session.now
           @session.process_buffer
+          break if @session.now == was
         }
       end
     end
@@ -424,7 +496,7 @@ module UndoFuzz
       # to play isn't there: only one that says something is noted)
       knobs = s.knobs.reject { |n, k| (k.cables.empty? && k.mode != :follow) && at_rest?(n, k) }.to_h { |n, k| [n, [value_of(k), k.cables.map { |c| [c.name, c.muted?, c.amount_text] }]] }
       { muted: strip[:muted].sort, soloed: strip[:soloed].sort, held: s.held_tracks.sort, routes: s.routes.reject { |_, x| x == { to: :master, send: {} } }, bus_sends: s.bus_sends, buses: s.bus_definitions.select { |_, (block, to)| block || to != :master }.keys.sort,
-        links: s.links, scene: s.arrangement.current_scene, scenes: s.arrangement.scenes.keys }.merge(knobs)
+        links: s.links, waits: s.scheduled.map(&:to_s) + s.markers.waits.map(&:to_s), scene: s.arrangement.current_scene, scenes: s.arrangement.scenes.keys }.merge(knobs)
     end
 
     def at_rest?(name, k)

@@ -23,6 +23,10 @@ require_relative 'session/markers'
 require_relative 'session/seeks'
 require_relative 'session/clip_swaps'
 require_relative 'session/scheduler'
+require_relative 'session/later_lines'
+require_relative 'session/line_builds'
+require_relative 'session/cancels'
+require_relative 'session/gain_changes'
 require_relative 'session/graph_view'
 require_relative 'session/knobs'
 require_relative 'session/knob_walk'
@@ -40,9 +44,11 @@ require_relative 'session/copies'
 require_relative 'session/container_run'
 require_relative 'session/container_fused'
 require_relative 'session/container_printer'
+require_relative 'session/container_curves'
 require_relative 'session/wire_text'
 require_relative 'session/cable_rows'
 require_relative 'session/sound_edits'
+require_relative 'session/versions'
 require_relative 'session/clocks'
 require_relative 'session/gestures'
 require_relative 'session/decisions'
@@ -58,6 +64,7 @@ require_relative 'session/stems'
 require_relative 'session/cue'
 require_relative 'session/monitor_trim'
 require_relative 'session/pause_fade'
+require_relative 'session/opening'
 require_relative 'session/reconnect'
 require_relative 'session/output_swap'
 require_relative 'session/transport_pause'
@@ -74,6 +81,7 @@ require_relative 'session/racks'
 require_relative 'session/slots'
 require_relative 'session/ui_feed'
 require_relative 'session/audio_stats'
+require_relative 'session/track_scope'
 require_relative 'session/warming'
 require_relative 'session/carry'
 require_relative 'session/set_clear'
@@ -126,6 +134,10 @@ module MB
       include BadNumbers
       include ClipSwaps
       include Seeks
+      include LaterLines
+      include LineBuilds
+      include Cancels
+      include GainChanges
       include GraphView
       include Knobs
       include KnobWalk
@@ -134,6 +146,7 @@ module MB
       include Containers
       include ChainSounds
       include SoundEdits
+      include Versions
       include Clocks
       include Gestures
       include Decisions
@@ -147,12 +160,14 @@ module MB
       include Stems
       include MonitorTrim
       include PauseFade
+      include Opening
       include Reconnect
       include OutputSwap
       include TransportPause
       include SafetyLimiter
       include UIFeed
       include AudioStatsHooks
+      include TrackScope::Watching
       include Warming
       include Rows
       include Links
@@ -171,9 +186,14 @@ module MB
       #
       # +gain+ is the current fade level (0..1) while +ramp+ (a Fades::Ramp)
       # is nil; +ramp+ is a fade in progress.  +fade_in+ and +fade_out+ are
-      # fade lengths in bars; a player with a +stop_at+ time and a
+      # fade lengths in bars, +fade_in+ only until the player's first frame,
+      # where it becomes the +ramp+; a player with a +stop_at+ time and a
       # +fade_out+ fades out from +stop_at+ (+fading_out+ once it has
-      # begun) instead of stopping there.  +keep+ is true if the player
+      # begun) instead of stopping there.  +swap+ (a Fades::Ramp, +swap_in+ its
+      # length until the first frame) is the short crossfade in from the graph
+      # it took the place of, over that fade, which goes on from graph to
+      # graph; +entry+ is the serial of the player whose start began the fade.
+      # +keep+ is true if the player
       # should be kept for #resume once it stops.  +start+ becomes the start
       # of the sample the player starts on; +launch+ stays the exact launch
       # time (see Sequence::TimelineNode#start_at).
@@ -191,7 +211,7 @@ module MB
       # last read it (only counted while a feed is attached; see UIFeed).
       Player = Struct.new(
         :serial, :name, :input, :description, :start, :launch, :stop_at, :timeline_nodes,
-        :started, :slow_warned, :loads, :gain, :ramp, :fade_in, :fade_out, :fading_out, :keep,
+        :started, :slow_warned, :loads, :gain, :ramp, :fade_in, :fade_out, :fading_out, :swap, :swap_in, :entry, :keep,
         :strip_level, :strip_ramp, :asleep, :ring, :asleep_reads, :read_to, :cpu, :cue, :waited,
         :level_buf, # ([value, frozen SFloat] of a steady level; Faders#fader_levels)
         :pan_gains, # ([value, [left, right]] of a steady pan; Faders#pan_gains)
@@ -206,6 +226,7 @@ module MB
         :pause_level, :pause_ramp, # (the strip's pause level and its Fades::Ramp while the transport pauses; nil for 1; TransportPause)
         :pause_whole, # (true while it holds as a whole: not rendered once faded; TransportPause)
         :bad_warned, # (true once its bad numbers were reported; BadNumbers)
+        :trim, # (a gain below 1 while it is compared with a quieter version of its sound, or nil; Versions)
         :aside, # (one of Aside::ASIDES for a `play` beside the mix, nil for a player of the mix; Aside)
         keyword_init: true
       ) do
@@ -330,11 +351,14 @@ module MB
           @left_behind = @default.arrangement.tracks.keys.freeze
           @dropped = @default.held_parts(names: true).freeze
           DeviceWires.hand_over(@default)
+          opening = @default.opening?
           @default.close
         end
 
         @output_chosen = !output.nil? && chosen
         @default = output && new(output: output, fade_in: DEFAULT_FADE_IN, fade_out: DEFAULT_FADE_OUT)
+        @default&.begin_opening if opening # (a song file's opening lines go on: Opening)
+        @default
       end
 
       # Why the last .use_output couldn't change the output in place and
@@ -508,6 +532,8 @@ module MB
         @paused = false
         @render_error = nil # (see #render_error)
         init_pause_fade
+        init_opening
+        init_lines
         init_reconnect
         init_output_swap
         init_transport_pause
@@ -524,6 +550,7 @@ module MB
         @taps = []
         @heard_taps = nil # (see #add_tap)
         @audio_stats = nil # (per-second levels; AudioStats)
+        @track_scope = nil # (one player's last samples, for a plot; TrackScope)
         @master_chains = []
         @order = []
         @next_serial = 0
@@ -535,6 +562,7 @@ module MB
         @plan_deferral = nil # (see #plan_deferral)
         @plan_rebuilds = nil # (see #plan_rebuilds)
         @generation = @transport.generation
+        @seek_landed = false # (see #land_seek)
         @held = @placed = @running = @running_version = nil # (what `wire` lines hold: Container::Run)
         init_wire_order
         @knob_frame = nil
@@ -577,6 +605,8 @@ module MB
         @old_strikes = false
         @reverb_makeup = true
         @echo_dry = nil
+        @old_points = false
+        @old_blocks = false
         @stems = nil
         @master_block = nil
         @master_preset = nil
@@ -652,12 +682,17 @@ module MB
       attr_reader :spills
 
       # Player fields a carrying rebuild's player takes from the one it
-      # replaces (see #add_now).
-      CARRIED_PLAYER_FIELDS = %i[strip_level strip_ramp cue].freeze
+      # replaces (see #add_now), its fade too, in progress or still to begin:
+      # an `fx` typed in a four-bar fade-in was at full level in 5 ms
+      # (last-fixes-1).
+      CARRIED_FADE_FIELDS = %i[gain ramp fade_in entry].freeze
+      CARRIED_PLAYER_FIELDS = (%i[strip_level strip_ramp cue] + CARRIED_FADE_FIELDS).freeze
 
-      # The fields a cut (no crossfade) carries besides: the fade-in in
-      # progress.
-      CARRIED_CUT_FIELDS = (CARRIED_PLAYER_FIELDS + %i[gain ramp]).freeze
+      # The fields a cut (no crossfade) carries besides: a crossfade in
+      # progress, or still to begin.  Without that, two rebuilds landing in one
+      # buffer, the first a crossfade, left the track at the crossfade's first
+      # level, 0, until an undo (two-changes-1).
+      CARRIED_CUT_FIELDS = (CARRIED_PLAYER_FIELDS + %i[swap swap_in]).freeze
 
       # The change of the running command that starts +name+ (its last), or
       # nil.
@@ -894,13 +929,76 @@ module MB
       # DSL song files warn about them before waiting at the end (see
       # DSL::ExitWait).
       def looping_players
-        list = @render_lock.synchronize { @mutex.synchronize { @players.values.select(&:current?) } }
+        list = @render_lock.synchronize {
+          # (`stop :x, at: bar(9)`, `outro at: bar(33)`)
+          ends = @changes.select { |c| c.kind == :stop }.map(&:subject) + @later_lines.select { |l| %i[outro stop].include?(l.word) }.map(&:subject)
+          ends.include?(:all) ? [] : @mutex.synchronize { @players.values.select { |p| p.current? && !ends.include?(p.name) } }
+        }
         list.select { |p|
-          p.timeline_nodes.any? { |n| n.is_a?(MIDI::ClipSource) && n.looping? } &&
+          p.timeline_nodes.any? { |n| (n.is_a?(MIDI::ClipSource) || n.is_a?(Sequence::Tween)) && n.looping? } &&
             (p.input.respond_to?(:nodes) ? p.input.nodes : []).none? { |root|
               [root, *root.graph].any?(GraphNode::TimeLimit)
             }
         }.map(&:name).uniq
+      end
+
+      # A graph ready to start (#prepare_graph).
+      PreparedGraph = Struct.new(:nodes, :found, :input, :timeline_nodes, :description)
+
+      # What #add does before a graph has a time: +sound+ as a graph for player
+      # +name+, its knobs, slots, and clocks in the Session, its plans installed
+      # and its first buffers set up.  Returns a PreparedGraph, which #add takes
+      # as its sound (a line with a bar to come has it made ahead: LineBuilds),
+      # or nil for a graph too wide.
+      def prepare_graph(sound, name, container, description)
+        # A trigger track plays signals as they are (an envelope key isn't made
+        # audible: nobody hears a trigger track; see Buses#route)
+        sound = Playable::Graph.new(nodes: sound.outputs, description: sound.to_s, ends: nil, note: nil) if sound.is_a?(Envelope) && name && trigger_track?(name)
+        playable = Playable.graph(sound, sample_rate: sample_rate)
+        # (mono and stereo convert: a mono graph plays on every channel, a
+        # stereo one into a mono mix mixes down; wider graphs are an error
+        # until multichannel output is defined, not a silent drop of the
+        # extra channels: #wide_graph_message)
+        if wide_graph?(playable.nodes.length)
+          return MB::Sound.live_error(WideGraph.new(wide_graph_message(name && "player #{name.inspect}", playable.nodes.length)))
+        end
+        @widest_graph = playable.nodes.length if playable.nodes.length > @widest_graph
+        playable = playable.with(nodes: [GraphNode::Channels.new(playable.nodes).mono]) if playable.nodes.length > @channels
+        nodes = match_rate(playable.nodes)
+        @mastering_capture&.saw(nodes) # (a targeted render's passes; see Mastering::Targeting)
+        # The graph's nodes, from one walk (each output's graph, as the
+        # walks it replaces listed them; load-lag-1: a digibrass load
+        # walked its graph about ten times here, ~150 ms, one of them under
+        # the render lock): its knobs, timeline nodes, bus taps, and warm-up
+        # signature come from it.  Upstream walks don't change with the
+        # input's branches or the plans (downstream of the outputs; plans
+        # leave sources alone), only when a knob joins one the session has
+        # (#adopt_knobs: then walked again).
+        found = graph_nodes(nodes)
+        news = {}.compare_by_identity
+        joined = adopt_knobs(nodes, player: name, found: found) { |k| news[k] = true } # graph documents' knobs and rack knobs join the Session (see Knobs#adopt_knobs)
+        adopt_slots(found, player: name) # rack slots' names (see Slots#adopt_slots)
+        found = graph_nodes(nodes) if knobs_redirected?(joined, found)
+        read_by_name(found, container ? container.name : name) # (knobs of other tracks' sounds)
+        wire_joined_voices(container, found, news)
+        note_file_readers(found)
+        adopt_clocks(playable.nodes) # graph documents' clocks too (see Clocks#adopt_clocks)
+        # (sounds that `wire` lines hold: the graph ends where it listens to one)
+        found = graph_nodes(nodes) if Container::Run.enabled && with_render_lock { listen_to_held(nodes) }
+        input = MB::Sound::GraphNodeInput.new(nodes)
+        Plan.install(nodes) # fused plans (see MB::Sound::Plan), after the input's branches
+        say_idle_oversampling(found, name) if Container::Run.enabled
+        timeline_nodes = Notes::Arrivals.with(found.grep(Sequence::TimelineNode).uniq, found)
+        found.each { |n| n.timeline_list = timeline_nodes if n.is_a?(Synth) } # (voices may join: Synth::Growth)
+        # The graph's Synths (see #align_grids), first-buffer setups (e.g.
+        # drum voices' skipping), and node set (see Strip#graph_node_set),
+        # from one walk here, on the thread that builds it, rather than by
+        # the render thread where it waits and starts
+        # (realtime: sampler voices build every playback level here, see
+        # SamplerVoice#prime_render)
+        Internal.with_local(:mb_sound_prime_realtime, @realtime) { input.prime }
+        description = shorten(description || playable.description)
+        PreparedGraph.new(nodes, found, input, timeline_nodes, description)
       end
 
       # Adds a graph to play: a GraphNode, an Array of GraphNodes (one per
@@ -952,55 +1050,11 @@ module MB
         point = LaunchPoint.of(binding) or return nil
         raise ArgumentError, "Player names must be Symbols or Integers (got #{name.inspect})" unless name.nil? || name.is_a?(Symbol) || name.is_a?(Integer)
         explicit_fade = !fade.nil?
-        fade = bars_or_nil(fade)
+        fade = fade_or_nil(fade)
 
-        # A trigger track plays signals as they are (an envelope key isn't made
-        # audible: nobody hears a trigger track; see Buses#route)
-        sound = Playable::Graph.new(nodes: sound.outputs, description: sound.to_s, ends: nil, note: nil) if sound.is_a?(Envelope) && name && trigger_track?(name)
-        playable = Playable.graph(sound, sample_rate: sample_rate)
-        # (mono and stereo convert: a mono graph plays on every channel, a
-        # stereo one into a mono mix mixes down; wider graphs are an error
-        # until multichannel output is defined, not a silent drop of the
-        # extra channels: #wide_graph_message)
-        if wide_graph?(playable.nodes.length)
-          return MB::Sound.live_error(WideGraph.new(wide_graph_message(name && "player #{name.inspect}", playable.nodes.length)))
-        end
-        @widest_graph = playable.nodes.length if playable.nodes.length > @widest_graph
-        playable = playable.with(nodes: [GraphNode::Channels.new(playable.nodes).mono]) if playable.nodes.length > @channels
-        nodes = match_rate(playable.nodes)
-        @mastering_capture&.saw(nodes) # (a targeted render's passes; see Mastering::Targeting)
-        # The graph's nodes, from one walk (each output's graph, as the
-        # walks it replaces listed them; load-lag-1: a digibrass load
-        # walked its graph about ten times here, ~150 ms, one of them under
-        # the render lock): its knobs, timeline nodes, bus taps, and warm-up
-        # signature come from it.  Upstream walks don't change with the
-        # input's branches or the plans (downstream of the outputs; plans
-        # leave sources alone), only when a knob joins one the session has
-        # (#adopt_knobs: then walked again).
-        found = graph_nodes(nodes)
-        news = {}.compare_by_identity
-        joined = adopt_knobs(nodes, player: name, found: found) { |k| news[k] = true } # graph documents' knobs and rack knobs join the Session (see Knobs#adopt_knobs)
-        adopt_slots(found, player: name) # rack slots' names (see Slots#adopt_slots)
-        found = graph_nodes(nodes) if knobs_redirected?(joined, found)
-        read_by_name(found, container ? container.name : name) # (knobs of other tracks' sounds)
-        wire_joined_voices(container, found, news)
-        note_file_readers(found)
-        adopt_clocks(playable.nodes) # graph documents' clocks too (see Clocks#adopt_clocks)
-        # (sounds that `wire` lines hold: the graph ends where it listens to one)
-        found = graph_nodes(nodes) if Container::Run.enabled && with_render_lock { listen_to_held(nodes) }
-        input = MB::Sound::GraphNodeInput.new(nodes)
-        Plan.install(nodes) # fused plans (see MB::Sound::Plan), after the input's branches
-        say_idle_oversampling(found, name) if Container::Run.enabled
-        timeline_nodes = Notes::Arrivals.with(found.grep(Sequence::TimelineNode).uniq, found)
-        found.each { |n| n.timeline_list = timeline_nodes if n.is_a?(Synth) } # (voices may join: Synth::Growth)
-        # The graph's Synths (see #align_grids), first-buffer setups (e.g.
-        # drum voices' skipping), and node set (see Strip#graph_node_set),
-        # from one walk here, on the thread that builds it, rather than by
-        # the render thread where it waits and starts
-        # (realtime: sampler voices build every playback level here, see
-        # SamplerVoice#prime_render)
-        Internal.with_local(:mb_sound_prime_realtime, @realtime) { input.prime }
-        description = shorten(description || playable.description)
+        ready = sound.is_a?(PreparedGraph) ? sound : prepare_graph(sound, name, container, description)
+        return nil unless ready.is_a?(PreparedGraph)
+        nodes, found, input, timeline_nodes, description = *ready
         aside = aside_asked # (`play`: beside the mix; see Aside)
 
         # Its code compiled here rather than where it lands, or in the
@@ -1045,7 +1099,9 @@ module MB
           }
           old = follows ? nil : @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? } }
           @planning_carry = name # (to the end: #carry_waits?)
-          carried = Carry.plan(follows ? follows.graph : old.input, nodes, found: found, clip: clip, line: line, playing: clips_of_others(name)) if follows || old
+          from = follows ? follows.graph : old&.input
+          plan = ->(found) { Carry.plan(from, nodes, found: found, clip: clip, line: line, playing: clips_of_others(name)) }
+          carried = plan.(found) if from
           # (+full_now+: a time for a swap that cuts, sooner than +time+;
           # Arrangement#rebuild_track in sound design)
           time = full_now if full_now && carried&.full?
@@ -1091,6 +1147,7 @@ module MB
           container&.had_start = true
           if carried # (see Undo#revert_step)
             c.carries = carried.old_input
+            c.recarry = -> { carried = plan.(nil) if carried.outgrown? }
             # (queued: what plays now, or the graph the start it follows plays)
             c.base = follows ? pending_state(follows) : undo_snapshot(snapshot_subject(c)) unless c.lands
           end
@@ -1150,19 +1207,22 @@ module MB
       # over Tails::RING_DRONE_FADE bars).
       # (+keys+ with +ring+: keys down on a track's synth play on until let go.)
       def remove(*names, fade: nil, time: nil, ring: false, keys: false)
-        fade = ring ? nil : (fade.nil? ? @fade_out : bars_or_nil(fade))
+        fade = ring ? nil : (fade.nil? ? @fade_out : fade_or_nil(fade))
         time = time&.to_r
         # (a stop for a time the timeline has reached, e.g. a scheduled
         # block's or a scene launch's landing now, cancels only the starts
         # due by then: see below)
         due = time
         time = nil if time && time <= @transport.position
+        fade = stop_fade(fade) if time.nil?
 
         @render_lock.synchronize {
           names = @mutex.synchronize { names_in_use } if names.empty?
           removed = names.select { |n|
             playing = @mutex.synchronize { @players.each_value.any? { |p| p.name == n } }
             waiting = @changes.select { |c| c.subject == n && START_KINDS.include?(c.kind) }
+            # (`outro at: bar(9)`, then `bg :b, x, at: bar(9)`: b plays)
+            waiting.reject! { |c| c.order > @landing_line.seq } if landing_line?
 
             # A stop for now cancels starts that haven't happened yet.  A
             # stop for a given time keeps starts queued for after it, as a
@@ -1214,7 +1274,7 @@ module MB
       # stopped (see Strip#read_kept_graphs).
       def resume(name = nil, at: nil, on: nil, in: nil, fade: nil, start_time: nil)
         point = LaunchPoint.of(binding) or return nil
-        fade = fade.nil? ? @fade_in : bars_or_nil(fade)
+        fade = fade.nil? ? @fade_in : fade_or_nil(fade)
 
         # A disarmed track's monitor stays stopped (see Arrangement::Arm:
         # it plays exactly while its track is armed); `arm` starts it
@@ -1308,9 +1368,13 @@ module MB
       # scheduled it (:user, :form, :take, :script; see Scheduler::Entry)
       # and +label+ the command to show.  See Scheduler for how and when
       # blocks run (and Scheduler::Entry for +:exact+).
-      def schedule(time, period: nil, description: nil, epoch: nil, owner: :user, label: nil, exact: false, held: nil, &block)
-        @scheduler.schedule(time, period: period, description: description, epoch: epoch, owner: owner, label: label, exact: exact, held: held, &block)
+      def schedule(time, period: nil, description: nil, epoch: nil, owner: :user, label: nil, exact: false, held: nil, seq: nil, &block)
+        @scheduler.schedule(time, period: period, description: description, epoch: epoch, owner: owner, label: label, exact: exact, held: held, seq: seq, &block)
       end
+
+      # A place among what was typed, for a block scheduled now; nil where nobody
+      # typed it (in a scheduled block), and in an older take (#old_blocks).
+      def typed_seq = old_blocks || Session.context&.source == :schedule ? nil : @journal.next_seq
 
       # Starts the background rendering thread of a realtime session (and
       # opens its output) if it isn't running, so scheduled blocks run even
@@ -1319,13 +1383,6 @@ module MB
         return unless @realtime && !@closed
         output
         start_thread
-      end
-
-      # Removes scheduled blocks (Scheduler::Handles or ids; every block
-      # scheduled with ScheduleMethods if none are given).  Returns the
-      # Handles that were cancelled.
-      def cancel(*ids)
-        @scheduler.cancel(*ids)
       end
 
       # The Scheduler::Handles of blocks that haven't run yet (and repeating
@@ -1372,7 +1429,7 @@ module MB
       # as long as this is true.
       def schedule_waiting?(repeating: true, before: nil)
         @render_lock.synchronize {
-          @changes.any? { |c| before.nil? || c.time.nil? || c.time < before } ||
+          @changes.any? { |c| before.nil? || c.time.nil? || c.time < before } || @later_lines.any? { |l| before.nil? || l.time < before } ||
             @scheduler.waiting?(@transport.position, repeating: repeating, before: before)
         }
       end
@@ -1606,6 +1663,16 @@ module MB
       # (GraphNode::DelayMethods.echo_dry).  Else nil.
       attr_accessor :echo_dry
 
+      # True while a take from before 2026-12-26 replays: a position given
+      # with +at:+ still moves to the command's own alignment
+      # (LaunchPoint#resolve), and lines that look at what plays look when they
+      # were typed, not where they land (LaterLines#later).
+      attr_accessor :old_points
+
+      # True while a take from before 2026-12-27 replays: `undo` steps over a
+      # scheduled block typed last, and a repeating one that raises goes on.
+      attr_accessor :old_blocks
+
       # Stops calling a block given to #add_tap.
       def remove_tap(block)
         @mutex.synchronize {
@@ -1770,9 +1837,12 @@ module MB
           first = nil
           parts = nil
           remaining = count
+          build_ahead if @realtime && !@later_lines.empty?
           while remaining > 0
+            to_line = nil
             @scheduler.apply_timed_changes
             commit_due_seeks unless @changes.empty?
+            run_jumped_lines
             # A moving tempo (a ramp, a followed knob) plays in tempo cells
             # (see TempoChanges)
             cell = tempo_cell(remaining)
@@ -1781,16 +1851,26 @@ module MB
             # typed in, like live lines typed between buffers, so a tempo
             # they set covers the whole span (see Scheduler::Entry#exact)
             from = @transport.position
+            # Lines with a bar to come, on their frame (LaterLines); what is
+            # typed after one runs after it, in a replay too
+            unless @later_lines.empty?
+              next if land_later_lines(per_sample)
+              to_line = frames_before_line(remaining, per_sample)
+              to_line = nil if to_line == 0 # (it waits: tried again at the next span)
+            end
             # (a paused transport stands still: TransportPause)
-            to = @tp_paused ? from : from + span_step(remaining, per_sample)
+            to = @tp_paused ? from : from + span_step(to_line || remaining, per_sample)
             if @scheduler.dispatch_exact(from, to)
+              next unless @later_lines.empty? # (one may be due here: looked at again)
               @scheduler.apply_timed_changes
               commit_due_seeks unless @changes.empty?
+              run_jumped_lines
               cell = tempo_cell(remaining)
               per_sample = span_per_sample
               to = nil
             end
             n = (@changes.empty? ? nil : frames_before_seek(remaining, per_sample)) || remaining
+            n = to_line if to_line && to_line < n
             n = cell if cell && cell < n
             # A take's line typed while paused runs on its frame of the
             # pause (see TransportPause)
@@ -1811,6 +1891,13 @@ module MB
             end
             # (the span's end, computed once when the span is the rest)
             r = render_span(n, per_sample, n == remaining && @transport.position.equal?(from) ? to : nil)
+            # Post-chain master gain (pre-chain is in #render_span), each span
+            # with its own (GainChanges)
+            r = r.map { |c| c * @master_gain } if @master_gain_post && @master_gain != 1
+            # (more spans come: the next one of this length writes into the
+            # same reused buffers; a tempo cell that ended in a buffer's
+            # middle lost its first half to the second)
+            r = r.map(&:dup) if n < remaining
             if first.nil?
               first = r
             else
@@ -1831,9 +1918,6 @@ module MB
         # How busy rendering is (before the output blocks), for deciding
         # whether master chains can crossfade
         @load = (MB::U.clock_now - started) * output.sample_rate / count
-
-        # Post-chain master gain (pre-chain is in #render_span)
-        mix = mix.map { |c| c * @master_gain } if @master_gain_post && @master_gain != 1
 
         preview_aside
 
@@ -1891,6 +1975,50 @@ module MB
       end
       private :note_schedule_ran_frame
 
+      # If the timeline was seeked, moves every running graph's clips to +from+,
+      # where it is now, and repeating schedules to their next time.  Returns
+      # whether it was.  Called with the render lock held.
+      def land_seek(from)
+        return false if @generation == @transport.generation
+
+        @generation = @transport.generation
+        @mutex.synchronize { @players.values }.each do |p|
+          p.timeline_nodes.each { |n| n.start_at(from, origin: p.start, launch: p.launch, transport: @transport) } if p.started
+        end
+        keep_schedule_ran_frame
+        @ran_frame_pos = nil # (the times blocks ran for are forgotten too)
+        @scheduler.seeked(from)
+        @seek_landed = true
+      end
+      private :land_seek
+
+      # The lines a seek jumped over run where it lands, before the span there
+      # takes its tempo: one of them may be a tempo (it counted from the next
+      # buffer on, wherever that began; tween-clock-2).  A session with a
+      # scheduler thread hands them to it, and they land when they have run.
+      def run_jumped_lines
+        return if @generation == @transport.generation
+
+        from = @transport.position
+        old_span = Thread.current[:mb_sound_span]
+        @span.frame = @frame
+        @span.pos = from
+        @span.per_sample = span_per_sample
+        @span.moving = !@tp_paused
+        @span.sample_rate = sample_rate
+        @span.run = @run_frame
+        Thread.current[:mb_sound_span] = @span
+        begin
+          land_seek(from)
+          @scheduler.dispatch(from, from, playing: false)
+        ensure
+          Thread.current[:mb_sound_span] = old_span
+        end
+        @scheduler.apply_timed_changes
+        commit_due_seeks unless @changes.empty?
+      end
+      private :run_jumped_lines
+
       # Renders +count+ frames (one span of #process_buffer): scheduled
       # blocks, changes landing in the span, players, and the master chain.
       # Advances the timeline and the frame counter.  Returns the mix.
@@ -1916,18 +2044,9 @@ module MB
         @span.run = @run_frame
         Thread.current[:mb_sound_span] = @span
 
-        # If the timeline was seeked, move every running graph's clips there,
-        # and move repeating schedules to their next time
-        seeked = @generation != @transport.generation
-        if seeked
-          @generation = @transport.generation
-          @mutex.synchronize { @players.values }.each do |p|
-            p.timeline_nodes.each { |n| n.start_at(from, origin: p.start, launch: p.launch, transport: @transport) } if p.started
-          end
-          keep_schedule_ran_frame
-          @ran_frame_pos = nil # (the times blocks ran for are forgotten too)
-          @scheduler.seeked(from)
-        end
+        land_seek(from)
+        seeked = @seek_landed
+        @seek_landed = false
 
         @scheduler.dispatch(from, to, playing: !paused && (keep_time || !idle))
 
@@ -1961,10 +2080,12 @@ module MB
         note_cables
         catch_up_waiting(players)
 
+        # What the timeline does in this span, for all who ask it, knobs first
+        note_bend(count, per_sample)
         # Knobs move before anything reads them (see Knobs)
         no_knobs ? (drop_wire_order if @wire_order) : advance_knobs(@frame, count)
-        # Clocks: tempo points and variable-speed cells (see Clocks)
-        begin_clock_span(count, per_sample)
+        # Clocks: variable-speed cells (see Clocks)
+        begin_clock_span(count)
 
         # Plan rebuilds finished elsewhere land here, between blocks, and
         # graphs rendered in this span defer theirs (see Plan::Rebuild)
@@ -2003,9 +2124,9 @@ module MB
         if moving
           whole_notes = to - from
           @transport.advance_span(from, to, whole_notes)
-          end_clock_span(count, whole_notes, moving)
           note_schedule_ran_frame(from, to, per_sample)
         end
+        end_clock_span(count, whole_notes, moving)
         @span_end_pos = @transport.position # (the timeline before a seek; see #keep_schedule_ran_frame)
         # Pre-chain master gain (the default; see #master_gain_post?)
         # (in place on this span's own mix buffers when the kernel takes
@@ -2216,6 +2337,7 @@ module MB
           # dropped (carry-1: starting it played the track's clip again, a
           # one-shot from its start, or put the old clip back over the
           # launch; SessionFuzz's :carry relation)
+          cur = nil
           if carry
             cur = @players.each_value.find { |p| p.name == name && p.current? }
             return if cur.nil? || !cur.input.equal?(carry.old_input)
@@ -2225,7 +2347,7 @@ module MB
           # A replacement crossfades over the declick time (5 ms, exact
           # frames, like undo's restores; ux-r3 item 5: a hard cut between
           # two unrelated graphs clicked), unless given a fade (0: cut)
-          fade = replacing ? (replace_declick ? declick_bars : nil) : @fade_in unless explicit_fade
+          fade = replacing ? (replace_declick ? Fades::DECLICK : nil) : @fade_in unless explicit_fade
 
           # Carried state (see Carry): the old graph has played up to this
           # frame (the change split the buffer here); when every stateful
@@ -2257,14 +2379,14 @@ module MB
               broke = carry_apply(name, carry, give_back: voices, at: start)
               # (the old voices choke over Envelope::CHOKE_TIME while the new
               # ones fade in as long)
-              fade = voices && !broke ? nil : choke_bars
+              fade = voices && !broke ? nil : Envelope::CHOKE_TIME.seconds
             else
               broke = carry_apply(name, carry, at: start)
               carried_from.handed = true
               alone = carry.voices_alone? && !broke # (one reader of the old Synths)
               Carry.hand_over(carry, Fades::DECLICK_SECONDS) if alone
               # (else the declick crossfade: the nodes that start fresh)
-              fade = (carry.full? || alone) && !broke ? nil : declick_bars
+              fade = (carry.full? || alone) && !broke ? nil : Fades::DECLICK
             end
             @last_carry = carry
           elsif carry
@@ -2273,7 +2395,7 @@ module MB
             carry.adopts.each { |o, n| n.play_clip_of(o) if n.is_a?(MIDI::ClipSource) }
           elsif spill
             spiller = @players.each_value.find { |p| p.name == name && p.current? && p.heard? && spillable?(p) }
-            fade = declick_bars if spiller.nil? && replacing && (fade.nil? || fade.zero?)
+            fade = Fades::DECLICK if spiller.nil? && replacing && fade.nil?
           end
 
           # Hand over from the graph being replaced at the new start time
@@ -2293,17 +2415,21 @@ module MB
             end
           end
 
-          np = start_player(name: name, input: input, description: description, timeline_nodes: timeline_nodes, start: start, fade: fade, after: after,
+          np = start_player(name: name, input: input, description: description, timeline_nodes: timeline_nodes, start: start, fade: (fade unless cur), after: after,
                             carried: carried_from && [carried_from.start, carried_from.launch, @transport.generation].freeze, clip: clip, container: container, aside: aside)
           if carried_from && (q = @players[@next_serial]) && q.name == name
             # (a carried player goes on as the old one: from its start and
             # launch, so a seek back before the swap doesn't leave it
             # waiting; at its fader, mute ramps, and CUE levels, so a mute
-            # landing on the same frame ramps on; and on a cut its fade-in
-            # in progress)
+            # landing on the same frame ramps on; and in its fade-in, over
+            # which the crossfade goes)
             q.start = carried_from.start
             q.launch = carried_from.launch
             copy_player_fields(q, carried_from, fade.nil? ? CARRIED_CUT_FIELDS : CARRIED_PLAYER_FIELDS)
+            q.swap_in = fade if fade
+          elsif cur && (q = @players[@next_serial]) && q.name == name
+            # (one muted, or still to begin, has no state to carry, but its fade)
+            copy_player_fields(q, cur, CARRIED_FADE_FIELDS)
           end
           # (a player that handed its state over on a cut plays no frame
           # after the swap, even if a seek on the same frame moves the
@@ -2324,12 +2450,6 @@ module MB
           v = from[f]
           to[f] = v.nil? || v.frozen? ? v : v.dup
         end
-      end
-
-      # Envelope::CHOKE_TIME in bars at the current tempo (a spill-over's
-      # crossfade, see #add_now).
-      def choke_bars
-        Rational(@transport.whole_notes_of(Envelope::CHOKE_TIME.to_r), @transport.bar_length)
       end
 
       # Every node of the graphs of +nodes+ (a graph's outputs): each
@@ -2402,7 +2522,7 @@ module MB
               unless start_ringing(p, time || @transport.position, keys: keys)
                 stop = time || @transport.position
                 p.stop_at = MB::M.min(p.stop_at || stop, stop)
-                p.fade_out = RING_DRONE_FADE
+                p.fade_out = stop_fade(RING_DRONE_FADE)
                 p.fading_out = false
               end
             elsif ring && !p.current?
@@ -2489,7 +2609,7 @@ module MB
         p.keep = false
         if p.fading_out || p.ramp
           frame = @landing_frame || @frame
-          p.ramp = Fades::Ramp.after(p.ramp, p.gain, 1.0, frame, fade_frames(fade || declick_bars, output.sample_rate.to_f))
+          p.ramp = Fades::Ramp.after(p.ramp, p.gain, 1.0, frame, fade_length(fade, output.sample_rate.to_f))
           p.fading_out = false
         end
         @order.delete(name)
@@ -2523,6 +2643,7 @@ module MB
           ramp: nil,
           fade_in: fade,
           fading_out: false,
+          entry: @next_serial,
           keep: false,
           # (beside the mix a solo elsewhere doesn't count: Aside)
           strip_level: aside && !@muted.include?(name) ? 1.0 : initial_strip_level(name),
@@ -2533,7 +2654,8 @@ module MB
           aside: aside,
           carried: carried,
           clip: clip,
-          container: container
+          container: container,
+          trim: version_trim(name, input)
         )
         @midi_export&.player_started(@players[@next_serial])
 
@@ -2633,7 +2755,7 @@ module MB
       # launch point +point+ (a LaunchPoint, or nil for the default) lands,
       # counting from #now (a scheduled block's time inside one).
       # +timeline_nodes+ give :clip its clips.  +default+ is the alignment
-      # used when +point+ gives no +on:+ (also after +in:+ or +at:+): :auto
+      # used when +point+ gives neither +at:+ nor +on:+ (also after +in:+): :auto
       # (the default) for :now if nothing is playing or waiting to start
       # and :bar otherwise, an +on:+ value, or nil for none (and nil, right
       # away, if +point+ gives nothing).
@@ -2642,14 +2764,15 @@ module MB
         point = LaunchPoint.on(point) if point.is_a?(Symbol)
         default = @players.empty? && !queued_start? ? :now : :bar if default == :auto
         replay = Session.context&.replaying?
-        point.resolve(now: now, transport: @transport, default: default, clip_grid: -> { clip_grid(timeline_nodes) }, replay: replay)
+        point.resolve(now: now, transport: @transport, default: default, clip_grid: -> { clip_grid(timeline_nodes) }, replay: replay, old_points: @old_points)
       end
 
       # The time between moments when every timeline-aligned looping clip
       # is at its start (the least common multiple of their lengths), or a
       # bar if that is too long or there are no such clips.
       def clip_grid(timeline_nodes)
-        lengths = timeline_nodes.grep(MIDI::ClipSource).map(&:clip).select { |c| c.looping? && !c.launch_aligned? }.map(&:length).uniq
+        lengths = timeline_nodes.grep(MIDI::ClipSource).map(&:clip).select { |c| c.looping? && !c.launch_aligned? }.map(&:length)
+        lengths = lengths.concat(timeline_nodes.grep(Sequence::Tween).filter_map(&:loop_length)).uniq
         return @transport.bar_length if lengths.empty?
 
         lcm = lengths.reduce { |a, b| Rational(a.numerator.lcm(b.numerator), a.denominator.gcd(b.denominator)) }
@@ -2707,11 +2830,21 @@ module MB
             end
             p.timeline_nodes.each { |n| n.start_at(start, origin: p.start, launch: p.launch, transport: @transport) }
           else
-            p.timeline_nodes.each { |n| n.start_at(start, origin: start, launch: p.launch, transport: @transport) }
+            p.timeline_nodes.each { |n|
+              n.begin_again if n.respond_to?(:begin_again)
+              n.start_at(start, origin: start, launch: p.launch, transport: @transport)
+            }
             p.start = start
           end
           p.started = true
-          p.ramp = Fades::Ramp.new(0.0, 1.0, base + offset, fade_frames(p.fade_in, rate)) if p.fade_in
+          if p.fade_in
+            p.ramp = Fades::Ramp.new(0.0, 1.0, base + offset, fade_length(p.fade_in, rate))
+            p.fade_in = nil
+          end
+          if p.swap_in
+            p.swap = Fades::Ramp.new(0.0, 1.0, base + offset, fade_length(p.swap_in, rate))
+            p.swap_in = nil
+          end
           align_grids(p, base + offset)
           catch_up_kept(p, base + offset) # a graph kept since it stopped
           catch_up_started(p, offset) # a graph that waited to start
@@ -2768,9 +2901,8 @@ module MB
         # inside it wrote are the same at any buffer size (batch-fixes-1030:
         # a scene's faded-out kit fed its kick's tail to `duck(:t1, only:
         # :kick)` up to a buffer longer; SessionFuzz seed 766044)
-        if p.fading_out && p.ramp && p.ramp.to <= 0
-          fade_left = p.ramp.start + p.ramp.length - (base + offset)
-          frames = fade_left if fade_left < frames
+        if p.fading_out && p.ramp && p.ramp.to <= 0 && (at = p.ramp.arrival(base + offset, base + offset + MB::M.max(frames, 1)))
+          frames = MB::M.min(frames, at - base - offset)
           if frames <= 0
             p.gain = 0.0
             p.ramp = nil
@@ -2844,8 +2976,8 @@ module MB
         # oscillators sleep at the same point whatever the buffer size
         asleep_after = 0
         if p.strip_ramp && p.strip_ramp.to <= 0 && !sidechained
-          silent_from = p.strip_ramp.start + p.strip_ramp.length
-          if silent_from <= base + offset
+          silent_from = p.strip_ramp.arrival(base + offset, base + offset + frames)
+          if silent_from && silent_from <= base + offset
             p.strip_level = 0.0
             p.strip_ramp = nil
             p.asleep = true
@@ -2854,7 +2986,7 @@ module MB
             p.read_to = base + offset + frames
             return finish_player(p, false, base + offset + frames)
           end
-          if silent_from < base + offset + frames
+          if silent_from
             asleep_after = base + offset + frames - silent_from
             frames -= asleep_after
           end
@@ -2939,6 +3071,7 @@ module MB
             return
           end
           data = finite_data(data, p)
+          @version_ears&.[](p.input)&.hear(data, frames)
 
           # A ringing tail stops on the sample where it has been quiet long
           # enough, or fades out once it has rung too long
@@ -2957,6 +3090,10 @@ module MB
           # mute/solo; readers hear it pre-fader, before the mute (+reader+
           # below: its fade and key level; Faders#reader_levels)
           fade = fade_ramp(p, base + offset, frames)
+          if p.swap
+            sl = swap_ramp(p, base + offset, frames)
+            fade = fade ? fade * sl : sl
+          end
           if p.pause_ramp || (p.pause_level && p.pause_level < 1)
             pl = ramp_levels(p, :pause_level, :pause_ramp, base + offset, frames)
             fade = fade ? fade * pl : pl if pl
@@ -2999,6 +3136,7 @@ module MB
               len = MB::M.min(d.length, frames)
               r = pans ? pans[c] : ramp
               @audio_stats&.add(p.name, c, d, base + offset, len, r) # (a copy for the per-second levels)
+              @track_scope&.add(p.name, c, d, base + offset, len, r) # (`plot :bass`)
               # (Kernels.add_at: the same float steps without views)
               next if Kernels.add_at(m, offset, d, len, r)
               d = d[0...len]
@@ -3176,24 +3314,33 @@ module MB
       # nodes are much slower on their first buffers).
       SLOW_WARMUP_BUFFERS = 5
 
-      # Buffers to average when deciding whether a player is too slow.
+      # Spans (buffers, or the parts one is cut into) to average when deciding
+      # whether a player is too slow.
       SLOW_WINDOW = 10
 
       # Records how long +record+ (a player or master chain with a +loads+
-      # field) took for a buffer of +frames+, returning its average fraction
-      # of the buffer time over the last SLOW_WINDOW buffers if that is over
-      # 75% after SLOW_WARMUP_BUFFERS and a full window, or nil.
+      # field) took for a span of +frames+, returning its share of the time the
+      # last SLOW_WINDOW spans play if that is over 75% after SLOW_WARMUP_BUFFERS
+      # and a full window, or nil.  Time over time, not the mean of the spans'
+      # shares: a tempo change lands on a frame of its own, and a span of one frame
+      # costs most of what a buffer does ("531% of its audio buffer time", his
+      # take of 2026-12-27, for a pad at a few percent).
       def sustained_load(record, elapsed, frames)
-        record.loads ||= { buffers: 0, recent: [] }
+        record.loads ||= { buffers: 0, recent: [], frames: [] }
         record.loads[:buffers] += 1
         return nil if record.loads[:buffers] <= SLOW_WARMUP_BUFFERS
 
         recent = record.loads[:recent]
-        recent << elapsed * output.sample_rate / frames
-        recent.shift if recent.length > SLOW_WINDOW
+        lengths = record.loads[:frames]
+        recent << elapsed
+        lengths << frames
+        if recent.length > SLOW_WINDOW
+          recent.shift
+          lengths.shift
+        end
         return nil if recent.length < SLOW_WINDOW # one spike isn't sustained
 
-        average = recent.sum / recent.length
+        average = recent.sum * output.sample_rate / lengths.sum
         average > 0.75 ? average : nil
       end
 

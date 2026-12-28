@@ -132,7 +132,7 @@ module MB
         def pfl(name, on = true, time: nil, fade: nil)
           check_cue_name(name)
           cue_ready if on
-          fade = bars_or_nil(fade) if fade
+          fade = fade_or_nil(fade) if fade
           change(on ? :cue : :uncue, name, time, data: { pfl: on, fade: fade }) { |_t|
             engage_split if on
             on ? @cue_pfl << name : @cue_pfl.delete(name)
@@ -162,7 +162,7 @@ module MB
           end
           names.select { |n|
             cued = cued?(n)
-            remove(Session::Name.cue(n), fade: fade.nil? ? declick_bars : fade, time: time) if cued
+            remove(Session::Name.cue(n), fade: fade.nil? ? Fades::DECLICK : fade, time: time) if cued
             listened = pfl?(n)
             pfl(n, false, time: time, fade: fade) if listened
             cued || listened
@@ -179,7 +179,7 @@ module MB
           unless cued?(name)
             return MB::Sound.live_error(ArgumentError.new("Nothing cued as #{name.inspect}; cue it first (`cue #{name.inspect}, sound`)"))
           end
-          fade = bars_or_nil(fade) if fade
+          fade = fade_or_nil(fade) if fade
           description = @mutex.synchronize { @players.values.select { |p| p.name == Session::Name.cue(name) && p.current? }.last&.description }
           change(:launch, name, time, data: { fade: fade, description: description }) { |t| land_launch(name, t, fade) }
         end
@@ -297,7 +297,7 @@ module MB
         # 2026-10-18).  Called by Session#add after queuing the start.
         def end_cue_at_start(name, time)
           return unless name.is_a?(Symbol) && Session::Name.cued(name).nil? && cued?(name)
-          remove(Session::Name.cue(name), fade: declick_bars, time: time)
+          remove(Session::Name.cue(name), fade: Fades::DECLICK, time: time)
         end
 
         # The output channels and cue channels for opening the output (see
@@ -330,7 +330,7 @@ module MB
         def apply_cue(fade)
           frame = @landing_frame || @frame
           rate = output.sample_rate.to_f
-          length = fade ? fade_frames(fade, rate) : MB::M.max((Fades::DECLICK_SECONDS * rate).round, 1)
+          length = fade_length(fade, rate)
 
           @mutex.synchronize { @players.values }.each do |p|
             cue = !Session::Name.cued(p.name).nil? || !p.aside.nil?
@@ -358,7 +358,7 @@ module MB
             # nothing, never an error on the render thread; omnibus15, the
             # session fuzz's cue/launch step, seeds 6 and 20)
             return unless cp
-            switch_cue_player(cp, name, time, fade || declick_bars)
+            switch_cue_player(cp, name, time, fade || Fades::DECLICK)
           }
           apply_cue(fade)
           apply_strip(fade)
@@ -603,7 +603,7 @@ module MB
           state.pfl ? @cue_pfl << name : @cue_pfl.delete(name)
           if full
             cname = Session::Name.cue(name)
-            declick = declick_bars
+            declick = Fades::DECLICK
             restored = false
             @mutex.synchronize {
               c = state.cue_serial && @players[state.cue_serial]

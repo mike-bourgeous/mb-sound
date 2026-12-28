@@ -663,7 +663,7 @@ module MB
           if @needs.include?(:long_scope)
             (@long_scope ||= ScopeRing.new(mix.length, LONG_SCOPE)).write(mix)
           end
-          @wave_tap&.publish
+          @wave_tap&.publish(count)
 
           return unless @parts && @record
           return unless @taken # (Feed.every_buffer: captured, but the painter hasn't taken the last one yet)

@@ -73,3 +73,6 @@ if MB::Sound::Filter::SampleWrapper.include?(MB::Sound::GraphNode::Declared)
 else
   SettingStates.without('MB::Sound::Filter::NoiseColor', 'noise', 'its wrapper hosts no settings yet') { |v| v.hz.saw * 0.1 + MB::Sound.noise(:pink, seed: 3) }
 end
+# (the points of a curve that is a wave, an LFO, a bend of a cable)
+SettingStates.example('MB::Sound::Notes::KeyedTone', 'wavetable') { |v| v.hz.wavetable(MB::Sound::Curve[0 => 0.3, 0.3 => [0.8, :through], 0.7 => -0.6]) }
+SettingStates.example('MB::Sound::GraphNode::CurveShaper', 'lp4/cutoff/lfo') { |v| v.hz.saw.lp4(MB::Sound::Curve[0 => 300.hz, 0.3 => [2200.hz, :through], 0.7 => 700.hz].lfo(7.3)) }

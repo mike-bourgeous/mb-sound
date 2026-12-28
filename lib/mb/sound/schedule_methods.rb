@@ -96,7 +96,7 @@ module MB
         end
 
         raise ArgumentError, 'Give a number of bars or at:/in:, not both (on: aligns from the bars)' if point.at || point.offset
-        label = "after #{bars.inspect}"
+        label = "after #{length_text(bars)}"
         given = bars
         bars = Sequence::Duration.bars(bars, t.bar_length, transport: t)
         unless bars.is_a?(Numeric) && bars >= 1
@@ -116,9 +116,11 @@ module MB
 
       # Runs the block every +bars+ bars, on bar +:offset+ + 1 of each group
       # (e.g. `every 4, offset: 3` runs on bars 4, 8, 12, ... for fills),
-      # starting with the next such bar.  Returns a handle: `.cancel` stops
-      # the repeats (`ticks = every(1) { ... }; ticks.cancel`); see #cancel
-      # (`cancel` alone stops every scheduled block) and #reset_scheduler.
+      # starting with the next such bar.  Returns a handle, which prints how to
+      # stop it: `cancel 2`, by its number (#scheduled lists them), `cancel`
+      # alone (every scheduled block), or `undo` right after it was typed.  In
+      # code, `ticks = every(1) { ... }; ticks.cancel`.  A block that raises three
+      # times in a row stops.  See #cancel and #reset_scheduler.
       #
       # +bars+ and +:offset+ may also be Durations (e.g. `every 2.beats`).
       # A launch point instead of +:offset+ sets the first time (`every
@@ -128,7 +130,7 @@ module MB
         point = LaunchPoint.of(binding) or return nil
         session = Session.current
         t = session.transport
-        label = "every #{bars.inspect}"
+        label = "every #{length_text(bars)}"
         bars = Sequence::Duration.bars(bars, t.bar_length, transport: t)
         offset = Sequence::Duration.bars(offset, t.bar_length, transport: t)
         raise ArgumentError, "Bars must be a positive number (got #{bars.inspect})" unless bars.is_a?(Numeric) && bars > 0
@@ -167,7 +169,8 @@ module MB
       # Cancels scheduled blocks (handles returned by #at_bar, #after,
       # #every, FormMethods#at_marker, or their ids; every block they
       # scheduled if none are given).  Returns the handles cancelled.
-      # `handle.cancel` works too:
+      # `handle.cancel` works too.  One undo step: undo puts back those whose time
+      # is still to come (Session::Cancels).
       #
       #     ticks = every(1.n4) { bg :tick, click }
       #     ticks.cancel        # or: cancel ticks, or cancel (everything)
@@ -178,20 +181,16 @@ module MB
       # changes still waiting to land for it instead (+kind:+ narrows them:
       # :stop, :scene, :knob, ...; `changes` and the queue pane show both):
       # `cancel queued: :bass, kind: :stop` keeps the bass playing.  One undo
-      # step (undo queues them again).  The set's own changes (a song
+      # step.  The set's own changes (a song
       # form's next section, scene blocks) stay: steer the form (goto,
       # skip, loop!).  Returns the cancelled journal entries.
       def cancel(*schedules, queued: nil, kind: nil)
         if queued.nil?
           raise ArgumentError, 'cancel kind: goes with queued: (cancel queued: :bass, kind: :stop)' if kind
-          session = Session.current
-          # Everything: scheduled blocks and at_marker blocks still waiting
-          # for their markers (gen-ux-1)
-          return session.cancel + session.markers.cancel_waits if schedules.empty?
-
-          waits, handles = schedules.partition { |x| x.is_a?(Session::Markers::Wait) }
-          waits.each(&:cancel)
-          return (handles.empty? ? [] : session.cancel(*handles)) + waits
+          if (name = schedules.find { |x| !x.is_a?(Integer) && !x.respond_to?(:take_out) })
+            return MB::Sound.live_error(ArgumentError.new("cancel takes blocks' handles, not #{name.inspect}; cancel queued: #{name.inspect} takes back what waits for it"))
+          end
+          return Session.current.cancel(*schedules)
         end
         raise ArgumentError, 'cancel takes schedule handles or queued:, not both' unless schedules.empty?
 
@@ -219,6 +218,9 @@ module MB
       end
 
       private
+
+      # A length as it is typed (`1.beat`), for a label.
+      def length_text(v) = v.is_a?(Length) || v.is_a?(Sequence::Duration) ? RubyValue.text(v) || v.to_s : v.inspect
 
       # A launch point as a schedule label shows it: `in: 3 beats, on: :bar`.
       def point_text(point)

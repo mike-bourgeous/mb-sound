@@ -624,7 +624,8 @@ module MB
         # 1.n4 => 0.62` moves through the values at those times after the
         # launch point (0, note lengths, Lengths, or bars), joined by a
         # monotone cubic in the knob's scale, or by +curve:+ (:linear,
-        # :step, or a Curve name per segment; see MB::Sound::Gesture).  A
+        # :step, or a Curve name per segment; see MB::Sound::Gesture), or a
+        # key's own shape for the way from it (`0 => [0.30, :fast]`).  A
         # racks-pane gesture's line (#gesture_line) is this form.
         #
         # A build knob (one a track's patch reads while building, such as
@@ -680,7 +681,11 @@ module MB
           end
           unless keys.empty?
             raise ArgumentError, "Turn #{k.name.inspect} with keyframes (0 => a, 1.n8 => b) or a value, not both" unless value.nil? && over.nil? && follow.nil? && from.nil?
-            keys = keys.transform_values { |v| v.is_a?(Numeric) && !v.is_a?(MB::Sound::Decibels) ? v : (v.nil? ? v : knob_value(here, v) || return) }
+            keys = keys.transform_values { |given|
+              v, shape = Curve::Points.shaped(given, 'a turn')
+              v = knob_value(here, v) || return unless v.nil? || (v.is_a?(Numeric) && !v.is_a?(MB::Sound::Decibels))
+              shape ? [v, shape] : v
+            }
             hold_send(k, time)
             return turn_keys(k, keys, curve, point, start_time)
           end
@@ -841,7 +846,7 @@ module MB
           data = { value: gesture.keys.last[1], keys: gesture.keys.length }
           start, time = start_with_sound(k, time)
 
-          if g && g.fitted && g.fitted.keys == gesture.keys && g.fitted.curve == gesture.curve
+          if g && g.fitted && g.fitted.keys == gesture.keys && g.fitted.curve == gesture.curve && gesture.shapes.nil?
             begin
               @committing_gesture = g
               raw = g.steps.map(&:dup).freeze
@@ -879,16 +884,18 @@ module MB
         # Schedules +gesture+ on knob +kn+ from frame +frame+ (see
         # Gesture#segments).
         def play_gesture(kn, gesture, frame)
-          if gesture.curve == :step
+          if gesture.curve == :step && gesture.steps_only?
             gesture.keys.each { |off, v| kn.set(v, frame: frame + off) }
             return
           end
           (f0, v0), segs = gesture.segments(kn.spec)
           if f0 == 0
             kn.set(v0, frame: frame, smooth: 0)
+          elsif gesture.curve == :step
+            kn.set(v0, frame: frame + f0)
           else
             # (from where the knob is to the first key)
-            kn.ramp_to(v0, frames: f0, frame: frame + 1, curve: gesture.curve.nil? || gesture.curve == :linear ? nil : MB::Sound::Curve[gesture.curve])
+            kn.ramp_to(v0, frames: f0, frame: frame + 1, curve: Gesture::SPECIAL_CURVES.include?(gesture.curve) ? nil : MB::Sound::Curve[gesture.curve])
           end
           segs.each do |start, frames, va, vb, c|
             kn.ramp_to(vb, frames: frames, frame: frame + start, curve: c, from: va)
@@ -1081,7 +1088,7 @@ module MB
           k = heard_view { knob!(name) }
           yield k.name if block_given? && (g = @render_lock.synchronize { @knob_gestures[k.name] }) && !g.knob.equal?(k)
           raise ArgumentError, "Turn #{k.name.inspect} to a real number (got #{value.inspect})" unless value.is_a?(Numeric) && value.real? && value.finite?
-          v = Float(GraphNode::Knob.number(k.spec.clamp(value)))
+          v = Float(GraphNode::Knob.number(k.spec.reached(value, from: k.latest_value)))
           @render_lock.synchronize {
             f = @frame
             g = @knob_gestures[k.name]
@@ -1221,6 +1228,10 @@ module MB
           false
         end
         private :far?
+
+        # The first frame of what reads now: a knob's, a player's, or the
+        # span's (Sequence::Tween).
+        def frame_read = @knob_frame || @player_frame || @span.frame
 
         # Runs the block with #knob_frame set to +frame+ (a knob following a
         # Session knob from inside the span: GraphNode::Knob#render), then
@@ -1585,7 +1596,7 @@ module MB
 
           if value.is_a?(Numeric)
             if over
-              k.ramp_to(value, frames: knob_frames(over), frame: frame, curve: curve, from: from)
+              k.ramp_to(value, frames: knob_length(over), frame: frame, curve: curve, from: from)
             else
               # (a level nobody has heard yet lands without its glide; see
               # Faders#unheard_level?)
@@ -1602,25 +1613,23 @@ module MB
         # turn, and at once where nobody hears the knob yet.
         def going_over(k, over, curve, smooth, from = nil)
           return {} if k.spec.choices? # (a switch never passes through the choices between)
-          return { glide: knob_frames(over), curve: curve, from: from } if over
+          return { glide: knob_length(over), curve: curve, from: from } if over
 
           smooth = knob_heard?(k) && !unheard_level?(k) ? k.spec.smooth : 0 if smooth.nil?
           { glide: (smooth.to_f * k.sample_rate).round }
         end
 
-        # The number of frames in +over+ (bars, a Duration, or a Length) at
-        # the current tempo.
-        def knob_frames(over)
-          rate = output_open? ? sample_rate : 48000
+        # What +over+ (bars, a Duration, or a Length) takes: see
+        # Fades#move_length.
+        def knob_length(over)
           case over
-          when Length
-            Length.samples(over, sample_rate: rate, transport: @transport).round
+          when Length then nil
           when Numeric
             raise ArgumentError, "over: must be a positive number of bars (got #{over.inspect})" unless over.real? && over.finite? && over >= 0
-            (@transport.seconds(over.to_r * @transport.bar_length) * rate).round
           else
             raise ArgumentError, "over: must be bars, a Duration, or a Length (got #{over.inspect})"
           end
+          over.zero? || Length.negative?(over) ? 0 : move_length(over, output_open? ? sample_rate : 48000)
         end
 
         # The names of the knobs in snapshot +name+ (every knob if it

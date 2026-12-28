@@ -1700,6 +1700,7 @@ module MB
           kwargs = old_reverb_arguments(receiver, name, kwargs, node) if name == :reverb
           kwargs = old_delay_arguments(kwargs) if GraphNode::DelayMethods.unsaid_dry?(name, kwargs)
           args, kwargs = old_legato_arguments(receiver, name, args, kwargs) if @old_legato
+          kwargs = old_shape_arguments(node, name, kwargs) if kwargs[:shape].is_a?(Array)
           kwargs = old_mix_arguments(receiver, name, kwargs) if @legacy_paths
           # (before format 38 `lp4(800, quality: 4)` was saved with its cell's
           # resonance: beside it, the same setting twice, which lp4 refuses)
@@ -1749,8 +1750,9 @@ module MB
         # (MIDI::Channel).
         # Keywords for a `tween` call in a document older than format 17,
         # when tweens looped unless given `loop: false`: `loop: true` where
-        # it gave no `loop:` (so it plays as it did, and saves again with
-        # the flag).
+        # it gave no `loop:`.  (That starts over at the last value since
+        # tween-loop-1; the step back they had then is not brought back: old
+        # looping lists have no reader, the maintainer, 2026-12-27.)
         def old_tween_arguments(receiver, name, kwargs)
           return kwargs unless name == :tween && receiver.equal?(MB::Sound) && !kwargs.key?(:loop)
           kwargs.merge(loop: true)
@@ -1850,6 +1852,16 @@ module MB
         def old_delay_arguments(kwargs)
           return kwargs.merge(dry: 0) if @old_delay
           GraphNode::DelayMethods.echo_dry == 1 ? kwargs : kwargs.merge(dry: 1)
+        end
+
+        # Keywords for a tremolo whose drawn shape is rows of points, as
+        # documents before format 53 wrote it: the curve it is (so it saves
+        # again as that).  In a document of any age: rows mean nothing else.
+        def old_shape_arguments(node, name, kwargs)
+          return kwargs unless %i[tremolo trem amplitude_modulation].include?(name)
+          kwargs.merge(shape: GraphNode::TremoloMethods.curve_of_rows(kwargs[:shape]))
+        rescue ArgumentError => e
+          raise error(node, e.message)
         end
 
         # Arguments for a call making an envelope legato in a document older

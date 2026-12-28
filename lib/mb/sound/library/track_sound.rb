@@ -23,7 +23,7 @@ module MB
         # The Library::Entry track +track+ (a Symbol) plays in +session+, or
         # nil (a patch block, a graph, no such track).
         def entry(track, session: Session.current)
-          tr = session.arrangement.tracks[track.to_sym] or return nil
+          tr = session.arrangement.tracks[Session::Name[track].symbol] or return nil
           Arrangement::InstrumentPatch.entry_of(tr.patch)
         end
 
@@ -31,7 +31,7 @@ module MB
         # track's knobs can be saved into; else raises ArgumentError saying
         # why, naming +verb+ (the command).
         def document_entry(track, verb: 'save', session: Session.current)
-          tr = session.arrangement.tracks[track.to_sym]
+          tr = session.arrangement.tracks[Session::Name[track].symbol]
           raise ArgumentError, "#{verb}: no track #{track.inspect}#{GraphIO.suggest(track, session.arrangement.tracks.keys)}" unless tr
           e = Arrangement::InstrumentPatch.entry_of(tr.patch)
           unless e
@@ -120,12 +120,16 @@ module MB
             check(text, as, base_dir: File.dirname(e.location))
             [text, e, changed, unkept(track, session)]
           }
+          say_version(track, session) if path
           play_saved(track, path, session) if path
           path
         rescue ArgumentError => err
           raise if err.message.start_with?('Not saved: ') # (Saving.save_text said so)
           MB::Sound.live_error(ArgumentError.new("Not saved: #{err.message}"))
         end
+
+        # (Session::Versions)
+        def say_version(track, session) = session.version_saved([track.to_sym])&.then { |line| puts line }
 
         # True if track +track+ plays a patch block of your own: no library
         # entry, no fitted sound (`tune`), a block that takes its clip.
@@ -168,6 +172,7 @@ module MB
           path = Saving.save(name, graph, replace: replace, bump: bump, inputs: { midi: clip }, params: params, kind: :synth, **options)
           return nil unless path
           warn "#{name} doesn't have #{left.join(', ')} (what was turned or wired inside the sound goes in its code)" unless left.empty?
+          say_version(track, session)
           play_saved(track, path, session)
           path
         rescue ArgumentError => err

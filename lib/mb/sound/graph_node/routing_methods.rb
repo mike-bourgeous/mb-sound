@@ -48,6 +48,28 @@ module MB
           @internal_tee.add_branch
         end
 
+        # Puts a tween on a clock: tempo, ratio, seconds, or name.
+        # (See Sequence::Clocked.)
+        #
+        # It takes what a clip's `clocked` takes; nil is back on the song.  A
+        # length of seconds (and a clock that is one) is from the first value to
+        # the last, or all of a loop.  A clock keeps its own time: a seek leaves
+        # it alone.  Returns a new tween, and leaves this one as it was.  Only a
+        # tween (MB::Sound#tween, Clip#tween) takes a clock this way; `bg`,
+        # `track`, and scenes take `clock:` for all the clips of a graph.
+        #
+        # Example (bin/sound.rb):
+        #     knob :flow, 1.0, range: 0.25..4
+        #     clock :tide, 20.seconds, speed: :flow
+        #     bg :pad, 110.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 8.bars, loop: 16.bars).clocked(:tide))
+        #     bg :rise, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 4.bars).clocked(3/2r))  # there in 4 bars of a tempo half as fast again
+        def clocked(clock)
+          unless is_a?(Sequence::Tween)
+            raise ArgumentError, "clocked puts a clip or a tween on a clock (tween([0, 1], 8.bars).clocked(#{RubyValue.text(clock) || ':tide'})); this is a #{self.class.name.split('::').last}.  For every clip in a graph: bg :x, graph, clock: #{RubyValue.text(clock) || ':tide'}"
+          end
+          on_clock(clock)
+        end
+
         # Adds a Ruby block to a processing chain.  The block will be called with
         # a Numo::NArray containing samples to be modified.  Note that this can
         # be very slow compared to the built-in algorithms implemented in C.

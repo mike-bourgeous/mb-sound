@@ -55,10 +55,12 @@ module MB
           @span.run = @run_frame
           Thread.current[:mb_sound_span] = @span
           commit_due(pos, Sequence::Transport.position_at(pos, count, @span.per_sample), @span.per_sample) unless @changes.empty?
+          note_bend(count, @span.per_sample)
           unless no_knobs?
             note_cables
             advance_knobs(@frame, count)
           end
+          @transport.bends.done(pos, false)
           @frame += count
         ensure
           @knob_frame = nil

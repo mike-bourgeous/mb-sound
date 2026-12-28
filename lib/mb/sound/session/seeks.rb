@@ -50,7 +50,7 @@ module MB
 
         # Leaves out what would have ended by the position just sought, when
         # the next buffer runs what was scheduled before it (offline sessions:
-        # RenderWindow.seek).
+        # RenderWindow.seek; a song played from there: ScriptRunner#seek_live).
         def skip_over_parts
           @drop_over = @transport.bpm # (the tempo everything before it starts with)
           self
@@ -291,6 +291,7 @@ module MB
         def commit_due_seeks
           while @changes.any? { |x| timeline_change?(x) && x.time <= @transport.position }
             while (c = @changes.first) && c.time <= @transport.position
+              return if !@tp_paused && line_first?(c)
               pb = nil
               if form_change?(c)
                 return if @seek_tried_frame == @frame # (one try per span)
@@ -319,8 +320,8 @@ module MB
         # time, the change is remembered as deferred (where it was due, for
         # #land_form_change).  Allocates nothing.
         def hold_form(c)
-          pb = @arrangement&.playback or return nil
-          return pb if pb.try_hold
+          pb = try_form
+          return pb unless pb == false
 
           unless @seek_deferred_seq == c.seq
             @seek_deferred_seq = c.seq
@@ -328,6 +329,13 @@ module MB
             @seek_deferred_frame = @frame
           end
           false
+        end
+
+        # Takes the playing form's lock if it is free: the Form::Playback, nil
+        # if no form plays, or false.
+        def try_form
+          pb = @arrangement&.playback or return nil
+          pb.try_hold && pb
         end
 
         # Lands due change +c+ now (at the span's start), with the form held
@@ -379,7 +387,7 @@ module MB
           i = 0
           while (c = @changes[i])
             i += 1
-            next unless (timeline_change?(c) || carry_change?(c) || state_change?(c)) && c.time > from
+            next unless (timeline_change?(c) || carry_change?(c) || state_change?(c) || gain_change?(c)) && c.time > from
 
             to ||= Sequence::Transport.position_at(from, count, per_sample)
             break unless c.time < to # (the queue is in time order)

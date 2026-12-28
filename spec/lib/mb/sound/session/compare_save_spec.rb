@@ -370,7 +370,7 @@ RSpec.describe('what COMPARE puts aside', :aggregate_failures) do
   it 'is saved while an undo or a scene waits for its bar, as without COMPARE' do
     up = -> { scene :up, lead: :on, "lead/cutoff": 500 }
     cases = { undo: [-> { turn :"lead/cutoff", 600 }, up, -> { go :up }, -> { undo }],
-              undo_bar: [-> { turn :"lead/cutoff", 600 }, -> { turn :"lead/cutoff", 700 }, -> { undo on: :bar }],
+              undo_bar: [-> { turn :"lead/cutoff", 600 }, -> { turn :"lead/cutoff", 700 }, -> { MB::Sound::Session.current.undo(on: :bar) }],
               scene: [-> { turn :"lead/cutoff", 600 }, up, -> { go :up }] }
     cases.each do |how, (*before, last)|
       got = [false, true].map { |on|

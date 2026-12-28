@@ -174,7 +174,12 @@ module MB
       }
       # (his take of 2026-12-23: `cables`, with two links on)
       CABLES = ->(*) { 'wires (what `wire` made: streams into tracks, cables on parameters), or links (knobs that follow one another)' }
-      WORD_GUESSES = { devices: DEVICES, audio_devices: DEVICES, clips: CLIPS, cables: CABLES }.freeze
+      # (his take of 2026-12-27: `master_level 0.db`, then `level 0.db`)
+      MASTER_GAIN = ->(value = nil, *) { "master_gain#{" #{RubyValue.text(value) || value.inspect}" if value}" }
+      WORD_GUESSES = {
+        devices: DEVICES, audio_devices: DEVICES, clips: CLIPS, cables: CABLES,
+        master_level: MASTER_GAIN, master_volume: MASTER_GAIN,
+      }.freeze
 
       # The word guess for console word +name+ (WORD_GUESSES, then
       # Help::Opposites' un- words), or nil.
@@ -526,6 +531,14 @@ module MB
           # resonance LFO by habit)
           n = RubyValue.text(r) rescue r.inspect
           "#{n}.hz.lfo (an LFO's rate is a frequency: #{n}.hz.lfo; 2.bars.lfo follows the tempo)"
+        elsif r.is_a?(Numeric) && !r.is_a?(Decibels) && name == :before
+          n = RubyValue.receiver(r)
+          "#{n}.bars.before (just before a place in time, so it says its unit: #{n}.bars.before => 5000.hz, #{n}.bars => 200.hz)"
+        elsif r.is_a?(LaunchPoint::Bar) && name == :before
+          "#{r} => [5000.hz, 200.hz] (a jump: the value it arrives at, and the one it goes on from)"
+        elsif (r.is_a?(Length) || r.is_a?(Numeric)) && name == :after
+          l = r.is_a?(Length) && RubyValue.text(r) || (r.is_a?(Numeric) ? "#{RubyValue.receiver(r)}.bars" : '4.bars')
+          "#{l} (a point already means from there on: #{l}.before => 5000.hz, #{l} => 200.hz)"
         elsif r.is_a?(Sequence::Duration) && DURATION_SECONDS.include?(name)
           # (fixes-20, a song writer's `2.bars.seconds`; Ruby suggested
           # "send".  Duration#seconds was removed 2026-10-11: `x.seconds`
@@ -660,11 +673,18 @@ module MB
       end
 
       # The console's text for +e+: #summary for short errors, else a
-      # backtrace without the console's frames; colored if +color+.
-      def console(e, color: ColorPolicy.color?($stdout))
+      # backtrace without the console's frames; colored if +color+.  A curve
+      # that the call can't read (Curve::Misread) has a dim line more, the call
+      # as it would do, made from +code+, the line that was typed.
+      def console(e, color: ColorPolicy.color?($stdout), code: nil)
         text = if short?(e)
                  line = summary(e)
-                 color ? colorize(line) : line
+                 line = color ? colorize(line) : line
+                 if e.is_a?(Curve::Misread)
+                   hint = e.hint(code)
+                   line = "#{line}\n#{color ? "\e[2m#{hint}\e[0m" : hint}"
+                 end
+                 line
                else
                  trace = MB::U.color_trace(e, exclude: CONSOLE_FRAMES)
                  _, suggestions = message_and_suggestions(e)

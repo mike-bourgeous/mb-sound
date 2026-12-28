@@ -586,7 +586,7 @@ module MB
                   t = bound[kn]
                   kind = t ? (written.key?(t.arg) ? :written : :default) : :declared
                   # (a member of an effect's list by its number: tap[1]/time)
-                  label = t || name.to_s.include?('[') ? name : ((Session::Name[kn].leaf rescue nil) || kn)
+                  label = t || name.to_s.include?('[') ? name : (pt = MB::Sound::Curve::Handles.point_of(kn)) ? [pt[1] + 1, (pt[2] unless pt[2] == :height)].compact.join(' ') : ((Session::Name[kn].leaf rescue nil) || kn)
                   add.(knob_entry(session, arr, kn, label, kind, shown[name]&.value))
                   next
                 end

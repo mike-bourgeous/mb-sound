@@ -49,6 +49,8 @@ module MB
             @joined = {} # (the keys both have played, until both let go)
             @clip_held = false
             @cut = false
+            @cut_keys = nil # (what #cut ended of @down)
+            @strike_cut = false # (#start_again strikes those that are still down)
             @base_frame = @base_time = nil
           end
 
@@ -71,7 +73,7 @@ module MB
           # True if a read has nothing to do here: the clip plays alone.
           def idle?
             return true if @cue && @hands.session.reading_player&.name != @hands.track
-            @hands.span_id == @seen && !@hands.clip_held && !@clip_held && @down.empty? && @kept_out.empty? && @joined.empty? && !@chain[1].pending? &&
+            !@strike_cut && @hands.span_id == @seen && !@hands.clip_held && !@clip_held && @down.empty? && @kept_out.empty? && @joined.empty? && !@chain[1].pending? &&
               (@hands.standing.empty? || !@chain[1].fresh?)
           end
 
@@ -97,9 +99,11 @@ module MB
             ring && !last ? cut(out, ring, choke) : out
           end
 
-          # The source's clip plays again after a ring-out.
-          def uncut
+          # The source's clip plays again after a ring-out.  With +again+ (an
+          # undo) the keys that ended with it and are still down are struck.
+          def uncut(again: false)
             @cut = false
+            @given = @strike_cut = true if again && @cut_keys
           end
 
           # Goes on for +old+, the Port of the source that a carrying rebuild
@@ -120,6 +124,9 @@ module MB
             @kept_out.clear
             silent = @clip_held || (@mode == :hands && !@down.empty?)
             @kept_out.update(sounding) if silent
+            # (a key that the clip holds too is one note, and stays one)
+            both = silent || @mode == :all ? NONE : @down.keys & sounding.keys
+            both.each { |k| @joined[k] = true }
             # (nil while there is nothing to keep apart, as #merge has it)
             @clip = @down.empty? && !@clip_held ? nil : (silent ? {} : sounding.dup)
             now = @hands.player_frame
@@ -127,7 +134,8 @@ module MB
               ago = frame && now ? Rational(now - frame, @hands.sample_rate.to_i) : KEYS_BEFORE
               MIDI::Event.note_on(n, velocity, channel: ch, time: time - MB::M.max(ago, 0))
             }
-            (down + (silent ? [] : events)).sort_by.with_index { |e, i| [e.time, i] }
+            list = (down + (silent ? [] : events)).sort_by.with_index { |e, i| [e.time, i] }
+            both.empty? || @mode == :out ? list : as_one(list, both)
           end
 
           # Seconds before the landing that #past has a key begin whose time isn't
@@ -135,9 +143,10 @@ module MB
           KEYS_BEFORE = 60
 
           # The source's graph starts again: keys down before end, and it hears
-          # those from here on.
-          def restart
+          # those from here on (+again+: see #uncut).
+          def restart(again: false)
             @given = true
+            @strike_cut = again && !@cut_keys.nil?
           end
 
           # (for #adopt: this one starts anew if its graph comes back, by undo)
@@ -195,7 +204,10 @@ module MB
           # The synth is back: the keys it had that are still down, this track's,
           # play on, and the others end.
           def start_again(from)
-            held = (@had || @chain[1].notes_down).select { |k| @hands.down_at?(k, @hands.player_frame) }
+            struck = @strike_cut ? @cut_keys : {}
+            @strike_cut = false
+            @cut_keys = nil
+            held = ((@had || @chain[1].notes_down) | struck.keys.map { |ch, n| (ch << 7) | n }).select { |k| @hands.down_at?(k, @hands.player_frame) }
             @had = nil
             open_chain
             @tap.unsee!
@@ -206,6 +218,7 @@ module MB
             still = again.filter_map { |e| [e.channel, e.note] if e.type == :note_on }
             [@joined, @kept_out].each(&:clear)
             offs(@down.keys - still, from) +
+              struck.filter_map { |(ch, n), (_, velocity)| MIDI::Event.note_on(n, velocity, channel: ch, time: from).with(live: true) if still.include?([ch, n]) } +
               again.filter_map { |e| e.at(from) unless e.note? || (e.type == :cc && PEDALS.include?(e.note)) }
           end
 
@@ -235,6 +248,20 @@ module MB
               end
             }
             out
+          end
+
+          # The events +list+ of the clip and the keys with the notes +both+ have
+          # as #mix plays them: a strike ends the one before, and the note ends
+          # once nothing holds it.
+          def as_one(list, both)
+            holds = both.to_h { |k| [k, 0] }
+            list.flat_map { |e|
+              n = holds[k = [e.channel, e.note]] if e.note?
+              next [e] if n.nil?
+              holds[k] = e.note_on? ? n + 1 : n - 1
+              next n > 1 ? [] : [e] unless e.note_on?
+              n > 0 ? [MIDI::Event.note_off(e.note, channel: e.channel, time: e.time), e] : [e]
+            }
           end
 
           def turn_clip(time, out)
@@ -311,6 +338,7 @@ module MB
           def cut(out, time, choke)
             ends = offs(@down.keys, time)
             @down.keys.map(&:first).uniq.each { |ch| ends << MIDI::Event.cc(MIDI::ClipSource::ALL_SOUND_OFF, 0, channel: ch, time: time) } if choke
+            @cut_keys = @down.dup unless @down.empty?
             [@down, @joined, @kept_out].each(&:clear)
             @clip = nil
             @cut = true
@@ -373,7 +401,7 @@ module MB
               end
               if id != @last_id
                 s = @hub.span
-                missed = id > @last_id + (s ? 1 : 0)
+                missed = id > @last_id + (s ? 1 : 0) || !@pending.empty?
                 @last_id = id
                 @pending = NONE.dup
                 if s
@@ -383,12 +411,9 @@ module MB
                   s.events.each { |st| st.frame >= base ? @pending << st.event.at(from + Rational(st.frame - base, rate)) : missed = true }
                 end
                 end_missed(from) if missed && !@down.empty?
-                note_down unless @pending.empty?
               end
               @pending = stood + @pending if stood && !stood.empty?
-
-              n = @pending.index { |e| e.time >= to } || @pending.length
-              @pending.shift(n)
+              hand_out(to)
             end
           end
         end

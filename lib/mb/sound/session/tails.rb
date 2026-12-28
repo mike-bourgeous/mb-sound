@@ -198,7 +198,7 @@ module MB
         def fade_for_ring(p)
           return unless reads_shared_clip?(p)
           p.ring.holds&.each(&:release_tail)
-          p.fade_out = p.ring.spill ? declick_bars : RING_DRONE_FADE
+          p.fade_out = p.ring.spill ? Fades::DECLICK : stop_fade(RING_DRONE_FADE)
           p.ring = nil
         end
 
@@ -250,8 +250,9 @@ module MB
           p.keep = false
           ring.holds&.each(&:release_tail)
           ring.sources.each { |s| s.end_ring_out(time: start, replay: input.nil?) }
-          if p.fading_out || p.ramp
-            p.ramp = Fades::Ramp.after(p.ramp, p.gain, 1.0, @landing_frame || @frame, fade_frames(declick_bars, output.sample_rate.to_f))
+          # (one an undo brings back in its fade-in goes on along it)
+          if p.fading_out || (p.ramp && (input.nil? || p.ramp.to < 1))
+            p.ramp = Fades::Ramp.after(p.ramp, p.gain, 1.0, @landing_frame || @frame, fade_length(nil, output.sample_rate.to_f))
             p.fading_out = false
           end
           @order.delete(name)

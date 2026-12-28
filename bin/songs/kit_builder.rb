@@ -108,9 +108,9 @@ module MB::Sound
     master { |mix| mix.softclip(0.75, 0.98) }
 
     bg :groove, groove.()
-    at_bar(5) { bg :extras, extras.(), fade: 0 }
-    at_bar(9) { stop :extras, fade: 0 }
-    at_bar(11) { outro fade: 2 }
+    bg :extras, extras.(), fade: 0, at: bar(5)
+    stop :extras, fade: 0, at: bar(9)
+    outro fade: 2, at: bar(11)
   end
 
   if main_script?(__FILE__)

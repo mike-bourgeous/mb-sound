@@ -66,13 +66,14 @@ module MB
           v.origin || !v.value.is_a?(Numeric) ? nil : unit(v.value, 'samples')
         when MB::Sound::Length::Seconds
           v.origin || !v.value.is_a?(Numeric) ? nil : seconds(v.value)
-        when MB::Sound::Length::Attack, MB::Sound::Tempo, MB::Sound::Clock then v.to_ruby
+        when MB::Sound::Length::Attack, MB::Sound::Length::Before, MB::Sound::Tempo, MB::Sound::Clock then v.to_ruby
         when MB::Sound::Interval then interval(v)
         when MB::Sound::LaunchPoint::Bar then v.to_s # (bar(9), a tween's times)
         when MB::Sound::Sequence::Duration then duration(v)
         when MB::Sound::Phase then phase(v)
         when MB::Sound::Pitch then pitch(v)
         when MB::Sound::Scale then scale(v)
+        when MB::Sound::Curve::Points then v.to_ruby(&nested)
         when MB::Sound::Curve, MB::Sound::Sequence::DrumMap then v.to_ruby
         when MB::Sound::Sequence::WrittenKey then v.to_ruby # (`:f`, `[:f, :major]`: what Clip#key takes)
         when MB::Sound::Param::Ranged then "(#{nested.call(v.range)}).at(#{nested.call(v.default)})"

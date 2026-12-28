@@ -377,12 +377,8 @@ module MB
         # Returns the path.
         def save(name = @layout.name)
           raise ArgumentError, "Layout names are Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
-          dir = UI.layouts_dir
-          FileUtils.mkdir_p(dir)
-          path = File.join(dir, "#{name}.rb")
           text = @layout.to_ruby(at: @position).sub(/\Alayout #{Regexp.escape(@layout.name.inspect)}/, "layout #{name.inspect}")
-          File.write(path, "# mb-sound terminal UI layout: `ui #{name.inspect}` shows it (see help :ui)\n#{text}")
-          path
+          UI.save_layout_text(name, text)
         end
 
         # The panes on screen, for #list.

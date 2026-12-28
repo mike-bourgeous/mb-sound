@@ -176,6 +176,26 @@ module MB
           }
         end
 
+        # True from a jump of the timeline (a seek, its undo, a rewind) until the
+        # clips of player +name+ have read where it went: until then they say
+        # where they were (#clips_over_by?), so a launch made by the jump, or
+        # right after it, can't tell whether they are over.
+        def jump_unread?(name)
+          @render_lock.synchronize {
+            @mutex.synchronize {
+              player = @players.values.select { |p| p.name == name && p.current? }.last
+              !player.nil? && player.timeline_nodes.any? { |n| n.is_a?(MIDI::ClipSource) && n.jump_unread? }
+            }
+          }
+        end
+
+        # Raises unless +clips+ are old => new pairs of Clips (or Kits, or
+        # Hashes of Clips), whoever plays them.
+        def check_swap_pairs(clips)
+          swap_mapping(clips)
+          nil
+        end
+
         private
 
         # Where a swap for +name+ at launch point +point+ (or +start_time+)

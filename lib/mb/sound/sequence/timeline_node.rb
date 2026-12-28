@@ -32,6 +32,13 @@ module MB
           self
         end
 
+        # Starts for a knob that follows it from timeline position +time+ on
+        # (GraphNode::Knob#follow): nodes count the follow's own time from 0
+        # and hear of no seek.
+        def start_followed(_time, transport:)
+          start_at(0r, origin: 0r, launch: 0r, transport: transport)
+        end
+
         # The exact launch time given to the last #start_at (whole notes), or
         # nil before the first.
         def timeline_launch

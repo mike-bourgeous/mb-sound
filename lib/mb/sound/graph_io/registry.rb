@@ -51,8 +51,8 @@ module MB
           'MB::Sound::Pitch' => %i[period period_samples],
           'MB::Sound::Tone' => %i[period period_samples],
           # (hz, lfo: tempo-synced pitches and LFOs, `1.bar.hz`)
-          'MB::Sound::Sequence::Duration' => %i[dotted dd double_dotted triplet d t hz lfo] + ARITHMETIC.to_a,
-          'MB::Sound::Length::Quantity' => ARITHMETIC.to_a,
+          'MB::Sound::Sequence::Duration' => %i[dotted dd double_dotted triplet d t hz lfo before] + ARITHMETIC.to_a,
+          'MB::Sound::Length::Quantity' => %i[before] + ARITHMETIC.to_a,
           # (lfo_bars.bars.hz, .lfo: tempo pitches and LFOs following a node)
           'MB::Sound::Sequence::NodeDuration' => %i[hz lfo],
           'MB::Sound::Interval' => ARITHMETIC.to_a,
@@ -75,7 +75,7 @@ module MB
           'MB::Sound::Generative::Beats::Builder' => MB::Sound::Generative::Beats::Builder::NAMES.keys + %i[row euclid fill],
           'MB::Sound::Drums::Hit' => MB::Sound::Drums::Hit::METHODS - %i[knobs name machine],
           # Curve variants (Curve#to_ruby)
-          'MB::Sound::Curve' => %i[reverse in out in_out out_in],
+          'MB::Sound::Curve' => %i[reverse in out in_out out_in fit],
           # Probability scales (Generative::Value#to_ruby)
           'MB::Sound::Scale' => %i[weights],
           'MB::Sound::Generative::Chord' => %i[weights],
@@ -123,7 +123,7 @@ module MB
           'MB::Sound::Wavetable::KeyMap' => %i[zones new],
           'MB::Sound::Sequence::Duration' => %i[new],
           # Tweening curves (Curve#to_ruby: `Curve[:back, overshoot: 0.3]`)
-          'MB::Sound::Curve' => %i[[]],
+          'MB::Sound::Curve' => %i[[] join],
           # Kit voice helpers (a module: kit blocks print as their source,
           # and fitted claps call Drums.decay_env on bursts; fit-patch-2)
           'MB::Sound::Drums' => %i[decay_env mix hz],

@@ -15,9 +15,6 @@ module MB
         # Tempo in quarter notes per minute.
         attr_reader :bpm
 
-        # The current timeline position in whole notes (a Rational).
-        attr_reader :position
-
         # A meter change in the meter map (see #meter): from timeline
         # position +pos+ (whole notes), bars are +bar_length+ whole notes,
         # and the bar starting at +pos+ is bar number +bar+ (counting from
@@ -53,8 +50,16 @@ module MB
           def initialize(pos:, key:, known_at: nil) = super
         end
 
+        include Places
+
+        # What the timeline has done (Bends), written by the Session that
+        # moves it.
+        attr_reader :bends
+
         def initialize(bpm: 120, bar_length: 1)
           @position = 0r
+          @bends = Bends.new
+          @jumped = nil # (where the last seek forward began: #tempo_from)
           @generation = 0
           @fills = FillMap.new
           @keys = [KeyEntry.new(pos: -Float::INFINITY, key: MusicalKey.default)].freeze
@@ -63,6 +68,29 @@ module MB
           @wnps = @wnps_bpm = @per_frame_cache = nil # (see #whole_notes_per_second, #whole_notes_per_frame)
           self.bpm = bpm
           self.bar_length = bar_length
+        end
+
+        # The timeline position in whole notes (a Rational): now, or at
+        # session frame +frame+ (see Places#pieces for +unit+ and for a whole
+        # block).  A pure function of the frame, asked in any order: frames
+        # played answer from what was played (Bends), frames to come from the
+        # tempo map, as if nothing were typed meanwhile (a tempo that follows a
+        # knob stays what it is now).
+        #
+        #     transport.position(frame) - start     # how far a tween is
+        def position(frame = nil, unit: :whole_notes)
+          return @position if frame.nil? && unit == :whole_notes
+          return bar_at(@position) if frame.nil? && unit == :bars
+          pieces((frame || @bends.to)..., unit: unit) { |_, _, pos, _| return pos }
+        end
+
+        # Where a tempo line for position +time+ counts from when it lands: its
+        # own bar if a seek jumped over it (the tempo there is the one a song
+        # played through has, also after a seek back), else no earlier than now.
+        # The one place that says so.
+        def tempo_from(time)
+          return @position if time >= @position || @jumped.nil? || time < @jumped
+          time
         end
 
         # The length of a bar in whole notes (1 for 4/4, 3/4r for 3/4) at
@@ -74,9 +102,17 @@ module MB
 
         # The meter map: Meter entries, earliest first (frozen).  Bar
         # numbers count through it, so a meter change doesn't renumber the
-        # bars before it.
-        def meters
-          @meters
+        # bars before it.  With +frame+, the one there was at that session frame
+        # (Bends).
+        def meters(frame = nil)
+          return @meters if frame.nil? || @bends.rows.empty?
+          @bends.at(frame).meters
+        end
+
+        # Replaces the meter map with +list+ (another transport's #meters).
+        def meters=(list)
+          raise ArgumentError, 'A meter map is a non-empty list of Meter entries' unless list.is_a?(Array) && !list.empty? && list.all?(Meter)
+          @meters = list.dup.freeze
         end
 
         # Changes the meter from the bar line at timeline position +at+
@@ -335,6 +371,70 @@ module MB
           @position = @position.equal?(from) ? to : @position + whole_notes
         end
 
+        # Yields the timeline from position +pos+ and run frame +run+ on as it
+        # plays if nothing is typed: position, frames (nil: from there on), and
+        # whole notes per frame at +rate+ of each stretch of one tempo, as the
+        # Session renders them (Session::TempoChanges#tempo_cell).  +step+ is
+        # the tempo now, read for tempo cell +cell+ in +segment+ of the map; it
+        # stays for a tempo that follows something, which can't be read ahead.
+        def tempo_cells(pos, run, step, rate, cell: nil, segment: nil)
+          return yield(pos, nil, step) unless tempo_moves?
+
+          map = @tempo_map
+          size = TempoMap::CELL
+          while true # (not loop do: an imemo each)
+            limit = nil
+            if !map.quiet_after?(pos) && map.varying_at?(pos)
+              seg = map.segment_at(pos)
+              here = run.div(size)
+              unless here == cell && seg.equal?(segment)
+                step = TempoMap.whole_notes_per_second(map.bpm_at(pos)) / rate unless seg.is_a?(TempoMap::Follow)
+                cell = here
+                segment = seg
+              end
+              limit = size - run % size
+            else
+              step = TempoMap.whole_notes_per_second(map.bpm_at(pos)) / rate
+            end
+            if (nb = map.next_break(pos))
+              k = MB::M.max(((nb - pos) / step).ceil, 1)
+              limit = k if limit.nil? || k < limit
+            end
+            yield pos, limit, step
+            return if limit.nil?
+
+            pos = Transport.position_at(pos, limit, step)
+            run += limit
+          end
+        end
+
+        # (see Places: what was played, then what comes)
+        private def each_stretch(a, b)
+          if @bends.rows.empty?
+            row = Bends::Row.new(frame: 0, run: 0, odometer: 0r, pos: @position, step: 0r, tempo: [0, 0r, whole_notes_per_frame(@bends.rate)], meters: @meters, notes: 0r, bars: 0r, paused: false)
+            return yield(a, b || a + 1, @position, 0r, row)
+          end
+
+          known = @bends.to
+          @bends.each(a, b || known) { |from, to, row| yield from, to, row.pos_at(from), row.step, row }
+          return if b && b <= known
+
+          row = @bends.rows.last
+          a = known if a < known
+          b ||= a + 1
+          return yield(a, b, row.pos, row.step, row) unless row.moves?
+
+          run = row.run_at(known)
+          from = known
+          tempo_cells(row.pos_at(known), run, row.step, @bends.rate, cell: (run - 1).div(TempoMap::CELL), segment: @tempo_map&.segment_at(row.pos)) do |pos, frames, step|
+            to = frames.nil? || from + frames > b ? b : from + frames
+            f = from > a ? from : a
+            yield f, to, pos + (f - from) * step, step, row if to > f
+            from = to
+            return if to >= b
+          end
+        end
+
         # The index in @meters of the Meter in effect at +pos+ (a Rational).
         def meter_index(pos)
           i = @meters.length - 1
@@ -366,6 +466,7 @@ module MB
             seg = map.segment_at(pos)
             set_cell_bpm(seg.bpm_at(pos)) unless seg.is_a?(TempoMap::Follow)
           end
+          @jumped = pos > @position ? @position : nil
           @position = pos
           @generation += 1
           self
@@ -453,6 +554,10 @@ module MB
         def to_s
           "Transport(#{@bpm} BPM, bar #{bar} beat #{beat})"
         end
+
+        # Short, since the console prints it after `rewind`: a set's tempo
+        # bends and fills would be pages.
+        def inspect = "#<#{self}>"
       end
     end
   end

@@ -238,8 +238,8 @@ module MB
           warn "at_marker: no marker #{name.inspect} yet; the block runs when one is set#{hint}" unless hint.empty?
         end
         label = "at_marker #{name.inspect}"
-        wait = Session::Markers::Wait.new(session.markers, name, label) { |_m, pos|
-          session.schedule(pos, description: "marker #{name.inspect}", label: label, &block)
+        wait = Session::Markers::Wait.new(session.markers, name, label) { |_m, pos, seq|
+          session.schedule(pos, description: "marker #{name.inspect}", label: label, seq: seq || false, &block)
         }
         session.markers.on(name, wait)
         wait

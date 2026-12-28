@@ -73,11 +73,12 @@ module MB
         attr_writer :build_ahead
 
         # True while track +name+'s synth plays for its keys alone: no clip,
-        # one that was stopped, or a one-shot that is over.
-        def resting?(name)
+        # one that was stopped, or a one-shot that is over (by timeline position
+        # +time+; nil: now).
+        def resting?(name, time = nil)
           return false unless one_synth? && @session.playing_after_queue?(name)
           return true if @session.rest_after_queue(name)
-          @session.keys_on?(name) && @session.clips_over_by?(name, nil)
+          @session.keys_on?(name) && @session.clips_over_by?(name, time)
         end
 
         # The silent clip that resting track +name+, whose clip is +clip+, is

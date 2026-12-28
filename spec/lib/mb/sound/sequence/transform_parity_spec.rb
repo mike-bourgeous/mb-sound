@@ -145,8 +145,8 @@ RSpec.describe('Clip and Kit transform parity', :aggregate_failures) do
   def kit_exempt
     {
       'readers, playback plumbing, and lineage' => %i[
-        align control control_chase control_edges control_horizon controls controls? derivation edge_horizon edges pregenerate event_at event_before event_index events
-        events_for launch_aligned? length lineage looping? param_nodes performed? placed? plays? rederive repeated_loop seed sounding_at source steer_lead steer_units steered? stream
+        align control control_chase control_edges control_horizon controls controls? derivation edge_horizon edges pregenerate event_at event_index events
+        events_for launch_aligned? length lineage looping? param_nodes performed? plays? rederive repeated_loop seed sounding_at source steer_lead steer_units steered? stream
         value value_at values values_known? variations with_controls without_controls fit_controls split_controls controls_clip rhythm
       ],
       'signal nodes of one note stream (a kit plays through a drum machine: tr808(kit), kit.to_clip.gate)' => %i[

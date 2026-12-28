@@ -119,13 +119,15 @@ module MB
       param :gain, -> { (0.0..2.0).at(1.0) }, role: :level, place: [:gain, 0], description: 'Output gain',
         read: -> { @out_gain.is_a?(Complex) ? nil : @out_gain }, write: ->(n) { read_setting { @out_gain = setting_source(n) } }
       param :scan, -> { (0.0..1.0).at(0.0) }, role: :shape, place: { wavetable: :scan, nil => nil }, description: 'Wavetable scan position (0 the first frame, 1 the last)',
-        read: -> { wavetable? ? (@scan || 0.0) : nil }, write: ->(n) { read_setting { @scan = setting_source(n) } }
+        read: -> { wavetable? && @curve_wave.nil? ? (@scan || 0.0) : nil }, write: ->(n) { read_setting { @scan = setting_source(n) } }
       # (a number in the arithmetic #sync and #fm made of the pitch: its map
       # node's amount; each #fm or #log_fm call has an index)
       param :sync_ratio, -> { (0.5..16.0).at(1.0) }, role: :tone, place: [:sync, :ratio], description: "Pitch of the synced wave over its master's",
         read: -> { @sync_ratio.is_a?(GraphNode::MapNode) ? @sync_ratio.amount : nil }, write: ->(n) { turn_amount(@sync_ratio, n) }
       param :index, ->(t, i) { t.fm_index_range(i) }, per: :fm, count: -> { @fm_indexes&.length || 0 }, role: :mod, off: 0.0, place: ->(i) { [:fm, i] },
         description: 'How far the modulator moves the pitch', read: ->(i) { @fm_indexes[i][0].amount }, write: ->(n, i) { turn_amount(@fm_indexes[i][0], n) }
+      # (the points of a curve that is its wave)
+      MB::Sound::Curve::Handles.declare(self, :wave)
 
       # (numbers the kernels read once a block)
       param :amplitude, -> { (0.0..2.0).at(1.0) }, role: :level, place: [:at, 0], deliver: true, description: 'Level (#at)',
@@ -147,7 +149,7 @@ module MB
       option :soft_sync, [false, true], role: :tone, place: NO_PLACE, description: 'Sync turns the wave around instead of restarting it',
         read: -> { @sync_source ? @soft_sync : nil }, write: ->(v) { take_setting { @soft_sync = v } }
       option :scan_wrap, [false, true], role: :shape, place: { wavetable: :scan_wrap, nil => nil }, description: 'Scan past the last frame into the first',
-        read: -> { wavetable? ? @scan_wrap : nil }, write: ->(v) { take_setting { @scan_wrap = v; @plan_wavetables = nil } }
+        read: -> { wavetable? && @curve_wave.nil? ? @scan_wrap : nil }, write: ->(v) { take_setting { @scan_wrap = v; @plan_wavetables = nil } }
 
       # (another kernel, or tables to build: a rebuild)
       option :wave_type, -> { WAVE_TYPES }, role: :shape, tier: :swap, place: NO_PLACE, description: 'Waveform'
@@ -172,6 +174,9 @@ module MB
       # number or choice }; a setting still at the code's number stays as it
       # was written.  Nil for a call that takes none.
       def print_setting_call(c, values)
+        if c.name == :wavetable && @curve_wave && c.args[0].is_a?(MB::Sound::Curve)
+          return c.dup.tap { |d| d.args = [curve_handles.printed(values, :wave), *c.args.drop(1)] }
+        end
         at = setting_places(c) or return nil
         moved = at.select { |n, _| values.key?(n) && !written_setting?(n, values[n]) }
         c = c.dup
@@ -697,6 +702,7 @@ module MB
         @lock_phase = nil
         @table = nil
         @zone_table = nil
+        @curve_wave = nil # (a drawn curve's: GraphNode::CurveWave)
         @scan = nil
         @interpolation = nil
         @scan_wrap = false
@@ -825,7 +831,8 @@ module MB
 
       # Makes a MB::Sound::Wavetable this tone's waveform: +table+ is
       # anything Wavetable.[] accepts (a Wavetable, a library name like
-      # :saw, a sound file, samples) or a Wavetable::KeyMap.  A cycle-mode
+      # :saw, a sound file, samples, a curve you drew: `Curve[0 => 0, 0.2 => 1,
+      # 0.6 => -0.8, 1 => 0]`) or a Wavetable::KeyMap.  A cycle-mode
       # table plays one cycle per period, with +scan+ (0..1, a number or a
       # graph node; a Tone without an amplitude scans 0..1) morphing across
       # its frames; a sample-mode table plays its sound at this tone's pitch
@@ -869,6 +876,13 @@ module MB
       #     t = Wavetable.from_file('sounds/piano_120hz_b2.flac', mode: :sample, root: 120)
       #     play E3.wavetable(t)
       def wavetable(table, scan: nil, interpolation: nil, scan_wrap: false)
+        if table.is_a?(MB::Sound::Curve) && @lfo
+          raise ArgumentError, "An LFO along a curve is #{table.to_ruby || 'curve'}.lfo(1.bar), as drawn; wavetable makes a sound of it, without its DC and leveled"
+        end
+        curve = table if table.is_a?(MB::Sound::Curve) && table.points
+        if curve && !(scan.nil? || scan.is_a?(Numeric))
+          raise ArgumentError, "A curve is one cycle, with nothing to scan (scan: morphs across a table's: wavetable_of(#{curve.inspect}, ...))"
+        end
         table = MB::Sound::Wavetable.for(table)
         tables = table.is_a?(MB::Sound::Wavetable::KeyMap) ? table.tables : [table]
         tables.each { |t| t.interpolation_code(interpolation) } # checks the name
@@ -881,7 +895,8 @@ module MB
         configure do
           @table = table
           @zone_table = nil
-          @scan = fixup_source(scan)
+          @curve_wave = curve && GraphNode::CurveWave.new(curve, sample_rate: @sample_rate, wide: -> { !@fm_indexes.nil? })
+          @scan = @curve_wave || fixup_source(scan)
           @interpolation = interpolation
           @scan_wrap = !!scan_wrap
           @wave_type = :wavetable
@@ -892,8 +907,12 @@ module MB
       # The table (a Wavetable or Wavetable::KeyMap) of a #wavetable tone,
       # or nil.
       def table
-        @table
+        @curve_wave ? @curve_wave.whole : @table
       end
+
+      # The points of the curve that is this tone's wave (Curve::Handles), or
+      # nil (none, or another tone's: a unison's copies follow the first).
+      def curve_handles = (@curve_wave.handles unless @curve_wave.nil? || @curve_wave.shared)
 
       # The scan input of a #wavetable tone (nil, a number, or a node).
       def scan
@@ -1480,6 +1499,7 @@ module MB
       # GraphNode::SampleRateHelper), at any time.
       def sample_rate=(sample_rate)
         super
+        @curve_wave&.sample_rate = sample_rate
         @advance = nil
         @kernel = nil
         Plan.changed(self, structure: false)
@@ -2249,6 +2269,7 @@ module MB
         width = Kernels::Arithmetic.f32(width) if width.is_a?(Numeric)
         pivot = Kernels::Arithmetic.f32(pivot) if pivot.is_a?(Numeric)
         pick_zone(freq) if @table.is_a?(MB::Sound::Wavetable::KeyMap) && (@zone_table.nil? || @reset.nil?)
+        @curve_wave&.table_at(input_at(freq, 0))
         build_buffer(count)
 
         points = reset_points(resets)
@@ -2331,8 +2352,9 @@ module MB
       # frozen and kept per table and sample rate.
       def plan_wavetable(freq)
         pick_zone(freq) if freq && @table.is_a?(MB::Sound::Wavetable::KeyMap) && (@zone_table.nil? || @reset.nil?)
-        table = current_table
+        table = @curve_wave ? @curve_wave.table_at(freq || state.last_freq) : current_table
         cache = (@plan_wavetables ||= {}.compare_by_identity)
+        cache.clear if @curve_wave && cache.length > 1 && !cache.key?(table)
         entry = cache[table]
         if entry.nil? || entry[3] != @sample_rate
           entry = [
@@ -2459,7 +2481,7 @@ module MB
         s[:reset_to] = @reset_to if @reset_to.respond_to?(:sample)
         s[:timeline_jumps] = @lock unless @lock.nil?
         s[:timeline_phase] = @lock_phase unless @lock_phase.nil?
-        s[:scan] = @scan if @scan.respond_to?(:sample)
+        s[:scan] = @scan if @scan.respond_to?(:sample) && @curve_wave.nil? # (it is the tone's own)
         s[:feedback] = @feedback if @feedback.respond_to?(:sample)
         s[:feedback_gain] = @feedback_gain if @feedback && @feedback_gain.respond_to?(:sample)
         s[:gain] = @out_gain if @out_gain.respond_to?(:sample)
@@ -2601,6 +2623,7 @@ module MB
         @upstream_inputs = nil
         @plan_wavetables = nil
         @plan_fast_shapes = nil
+        @scan = @curve_wave = @curve_wave.copy if @curve_wave
         @seed += 1 + index if @seed
         @noise_seed += 1 + index if @noise_seed
         Plan.changed(self)
@@ -2973,6 +2996,7 @@ module MB
       # by #pick_zone).
       def current_table
         return Tone.complex_table(@wave_type) unless wavetable?
+        return @curve_wave.table if @curve_wave
         return @table unless @table.is_a?(MB::Sound::Wavetable::KeyMap)
 
         @zone_table || @table.tables[0]

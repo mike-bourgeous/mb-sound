@@ -493,7 +493,7 @@ module MB
         # value given to #master.
         def master_mode(fade)
           return [:spill, nil] if fade.nil?
-          fade = bars_or_nil(fade)
+          fade = fade_or_nil(fade)
           fade ? [:fade, fade] : [:cut, nil]
         end
 

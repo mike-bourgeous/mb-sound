@@ -62,13 +62,14 @@ module MB
         # Synths whose voices do.  +outside+ counts the new
         # graph's nodes that start fresh though no voice holds them.
         # +fresh+ has the new nodes' own snapshots, for one whose restore
-        # raises (.apply).
+        # raises (.apply).  +lists+ are the voices the +synths+ had then, { Synth
+        # => its #voice_list } (#outgrown?).
         #
         # +voices+ are the Voices of synths whose lanes don't go by number:
         # which of their pairs carry is known only where the swap lands
         # (#landed, which puts them with the others and +lanes+, { new Synth
         # => { old lane => new lane } }, in the Plan it returns).
-        Plan = Data.define(:pairs, :adopts, :unfit, :synths, :stateful, :matched, :uncarried, :left, :changed, :handing, :outside, :old_input, :sleepers, :voices, :lanes, :fresh) do
+        Plan = Data.define(:pairs, :adopts, :unfit, :synths, :stateful, :matched, :uncarried, :left, :changed, :handing, :outside, :old_input, :sleepers, :voices, :lanes, :fresh, :lists) do
           # The Plan as the notes that sound now have it; on the swap frame.
           def landed
             return self if voices.empty?
@@ -91,6 +92,11 @@ module MB
           # uncut, echoes and all.  (Crossfading the graphs whole, the old
           # one faded out without its delay lines, which had moved: a step.)
           def voices_alone? = Carry.counts && !full? && outside == 0 && uncarried == 0 && left == 0 && !handing.empty? && handing.all? { |o, n| o.channel_count == n.channel_count }
+
+          # True if voices joined or left since: which goes on as which has to be
+          # found again.  None does while the swap waits (Session#carry_waits?),
+          # but for one that `undo` called off and `redo!` brings back, some may.
+          def outgrown? = lists.any? { |s, l| !s.voice_list.equal?(l) }
 
           def to_s
             "#{matched}/#{stateful} stateful nodes, #{synths.length} synth#{'s' unless synths.length == 1}" \
@@ -156,7 +162,8 @@ module MB
             if old_sources.all? { |o| o.clip.equal?(first.clip) && pending.(o).equal?(pending.(first)) }
               all.grep(MIDI::ClipSource).each do |x|
                 next if seen[x.__id__]
-                next unless clip.nil? || track_clip?(x, clip) # (a tween the line adds took the melody's clip)
+                next unless clip.nil? || track_clip?(x, clip) # (a clip of the patch's own took the melody's)
+                next if clip.is_a?(Sequence::Kit) && row_of(x) != row_of(first)
                 seen[x.__id__] = true
                 pairs << [first, x]
               end
@@ -196,7 +203,7 @@ module MB
           adopts, pairs = pairs.partition { |_, n| adopt?(n) }
           unfit = adopts.reject { |o, n| fits?(o, n) }
           adopts -= unfit
-          placed = keep_clips(adopts, pairs, all, clip, line)
+          keep_clips(adopts, all, clip, line)
 
           # What voices hold that starts fresh or went (VoiceChanges)
           paired = (pairs + adopts + unfit).filter_map { |o, x| [x.__id__, true] unless shift(o, x) }.to_h
@@ -222,13 +229,13 @@ module MB
           handing, forgiven, changed = changes.settle(inside || [])
 
           matched = (pairs + adopts + unfit).count { |_, x| in_all[x.__id__] && paired[x.__id__] } + forgiven
-          pairs = pairs.reject { |_, n| placed[n.__id__] } unless placed.empty?
           Plan.new(pairs: pairs.freeze, adopts: adopts.freeze, unfit: unfit.freeze, synths: m.synths.freeze, stateful: stateful.length,
                    # (one that a changed setting moves crossfades, as a fresh one)
                    matched: matched,
                    uncarried: rest.count { |x| uncarried?(x) } + unfit.length, left: gone.length, changed: changed, handing: handing.freeze, outside: outside,
                    old_input: old_input, sleepers: sleepers.freeze, voices: m.voices.freeze, lanes: nil,
-                   fresh: (pairs.map(&:last) + m.voices.flat_map(&:copied)).to_h { |x| [x, x.plan_snapshot] }.compare_by_identity)
+                   fresh: (pairs.map(&:last) + m.voices.flat_map(&:copied)).to_h { |x| [x, x.plan_snapshot] }.compare_by_identity,
+                   lists: m.synths.flatten(1).to_h { |s| [s, s.voice_list] }.compare_by_identity.freeze)
         end
 
         # Tells the new clip sources of +adopts+ (see Plan) which of them play their
@@ -236,16 +243,10 @@ module MB
         # what runs, never what it says.  +line+ is :clip if the line gave the
         # track its clip (+clip+), and :code if only a new patch, whose track
         # plays on what it plays, a swap included.  Clips the patch makes of its
-        # own (a tween's) are always the new code's, but for one swapped in since
-        # over the same code.  +pairs+ are the pairs whose state is copied, and +all+
-        # the new graph's nodes.
-        #
-        # Returns the ids of those that take no state ({ id => true }): glides
-        # that find their value from the clip's place (Glide#resumes?), whose
-        # clip has other values now, or who start from another.
-        def keep_clips(adopts, pairs, all, clip, line)
-          placed = {}
-          return placed if clip.nil?
+        # own are always the new code's, but for one swapped in since
+        # over the same code.  +all+ are the new graph's nodes.
+        def keep_clips(adopts, all, clip, line)
+          return if clip.nil?
 
           by_source = nil
           adopts.each do |o, n|
@@ -257,23 +258,14 @@ module MB
               next
             end
 
-            by_source ||= readers_by_source(all)
-            readers = by_source[n] || []
-            tween = readers.any? && readers.all? { |x| x.is_a?(Notes::Glide) && x.resumes? }
-            same = !tween || pairs.all? { |a, b| readers.none? { |x| x.equal?(b) } || b.starts_as?(a) }
-            next if !given && line.nil? && same && reads_same?(n.clip, o.written_clip)
+            next if !given && line.nil? && reads_same?(n.clip, o.written_clip)
             root = (n.clip.lineage & track_clips(clip)).first if given
-            next n.keep_clip(:same, root: root) if same && reads_same?(n.clip, o.pending_clip || o.clip)
+            next n.keep_clip(:same, root: root) if reads_same?(n.clip, o.pending_clip || o.clip)
 
-            if tween
-              n.keep_clip(:placed)
-              readers.each { |x| placed[x.__id__] = true }
-            else
-              n.keep_clip(:other, root: root)
-              readers.each { |x| x.notes_moved! if x.is_a?(Notes::Node) }
-            end
+            n.keep_clip(:other, root: root)
+            by_source ||= readers_by_source(all)
+            by_source[n]&.each { |x| x.notes_moved! if x.is_a?(Notes::Node) }
           end
-          placed
         end
 
         # The Notes nodes and Synths of +nodes+ by the source at the root of the
@@ -293,6 +285,13 @@ module MB
           own = track_clips(clip)
           source.clip.lineage.any? { |c| own.any? { |x| x.equal?(c) } }
         end
+
+        # The name of the kit row that clip source +source+ was made for; nil for
+        # the silent row of a drum that only the keys play (Drums.rows_for_keys).
+        # (An armed kit whose grid had one row was rebuilt with a source for
+        # every drum, and all of them took that row's clip: each hit played the
+        # whole kit, 14 dB louder.)
+        def row_of(source) = source.written_clip.lineage.filter_map { |c| Sequence::Kit.row_name(c) }.first
 
         # A track's clip, or its kit's rows.
         def track_clips(clip) = clip.is_a?(Sequence::Kit) ? clip.rows.values : [clip]
@@ -320,7 +319,7 @@ module MB
         # (One that varies by the cycle is another clip each time it is made.)
         def reads_same?(a, b)
           return true if a.equal?(b)
-          a.variations.empty? && b.variations.empty? && a.looping? == b.looping? && a.placed? == b.placed? && a.align == b.align && a.clocking == b.clocking &&
+          a.variations.empty? && b.variations.empty? && a.looping? == b.looping? && a.align == b.align && a.clocking == b.clocking &&
             !a.controls? && !b.controls? && Arrangement::PatchCheck.same_notes?(a, b)
         end
 

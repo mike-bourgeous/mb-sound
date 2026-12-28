@@ -56,10 +56,11 @@ module MB
             end
             return law.to_f
           end
-          return law if law.is_a?(MB::Sound::Curve)
-          if law.is_a?(Symbol) || law.is_a?(String) || law.is_a?(Proc) || law.is_a?(Array)
+          if law.is_a?(MB::Sound::Curve) || law.is_a?(Symbol) || law.is_a?(String) || law.is_a?(Proc) || law.is_a?(Array)
             begin
               return MB::Sound::Curve.from(law)
+            rescue MB::Sound::Curve::Misread
+              raise
             rescue ArgumentError => e
               raise ArgumentError, "tremolo law: is :db, :linear, a blend from 0 (:linear) to 1 (:db), or a Curve (#{e.message})"
             end

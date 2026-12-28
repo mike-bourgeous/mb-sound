@@ -331,6 +331,30 @@ compare :bass
 compare :bass
 ```
 
+And when you typed the line itself again, or put an effect on, was it
+better before?  `compare` with `:before` plays the bass as it was then, in
+the same place of the clip, and again as it is after:
+
+<!-- check: bars=2 -->
+```ruby
+fx :bass, ->(sig) { sig.phaser }
+```
+
+<!-- check: bars=1 -->
+```ruby
+compare :bass, :before
+```
+
+<!-- check: bars=1 -->
+```ruby
+compare :bass, :before
+```
+
+Turn what you like on each: it stays with it.  The louder one often seems
+the better one, so the line says which it is once you have heard both, and
+`match: true` plays them alike while you compare.  The one you hear is the
+one you have; `undo` brings the other one back.
+
 - `revert :bass` gives up your changes for good (`undo` has them back).
 - `update! :bass` makes them the sound's own: what `compare` and `revert`
   go back to from now on.  (A knob that follows a link keeps its old

@@ -72,7 +72,12 @@ module MB
         # A pair of outputs (`-34.db => [-38.db, -12.db]`) is a vertical step
         # (two points at one input, for curves that take steps; Hash keys
         # can't repeat).  +what+ names the method in errors.
-        def self.point_rows(points, more, what)
+        def self.point_rows(points, more, what, interpolation: nil)
+          if points.is_a?(MB::Sound::Curve)
+            raise ArgumentError, "Give #{what} a curve or points, not both" unless more.empty?
+            raise ArgumentError, "#{what}'s interpolation: is for points; a curve says itself how it goes between its own: Curve[..., curve: :through]" unless interpolation.nil? || interpolation == :linear
+            return MB::Sound::Curve::Reading.levels(points, what)
+          end
           rows = points.is_a?(Hash) ? points.to_a : points.to_a
           rows += more.to_a
           rows.flat_map { |p|
@@ -406,7 +411,9 @@ module MB
         # -40.db => -40.db, 0.db => -12.db)`) or an Array of [input, output]
         # or [input, output, shape] (shape for the segment to the next
         # point: :linear, :cubic, or a Curve name such as :smooth, a Curve,
-        # or a Proc on 0..1).  +interpolation+ is
+        # or a Proc on 0..1).  Or a drawn curve with levels both ways
+        # (`Curve[-60.db => -60.db, -20.db => -16.db, 0.db => -10.db, curve:
+        # :through]`), with its own shapes.  +interpolation+ is
         # :linear (default) or :cubic (monotone cubics through every point:
         # smooth knees, never overshooting).  Outputs must not decrease.
         # Outside the points the curve continues its end slopes.
@@ -438,7 +445,7 @@ module MB
             raise ArgumentError, 'Give compand points or a block, not both' if points || !more_points.empty?
             Dynamics::Transfer.from_block(over, step: step, &block)
           end
-          rows = curve ? nil : DynamicsMethods.point_rows(points, more_points, 'compand')
+          rows = curve ? nil : DynamicsMethods.point_rows(points, more_points, 'compand', interpolation: interpolation)
 
           cells = EffectSection.new(DynamicsSettings::Compand, :compand, self)
           fixed = {
@@ -449,7 +456,8 @@ module MB
           cells.off(:upward_attack, 'without upward_attack: gain above 1 falls at the attack') if upward_attack.nil?
           values = { makeup: makeup, auto_makeup: auto_makeup, detector: detector, min_gain: min_gain, max_gain: max_gain }
           %i[min_gain max_gain].each { |n| cells.off(n, "without #{n}: the curve alone says how far it goes") if values[n].nil? }
-          if rows then values[:interpolation] = interpolation
+          if points.is_a?(MB::Sound::Curve) then cells.off(:interpolation, 'the curve says how it goes between its points')
+          elsif rows then values[:interpolation] = interpolation
           else cells.off(:interpolation, 'the curve is made of a block or given whole')
           end
 
@@ -457,7 +465,7 @@ module MB
             most = v[:max_gain].nil? ? Float::INFINITY : DynamicsMethods.gain_db(v[:max_gain], 'max_gain')
             least = v[:min_gain].nil? ? -Float::INFINITY : DynamicsMethods.gain_db(v[:min_gain], 'min_gain', zero: true)
             {
-              transfer: curve || Dynamics::Transfer.points(rows, interpolation: v[:interpolation]), detector: v[:detector], makeup: dyn_makeup(v[:makeup]),
+              transfer: curve || Dynamics::Transfer.points(rows, interpolation: v[:interpolation] || :linear), detector: v[:detector], makeup: dyn_makeup(v[:makeup]),
               # (in a track the lower stops at the higher, as one turned there does)
               min_gain: cells.live? ? MB::M.min(least, most) : least, max_gain: most,
               auto_makeup: DynamicsMethods.auto_reference(v[:auto_makeup]),

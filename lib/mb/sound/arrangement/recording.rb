@@ -87,7 +87,7 @@ module MB
           tracks.each_key do |name|
             next if a.key?(name)
             mon = Session::Name.monitor(name)
-            @session.remove(mon, fade: @session.declick_bars) if @session.playing_after_queue?(mon)
+            @session.remove(mon, fade: Session::Fades::DECLICK) if @session.playing_after_queue?(mon)
           end
 
           a.each do |name, arm|
@@ -473,7 +473,7 @@ module MB
           # (armed again without a monitor: the monitor stops, as the arm
           # state now says; before, it played on and the next sync_arms
           # found it monitoring again; ux-notes-2)
-          @session.remove(mon, fade: @session.declick_bars, time: arm_time) if !want && @session.playing_after_queue?(mon)
+          @session.remove(mon, fade: Session::Fades::DECLICK, time: arm_time) if !want && @session.playing_after_queue?(mon)
           [c, wc]
         end
 
@@ -485,7 +485,7 @@ module MB
           return disarm_keys(name, time) if one_synth?
           arm = arms[name]
           mon = Session::Name.monitor(name)
-          @session.remove(mon, fade: @session.declick_bars, time: time) if @session.playing_after_queue?(mon)
+          @session.remove(mon, fade: Session::Fades::DECLICK, time: time) if @session.playing_after_queue?(mon)
           wc = arm&.wired? ? @session.wire_midi(arm.input, nil, time, data: { track: name }) : nil
           arm_event(name, :disarm)
           [@session.change(:disarm, name, time) { |_t| }, wc]

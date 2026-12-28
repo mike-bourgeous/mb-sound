@@ -1502,7 +1502,7 @@ module MB
           entries.each_value do |e|
             next unless seen.include?(e.path) && Name.amount?(e.path)
             e.nodes.each do |m, pname|
-              next unless m.is_a?(GraphNode::MapNode) && pname == :amount
+              next unless m.is_a?(GraphNode::MapNode) && pname == :amount && m.shape.nil?
               k = base_knob(m) or next
               k.cables.each do |cb|
                 next if found.any? { |_, x| x.equal?(cb) }

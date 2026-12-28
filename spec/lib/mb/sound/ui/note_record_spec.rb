@@ -40,6 +40,20 @@ RSpec.describe('UI notes with the sound they are about', :aggregate_failures) do
     fit
   end
 
+  it 'says what program runs, and what played when the prompt opened, not when Enter saved' do
+    @session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
+    seen = ui::NoteLog.capture(nil, session: @session)
+    before = seen[:playing]
+    2.times { MB::Sound::Session.with_context(session: @session) { MB::Sound.bg(:later, 220.hz.sine.at(-20.db)) } }
+    5.times { @session.process_buffer }
+    n = ui::NoteLog.save('a jump in the bar', capture: seen, session: @session)
+    rec = ui::NoteLog.read(n.data)
+    expect(rec[:playing]).to eq(before)
+    expect(rec[:program]).to eq(Shellwords.join([$PROGRAM_NAME, *ARGV]))
+    expect(n.markdown).to include("- **program**: #{rec[:program]}").and include(before.first)
+    expect(n.markdown).not_to include(':later')
+  end
+
   it 'keeps the sound a note is about and the spot it names as a JSON record that reads back' do
     fit = fit_session
     ui::Inspect.target = { track: :lead }.freeze

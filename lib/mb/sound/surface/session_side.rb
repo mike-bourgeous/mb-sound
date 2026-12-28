@@ -45,9 +45,13 @@ module MB
         end
 
         # One page of a DESIGN section (UI::Inspect::Slots::Page) with its
-        # columns as Bindings (nil an empty one).
-        Columns = Data.define(:title, :seat, :voice, :bindings, :detail, :part, :drums, :nth) do
-          def initialize(detail: false, part: nil, drums: [].freeze, **) = super
+        # columns as Bindings (nil an empty one), +encoders+ those of its encoders
+        # where they turn something else (a drawn curve's joints, over its
+        # points; else nil).
+        Columns = Data.define(:title, :seat, :voice, :bindings, :detail, :part, :drums, :nth, :curve, :encoders) do
+          def initialize(detail: false, part: nil, drums: [].freeze, curve: nil, encoders: nil, **) = super
+
+          def whose = voice || part || curve
 
           def empty? = bindings.none?
         end
@@ -90,7 +94,7 @@ module MB
 
         # True while track +name+ is in the set or playing (one the
         # inspector can show).
-        def track?(name) = UI::Inspect.track_names(session).include?(name&.to_sym)
+        def track?(name) = !name.nil? && UI::Inspect.track_names(session).include?(Session::Name[name].symbol)
 
         # { section => [Binding, ...] } of track +track+'s params the
         # inspector shows (UI::Inspect::SECTIONS): those on its pages, in
@@ -251,18 +255,22 @@ module MB
           end
           pages = info.slots.pages.transform_values { |list|
             list.map { |p|
-              Columns.new(title: p.title, seat: p.seat, voice: p.voice, detail: p.detail, part: p.part, drums: p.drums, nth: p.nth, bindings: p.slots.map { |x|
-                next nil unless x
+              bound = ->(slots) {
+                slots.map { |x|
+                  next nil unless x
 
-                (b = by_id[x.id]) ? (b.label == x.label ? b : b.with(label: x.label)) : knob_binding(x)
-              }.freeze)
+                  (b = by_id[x.id]) ? (b.label == x.label ? b : b.with(label: x.label)) : knob_binding(x)
+                }.freeze
+              }
+              Columns.new(title: p.title, seat: p.seat, voice: p.voice, detail: p.detail, part: p.part, drums: p.drums, nth: p.nth, curve: p.curve,
+                          bindings: bound.(p.slots), encoders: p.encoders && bound.(p.encoders))
             }.freeze
           }.freeze
           @pages[track] = pages
           @filter_envs[track] = info.slots.filter_env
           @rows[track] = info.nodes.map { |n| (at = n.columns.each_value.min) && [n.voice || n.part ? :source : n.section, at[0] - 1].freeze }.freeze
           UI::Inspect::SECTIONS.filter_map { |sec|
-            list = (pages[sec] || []).flat_map { |c| c.bindings.compact }.uniq { |b| b.knob || b.entry&.id }
+            list = (pages[sec] || []).flat_map { |c| [*c.bindings, *c.encoders].compact }.uniq { |b| b.knob || b.entry&.id }
             list += fixed[sec].each_with_index.sort_by { |(link, phase, rel, _), i| [link, phase, rel, i] }.map { |(_, _, _, b), _| b }
             [sec, list.freeze] unless list.empty?
           }.to_h
@@ -336,6 +344,7 @@ module MB
         def binding_text(binding)
           if binding.knob
             k = knob_heard(binding.knob) or return nil
+            return Curve::Handles.joint_text(k.latest_value.to_f) if MB::Sound::Curve::Handles.point_of(binding.knob)&.last == :joint
             leaf = (Session::Name[binding.knob].leaf.to_s rescue binding.label)
             v = k.latest_value
             return v.is_a?(Numeric) ? UI::Panes.with_unit(v, UI::Panes.unit_of(k.spec, leaf)) : v&.to_s
@@ -518,6 +527,14 @@ module MB
           code
         end
 
+        # Ends the gestures of knobs +names+, which one hand moved together
+        # (every joint of a curve): a line each, all of them one undo step.
+        def commit_together(names)
+          Session.with_context(session: session) do
+            session.command("turn #{names.length} joints") { names.each { |n| commit(n) } }
+          end
+        end
+
         # True if knob +name+ is a build knob of a track playing now (or
         # queued to): a turn rebuilds it (Arrangement#build_knob_tracks).
         # A track that isn't playing reads the knob at its next build, so
@@ -577,7 +594,7 @@ module MB
         # Not the sound's inner numbers (cells of its nodes: every track's
         # since live knobs M3b), so macro N stays the panel's Nth knob.
         def macro_knob(track, i)
-          t = track.to_sym
+          t = Session::Name[track].symbol
           n = -1
           session.heard_view { session.knobs }.each do |k, knob|
             nm = Session::Name[k]
@@ -683,6 +700,10 @@ module MB
         def end_compare(track, sound)
           run("compare #{track.inspect}") if sound && sound.equal?(container(track)) && sound.comparing.key?(track)
         end
+
+        # Which version of +track+'s sound is heard while two are compared
+        # (Session::Versions), or nil.
+        def version_side(track) = track && session.version_shown(track)&.side
 
         # The Session::Container of track +track+ (every track is one: live
         # knobs M1b), of a bus, or of the master, or nil for none: its COMPARE,

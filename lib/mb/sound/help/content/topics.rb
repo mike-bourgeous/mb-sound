@@ -341,16 +341,24 @@ module MB
         holds the last: `tween([300.hz, 3000.hz], 2.bars)` rises over two
         bars and stays open; `tween([100.hz, 5000.hz, 100.hz], 2.bars)`
         takes 4 bars to come back down.  It starts at its first keyframe
-        when it launches.  `loop: true` repeats it, back to the first value
-        over one more step: `tween([100.hz, 5000.hz], 2.bars, loop: true)`
-        is up and down every 4 bars.  `over:` is the whole length instead:
+        when it launches.  What you write is what plays, and `loop:` says
+        when it starts over: `loop: true` right after the last value (a
+        ramp that jumps back), or after a length, the time left being the
+        way back to the first: `tween([100.hz, 5000.hz], 2.bars, loop:
+        4.bars)` is up and down every 4 bars, `loop: 2.5.bars` is a quick
+        return.  `over:` is the time to the last value instead of a step:
         `tween([300.hz, 3000.hz], over: 8.bars)`.  Or give each value its
         time, as in `turn`: `tween(0 => 300.hz, 8 => 3000.hz, 12 =>
         800.hz)` in bars (or lengths) from the start, or the song's bar
-        numbers, `tween(bar(1) => 300.hz, bar(33) => 3000.hz)`: a launch,
-        a seek, or the line typed again finds the value of its bar.  (A
-        step under way doesn't follow a tempo change, a pause, or a `meter`
-        change yet.)
+        numbers, `tween(bar(1) => 300.hz, bar(33) => 3000.hz)`.  A value
+        may have the shape of the way from it, `8 => [3000.hz, :hold]`, and
+        `4.bars.before => 5000.hz, 4.bars => 200.hz` jumps at bar 4:
+        it arrives at 5000 and goes on from 200.  In bars it
+        follows the song, also when you seek; in seconds (`tween([0, 1],
+        10.seconds)`) it runs by the time played.  A curve
+        drawn in bars is one too: `tween(Curve[0 => 200.hz, 8 => 4000.hz])`.
+        `.clocked(x)` puts it on a clock instead, as it does a clip
+        (`help :clocks`): `tween([0, 1], 8.bars, loop: 16.bars).clocked(:tide)`.
         `curve:` may be a list, one per step, cycling like the steps
         (breakpoint automation, each segment with its own shape: `:hold
         :linear :fast :slow :smooth :sharp`), and so may a glide's `shape:`, one
@@ -366,11 +374,15 @@ module MB
       commands :adsr, :env, :amp_env, :filter_env, :fm_env, :sq80_env, :tween, :bounce_hits
       dsl :smooth, :ease, :derivative, :integral
       note :envelopes, :curves
+      see :curves
       example 'a plucked note' do
         bg :try, 220.hz.saw.at(-12.db).lp4(300 + env([[3000, 0.002], [0, 0.4, 40]])) * env([[1, 0.002], [0, 0.8, 60]])
       end
       example 'a line where only the slid note has no attack' do
         bg :try, seq(D2, D2, ~F2, A1).n8.loop.synth(voices: 1) { |v| v.hz.glide(60.ms, legato: true).saw.at(-10.db).lp4(900) * v.env(0.002, 0.3, 0, 0.02).legato }.until(2.bars)
+      end
+      example 'a sweep on its own clock: up and down every 1.7 seconds, whatever the tempo' do
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar, loop: 2.bars).clocked(1.7.seconds)).until(2.bars)
       end
       example 'a filter that opens over a bar and stays open (a one-shot tween)' do
         bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar)).until(2.bars)
@@ -378,8 +390,14 @@ module MB
       example 'values at their own times: open for a bar, half shut by the next beat' do
         bg :try, 55.hz.saw.at(-16.db).lp4(tween(0 => 200.hz, 1 => 3000.hz, 5.beats => 700.hz)).until(2.bars)
       end
+      example 'a ramp, over again each bar: loop: true starts over at the last value' do
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar, loop: true)).until(2.bars)
+      end
+      example 'a jump in the middle: up to 4000 Hz, on from 300, and back by the end of the loop' do
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween(0 => 200.hz, 2.beats.before => 4000.hz, 2.beats => 300.hz, 3.beats => 1500.hz, loop: 1.bar)).until(2.bars)
+      end
       example 'a curve per step: up fast, hold and drop, then back along :sharp (looping)' do
-        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz, 600.hz], 2.beats, curve: [:fast, :hold, :sharp], loop: true)).until(2.bars)
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz, 600.hz], 2.beats, curve: [:fast, :hold, :sharp], loop: 6.beats)).until(2.bars)
       end
       example 'a glide shape per note: :fast, then :hold, in turn' do
         bg :try, seq(A2, E3, C3, G3).n4.loop.synth(voices: 1) { |v| v.hz.glide(150.ms, shape: [:fast, :hold]).saw.at(-18.db) * v.amp_env }.until(2.bars)
@@ -389,6 +407,107 @@ module MB
       end
       example 'a drifting pitch: a slow LFO summed, with a leak' do
         bg :try, (220 + 0.5.hz.lfo.integral(leak: 1) * 30).tone.triangle.at(-22.db).until(2.bars)
+      end
+    end
+
+    Help.topic :curves, 'Curves', group: :sound do
+      about <<~TEXT
+        A curve is a way from one place to another.  Named ones go from 0
+        to 1: `Curve[:smooth]`, `Curve[:elastic, overshoot: 0.4]`,
+        `Curve[:bounce]`, `Curve[:hold]`, and more (`Curve.names`), with
+        `_in`, `_out`, and `_in_out`.  They shape tweens, glides, fades,
+        knob moves, and signals.
+
+        Draw your own by its points, x to value: `Curve[0 => 0, 0.2 => 1,
+        0.6 => 0.3, 1 => 0]`.  It runs in straight lines from point to
+        point, both numbers read as you typed them, and holds its ends.
+        `curve: :smooth` rounds every stretch, `curve: :through` goes
+        smoothly through your points and never past them, and a shape in a
+        point is for the way from it to the next: `0.2 => [1, :fast]`,
+        `0.6 => [0.3, :hold]`.  Two values make a jump, `0.5 => [1, -1]`
+        (it arrives at 1 and leaves from -1; `[1, -1, :hold]` with a
+        shape); in lengths also `4.bars.before => 1, 4.bars => -1`.
+        Values may be frequencies (even in pitch between points),
+        levels (`-6.db`, even in dB), or octaves.
+
+        `Curve.join(0.3)` is a joint as one number: 0 is held, 0.5 straight,
+        1 smooth through the points.  It goes where a shape goes.
+
+        While a curve plays, each of its points is a knob, counted from 1:
+        `turn :"bass/wave/3", -0.5` its height, `:"bass/wave/3/x"` its place,
+        `:"bass/wave/3/joint"` how it goes on to the next.  In an LFO, `ease`,
+        and `around` the word is `curve`: `:"bass/lfo/curve/2"`.  (Not yet in
+        `tween`: type the line again.)  They save, undo, and take an LFO
+        (`wire`) as any knob.  Points that would pass
+        each other meet halfway.  On a control surface each curve has a page:
+        its heights on the faders, the joints on the encoders above
+        (help :surface).
+
+        What reads a curve says what its x are:
+
+        `tween(way)` plays it once along the song: x are bars, or the
+        lengths or seconds you drew it in.  `loop: true` goes round,
+        `loop: 8.bars` too, back to its first value by then.
+
+        `wob.lfo` goes round again and again: x are seconds, or lengths
+        that follow the song (`Curve[0 => 200.hz, 1.beat => 3000.hz, 1.bar
+        => 200.hz].lfo`).  `wob.lfo(1.bar)` or `wob.lfo(2.hz)` gives it a
+        rate, x from 0 to 1.
+
+        `110.hz.wavetable(wave)` is an oscillator, x one cycle from 0 to 1.
+        It takes out the DC and levels it; one that ends before 1 goes back
+        to its first point, by the last point's shape.
+        `Wavetable[:saw].points(8)` is a wave of the library as a curve of
+        eight points.
+
+        `sig.ease(fold)` puts a signal through one, `aease` where it is a
+        control (an LFO, a knob): exact, not antialiased.  x are the
+        signal's own numbers, and it holds its ends.
+
+        `v.keytrack.around(800.hz, 1.oct, curve: Curve[C2 => -1, C4 => 0,
+        C6 => 0.5])` is key scaling: x are notes, Hz, or octaves from C4.
+
+        `tremolo(1.n8, shape: Curve[...])` draws the level over a cycle, 1
+        full and -1 all the way down.
+
+        `compand(squash)` and `shape_db(squash)` read levels, in dB both
+        ways: `Curve[-60.db => -60.db, -20.db => -16.db, 0.db => -10.db]`.
+
+        A curve in units that its reader has no use for is an error, unless
+        you add `.fit`: `knob(:scrub).aease(Curve[0 => 200.hz, 8.bars =>
+        6000.hz].fit)` plays the sweep by hand, over all of the knob.  In a
+        wave `.fit` stretches the values too, to -1 to 1.
+
+        `curve.at(2.bars)` is its value at a place.  `plot Curve[...]`
+        shows one, and `overlay` several.
+      TEXT
+      dsl :ease, :aease, :around, :tremolo, :wavetable, :compand, :shape_db, :smooth
+      note :curves
+      see :envelopes, :effects, :plots
+      example 'a filter LFO drawn by its points: up fast, down in two steps' do
+        wob = Curve[0 => 200.hz, 0.2 => [3000.hz, :fast], 0.6 => [600.hz, :hold], 1 => 200.hz]
+        bg :try, 55.hz.saw.at(-16.db).lp4(wob.lfo(1.bar), resonance: 0.4).until(2.bars)
+      end
+      example 'a wave drawn by its points, straight, then through them' do
+        points = { 0 => 0, 0.1 => 1, 0.4 => -0.4, 0.6 => 0.7, 0.8 => -1 }
+        bg :try, 55.hz.wavetable(Curve[points]).at(-16.db).until(1.bar).and_then(55.hz.wavetable(Curve[points, curve: :through]).at(-16.db).until(1.bar))
+      end
+      example 'eight points under a hand: design it, or turn them by name' do
+        wave = Curve[0 => 0.1, 0.125 => 0.9, 0.25 => 0.5, 0.375 => 0.7, 0.5 => -0.6, 0.625 => -0.2, 0.75 => -0.9, 0.875 => -0.4]
+        track(:try, seq(A1, A1, A2, A1).n8.loop) { |c| c.synth(voices: 2) { |v| v.hz.wavetable(wave).at(-16.db) * v.amp_env } }
+        bg :try, on: :now
+        turn :"try/wave/3", 0 => 0.5, 1.bar => -0.9
+        turn :"try/wave/2/joint", 0 => 0.5, 1.bar => 1
+      end
+      example 'key scaling: bass notes dark, the top only a little brighter' do
+        keys = seq(A1, A2, A3, A4, A5, A4, A3, A2).n8.loop
+        bg :try, keys.synth(voices: 2) { |v| v.hz.saw.at(-15.db).lp4(v.keytrack.around(1200.hz, 2.oct, curve: Curve[C2 => -1, C4 => 0, C6 => 0.2])) * v.amp_env }.until(2.bars)
+      end
+      example 'a tremolo with a jump in it: a chop, then a swell' do
+        bg :try, 110.hz.saw.at(-16.db).lp4(1500).tremolo(1.n4, depth: 0, law: :linear, shape: Curve[0 => 1, 0.25 => [0.6, -1], 0.5 => -1, 1 => 1], smooth: 3.ms).until(2.bars)
+      end
+      example 'a wavefolder drawn by its points' do
+        bg :try, 110.hz.sine.at(0.3.hz.lfo.at(0.2..1)).ease(Curve[-1 => 0.1, -0.5 => -0.1, 0 => 0.1, 0.5 => -0.1, 1 => 0.1]).until(2.bars)
       end
     end
 
@@ -424,7 +543,7 @@ module MB
         bg :try, noise.at(0.3).bandpass_series(110, count: 24, width: 20.cents, pan: per_harmonic(0.15.hz.lfo, phase: 0...1, rate: 1..2), normalize: true).at(-12.db).until(4.bars)
       end
       example 'a swept four-pole (one bar up, one bar down: the length is per step)' do
-        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 4000.hz], 1.bar, loop: true), resonance: 0.6).until(2.bars)
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 4000.hz], 1.bar, loop: 2.bars), resonance: 0.6).until(2.bars)
       end
       example 'a gentle 6 dB/octave treble shelf on a one-pole lowpass' do
         bg :try, 110.hz.saw.at(-16.db).lp1(2000).filter(:highshelf1p, cutoff: 4000, gain: 6.db).until(2.bars)
@@ -535,7 +654,7 @@ module MB
         the vowel, so a singer sings another note instead of shrinking.
 
         `tremolo` swings the level along an LFO shape or a drawn cycle
-        (`shape: [[0, 1], [0.25, -1], [1, -1]]`), tempo-synced or in Hz,
+        (`shape: Curve[0 => 1, 0.25 => -1, 1 => -1]`, help :curves), tempo-synced or in Hz,
         with its depth in dB; `stereo_phase: 0.5` makes it an auto-pan.
         `law: 0.3` blends its linear (0) and dB (1) laws, `law: :sqrt` (any
         curve) shapes the gain, `shape: :random` steps to random levels
@@ -1764,10 +1883,25 @@ module MB
 
     Help.topic :schedule, 'Scheduling', group: :time do
       about <<~TEXT
-        Blocks on the Session timeline.  `at_bar`, `after`, `every`, and
-        `at_marker` return a handle: `.cancel` takes the block back
-        (`ticks = every(1) { ... }; ticks.cancel`), `cancel` alone cancels
-        every scheduled block, `scheduled` lists them, and
+        Most commands take a time of their own: `bg :fill, roll, at:
+        bar(8, beat: 4)` is that beat exactly, `in: 2.bars` that long from
+        now, `on: :beat` the next beat.  Without one, a new part starts at
+        the next bar.  A line that acts on what plays (`resume`, `outro`,
+        `swap :x, old => new`, `untrack`) looks at it when it lands, not
+        when you type it; until then it waits in the queue.  A line whose
+        bar has passed is left out.  `undo` and `redo!` take no bar:
+        `at_bar(9) { undo }`.  An `outro` you type also cancels all that
+        waits (blocks, and lines with `at:` or `in:`) where it lands; one
+        in a song or a block doesn't.
+
+        Blocks on the timeline are for several changes at one bar, repeats,
+        and code that looks at that moment.  `at_bar`, `after`, `every`, and
+        `at_marker` print how to stop them: `cancel 2`, by number
+        (`scheduled` lists them), or `undo` right after you typed one.
+        `cancel` alone cancels every scheduled block (`undo` puts back what
+        is still to come), and in code a handle does it (`ticks = every(1)
+        { ... }; ticks.cancel`).  A repeating block that raises three times
+        in a row stops.
         `reset_scheduler` (or `panic`, which also stops the players)
         cancels everything, stops a song form, and replaces a stuck
         scheduler.  `cancel queued: :bass, kind: :stop` takes back a change
@@ -1778,6 +1912,11 @@ module MB
       TEXT
       commands :at_bar, :after, :every, :scheduled, :cancel, :reset_scheduler, :marker, :at_marker
       note :method_modules
+      example 'parts that come and go at their bars' do
+        bg :try, 330.hz.triangle.at(-20.db)
+        bg :try2, 440.hz.triangle.at(-22.db), in: 1.bar
+        outro fade: 1, in: 2.bars
+      end
       example 'a note that answers itself' do
         bg :try, 330.hz.triangle.at(-20.db).until(1.bar)
         after(1) { bg :try2, 440.hz.triangle.at(-22.db).until(1.bar) }
@@ -2085,6 +2224,9 @@ module MB
         Named values that graphs read (`knob(:cut)`) and you turn, with
         ramps, launch points, MIDI learn, snapshots, and crossfades.
 
+        Tab completes knob names, a section at a time: `turn :lead/` and
+        Tab puts in the quotes, `turn :"lead/env/` lists what is in it.
+
         MIDI learn: `learn :cut` (or a parameter, `learn
         :"pad/filter/cutoff"`) binds the next panel control moved on any
         device (a keyboard's knob or slider, a BCF2000 fader, a controller
@@ -2097,7 +2239,8 @@ module MB
         type one to name a controller outright, channels counting from 1:
         `assign :cut, nrpn: 129, channel: 16`), and it wins over the
         sound's own controller (`cc:` in its code, `knob :cut, cc: 74`) and
-        over a device's columns (`help :surface`).  One move turns one
+        over a device's columns (`help :surface`) on every page until
+        `unlearn`.  One move turns one
         thing.  A control without a motor picks the value up (it moves
         nothing until it passes where the value is); a motor fader jumps
         and is moved when another hand turns its value.  A switch learned
@@ -2680,8 +2823,16 @@ module MB
         The front pages have the panel's knobs and the main settings of
         what is inside; every other number is on the pages after them (a
         drum's: hold page 1 and press its key again).
+        A drawn curve in the sound (help :curves) has pages of its own, after
+        its section's front page: WAVE on SOURCE, LFO CURVE on MOD.  The
+        faders are its points' heights; the encoder above one is the way
+        from it to the next point, one turn from held over a straight line
+        to smooth (the last one's goes back to the first).  SHIFT + an
+        encoder turns them all.  The next page (WAVE X) has the points'
+        places on the faders.  Eight points a page; fewer leave the rest
+        dark.
         Lower row: previous and next preset of the shelf, compare (held),
-        audition, revert all, A/B, hold 1 s to save as a new preset
+        audition, revert all, A/B (SHIFT: before and after its last line), hold 1 s to save as a new preset
         (SHIFT: over the loaded one), DIM (SHIFT: motors on or off, in
         every focus).  SHIFT + fader 8 moves the listening level by as much
         as it moves, without its motor; let go of SHIFT and the fader goes
@@ -3051,8 +3202,9 @@ module MB
         replays it exactly; `take.save :tmp, 'a note'` keeps a note in it;
         `take.save_debug :tmp, 'a note'` also keeps what the console
         printed, when each line was typed (`# typed at 12.34 s` into the
-        take), how long it took (`# took 1.84 s`), and the error a line
-        raised (`# raised: ...`), as comments, for debugging;
+        take), how long it took (`# took 1.84 s`), the error a line
+        raised (`# raised: ...`), and each dropout's likely cause
+        (`# dropout at 139.21 s: gc ...`), as comments, for debugging;
         a replay never writes to your library: its `save` lines keep the
         graph in memory for later `preset` lines).  `take.replay(console:
         true)` types the take into a new console on a terminal of its own
@@ -3223,6 +3375,13 @@ module MB
         L.kit.tr909` a kit with each drum's.  A comment says what stays
         inside (a recording, a voice that is one word).
 
+        From a preset on a track to a sound of your own: `ruby :pad,
+        expand: true` prints track `:pad` with its instrument written out,
+        your clip, effects, and level on its line and the values you turned
+        in its code.  Paste it while it plays: a held note goes on, the
+        knobs and cables stay, and every number is yours to change (`undo`
+        brings the preset back).
+
         Generators are entries too: `L.gen.beat.techno(seed: 3, energy:
         knob(:energy))` is the demo songs' evolving beat as a clip (a word
         given keywords builds; `L.gen.beat.techno.()` at the defaults,
@@ -3327,8 +3486,11 @@ module MB
         a big scope (`vis spectrum: true`: a spectrum; `graphical: true`:
         inline images).  With the tiled screen up, a plot shows in a plot
         pane beside the console, at the pane's size (the next plot
-        replaces it; q in it, or `ui.plot false`, closes it).  `node.draw`
-        draws a graph by rank: boxes from the inputs on the left to the node
+        replaces it; q in it, or `ui.plot false`, closes it).  There
+        `plot :bass` (a track's sound) and `plot :"bass/wave"` (a drawn
+        curve or wave in it) follow the track as its knobs turn.
+
+        `node.draw` draws a graph by rank: boxes from the inputs on the left to the node
         on the right, typed wires (audio solid, control dotted, notes
         dashed, feedback double), constants on their inputs.
 
@@ -3770,7 +3932,9 @@ module MB
         wavetable synth's display moves: an oscillator's cycle with its
         pulse width and wavetable scan, a filter's response at the cutoff
         an LFO or envelope moves it to, an LFO's shape with a marker at its
-        phase, an envelope's playhead; an oscillator with no cheap cycle
+        phase, an envelope's playhead, a clip's or softclip's curve with a
+        mark at how hard it is driven, the last seconds of a glide, a
+        drift, or a sample and hold; an oscillator with no cheap cycle
         (FM, sync, noise) shows one period of the voice's output.
 
         A track `design` opens is live all the way in: every number its
@@ -3800,7 +3964,16 @@ module MB
         cables off, and back again (`compare :"lead/filter"` one section,
         `except:` keeps some); `revert :"lead/fenv"` (or `revert :lead`)
         goes back to the definition; `update! :lead` makes your edits the
-        definition.  Saving while you compare keeps your edits.  Every
+        definition (`ruby :lead, expand: true` prints it as code).  Saving
+        while you compare keeps your edits.
+        `compare :lead, :before` plays the sound as it was before you typed
+        its line again, or put an effect on or took it off, in the same
+        place of the clip; again, the one after (B in the inspector, SHIFT +
+        A/B on the control surface).  Turns you make on each stay with it.  It
+        says which one is louder once you have heard both, and `match: true`
+        turns that one down while you compare.  You keep the one you hear:
+        `save` has it, and `undo` brings the other one back.  A sound
+        without edits does the same with a plain `compare :lead`.  Every
         track compares, reverts, and writes this way, designed or not: a kit's, a genre patch's, or a library
         instrument's knobs are its panel (`turn :"drums/kick/decay", 0.4`,
         then `compare :drums`), and its inner numbers are knobs too
@@ -3861,6 +4034,8 @@ module MB
         instead of writing the fit's numbers over them; `tune ..., fresh:
         true` starts from the fit's numbers again (your saved file stays in
         tmp/fits/versions/).  E only reloads the file after you edit it.
+        With a typo in it, or saved by a newer mb-sound, the file is never
+        written over: the command says what is wrong and stops.
         Every save is kept: `save_fit :kick, note: 'darker'` adds why,
         `fit_saves :kick` (Y) lists them newest first, and `restore_fit
         :kick, 2` plays save 2 again, knobs and all, as one undo step.

@@ -150,7 +150,7 @@ module MB::Sound
     # Pan paths: each ball rolls across the field over its own time, from
     # its launch like the ball itself (align: :launch; a timeline-aligned
     # tween would start wherever the timeline is in its loop)
-    roll = ->(length, from, to) { tween([from, to], length, curve: :sine, align: :launch, loop: true) }
+    roll = ->(length, from, to) { tween([from, to], length, curve: :sine, align: :launch, loop: length * 2) }
 
     master { |mix|
       mix = mix.reverb(:room, wet: -21.1.db) if room
@@ -159,7 +159,7 @@ module MB::Sound
 
     # 1. Drop
     bg :kick, ball(:kick, hits.(2.bars, DROP_DECAY, count: 18, elasticity: 0.78, note: C2), level: 0.9), fade: 0
-    at_bar(3) { bg :ping, ball(:ping, hits.(4.bars, DROP_DECAY, count: 20, elasticity: 0.82, note: E5), level: 0.35, pan: roll.(4.bars, -0.8, 0.8)), fade: 0 }
+    bg :ping, ball(:ping, hits.(4.bars, DROP_DECAY, count: 20, elasticity: 0.82, note: E5), level: 0.35, pan: roll.(4.bars, -0.8, 0.8)), fade: 0, at: bar(3)
 
     # 2. Juggling
     at_bar(9) do
@@ -194,7 +194,7 @@ module MB::Sound
       bg :kick, ball(:kick, long, level: 0.9), fade: 0
       bg :ping, ball(:ping, hits.(6.bars, SETTLE_DECAY, count: 40, elasticity: 0.88, note: E5), level: 0.3, pan: roll.(6.bars, -0.8, 0.8)), fade: 0
     end
-    at_bar(39) { outro fade: 1 }
+    outro fade: 1, at: bar(39)
   end
 
   if main_script?(__FILE__)

@@ -60,26 +60,13 @@ module MB
       # list follows a clip of one note per step wherever it is launched
       # or seeked; the note-ons after it take the curves after that one.
       #
-      # +resume+ (false by default; true for tweens, see
-      # Sequence::Clip#tween) makes the glide pick up where it would be
-      # after a content jump (a Session launch or seek partway through a
-      # clip): a chased note that the source knows the previous note of
-      # (MIDI::Source::Chase#previous, from clips) glides from that note,
-      # already Chase#elapsed into the glide, as if the clip had played up
-      # to the jump.  Otherwise chased notes jump (see above).
-      #
       # +time+ is seconds (a number or length), a graph node of seconds
       # (read on the note-on's sample), :length (each note's own length:
-      # its MIDI::Event#length_hint, as clips give them; tweens with
-      # uneven steps), or :gm: CC 5 (Notes#portamento_time,
+      # its MIDI::Event#length_hint, as clips give them), or :gm: CC 5 (Notes#portamento_time,
       # 2 ms..5 s) with CC 65 (portamento on/off, off by default as in GM2)
       # deciding whether notes glide; CC 84 glides regardless of CC 65.
       class Glide < Number
         include Touches
-
-        # How close (in samples) a resumed glide's note start may be to a
-        # sample to count as on it (see #resume_position).
-        RESUME_SNAP = 1e-6
 
         # The glide time as given (seconds, a node, or :gm).
         attr_reader :time
@@ -137,13 +124,12 @@ module MB
         option :shape, -> { MB::Sound::Curve::NAMES.keys }, role: :shape, tier: :swap, description: 'The curve a glide follows', read: -> { nil }
         exempt :cycles, "goes with the shape's tables: a swap once shape is"
         exempt :from, 'where the first note comes from: used up by it'
-        exempt :resume, :marks, 'how the library wires it, not a setting'
-        settings :@time, :@seconds, :@gm, :@lengths, :@overshoot, :@overshoot_k, :@resume, :@from, :@from_number
+        exempt :marks, 'how the library wires it, not a setting'
+        settings :@time, :@seconds, :@gm, :@lengths, :@overshoot, :@overshoot_k, :@from
 
-        def initialize(stream, time:, legato: false, from: nil, overshoot: nil, shape: nil, cycles: nil, resume: false, notes: nil, sample_rate: 48000, marks: false)
+        def initialize(stream, time:, legato: false, from: nil, overshoot: nil, shape: nil, cycles: nil, notes: nil, sample_rate: 48000, marks: false)
           super(stream, notes: notes, sample_rate: sample_rate, marks: marks)
 
-          @resume = !!resume
           @glide_bufs = nil # (reused by #fill; dropouts-2)
 
           @curve = nil
@@ -199,12 +185,11 @@ module MB
           @from = from
           @from_note = nil
           @from_offset = nil
-          @from_number = nil # (+from+ as a note number, for #resume_start)
           if from.is_a?(Interval)
             @from_offset = from.to_semitones.to_f
           elsif !from.nil?
             raise ArgumentError, "Glide start must be a Pitch, a note number, or an Interval (got #{from.inspect})" unless from.is_a?(Numeric) || from.is_a?(MB::Sound::Pitch)
-            @number = @from_note = @from_number = number_of(from)
+            @number = @from_note = number_of(from)
           end
 
           @value = @number
@@ -217,15 +202,6 @@ module MB
           @start = nil
           @length = nil
           @node_type_name = "Notes Glide#{' (legato)' if @legato}#{" #{@curves ? @curves.join(', ') : @curve}" if @curve}"
-        end
-
-        # True for one that finds its place in a glide from its clip's place
-        # (a tween's).
-        def resumes? = @resume
-
-        # True if this glide starts where glide +other+ does, and takes as long.
-        def starts_as?(other)
-          %i[@from_number @seconds].all? { |iv| instance_variable_get(iv) == other.instance_variable_get(iv) }
         end
 
         # The current output note number.
@@ -413,47 +389,7 @@ module MB
               @next_curve = (i + 1) % @curves.length
             end
           end
-          resume_item(c)
-        end
-
-        # Resumes the glide in progress at a content jump (see +resume:+ in
-        # the class description), or chases as usual (Node#chase_item).
-        def resume_item(c)
-          start = resume_start(c)
-          return c.starts ? chase_start(c.event) : chase(c.event) unless @resume && start && enabled?
-
-          @from_offset = nil
-          if c.starts
-            # The note-on follows at the same time and glides from +start+
-            @from_note = start
-          else
-            @from_note = nil
-            @had_note = true
-            # (:length: the whole note's, from its start: the time it has
-            # played plus the length left)
-            @hint_seconds = hint_seconds(c.event, c.elapsed)
-            glide_to(marked_number(c.event), start, true)
-            if @gliding
-              @position = resume_position(c)
-              @gliding = false if @position >= @length
-            end
-          end
-        end
-
-        # Where a resumed glide (Chase +c+) glides from: the previous note,
-        # or +from:+ for the first note of a clip that doesn't loop (a
-        # non-looping tween's first step, which glides from its first
-        # keyframe; Chase#index 0 with no previous note).  Before
-        # fix-bus-tween-1 that chase had no start, so it jumped to the
-        # step's target: `tween([0, 1], 4.bars, loop: false)` seeked, or
-        # woken in a bus chain, at bar 2 held 1 instead of 0.25.  Nil if
-        # neither is known.
-        def resume_start(c)
-          if c.previous
-            marked_number(c.previous)
-          elsif c.index == 0
-            @from_number
-          end
+          super
         end
 
         def other(event)
@@ -468,23 +404,6 @@ module MB
             when 121 then @gm_on = false if @gm # RP-15 resets portamento
             end
           end
-        end
-
-        # The samples a resumed glide (Chase +c+) has played on the chase's
-        # sample: from the sample its note-on would have landed on (the
-        # floor of its stream time, as #items places events) to the
-        # chase's, so it ends on the same sample as a glide that played
-        # from its note-on (tween-curves-1: SessionFuzz seed 293, 174 BPM,
-        # a :hold step launched mid-step jumped a sample apart from the
-        # uninterrupted run; the rounded elapsed time was off by one where
-        # steps start between samples).
-        # (Chase#elapsed comes from the tempo in Float seconds: the note's
-        # start snaps to a sample within RESUME_SNAP of one, so 26400 plus
-        # 4e-12 samples counts as 26400)
-        def resume_position(c)
-          chase = c.time.to_r * @sample_rate
-          start = chase - c.elapsed.to_r * @sample_rate
-          chase.floor - (start + RESUME_SNAP).floor
         end
 
         # With a list of curves: the curve of the glide starting now (a
@@ -515,9 +434,8 @@ module MB
         end
 
         # For time: :length, the seconds of +event+'s length hint (a
-        # Duration at the stream's tempo, or seconds; 0 without one) plus
-        # +elapsed+ seconds.
-        def hint_seconds(event, elapsed = 0)
+        # Duration at the stream's tempo, or seconds; 0 without one).
+        def hint_seconds(event)
           return nil unless @lengths
           hint = event.length_hint
           secs = case hint
@@ -528,7 +446,7 @@ module MB
                  when Numeric then hint
                  else 0
                  end
-          secs + elapsed.to_r
+          secs.to_r
         end
 
         # Moves to note +target+, gliding from +start+ if +glide+ and the

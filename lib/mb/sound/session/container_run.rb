@@ -255,7 +255,10 @@ module MB
             @generation = @holder.generation_here
             return if @timeline.empty?
             pos = @holder.position_here
-            @timeline.each { |n| n.start_at(pos, origin: pos, launch: pos, transport: @holder.session_here.transport) }
+            @timeline.each { |n|
+              from = n.is_a?(Sequence::Tween) && n.timeline_origin || pos # (it began once)
+              n.start_at(pos, origin: from, launch: from, transport: @holder.session_here.transport)
+            }
           end
 
           def at_rate(node, rate)

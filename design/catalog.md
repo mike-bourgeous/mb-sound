@@ -73,9 +73,9 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `decimate/crush_rate/srr(rate, jitter:, seed:, ...)` Sample-rate reduction to rate Hz, aliasing on purpose (GraphNode::Decimator)
 - `crush/bitcrush(bits:, rate:, ...)` A bitcrusher: fewer bits and a lower sample rate (GraphNode::Crusher)
 - `ease/shape_curve(curve, range:, edges:, ...)` Shapes this signal through a tweening curve
-- `aease/ashape_curve(curve, ...)` The plain (exact, aliasing) version of #ease, for control signals
+- `aease/ashape_curve(curve, ...)` The plain (exact) version of #ease, for control signals
 - `shape_db(points, negative:, interpolation:, ...)` Shapes every sample through a transfer curve drawn in dB (DbShaper)
-- `ashape_db(points, ...)` The plain (exact, aliasing) version of #shape_db, for control signals
+- `ashape_db(points, ...)` The plain (exact) version of #shape_db, for control signals
 - `chebyshev(*amounts, ...)` Waveshaping by harmonic amounts (Chebyshev polynomials)
 - `sample_hold/sah(trigger, range:, seed:)` Samples and holds this node at each rising edge of trigger (SampleHold)
 - `torn_woofer/blown_speaker(preset, seed:, only:, ...)` A damaged speaker whose cone motion drives flaps, rub, pops (TornWoofer)
@@ -139,6 +139,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 ### Time, length, and units
 
 - `until/for(length)` Returns a node that plays this node for length, then ends, cutting it off
+- `clocked(clock)` Puts a tween on a clock: tempo, ratio, seconds, or name
 - `and_then(*sources)` Plays sources (other graph nodes) after this node runs out of data
 - `ringdown` Plays this node, then silence forever so effects ring out (Ringdown)
 - `sounding(hold:, fade:)` A gate that is 1 while this node makes sound (GraphNode::Sounding)
@@ -199,6 +200,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `:wavetables` Wavetables and shape morphs: wavetable_of .harmonics
 - `:unison` Unison and supersaws: .unison .swarm
 - `:envelopes` Envelopes and curves: adsr env amp_env filter_env fm_env sq80_env tween bounce_hits
+- `:curves` Curves
 - `:filters` Filters: per_harmonic
 - `:effects` Effects
 - `:dynamics` Dynamics
@@ -226,7 +228,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `:tempo` Tempo, tuning, and the timeline: bpm tempo tap_tempo accel rit meter rewind seek bar transport tuning
 - `:schedule` Scheduling: at_bar after every scheduled cancel reset_scheduler marker at_marker
 - `:key` The session key and modes: key mode modes scale .degrees .snap .lock .key
-- `:clocks` Clocks: loops in seconds, clips at their own tempo: clock clocks gear .clocked .follow
+- `:clocks` Clocks: loops in seconds, clips at their own tempo: clock clocks gear .follow
 - `:at` at: by the type of what you give it
 - `:over` over: a span
 

@@ -34,6 +34,7 @@ module MB
     #     Curve.new { |x| x ** 0.5 }                   # any Proc
     #     Curve[:bounce].reverse                       # bounces before leaving instead
     #     Curve[:back] >> Curve.steps(8)               # one curve after another
+    #     Curve[0 => 0, 0.2 => 1, 1 => 0]              # drawn by its points (Curve::Points)
     #
     # Named curves (NAMES; #kind says which way a curve leans: :in starts
     # slowly, :out arrives gently, :in_out both, :linear neither):
@@ -154,6 +155,62 @@ module MB
       # table (a multiple of the step count for #steps, so jumps fall on
       # cell edges), or nil for the default (CurveShaper::TABLE_CELLS).
       attr_reader :cells
+
+      # Where the curve is drawn: 0 to 1, but for a drawn one's own x
+      # (Points).
+      def domain = PROGRESS
+      PROGRESS = (0.0..1.0).freeze
+      private_constant :PROGRESS
+
+      # The unit of its values (Points#unit), or nil for plain numbers.
+      def unit = nil
+
+      # Its points as typed (Points#points), or nil for a formula.
+      def points = nil
+
+      # The curve over 0 to 1 (Points#progress).
+      def progress = self
+
+      # This curve, to be stretched over what reads it (Points#fit); a named one
+      # always is.
+      def fit = self
+
+      # Its value at +x+, a number or an array of them, and nothing else: the
+      # same whatever was asked before.  Past its ends it has their values, or
+      # with +round+ it starts again, a drawn curve from 0.
+      #
+      #     Curve[0 => 200.hz, 8.bars => 6000.hz].at(2.bars)       # => 468.069...
+      #     Curve[0 => 0, 1.beat => 1].at(5.n8, round: true)       # => 0.5
+      def at(x, round: false)
+        x = Numo::DFloat.cast(x) if x.is_a?(Array)
+        x.is_a?(Numo::NArray) ? map_edges(x, round ? :wrap : :clamp) : map_edges(Numo::DFloat[x.to_f], round ? :wrap : :clamp)[0]
+      end
+
+      # This curve again and again, as an LFO.
+      #
+      # A drawn curve says how long it takes itself, from 0 to its last x:
+      # seconds when they are plain numbers, or lengths (`2.beats`, `1.bar`),
+      # which follow the tempo and are locked to the song's place, as
+      # `1.bar.lfo` is.  It gives the values drawn, in their unit, and jumps
+      # where its last point and its first differ.
+      #
+      # With +rate+ (what any LFO's rate is: `2.hz`, a node of Hz, `1.bar`, or a
+      # length per cycle, `3.seconds`) x is a cycle, 0 to 1, or the whole curve
+      # with #fit.  A named curve needs one.
+      #
+      #     wob = Curve[0 => 200.hz, 0.5 => 3000.hz, 2 => 200.hz, curve: :through]
+      #     play 55.hz.saw.at(-16.db).lp4(wob.lfo)                    # round every 2 seconds
+      #     play 55.hz.saw.at(-16.db).lp4(wob.fit.lfo(1.bar))         # the same, a bar long
+      #     play 55.hz.saw.at(-16.db).lp4(Curve[0 => 200.hz, 1.beat => 3000.hz, 1.bar => 200.hz].lfo)
+      def lfo(rate = nil)
+        own = rate.nil?
+        given = rate
+        curve, rate = Reading.round(self, rate)
+        source = Reading.phase(rate)
+        # (its points turn; where its last x says how long it takes, that one stays)
+        turns = points && [Handles.for(self, round: !own, still: own), ->(c) { Reading.round(c, own ? nil : given)[0] }]
+        GraphNode::CurveShaper.new(source, curve: curve, antialias: false, reading: Reading::Signal.new(curve: curve, input: 0.0..1.0, whole: true), points: turns || false)
+      end
 
       # Returns the curve's value at +x+ (a Float).
       def call(x)
@@ -443,12 +500,12 @@ module MB
       # The curve's #in form on the first half and its #out form on the
       # second, each at half size (Penner's in-out easing).
       def in_out
-        @kind == :in_out ? self : Curve.join(self.in, out, "#{@name}.in_out", :in_out)
+        @kind == :in_out ? self : Curve.halves(self.in, out, "#{@name}.in_out", :in_out)
       end
 
       # The #out form on the first half and the #in form on the second.
       def out_in
-        Curve.join(out, self.in, "#{@name}.out_in", :in_out)
+        Curve.halves(out, self.in, "#{@name}.out_in", :in_out)
       end
 
       # Feeds this curve's output into +other+ (anything Curve.from takes):
@@ -520,6 +577,7 @@ module MB
       def self.key_ruby(key)
         case key
         when Array
+          return (key[1] if key[1].is_a?(String)) if key[0] == :points
           if key.length == 3 && key[0] == :steps && key[2].nil? && key[1].is_a?(Integer)
             return Curve.named(:steps, cycles: key[1]).key == key ? "Curve[:steps, cycles: #{key[1]}]" : nil
           end
@@ -571,7 +629,8 @@ module MB
         { in: :out, out: :in }.fetch(kind, kind)
       end
 
-      # Converts +value+ to a Curve: a Curve, a name (see .named), a Proc
+      # Converts +value+ to a Curve over 0 to 1: a Curve (a drawn one's own
+      # x become 0 to 1: Points#progress), a name (see .named), a Proc
       # (a scalar formula), a number (signed dB, like Envelope's +curve:+),
       # or four numbers (Curve.bezier).  nil stays nil.  +options+ go to
       # named curves.
@@ -580,7 +639,8 @@ module MB
         when nil then nil
         when Curve
           raise ArgumentError, "Options #{options} need a curve name, not a Curve (#{value})" unless options.empty?
-          value
+          return value.progress unless value.unit || value.points && (value.x_unit || value.fit?)
+          Reading.way(value)
         when Symbol, String then named(value, **options)
         when Proc then new(&value)
         when Numeric then db(value)
@@ -588,6 +648,7 @@ module MB
           raise ArgumentError, "A list of curves (#{value.inspect}) goes where one curve per step is taken (tween's curve:), not here" if list?(value)
           raise ArgumentError, "A bezier curve needs four numbers (got #{value.inspect})" unless value.length == 4
           bezier(*value)
+        when Hash then raise ArgumentError, "A curve drawn by its points is Curve[#{RubyValue.kwargs(value) rescue '0 => 0, 1 => 1'}]"
         else
           raise ArgumentError, "Expected a curve name, Curve, Proc, dB number, or bezier values (got #{value.inspect})"
         end
@@ -671,15 +732,47 @@ module MB
           return builder.call(**options).public_send(m[2].to_sym)
         end
 
+        raise ArgumentError, "#{name.inspect} joins the points of a drawn curve by the ones beside them: Curve[0 => 0, 0.2 => 1, 1 => 0, curve: #{name.inspect}]" if Joiner::NAMES.include?(Joiner.named(name))
         raise ArgumentError, "Unknown curve #{name.inspect} (known: #{NAMES.keys.join(', ')}, with _in, _out, _in_out, or _out_in)"
       end
 
       private_class_method :build_named
 
-      # Same as .named, or .from for anything else (e.g. Curve[curve_or_name]).
-      def self.[](value, **options)
-        from(value, **options)
+      # Same as .named, or .from for anything else (e.g. Curve[curve_or_name]);
+      # x => value pairs draw a curve by its points (Curve::Points).
+      #
+      #     Curve[0 => 0, 0.2 => 1, 0.6 => 0.3, 1 => 0]
+      #     Curve[0 => [200.hz, :fast], 0.5 => [4000.hz, :slow], 1 => 200.hz]
+      def self.[](value = NOT_GIVEN, **options)
+        points = value.is_a?(Hash) ? value : options.reject { |k, _| k.is_a?(Symbol) }
+        if points.empty? && !value.is_a?(Hash)
+          raise ArgumentError, 'Curve[] takes a name (Curve[:smooth]) or points (Curve[0 => 0, 0.2 => 1, 1 => 0])' if value.equal?(NOT_GIVEN)
+          return from(value, **options)
+        end
+        raise ArgumentError, "Curve[] takes a name or points, not both (got #{value.inspect} and #{points.inspect})" unless value.equal?(NOT_GIVEN) || value.is_a?(Hash)
+
+        options = options.select { |k, _| k.is_a?(Symbol) } unless value.is_a?(Hash)
+        extra = options.keys - [:curve]
+        raise ArgumentError, "A drawn curve takes curve:, not #{extra.map { |k| "#{k}:" }.join(', ')} (its shape's options go with it: curve: Curve[:elastic, overshoot: 0.4])" unless extra.empty?
+        drawn(points, **options)
       end
+
+      NOT_GIVEN = Object.new.freeze
+      private_constant :NOT_GIVEN
+
+      # The Points through +points+; the last few are kept, so the voices of
+      # a synth share the tables of one written in its block.
+      def self.drawn(points, curve: nil)
+        c = Points.new(points, curve: curve)
+        # (one with a graph document's params prints their names: its own)
+        return c if !c.key[1].is_a?(String) || c.points.flatten(2).any? { |v| GraphNode.build_param?(v) }
+        kept = @drawn.delete(c.key) || c
+        @drawn[c.key] = kept
+        @drawn.shift while @drawn.length > KEPT_CURVES
+        kept
+      end
+      @drawn = {}
+      private_class_method :drawn
 
       # The names .named knows.
       def self.names
@@ -687,9 +780,9 @@ module MB
       end
 
       # Joins +first+ (on 0..0.5) and +second+ (on 0.5..1) at half size.
-      def self.join(first, second, name, kind)
+      def self.halves(first, second, name, kind)
         Curve.new(
-          name, kind: kind, monotonic: first.monotonic? && second.monotonic?, key: [:join, first.key, second.key],
+          name, kind: kind, monotonic: first.monotonic? && second.monotonic?, key: [:halves, first.key, second.key],
           scalar: ->(x) { x < 0.5 ? first.call(x * 2.0) * 0.5 : 0.5 + second.call(x * 2.0 - 1.0) * 0.5 },
           vector: ->(x) {
             y = Numo::DFloat.zeros(x.length)
@@ -723,3 +816,8 @@ module MB
 end
 
 require_relative 'curve/library'
+require_relative 'curve/joiner'
+require_relative 'curve/points'
+require_relative 'curve/handles'
+require_relative 'curve/misread'
+require_relative 'curve/reading'

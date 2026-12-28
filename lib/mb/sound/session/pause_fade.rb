@@ -73,7 +73,7 @@ module MB
 
         # The render thread's loop body: a buffer in the current pause state.
         def render_or_pause
-          if next_pause_state == :paused
+          if next_pause_state == :paused || opening_silence? # (a song file's opening lines: Opening)
             n = buffer_size
             write_output(Array.new(output.channels) { Numo::SFloat.zeros(n) })
           else

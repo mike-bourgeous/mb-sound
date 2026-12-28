@@ -67,7 +67,7 @@ RSpec.describe('MB::Sound::Arrangement#untrack', :aggregate_failures) do
       # (1/6 s in: the next beat at 120 BPM is at 0.5 s)
       MB::Sound::Session.with_context(session: s) { MB::Sound.untrack(:pad) }
       40.times { s.process_buffer }
-      expect(s.journal.entries.map(&:to_s)).to include('stop :pad landed 1:2, fading over 0.003 bars to 1:2.01')
+      expect(s.journal.entries.map(&:to_s)).to include('stop :pad landed 1:2, fading over 0.005 s')
       x = out.captured[0]
       rate = 48000
       beat = (0.5 * rate).round

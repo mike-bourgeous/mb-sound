@@ -99,8 +99,8 @@ module MB::Sound
     bass = bass_line.synth(voices: 2) { |v| v.hz.ramp * v.amp_env(0.003, 0.2, 0.6, 0.08) }
     bg :bass, bass.then(&rack(:grit)) * 0.75, fade: 0
 
-    at_bar(4) { turn :"dub/space", 0.7, over: 2 }
-    at_bar(RACK_DEMO_BARS - 1) { outro fade: 1 }
+    turn :"dub/space", 0.7, over: 2, at: bar(4)
+    outro fade: 1, at: bar(RACK_DEMO_BARS - 1)
 
     if show
       puts racks.map { |name, info| "#{name}: #{info}" }

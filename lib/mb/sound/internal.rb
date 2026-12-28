@@ -1,4 +1,5 @@
 require 'fileutils'
+require 'json'
 require 'open3'
 require 'tempfile'
 
@@ -585,6 +586,33 @@ module MB
         path
       ensure
         File.delete(part) if part && File.exist?(part)
+      end
+
+      # Why the file at +path+ can't be read (what its reader, the block
+      # given the path, raises: "line 12: syntax error: ..."), or nil when it
+      # can, or when no file is there.
+      def unreadable(path)
+        return nil unless File.exist?(path)
+        yield path
+        nil
+      rescue StandardError, ScriptError => e
+        e.message.scrub.lines.first.to_s.strip.delete_prefix("#{path}:").strip.sub(/\A(\d+): /, 'line \1: ')
+      end
+
+      # Raises +error+, one line with the file, what is wrong with it, and
+      # what to do (+instead+), when .unreadable says why: whatever writes a
+      # file that may hold his work asks first, so a typo from an edit by
+      # hand, half a file, or one a newer mb-sound saved is never taken for
+      # nothing and written over (fit-keep-1).
+      def readable!(path, instead: 'mend it, rename it, or save under another name', error: ArgumentError, &reader)
+        why = unreadable(path, &reader) or return
+        raise error, "#{path} can't be read, so nothing was written: #{why}; #{instead}"
+      end
+
+      # The Hash the JSON file at +path+ holds; raises for anything else.
+      def json_hash(path)
+        data = JSON.parse(File.read(path))
+        data.is_a?(Hash) ? data : raise(ArgumentError, "expected names and values, got #{data.class}")
       end
 
       # Runs the block, going on where a mount or the user can't do that.
@@ -1271,6 +1299,7 @@ module MB
       # through in all are the same as in one step.  With no block
       # scheduled it lets the audio through in one step, as before.
       def wait_audio(session, seconds)
+        session&.end_opening # (a song file that waits in its opening lines: Session::Opening)
         out = session&.instance_variable_get(:@output)
         if out.respond_to?(:virtual?) && out.virtual? && !out.closed?
           scheduler = session.instance_variable_get(:@scheduler)

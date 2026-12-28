@@ -71,7 +71,7 @@ RSpec.describe("A playing track's line typed again", :aggregate_failures) do
     'an instrument setting' => [line.(riff, s::L.inst.acid), line.(riff, s::L.inst.acid.with(cutoff: 900))],
     "a clip of the block's own" => [line.(riff) { |_| voice.(s.seq(a1, c2).n8.loop) }, line.(riff) { |_| voice.(s.seq(a1, d2).n8.loop) }],
     'a tween where a number was' => [after_voice.() { |x| x.lp4(3000) }, after_voice.() { |x| x.lp4(s.tween([300.hz, 3000.hz], 7.bars)) }],
-    "a looping tween's values" => [after_voice.() { |x| x.lp4(s.tween([300.hz, 3000.hz], 2.bars, loop: true)) }, after_voice.() { |x| x.lp4(s.tween([300.hz, 2000.hz], 1.bars, loop: true)) }],
+    "a looping tween's values" => [after_voice.() { |x| x.lp4(s.tween([300.hz, 3000.hz], 2.bars, loop: 4.bars)) }, after_voice.() { |x| x.lp4(s.tween([300.hz, 2000.hz], 1.bars, loop: 2.bars)) }],
     "an LFO's rate" => [after_voice.() { |x| x * 1.bars.lfo.at(0.2..1) }, after_voice.() { |x| x * 2.bars.lfo.at(0.2..1) }],
     "an LFO's range" => [after_voice.() { |x| x * 1.bars.lfo.at(0.2..1) }, after_voice.() { |x| x * 1.bars.lfo.at(0.5..1) }],
     "a delay's time and feedback" => [after_voice.() { |x| x.delay(0.2, feedback: 0.3) }, after_voice.() { |x| x.delay(0.1, feedback: 0.1) }],
@@ -108,7 +108,7 @@ RSpec.describe("A playing track's line typed again", :aggregate_failures) do
 
   # (a build knob's rebuild makes the block's own clips again as well)
   it "plays a build knob's new number in a tween, and a cue's copy the new line's" do
-    ends = ->(p, name) { p.session.timeline_nodes_of(name).grep(s::MIDI::ClipSource).map { |n| n.clip.events.last.value.round(3) } }
+    ends = ->(p, name) { p.session.timeline_nodes_of(name).grep(s::Sequence::Tween).map { |n| n.curve.rows.last[1].round } }
     tween = ->(hz) { s.track(:x) { |c| voice.(c).lp4(s.tween([300.hz, hz.is_a?(Numeric) ? hz.hz : s::GraphNode.build_value(hz).hz], 4.bars)) } }
     play(2) do |p|
       s.knob(:end, 3000, range: 100..9000)
@@ -117,7 +117,7 @@ RSpec.describe("A playing track's line typed again", :aggregate_failures) do
       p.to(1.2)
       s.turn(:end, 6000)
       p.to(2.5)
-      expect(ends.(p, :x)).to include(Math.log2(6000).round(3))
+      expect(ends.(p, :x)).to eq([6000])
     end
     play(2) do |p|
       tween.(3000)
@@ -125,7 +125,7 @@ RSpec.describe("A playing track's line typed again", :aggregate_failures) do
       p.to(1.2)
       tween.(6000)
       p.to(2.5)
-      expect(ends.(p, s::Session::Name.cue(:x))).to include(Math.log2(6000).round(3))
+      expect(ends.(p, s::Session::Name.cue(:x))).to eq([6000])
     end
   end
 

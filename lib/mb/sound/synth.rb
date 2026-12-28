@@ -1206,9 +1206,9 @@ module MB
 
         tee_branches = g.select { |n| n.is_a?(GraphNode::Tee::Branch) && !upstream[n.__id__] }
 
-        # Knob readers keep their place in the Session's buffer (see
+        # Knob readers and tweens keep their place in the Session's buffer (see
         # GraphNode::Knob::Reader), so they read past skipped stretches
-        knobs = g.select { |n| n.is_a?(GraphNode::Knob::Reader) && !upstream[n.__id__] }
+        knobs = g.select { |n| n.is_a?(GraphNode::Knob::ByFrame) && !upstream[n.__id__] }
         [own, tee_branches, knobs]
       end
 
@@ -1305,7 +1305,7 @@ module MB
             unread.delete(id)
             (voice.added ||= []) << n
             inside = through[id]
-            if !inside && (n.is_a?(GraphNode::Tee::Branch) || n.is_a?(GraphNode::Knob::Reader) || (n.is_a?(Notes::Node) && (inside = lane_reads?(voice, n))))
+            if !inside && (n.is_a?(GraphNode::Tee::Branch) || n.is_a?(GraphNode::Knob::ByFrame) || (n.is_a?(Notes::Node) && (inside = lane_reads?(voice, n))))
               (come ||= []) << n
             end
             upstream(n) { |s|
@@ -1336,7 +1336,7 @@ module MB
           come ||= []
           left = ->(list) { gone ? list.reject { |n| gone[n.__id__] } : list }
           own = left.(own) + come.grep(Notes::Node)
-          voice.boundary = [own, left.(branches) + come.grep(GraphNode::Tee::Branch), left.(knobs) + come.grep(GraphNode::Knob::Reader)]
+          voice.boundary = [own, left.(branches) + come.grep(GraphNode::Tee::Branch), left.(knobs) + come.grep(GraphNode::Knob::ByFrame)]
           # (the list found from it stays, with the change, unless a Tee that
           # others read changed: finding it again took 50 us a lane, a
           # third of the landing at 32 voices)
@@ -1382,7 +1382,7 @@ module MB
           # (the list without readers of a Session's knobs; see #skip_span)
           all = boundary(voice)
           cache = voice.boundary_cache
-          return cache[2] ||= all.reject { |n| n.is_a?(GraphNode::Knob::Reader) && n.knob.session }
+          return cache[2] ||= all.reject { |n| n.is_a?(Sequence::Tween) || (n.is_a?(GraphNode::Knob::Reader) && n.knob.session) }
         end
 
         cache = voice.boundary_cache
@@ -1586,7 +1586,7 @@ module MB
 
           # Notes nodes and knob readers advance without a buffer (also
           # inside fused plans)
-          if (n.is_a?(Notes::Node) || n.is_a?(GraphNode::Knob::Reader) ? n.advance(count) : n.sample(count)).nil?
+          if (n.is_a?(Notes::Node) || n.is_a?(GraphNode::Knob::ByFrame) ? n.advance(count) : n.sample(count)).nil?
             voice.ended!
             return :ended
           end

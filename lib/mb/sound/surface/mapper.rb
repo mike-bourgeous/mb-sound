@@ -154,6 +154,7 @@ module MB
           compare: 'while held, plays the saved sound (the tuned one again on release)',
           audition: 'auditions the track\'s library entry (a track not playing plays, as `design` plays it)', revert_all: 'turns every param back to the saved sound',
           ab: 'switches between the tuned and the saved sound (latched compare)',
+          before: 'switches between the version before the sound\'s last line and the one after',
           save: 'saves the tuned sound as a new preset (a bumped name)', save_over: 'saves the tuned sound over the loaded preset',
           reset: 'turns the encoder\'s param back to the saved value (pushes)',
         }.freeze
@@ -161,7 +162,7 @@ module MB
         # What a focus key's action is called on the panel map and in names
         # (#role): short, in capitals.
         ROLES = {
-          revert: 'REVERT', prev: 'PREV', next: 'NEXT', compare: 'COMPARE', audition: 'AUDITION', revert_all: 'REV ALL', ab: 'A/B',
+          revert: 'REVERT', prev: 'PREV', next: 'NEXT', compare: 'COMPARE', audition: 'AUDITION', revert_all: 'REV ALL', ab: 'A/B', before: 'BEFORE',
           save: 'SAVE', save_over: 'SAVE OVER', reset: 'RESET',
         }.freeze
 
@@ -264,13 +265,15 @@ module MB
         # `ring:`), :set (the set's rings table), :param (the param's own
         # kind, RingStyle.kind), :generic (nothing better), :unbound (no
         # param), :frame (the master column's encoder 8: a level), :mod (a
-        # cable's amount on the MOD page: centered).
+        # cable's amount on the MOD page: centered), :learned (the knob the
+        # encoder is learned to, whatever the page and focus).
         # +b+ and +p+: another page's encoder bindings and Page (see
         # #aligned_ring_kinds).
         def ring_kinds(b = nil, p = page)
           b ||= @lock.synchronize { @bindings[:encoders].dup }
           table = @ring_table&.call || {}
           (1..8).to_h do |n|
+            next [n, learned_ring(@learned[ENCODER_IDS[n]], table)] if learned?(ENCODER_IDS[n])
             # (its empty column in DESIGN keeps the style: an upload less)
             next [n, %i[level frame]] if n == 8 && (@focus.tracks? || !b[n])
 
@@ -299,6 +302,19 @@ module MB
           end
         end
 
+        # The ring of an encoder learned to +knob+: the set's for it, else its
+        # param's own kind, a cutoff's filter read from its path
+        # (:"lead/lp4/cutoff": nothing else says it off its own page).
+        private def learned_ring(knob, table)
+          nm = Session::Name[knob]
+          if (k = table[nm.owner]&.[](nm.leaf))
+            return [k, :set]
+          end
+
+          filter = nm.parts.length > 2 ? nm.parts[-2].sub(/_\d+\z/, '') : nil
+          [@side.ring_kind(knob, filter: filter), :learned]
+        end
+
         # A track focus's ring kinds decided per encoder across its pages
         # (the maintainer, 2026-12-13: "Try to assign encoders such that they
         # don't have to change styles across pages; otherwise generic if
@@ -311,6 +327,7 @@ module MB
 
           per_page = @focus.pages.map { |pg| ring_kinds(track_encoders(pg), pg) }
           (1..8).to_h do |n|
+            next [n, per_page[0][n]] if learned?(ENCODER_IDS[n])
             bound = per_page.map { |k| k[n] }.reject { |_, src| src == :unbound }
             next [n, %i[generic unbound]] if bound.empty?
             next [n, bound.first] if bound.map(&:first).uniq.length == 1
@@ -411,6 +428,7 @@ module MB
           @menu = nil
           @menu_held = {} # (keys pressed in a menu, until released)
           @menu_lock = Mutex.new
+          @learned = {}.freeze
           @place_lock = Mutex.new # (for @page_index, @sub, and @key, one place)
           @shift_at = nil
           @level_from = nil
@@ -448,6 +466,7 @@ module MB
           @taps = []
           @last_state = -Float::INFINITY
           @user_held = {}
+          @together = nil # (knobs that one hand moved together: #turn_joints)
           @message = nil
           @messages = []
           @out = out
@@ -504,7 +523,7 @@ module MB
         def track=(track)
           @fixed_track = !track.nil?
           @fixed_seen = false
-          @track = track&.to_sym
+          @track = track && Session::Name[track].symbol
           enqueue { refresh }
         end
 
@@ -565,8 +584,13 @@ module MB
               if (v = @pending.delete(k))
                 side_preview(k, v)
               end
-              enqueue { commit(k) }
             end
+            if @together && (all = @together & due).length > 1
+              @together = nil
+              due -= all
+              enqueue { commit_together(all) }
+            end
+            due.each { |k| enqueue { commit(k) } }
           end
           follow_faders(now)
           level_let_go(now) if @level_hand
@@ -590,6 +614,7 @@ module MB
           if @focus.tracks? && now - @last_state >= STATE_POLL
             @last_state = now
             enqueue { poll_state }
+            enqueue { refresh(:focus) if learned_changed? } # (:focus: its ring too)
           end
           if !@focus.tracks? && now - @last_diff >= DIFF_POLL
             @last_diff = now
@@ -597,6 +622,7 @@ module MB
             enqueue { follow_track }
             # (a bind's rebuild landed, a new instrument: the pages again)
             enqueue { refresh if @track && @side.respond_to?(:sections_changed?) && @side.sections_changed?(@track) }
+            enqueue { refresh(:focus) if learned_changed? } # (:focus: its ring too)
           end
         end
 
@@ -618,7 +644,7 @@ module MB
 
         # True while DESIGN shows track +name+ (UI::Design.designing?: a
         # rebuild there lands on the next beat).
-        def designing?(name) = !@focus.tracks? && !name.nil? && @track == name.to_sym
+        def designing?(name) = !@focus.tracks? && !name.nil? && @track == Session::Name[name].symbol
 
         # What keyboards' knobs and sliders hold (Controls::Layer#
         # column_lines), for the panel map.
@@ -863,17 +889,36 @@ module MB
         # Gathers the page's params and puts them on the controls (faders
         # jump once; rings follow), then reports the rings' kinds (see
         # #on_rings; +reason+ nil: a page's, for the focus's kind).
-        # Puts the knobs set bindings give controls (#overlay) on their
-        # columns, in place of the page's params.
+        # Puts the knobs set bindings give controls (#overlay: learned, assigned)
+        # on their columns, in place of the page's params.  Such a control is its
+        # knob's alone, on every page and in every focus, until `unlearn`; while
+        # the knob isn't there (its track is gone) the page has it back.
         def overlay!(faders, encoders)
           return unless @overlay
+          learned = {}
           (1..(@focus.tracks? ? 7 : 8)).each do |n| # (a track focus's column 8 stays the master's)
             [[faders, :"fader#{n}"], [encoders, :"encoder#{n}"]].each do |list, id|
-              k = @overlay.call(id) or next
+              k = learned_knob(id) or next
+              learned[id] = k
               list[n] = SessionSide::Binding.new(knob: k, label: "#{Session::Name[k].leaf}=", param: nil)
             end
           end
+          @learned = learned.freeze
         end
+
+        # The knob control +id+ is learned to, if it is there now, or nil.
+        def learned_knob(id) = @overlay.call(id)&.then { |k| k if @side.position(k) }
+
+        # True once a control was learned or let go, or its knob went or came
+        # back, since the page was put up.
+        def learned_changed?
+          return false unless @overlay
+
+          (1..(@focus.tracks? ? 7 : 8)).any? { |n| learned_knob(FADER_IDS[n]) != @learned[FADER_IDS[n]] || learned_knob(ENCODER_IDS[n]) != @learned[ENCODER_IDS[n]] }
+        end
+
+        # True while control +id+ is a knob's own (#overlay!).
+        def learned?(id) = @learned.key?(id)
 
         def refresh(reason = nil)
           return refresh_tracks(reason || :encoders) if @focus.tracks?
@@ -928,7 +973,10 @@ module MB
               return unless move_place(was, [pi, sub], key = page_key(p, sub), lost)
 
               @subs[pi] = lost || key
-              list[sub]&.bindings&.each_with_index { |b, k| faders[k + 1] = encoders[k + 1] = b }
+              if (c = list[sub])
+                c.bindings.each_with_index { |b, k| faders[k + 1] = b }
+                (c.encoders || c.bindings).each_with_index { |b, k| encoders[k + 1] = b }
+              end
             else
               label = ->(k) { Session::Name[k].leaf.to_s }
               p.faders.each { |n, k| faders[n] = SessionSide::Binding.new(knob: k, label: label.(k), param: nil) }
@@ -1160,7 +1208,7 @@ module MB
           @left_off = nil
           (1..7).each do |n|
             fb = faders[n]
-            pos = fb && (watching? && !@latched[@focus.name][n] ? @side.heard_position(fb.label.to_sym) : @side.position(fb.knob))
+            pos = fb && (watching? && !learned?(FADER_IDS[n]) && !@latched[@focus.name][n] ? @side.heard_position(fb.label.to_sym) : @side.position(fb.knob))
             @follower&.cancel(FADER_IDS[n])
             @model.place(FADER_IDS[n], pos || 0.0, jump: true) # (as DESIGN's refresh: Model#place)
             eb = encoders[n]
@@ -1230,6 +1278,7 @@ module MB
         def move(e)
           c = e.control
           n = c.index
+          return turn_joints(e) if c.encoder? && e.shift && joints? && !learned?(c.id)
           # (a fader moved under SHIFT is where the hand left it: #shift_up)
           @shift_at[c.id] = e.value if n != 8 && @shift_at&.key?(c.id)
           if n == 8 && c.encoder? && e.shift
@@ -1248,7 +1297,7 @@ module MB
           # (the page standing in for one that is gone is the one he plays now)
           @lost = nil
           return touch_unbound(b, e.value) unless b.knob
-          if c.fader? && @focus.tracks? && watching? && !@latched[@focus.name][n]
+          if c.fader? && @focus.tracks? && watching? && !learned?(c.id) && !@latched[@focus.name][n]
             # (a watched fader: a grab after a real move latches it out of watch)
             last = @watched_at[n]
             return if last && (e.value - last).abs < GRAB
@@ -1264,14 +1313,39 @@ module MB
             @touched[b.knob] = t
           end
           # (the column's other control on the same param follows: a ring at
-          # once, a motor fader once the encoder is still: #follow_faders)
-          if !@focus.tracks? && !@mod # (a track focus's encoder is another param; MOD's a cable)
+          # once, a motor fader once the encoder is still: #follow_faders).  Not
+          # where the two have params of their own: a learned fader's encoder
+          # (it showed the fader's place, and its own again at the next poll: the
+          # maintainer's flickering rings, 2026-12-27), a track focus's, MOD's
+          # cable, a curve's joint.
+          if @lock.synchronize { (c.fader? ? @bindings[:encoders] : @bindings[:faders])[n] }&.knob == b.knob
             if c.fader?
               @model.set(ENCODER_IDS[n], e.value)
             else
               @lock.synchronize { @follow[n] = [t, e.value] }
             end
           end
+        end
+
+        # True where DESIGN shows a drawn curve's points: the encoders are the
+        # joints between them.
+        public def joints? = !@focus.tracks? && !@mod && !columns_page&.encoders.nil?
+
+        # SHIFT + an encoder on a curve's page: every joint of the page goes where
+        # this one does, in one gesture (one undo step).
+        def turn_joints(e)
+          b = @lock.synchronize { @bindings[:encoders] }.reject { |n, _| learned?(ENCODER_IDS[n]) }
+          list = b.values.filter_map(&:knob)
+          return if list.empty?
+          @lost = nil
+          t = e.time || @clock.call
+          list.each { |k| preview(k, e.value, t) }
+          @lock.synchronize do
+            list.each { |k| @gestures[k] = @touched[k] = t }
+            @together = list
+            @gesture_due = t + GAP if t + GAP < @gesture_due
+          end
+          b.each_key { |n| @model.set(ENCODER_IDS[n], e.value) unless n == e.control.index }
         end
 
         # A move of a param no knob drives yet (SessionSide::Binding#bind):
@@ -1953,7 +2027,7 @@ module MB
           b[:faders].each do |n, x|
             next if settling?(x.knob, now) || @latched[@focus.name][n]
 
-            v = @side.heard_position(x.label.to_sym) or next
+            v = (learned?(FADER_IDS[n]) ? @side.position(x.knob) : @side.heard_position(x.label.to_sym)) or next
             @watched_at[n] = v
             next unless ((@model.value(FADER_IDS[n]) || -1) - v).abs > 0.5 / 1024
 
@@ -2157,13 +2231,15 @@ module MB
 
         # The keys a track's container answers (live knobs M1a; every
         # track's since M1b): REVERT per column and REV ALL (`revert`),
-        # COMPARE held and A/B (`compare`), and SAVE held (WRITE: `update!`,
+        # COMPARE held and A/B (`compare`), BEFORE (`compare :x, :before`), and SAVE held (WRITE: `update!`,
         # the edits become the sound's definition; SHIFT + SAVE still saves
         # over the library entry).  Each a console line, journaled.
-        CONTAINER_ACTIONS = %i[revert reset revert_all compare ab save].freeze
+        CONTAINER_ACTIONS = %i[revert reset revert_all compare ab before save].freeze
 
         # A focus key's action on a designed track (see CONTAINER_ACTIONS).
         def act_container(action, control, track)
+          return refuse(:key, "player #{track} has no name, so no settings of its own to compare, revert, or keep (track :x, ... gives a sound one)") if track.is_a?(Integer)
+
           case action
           when :revert, :reset
             b = @lock.synchronize { (action == :reset ? @bindings[:encoders] : @bindings[:faders])[control.index] }
@@ -2172,6 +2248,7 @@ module MB
           when :revert_all then act_job(action) { said(@side.run("revert #{track.inspect}").to_s); refresh }
           when :compare then start_compare(track)
           when :ab then @compare ? end_compare : start_compare(track, latched: true)
+          when :before then act_job(action) { said(@side.run("compare #{track.inspect}, :before").to_s); refresh }
           when :save then act_job(action) { said(@side.run("update! #{track.inspect}").to_s); refresh }
           end
         end
@@ -2205,19 +2282,43 @@ module MB
         # definition, its live cables off, through `compare` (one path
         # for every track: Session#compare_sound).  With no edits it says
         # so on the pane, as the console does.
+        #
+        # A sound without edits goes to the version before its last line instead
+        # (Session#compare_versions), or back from it: letting go flips again,
+        # where nothing else did.
         def start_compare(track, latched: false)
+          was = version_side(track)
           line = @side.run("compare #{track.inspect}").to_s
           return refuse(:key, line) if line.include?('nothing to compare')
 
+          if (is = version_side(track)) != was
+            @compare = [:version, track, is]
+            say(line)
+            return compare_lights(latched)
+          end
           @compare = [:container, track, (@side.container(track) if @side.respond_to?(:container))]
-          led(:lower3, latched ? :fast : :on) unless @mod # (MOD: LFO 1's key)
-          led(:lower6, :fast) if latched
+          compare_lights(latched)
           say(latched ? "B: #{track} as defined (A/B again: your edits)" : "#{track} as defined while held")
         end
+
+        def compare_lights(latched)
+          led(:lower3, latched ? :fast : :on) unless @mod # (MOD: LFO 1's key)
+          led(:lower6, :fast) if latched
+        end
+
+        # Which version of +track+'s sound is heard while two are compared
+        # (:before or :after), or nil.
+        def version_side(track) = @side.respond_to?(:version_side) ? @side.version_side(track) : nil
 
         def end_compare
           return unless @compare
 
+          if @compare[0] == :version
+            _, track, side = @compare
+            @compare = nil
+            say(@side.run("compare #{track.inspect}, :before").to_s) if version_side(track) == side
+            return poll_diff
+          end
           @side.respond_to?(:end_compare) ? @side.end_compare(*@compare[1..]) : @side.run("compare #{@compare[1].inspect}")
           @compare = nil
           # (back to what they show outside a compare: lit while the track
@@ -2234,6 +2335,14 @@ module MB
           @side.commit(knob)
         rescue StandardError => e
           say_error(knob, e)
+          nil
+        end
+
+        # The end of one gesture of several knobs (#turn_joints).
+        def commit_together(knobs)
+          @side.commit_together(knobs)
+        rescue StandardError => e
+          say_error(knobs.first, e)
           nil
         end
 
@@ -2336,7 +2445,8 @@ module MB
           @focus.keys.each do |id, action|
             next unless DIFF_LIT.include?(action)
 
-            led(id, d.empty? ? :off : :on)
+            # (A/B blinks while the version before is heard)
+            led(id, action == :ab && version_side(@track) == :before ? :fast : d.empty? ? :off : :on)
           end
         end
 

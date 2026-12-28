@@ -143,7 +143,8 @@ module MB
 
       # Turns knob +name+ (see Session::Knobs#turn): to a number (right
       # away with a short glide, or at a launch point: +on:+, +in:+,
-      # +at:+), over +over:+ (bars, a Duration, or a Length) shaped by
+      # +at:+), over +over:+ (bars or beats: it is there on that bar whatever
+      # the tempo does on the way; `10.seconds` takes ten seconds) shaped by
       # +curve:+ (from where it is, or +from:+ a value), or following a node
       # or another knob's name until it is turned again: a number takes the
       # LFO off, and so does `undo`.  Returns the change's journal entry.
@@ -160,6 +161,7 @@ module MB
       #
       #     turn :space, 0 => 0.30, 1.n8 => 0.50, 1.n4 => 0.62
       #     turn :cut, 0 => 400, 1.bar => 3000, 2.bars => 800, curve: :smooth
+      #     turn :cut, 0 => [400, :hold], 1.bar => [3000, :fast], 2.bars => 800   # a shape for the way from a value
       #
       # A track's knobs together, to plain numbers, as one change (one undo
       # step; build knobs rebuild the track once): the track's name and
@@ -273,7 +275,21 @@ module MB
       #     compare :drums                         # a kit's voices and tune
       #     compare :"lead/filter"                 # one section
       #     compare :lead, except: :"lead/cutoff"  # every edit but one
-      def compare(name = nil, *rest, except: nil, **kwargs)
+      #
+      # With +:before+, the sound as it was before its line was typed last, or
+      # its effects changed, in the same place of the clip; again, the one after
+      # (Session::Versions).  Turns made on each stay with it.  So does a plain
+      # `compare` of a sound without edits.  What is heard is what a save has;
+      # `undo` brings the other one back.
+      #
+      # The line it prints says which one is louder, as they were heard; +match:
+      # true+ turns that one down while you compare (+match: false+ ends it).
+      #
+      #     compare :lead, :before                 # and again for the one after
+      #     compare :lead, :before, match: true    # as loud as each other
+      def compare(name = nil, *rest, except: nil, match: nil, **kwargs)
+        before = rest == [:before]
+        rest = [] if before
         name = name.to_sym if name.is_a?(String) && rest.empty? && kwargs.empty?
         unless name.nil? || (name.is_a?(Symbol) && rest.empty? && kwargs.empty?)
           # (analysis's compare is `distance` since live knobs M1a)
@@ -281,7 +297,10 @@ module MB
         end
         name ||= UI::Design.last or raise ArgumentError, 'compare names a sound: compare :lead (a track or a named player)'
         s = Session.current
-        s.meant { s.compare_sound(name, except: except) }
+        raise ArgumentError, "compare #{name.inspect}, :before takes no except:" if before && except
+        raise ArgumentError, "compare: match: is for two versions: compare #{name.inspect}, :before, match: true" if !match.nil? && !before
+        raise ArgumentError, "compare: match: takes true or false (got #{match.inspect})" unless [nil, true, false].include?(match)
+        s.meant { before ? s.compare_versions(name, match: match) : s.compare_sound(name, except: except) }
       end
 
       # REVERT: puts the parameters of +names+ (sounds, sections, or
@@ -586,7 +605,7 @@ module MB
       def knob_entries(label, value)
         return value unless value.is_a?(Array) && value.all?(Session::Changes::Change)
         session = Session.current
-        KnobEntries.new(label, value.map { |c| session.journal[c.seq] })
+        KnobEntries.new(label, value.map { |c| session.move_shown(session.journal[c.seq]) })
       end
 
       # The journal entries of a recall or xfade (an Array), printed as one
@@ -606,7 +625,8 @@ module MB
           when_text = lands.length == 1 ? "#{length == 1 ? 'lands' : 'land'} #{lands.first}" : "land #{lands.first}..#{lands.last}"
           states = map(&:status).uniq
           queued = states == [:queued] ? ' (queued)' : ''
-          "#{@label}: #{length} knob#{'s' unless length == 1} #{when_text}#{queued} (#{names.first(6).join(', ')}#{length > 6 ? ', ...' : ''})"
+          note = filter_map { |e| e.data[:shown_note] }.first
+          "#{@label}: #{length} knob#{'s' unless length == 1} #{when_text}#{queued}#{", #{note}" if note} (#{names.first(6).join(', ')}#{length > 6 ? ', ...' : ''})"
         end
 
         def inspect = "#<#{summary}>"

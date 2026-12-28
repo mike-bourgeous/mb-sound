@@ -226,7 +226,7 @@ module MB
         # default), each calling +update+ with the name when it lands.
         def strip_change(kind, names, at:, fade:, start_time:, &update)
           names = expand_mute_groups(names.flatten)
-          fade = bars_or_nil(fade) if fade
+          fade = fade_or_nil(fade) if fade
           time = start_time ? start_time.to_r : launch_time(at, [], default: nil)
 
           names.map { |n|
@@ -240,7 +240,7 @@ module MB
         # Queues one change to every player's mute or solo flags (subject
         # :strip), calling +update+ when it lands.  Returns the changes.
         def strip_all_change(kind, at:, fade:, start_time:, &update)
-          fade = bars_or_nil(fade) if fade
+          fade = fade_or_nil(fade) if fade
           time = start_time ? start_time.to_r : launch_time(at, [], default: nil)
           [change(kind, :strip, time, data: { fade: fade, all: true }) { |_t| update.call; apply_strip(fade) }]
         end
@@ -288,7 +288,7 @@ module MB
         def apply_strip(fade)
           frame = @landing_frame || @frame
           rate = output.sample_rate.to_f
-          length = fade ? fade_frames(fade, rate) : MB::M.max((Fades::DECLICK_SECONDS * rate).round, 1)
+          length = fade_length(fade, rate)
           Strip.steps.each { |st| __send__(st.name, frame, length) }
         end
 

@@ -172,6 +172,7 @@ module MB
 
       # Tables made by .of, kept to copy (see .of and OF_KEPT).
       @of_made = {}
+      @curve_parts = {} # (see .curve_parts)
       @of_lock = Mutex.new
 
       class << self
@@ -319,8 +320,8 @@ module MB
 
         # A table from +source+: a Wavetable (itself), a Symbol (a named
         # table; see .register and .names), a String, Pathname, or File (a
-        # sound file; see .from_file), or an Array or NArray (samples; see
-        # .from_samples).
+        # sound file; see .from_file), an Array or NArray (samples; see
+        # .from_samples), or a Curve (one cycle; see .from_curve).
         def [](source)
           case source
           when Wavetable
@@ -331,6 +332,8 @@ module MB
             from_file(source)
           when Numo::NArray, Array
             from_samples(source)
+          when Curve
+            from_curve(source)
           else
             return from_file(source.to_s) if defined?(Pathname) && source.is_a?(Pathname)
 
@@ -510,7 +513,8 @@ module MB
       # +build_levels+ false (Sample::Audio#table) leaves a sample table's
       # levels to its first #kernel_spec, which may build only the levels a
       # reach needs (see #kernel_spec's +reach+).
-      def initialize(mode: :cycle, spectra: nil, frames: nil, data: nil, size: nil, complex: false, mips: :default, interpolation: nil, align: false, aligned: false, harmonics: nil, normalize: nil, root: nil, loop: nil, sample_rate: 48000, name: nil, source_info: nil, build_levels: true)
+      # +levels+: a cycle table's levels, made already (Cycle).
+      def initialize(mode: :cycle, spectra: nil, frames: nil, data: nil, size: nil, complex: false, mips: :default, interpolation: nil, align: false, aligned: false, harmonics: nil, normalize: nil, root: nil, loop: nil, sample_rate: 48000, name: nil, source_info: nil, build_levels: true, levels: nil)
         raise ArgumentError, "Unknown wavetable mode #{mode.inspect} (#{MODES.join(', ')})" unless MODES.include?(mode)
         raise ArgumentError, "Unknown normalize #{normalize.inspect} (nil or :loudness)" unless normalize.nil? || normalize == :loudness
         raise ArgumentError, 'Only cycle tables can be normalized by loudness (see KeyMap for samples)' if normalize && mode != :cycle
@@ -544,7 +548,7 @@ module MB
           build_sample(data, root, loop, sample_rate)
         end
 
-        @level_sets = {}
+        @level_sets = levels ? { emphasis?(nil) => [levels.freeze, nil].freeze } : {}
         @level_prefix = {}
         freeze_contents
         level_set(emphasis?(nil)) if build_levels || !partial_levels?
@@ -1315,3 +1319,4 @@ require_relative 'wavetable/key_map'
 require_relative 'wavetable/library'
 require_relative 'wavetable/loudness'
 require_relative 'wavetable/of'
+require_relative 'wavetable/cycle'

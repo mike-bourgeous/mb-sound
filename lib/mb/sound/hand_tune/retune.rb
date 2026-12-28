@@ -70,6 +70,8 @@ module MB
         old_text = File.read(old_path)
         name = (old.name || File.basename(lineage, GraphIO::EXTENSION)).to_sym
         given = FitPatch.declare(params)
+        replay = !!Session.context&.replaying?
+        edited = false # (code instead of edits to the file not loaded yet: they stay beside it)
         if code
           decls = old.declarations.select { |_, p| p.is_a?(Param) }.merge(given)
           text, _sites, missing, skipped = FitPatch.document(code, decls, name: name, description: old.description, match: given.keys)
@@ -78,8 +80,7 @@ module MB
             why = lost.map { |k| skipped[k] ? "#{k} (#{skipped[k]})" : "#{k} (#{RubyValue.to_ruby(given[k].default)} is none of the code's numbers)" }
             raise FitPatch::Error, "retune #{track.inspect}: #{why.join('; ')}: give each new param's number as it is written in the code"
           end
-          # (edits to the file not loaded yet stay beside it)
-          File.rename(lineage, "#{lineage}.unloaded") if File.file?(lineage) && File.read(lineage) != old_text
+          edited = File.file?(lineage) && File.read(lineage) != old_text && !(replay && FitPatch.unreadable(lineage))
         elsif document
           raise ArgumentError, "retune #{track.inspect}, document: takes the whole document (its param lines); give no params beside it" unless params.empty?
           text = document.to_s
@@ -92,6 +93,7 @@ module MB
           end
           Take.record_call_as(:retune, "retune #{track.inspect}, document: #{text.inspect}") { |n| (n.arguments&.arguments || []).length == 1 }
         end
+        FitPatch.readable!(lineage, instead: "mend it, or rename it and #{code || document ? 'retune again' : "`save_fit #{track.inspect}` writes a new one"}")
         FitPatch.check(name, text)
         new_doc = GraphIO.parse(text)
         before = old.declarations
@@ -104,6 +106,7 @@ module MB
           next if Arrangement::TrackKnobs.untouched?(k) || !v.is_a?(Numeric) || after[p].range.nil? || after[p].range.cover?(v)
           h[p] = [v, after[p].default]
         }
+        FitPatch.set_aside(name, lineage) if edited
         path, version, entry = FitPatch.write(name, text, path: lineage)
         pair = Reference.pair(session, track)
         # (the rebuild and the reference's new level: one undo step)

@@ -205,7 +205,7 @@ RSpec.describe(MB::Sound::GraphNode::Tremolo, :aggregate_failures) do
     end
 
     it 'gives the same samples at any buffer size' do
-      mk = -> { 220.hz.tremolo(7.3, shape: [[0, 1], [0.3, -1], [0.7, 0.2], [1, 1]], seam: 0.2, stereo_phase: 0.3, depth: 30.db) }
+      mk = -> { 220.hz.tremolo(7.3, shape: MB::Sound::Curve[0 => 1, 0.3 => -1, 0.7 => 0.2, 1 => 1], seam: 0.2, stereo_phase: 0.3, depth: 30.db) }
       ref = take(mk.(), 9000, 800)
       [367, 1].each do |size|
         got = take(mk.(), 9000, size)
@@ -214,19 +214,19 @@ RSpec.describe(MB::Sound::GraphNode::Tremolo, :aggregate_failures) do
     end
 
     it 'prints and loads as written' do
-      t = 110.hz.saw.trem(1.n8, depth: 6.db, shape: [[0, 1], [0.5, -1], [1, 1]], seam: true, stereo_phase: 0.5)
+      t = 110.hz.saw.trem(1.n8, depth: 6.db, shape: MB::Sound::Curve[0 => 1, 0.5 => -1, 1 => 1], seam: true, stereo_phase: 0.5)
       text = t.to_ruby
       # (aliases record as the method's own name)
-      expect(text).to include('tremolo(1.n8, depth: 6.db, shape: [[0, 1], [0.5, -1], [1, 1]], seam: true, stereo_phase: 0.5)')
+      expect(text).to include('tremolo(1.n8, depth: 6.db, shape: Curve[0 => 1, 0.5 => -1, 1 => 1], seam: true, stereo_phase: 0.5)')
       ref = take(t, 4000)
       MB::Sound.rewind
       expect(take(RecipeHelpers.eval_recipe(text), 4000)).to eq(ref)
 
       # effects-3's settings
       t = 110.hz.saw.trem(1.n8, law: MB::Sound::Curve[:back, overshoot: 0.3], shape: :smooth_random, seed: 2) +
-        110.hz.saw.trem(1.n16, law: 0.3, shape: [[0, -1], [1, 1]], seam: :auto)
+        110.hz.saw.trem(1.n16, law: 0.3, shape: MB::Sound::Curve[0 => -1, 1 => 1], seam: :auto)
       text = t.to_ruby
-      expect(text).to include('law: Curve[:back, overshoot: 0.3], shape: :smooth_random, seed: 2)').and include('law: 0.3, shape: [[0, -1], [1, 1]], seam: :auto)')
+      expect(text).to include('law: Curve[:back, overshoot: 0.3], shape: :smooth_random, seed: 2)').and include('law: 0.3, shape: Curve[0 => -1, 1 => 1], seam: :auto)')
       ref = take(t, 4000)
       MB::Sound.rewind
       expect(take(RecipeHelpers.eval_recipe(text), 4000)).to eq(ref)
@@ -241,14 +241,14 @@ RSpec.describe(MB::Sound::GraphNode::Tremolo, :aggregate_failures) do
 
   describe 'drawn shapes' do
     it 'joins the points with straight lines, in dB with the :db law' do
-      b = take(1.constant.tremolo(1, depth: 24.db, shape: [[0, -1], [1, 1]]), 48000)[0]
+      b = take(1.constant.tremolo(1, depth: 24.db, shape: MB::Sound::Curve[0 => -1, 1 => 1]), 48000)[0]
       expect(db(b[0])).to be_within(1e-4).of(-24)
       expect(db(b[24000])).to be_within(1e-4).of(-12)
       expect(db(b[36000])).to be_within(1e-4).of(-6)
     end
 
     it 'blends the wrap over seam: of a cycle with a straight line (as Sony "blend graph edges" plays a sawtooth)' do
-      b = take(1.constant.tremolo(1, depth: 24.db, shape: [[0, -1], [1, 1]], seam: 0.1), 48000)[0]
+      b = take(1.constant.tremolo(1, depth: 24.db, shape: MB::Sound::Curve[0 => -1, 1 => 1], seam: 0.1), 48000)[0]
       # measured on Sony's render: -1.2 dB at 0.95, -22.8 dB at 0.05, a dB line between
       expect(db(b[45600])).to be_within(1e-3).of(-1.2)
       expect(db(b[2400])).to be_within(1e-3).of(-22.8)
@@ -265,7 +265,7 @@ RSpec.describe(MB::Sound::GraphNode::Tremolo, :aggregate_failures) do
       end
 
       it 'takes out only the jump between the ends, half on each side, keeping the shape\'s lines' do
-        shape = [[0, -1], [0.5, 1], [1, 0]] # ends 0 and -1: a jump of 1 at the wrap
+        shape = MB::Sound::Curve[0 => -1, 0.5 => 1, 1 => 0] # ends 0 and -1: a jump of 1 at the wrap
         { 0.97 => (1 - 0.47 / 0.5) - 0.2, 0.99 => (1 - 0.49 / 0.5) - 0.4, 0.02 => (-1 + 0.04 * 2) + 0.3, 0.04 => (-1 + 0.08 * 2) + 0.1 }.each do |x, want|
           expect(table_at(shape, x, seam: 0.1, mode: :jump)).to be_within(1e-6).of(want), x.to_s
         end
@@ -278,7 +278,7 @@ RSpec.describe(MB::Sound::GraphNode::Tremolo, :aggregate_failures) do
       end
 
       it 'plays a shape whose ends meet as drawn and keeps a trough at the wrap (the straight line cuts it)' do
-        tri = [[0, -1], [0.5, 1], [1, -1]]
+        tri = MB::Sound::Curve[0 => -1, 0.5 => 1, 1 => -1]
         expect(methods.drawn_table(tri, seam: 0.1, mode: :jump).frames).to eq(methods.drawn_table(tri).frames)
         jump = take(1.constant.tremolo(1, depth: 24.db, shape: tri, seam: 0.1, seam_mode: :jump), 48000)[0]
         line = take(1.constant.tremolo(1, depth: 24.db, shape: tri, seam: 0.1), 48000)[0]
@@ -287,7 +287,7 @@ RSpec.describe(MB::Sound::GraphNode::Tremolo, :aggregate_failures) do
       end
 
       it 'agrees with the straight line for a sawtooth (the one shape where the two readings match)' do
-        saw = [[0, -1], [1, 1]]
+        saw = MB::Sound::Curve[0 => -1, 1 => 1]
         a = methods.drawn_table(saw, seam: 0.1, mode: :jump).frames
         b = methods.drawn_table(saw, seam: 0.1).frames
         expect((a - b).abs.max).to be < 1e-6
@@ -295,13 +295,13 @@ RSpec.describe(MB::Sound::GraphNode::Tremolo, :aggregate_failures) do
       end
 
       it 'clamps to the shape range, raises for unknown modes, prints, and gives the same output at any buffer size' do
-        expect(table_at([[0, 0], [0.02, 1], [0.5, -1], [1, 1]], 0.02, seam: 0.1, mode: :jump)).to eq(1) # (1 + 0.3, clamped)
-        expect { 1.constant.tremolo(1, shape: [[0, 1], [1, -1]], seam: 0.1, seam_mode: :smooth) }.to raise_error(ArgumentError, /seam_mode/)
-        t = 110.hz.saw.trem(1.n8, depth: 6.db, shape: [[0, 1], [0.5, -1], [1, 0]], seam: true, seam_mode: :jump)
+        expect(table_at(MB::Sound::Curve[0 => 0, 0.02 => 1, 0.5 => -1, 1 => 1], 0.02, seam: 0.1, mode: :jump)).to eq(1) # (1 + 0.3, clamped)
+        expect { 1.constant.tremolo(1, shape: MB::Sound::Curve[0 => 1, 1 => -1], seam: 0.1, seam_mode: :smooth) }.to raise_error(ArgumentError, /seam_mode/)
+        t = 110.hz.saw.trem(1.n8, depth: 6.db, shape: MB::Sound::Curve[0 => 1, 0.5 => -1, 1 => 0], seam: true, seam_mode: :jump)
         expect(t.to_ruby).to include('seam: true, seam_mode: :jump)')
         loaded = MB::Sound::GraphIO.load(MB::Sound::GraphIO.dump(t))
         expect(take(loaded, 4800)).to eq(take(t, 4800))
-        mk = -> { 220.hz.tremolo(7.3, shape: [[0, 1], [0.3, -1], [0.7, 0.2], [1, -0.6]], seam: 0.2, seam_mode: :jump, depth: 30.db) }
+        mk = -> { 220.hz.tremolo(7.3, shape: MB::Sound::Curve[0 => 1, 0.3 => -1, 0.7 => 0.2, 1 => -0.6], seam: 0.2, seam_mode: :jump, depth: 30.db) }
         ref = take(mk.(), 9600, 800)
         expect(take(mk.(), 9600, 367)).to eq(ref)
         expect(take(mk.(), 9600, 1)).to eq(ref)
@@ -309,28 +309,56 @@ RSpec.describe(MB::Sound::GraphNode::Tremolo, :aggregate_failures) do
     end
 
     it 'evaluates points around the cycle, jumps from either side' do
-      pts = methods.check_points([[0.25, -1], [0.5, 1], [0.5, 0], [0.75, 0]])
+      pts = methods.check_points(MB::Sound::Curve[0.25 => -1, 0.5 => [1, 0], 0.75 => 0])
       expect(methods.drawn_value(pts, 0.375)).to eq(0)
       expect(methods.drawn_value(pts, 0.5)).to eq(0)
       expect(methods.drawn_value(pts, 0.5, side: :left)).to eq(1)
       # wrapping from the last point (0.75, 0) to the first (1.25, -1)
       expect(methods.drawn_value(pts, 1.0)).to eq(-0.5)
       expect(methods.drawn_value(pts, 0.1)).to be_within(1e-12).of(-0.7)
-      expect(methods.drawn_value([[0.3, 0.4].freeze], 0.9)).to eq(0.4)
+      expect(methods.drawn_value(MB::Sound::Curve[0.3 => 0.4], 0.9)).to eq(0.4)
     end
 
     it 'raises for points out of range or out of order' do
-      expect { 1.constant.tremolo(1, shape: [[0, -50], [1, 0]]) }.to raise_error(ArgumentError, /y from -1/)
-      expect { 1.constant.tremolo(1, shape: [[0.5, 0], [0.2, 1]]) }.to raise_error(ArgumentError, /left to right/)
-      expect { 1.constant.tremolo(1, shape: [[0, 0], [2, 1]]) }.to raise_error(ArgumentError, /x from 0 to 1/)
-      expect { 1.constant.tremolo(1, shape: []) }.to raise_error(ArgumentError, /at least one/)
-      expect { 1.constant.tremolo(1, shape: [[0, 1]], seam: 2) }.to raise_error(ArgumentError, /seam/)
+      expect { 1.constant.tremolo(1, shape: MB::Sound::Curve[0 => -50, 1 => 0]) }.to raise_error(ArgumentError, /y from -1/)
+      expect { 1.constant.tremolo(1, shape: MB::Sound::Curve[0 => 0, 2 => 1]) }.to raise_error(ArgumentError, /x from 0 to 1/)
+      expect { 1.constant.tremolo(1, shape: MB::Sound::Curve[0 => -6.db, 1 => 0.db]) }.to raise_error(ArgumentError, /plain numbers/)
+      expect { 1.constant.tremolo(1, shape: MB::Sound::Curve[:bounce]) }.to raise_error(ArgumentError, /drawn by its points/)
+      expect { 1.constant.tremolo(1, shape: MB::Sound::Curve[0 => 1], seam: 2) }.to raise_error(ArgumentError, /seam/)
+    end
+
+    # (documents and takes from before format 53, and what he typed then)
+    it 'reads a shape as rows of points as the curve it is, says so once a line, and saves it as the curve' do
+      rows = [[0, 1], [0.3, -1], [0.3, 0.5], [1, -0.2]]
+      drawn = MB::Sound::Curve[0 => 1, 0.3 => [-1, 0.5], 1 => -0.2]
+      t = nil
+      old = -> { t = 1.constant.trem(3, shape: rows, mix: 0.7) }
+      expect { 2.times { old.() } }.to output(/\A[^\n]*shape: Curve\[0 => 1, 0.3 => \[-1, 0.5\], 1 => -0.2\]\n\z/).to_stderr
+      ref = take(1.constant.trem(3, shape: drawn, mix: 0.7), 4800)
+      expect(take(t, 4800)).to eq(ref)
+      expect(t.to_ruby).to include('shape: Curve[0 => 1, 0.3 => [-1, 0.5], 1 => -0.2]')
+
+      loaded = MB::Sound::GraphIO.load("graph 49\n1.constant.tremolo(3, shape: #{rows.inspect}, mix: 0.7)\n")
+      expect(take(loaded, 4800)).to eq(ref)
+      expect(MB::Sound::GraphIO.dump(loaded)).to include('shape: Curve[0 => 1, 0.3 => [-1, 0.5], 1 => -0.2]').and match(/^graph (5[2-9]|[6-9]\d)/)
+      db = MB::Sound::GraphIO.load("graph 49\n1.constant.tremolo(3, shape: [[0, 1], [0.5, -6.db], [1, -1]])\n")
+      expect(take(db, 4800)).to eq(take(1.constant.tremolo(3, shape: MB::Sound::Curve[0 => 1, 0.5 => 10**(-6 / 20.0), 1 => -1]), 4800))
+      expect { MB::Sound::GraphIO.load("graph 49\n1.constant.tremolo(3, shape: [[0.5, 0], [0.2, 1]])\n") }.to raise_error(MB::Sound::GraphIO::LoadError, /left to right/)
+      expect { 1.constant.trem(3, shape: [1, 2]) }.to raise_error(ArgumentError, /Curve\[0 => 1/)
+    end
+
+    it 'bends its stretches by the curve given for them' do
+      hold = methods.drawn_table(MB::Sound::Curve[0 => 1, 0.25 => -1, 0.5 => 0.5, curve: :hold])
+      expect([0, 0.2, 0.25, 0.4, 0.5].map { |x| hold.frames[0, (x * methods::DRAWN_SIZE).round] }).to eq([1, 1, -1, -1, 0.5])
+      expect(hold.frames[0, methods::DRAWN_SIZE * 3 / 4]).to eq(0.5) # (and back to the first point)
+      last = methods.drawn_table(MB::Sound::Curve[0 => 1, 0.25 => -1, 0.5 => [0.5, :linear], curve: :hold])
+      expect(last.frames[0, methods::DRAWN_SIZE * 3 / 4]).to eq(0.75) # (the last point's own way)
     end
 
     it 'keeps one table per shape and seam' do
-      a = methods.drawn_table([[0, 1], [1, -1]], seam: 0.1)
-      expect(methods.drawn_table([[0, 1.0], [1, -1]], seam: 0.1)).to equal(a)
-      expect(methods.drawn_table([[0, 1], [1, -1]])).not_to equal(a)
+      a = methods.drawn_table(MB::Sound::Curve[0 => 1, 1 => -1], seam: 0.1)
+      expect(methods.drawn_table(MB::Sound::Curve[0 => 1, 1 => -1], seam: 0.1)).to equal(a)
+      expect(methods.drawn_table(MB::Sound::Curve[0 => 1, 1 => -1])).not_to equal(a)
     end
 
     it 'takes seam: :auto, about 3 ms or 0.1 of a cycle where that is shorter, with a knee (effects-3)' do
@@ -344,15 +372,15 @@ RSpec.describe(MB::Sound::GraphNode::Tremolo, :aggregate_failures) do
       expect(methods.auto_seam(3.constant)).to eq(0.1) # (a node rate: no fixed cycle)
       expect(methods.auto_seam(0.01) * methods::DRAWN_SIZE).to eq(2) # (at least two table steps)
       # the ramp at 2 Hz blends its wrap over 3 ms (144 samples) instead of 0.1 of a cycle (24 ms)
-      a = take(1.constant.tremolo(2, depth: 24.db, shape: [[0, -1], [1, 1]], seam: :auto), 24000)[0]
-      b = take(1.constant.tremolo(2, depth: 24.db, shape: [[0, -1], [1, 1]], seam: 0.006), 24000)[0]
+      a = take(1.constant.tremolo(2, depth: 24.db, shape: MB::Sound::Curve[0 => -1, 1 => 1], seam: :auto), 24000)[0]
+      b = take(1.constant.tremolo(2, depth: 24.db, shape: MB::Sound::Curve[0 => -1, 1 => 1], seam: 0.006), 24000)[0]
       expect(a).to eq(b)
       expect(db(a[72])).to be_within(1e-3).of(-24 * (1 - 0.003)) # (the seam's end at x = 0.003: the shape's own value)
       expect(db(a[0])).to be_within(1e-3).of(-12) # (its middle)
     end
 
     it 'takes seam: true as :auto, a Length as that long, and a number as a fraction of a cycle (effects-4)' do
-      ramp = [[0, -1], [1, 1]]
+      ramp = MB::Sound::Curve[0 => -1, 1 => 1]
       mk = ->(rate, seam) { take(1.constant.tremolo(rate, depth: 24.db, shape: ramp, seam: seam), 12000)[0] }
       expect(mk.(2, true)).to eq(mk.(2, :auto))
       expect(mk.(25, true)).to eq(mk.(25, :auto))

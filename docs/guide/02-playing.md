@@ -75,7 +75,8 @@ bpm 128
 ## Levels
 
 Each named sound has a fader: `level :bass, -6.db` turns it down 6 dB,
-`over: 2` glides there over two bars.  `mute :drums` and `unmute :drums`
+`over: 2` glides there over two bars, and arrives on the bar even if the
+tempo changes on the way (`over: 5.seconds` takes five seconds).  `mute :drums` and `unmute :drums`
 silence a part and bring it back; `solo :bass` plays it alone until
 `unsolo :bass`.
 

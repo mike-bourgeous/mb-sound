@@ -31,6 +31,18 @@ RSpec.describe(MB::Sound::Session::Aside, :aggregate_failures) do
 
   let(:ceiling) { MB::Sound::Session::SafetyLimiter::SAFETY_CEILING.to_f }
 
+  # (a gain change with a bar to come splits the buffer: GainChanges)
+  it 'plays on as loud when the master gain lands inside a buffer' do
+    s = session
+    s.add([0.4.constant, 0.4.constant], name: :set, on: :now, fade: 0)
+    play(s, [0.1.constant, 0.1.constant])
+    MB::Sound::Session.with_context(session: s) { MB::Sound.master_gain(0, at: MB::Sound.bar(1, beat: 2)) }
+    w, mix = run(s, 60, 700)
+    expect(mix[0][23_000]).to be_within(1e-6).of(0.2)
+    expect(mix[0][-1]).to eq(0)
+    expect((w[0] - mix[0]).minmax).to all(be_within(1e-6).of(0.1))
+  end
+
   it 'reaches the output past the master, and neither the mix nor a plain tap' do
     s = session
     s.master(on: :now) { |mix| mix * 0.5 }

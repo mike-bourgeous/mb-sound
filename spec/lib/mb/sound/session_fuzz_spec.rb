@@ -116,13 +116,13 @@ RSpec.describe('session fuzzing') do
   # Shrunk songs of fixed finds (omnibus13, omnibus15), kept so they stay fixed
   {
     'an uneven-step tween launched where a step starts between samples (seed 116)' => [
-      :timeline, ['bpm 174'], ['at_bar(1, beat: 2) { bg :x1, tween([300.0, 3000.0, 800.0], [1.beat, 3.beats], loop: true) * 0.0002, on: :now }'], 2,
+      :timeline, ['bpm 174'], ['at_bar(1, beat: 2) { bg :x1, tween([300.0, 3000.0, 800.0], [1.beat, 3.beats], loop: 5.beats) * 0.0002, on: :now }'], 2,
     ],
     # (tween-curves-1: the glide read the step it was leaving along the
     # next step's :hold, and resumed glides started from a rounded Float
     # elapsed time, so a :hold launched mid-step jumped a sample apart)
     'a tween with a curve per step launched mid-step between samples (seed 293)' => [
-      :timeline, ['bpm 174', 'knob :busy, 0.5'], ['at_bar(1, beat: 3) { bg :x1, tween([0.0, 1.0, 0.25, 0.75], [1.beat, 2.beats], curve: [:fast, :hold, :sharp], loop: true) * 0.5, on: :now }'], 1,
+      :timeline, ['bpm 174', 'knob :busy, 0.5'], ['at_bar(1, beat: 3) { bg :x1, tween([0.0, 1.0, 0.25, 0.75], [1.beat, 2.beats], curve: [:fast, :hold, :sharp], loop: 6.beats) * 0.5, on: :now }'], 1,
     ],
     'a tr808 track revived by a scene after ringing out (seed 1194)' => [
       :buffer_size, ['bpm 112'], [
@@ -528,6 +528,17 @@ RSpec.describe('session fuzzing') do
         'at_bar(2, beat: 2) { flow(seed: 98, on: :beat) { generate markov(s1: { s1: 3 }, seed: 56), s1: 2.beats } }',
         'at_bar(3, beat: 2) { after(in: 1/7r) { stop :t2, fade: 0 } }',
       ], 3,
+    ],
+    # (held-twice-1: the rebuilt synth struck a note again that the clip and
+    # the wire both held, for the one frame a Float seek had it land early)
+    'a rebuild one frame before a note that the clip and a wire hold ends (seed 80)' => [
+      :carry, ['bpm 150'], [
+        'track(:t3, q: 1/2r) { |clip| clip.synth(voices: 2) { |v| v.hz.saw * v.amp_env(0.002, 0.05, 0.6, 0.02) } * 0.3 }',
+        'scene :s1, t3: seq(G4.n16, B4.n16, D5.n8).loop',
+        'at_bar(1) { go :s1, on: :now }',
+        'at_bar(1, beat: 4) { wire :t3, seq(C4, E4, G4).n8.loop.stream.transpose(7) }',
+        'at_bar(2) { seek 1, 3.6 }',
+      ], 2,
     ],
   }.each do |name, (relation, header, lines, bars)|
     it "holds #{relation} for #{name}" do

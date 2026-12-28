@@ -321,10 +321,6 @@ module MB
           @loop && @align == :launch
         end
 
-        # True for a clip that plays once with its times on the timeline, not
-        # from where its graph launched (TweenKeys::PlacedClip).
-        def placed? = false
-
         # Returns a copy of this clip that repeats forever.  Pass a +:seed+ to
         # change which probabilistic events play in each cycle.
         #
@@ -1134,23 +1130,9 @@ module MB
           event_at(position.to_r)&.value
         end
 
-        # Returns the Event before the one #event_at returns for +position+
-        # (whole notes): the previous event of the same cycle, the last one
-        # of the cycle before for a loop's first event, or nil (no event, or
-        # the first event of a non-looping clip).
-        def event_before(position)
-          events, idx, cycle = event_place(position)
-          return nil if idx.nil?
-          return events[idx - 1] if idx > 0
-          return nil unless @loop
-
-          events_for(cycle - 1).last
-        end
-
         # The index of the event #event_at returns for +position+ (whole
-        # notes) among its cycle's events (sorted by start), or nil: e.g. a
-        # tween's step, one event per step (tween-curves-1; see
-        # MIDI::Source::Chase#index).
+        # notes) among its cycle's events (sorted by start), or nil: which of
+        # a glide's list of shapes it takes (MIDI::Source::Chase#index).
         def event_index(position)
           event_place(position)[1]
         end
@@ -1300,12 +1282,14 @@ module MB
         # automation for a cutoff, a detune, or a mix.  Each event is a
         # keyframe: the output is the event's value at its start and tweens
         # to the next event's value, arriving as the next event starts (or
-        # after +time+, then holding; a Duration follows the tempo; also
-        # seconds, Lengths, or a node of seconds).  The last value holds,
+        # after +time+, a length, then holding).  It is where the clip is
+        # (Sequence::Tween): a tempo change, a ramp, or a pause in the middle
+        # of a step moves it as it moves the notes, and a clip on a clock
+        # (#clocked) tweens on it.  The last value holds,
         # or with a looping clip tweens back to the first over the last
         # step.  Repeat a value to hold it for a step.  Events starting
         # together count once (the last one).  +overshoot:+ and +cycles:+
-        # go to a named curve.  A Notes::Glide underneath; see also
+        # go to a named curve.  See also
         # MB::Sound.tween.
         #
         # +curve+ may also be a list, one curve per step (tween-curves-1,
@@ -1336,38 +1320,10 @@ module MB
           keys = @events.group_by(&:start).sort_by(&:first).map { |start, es| [start, es.last.value] }
           raise ArgumentError, 'A tween needs at least one value' if keys.empty?
 
-          values, log = Clip.tween_values(keys.map(&:last), log)
-          values = values.map { |v| Math.log2(v) } if log
-
-          # Keyframes as a glide clip: at each start, glide to the next value
-          # (around the loop if looping), from the first value
-          starts = keys.map(&:first)
-          n = starts.length
-          gaps = starts.each_with_index.map { |st, i| i + 1 < n ? starts[i + 1] - st : (@loop ? @length - st + starts[0] : nil) }
-          events = (@loop ? n : [n - 1, 1].max).times.map { |i|
-            target = n == 1 ? values[0] : values[(i + 1) % n]
-            gap = gaps[i] || [@length - starts[i], 1/64r].max
-            Event.new(start: starts[i], length: gap, value: target, velocity: DEFAULT_VELOCITY)
-          }
-          glide_clip = (placed? ? self.class : Clip).new(events, length: @length, loop: @loop, seed: @seed, align: @align)
-
-          notes = glide_clip.notes(transport: transport)
-          if Curve.list?(curve)
-            # One curve per glide event (step i takes entry i, cycling), so
-            # the glide's list turns over with the clip
-            list = Curve.list(curve, overshoot: overshoot, cycles: cycles)
-            shape = events.each_index.map { |i| list[i % list.length] }
-            name = "tween #{list.join(', ')}"
-            overshoot = cycles = nil
-          else
-            shape = curve
-            name = "tween #{Curve.from(curve, **{ overshoot: overshoot, cycles: cycles }.compact)}"
-          end
-          g = Notes::Glide.new(
-            notes.note_stream, time: glide_clip.send(:tween_time, time, transport), from: values[0],
-            shape: shape, overshoot: overshoot, cycles: cycles, resume: true, notes: notes
-          ).named(name)
-          log ? (2 ** g).named("#{name} (octaves)") : g
+          TweenKeys.tween(
+            keys, unit: :whole_notes, ends: (keys[0][0] + @length if @loop), whole: (@length if @clock), curve: curve, overshoot: overshoot, cycles: cycles, log: log,
+            time: time, align: @align, clock: @clock, transport: transport
+          )
         end
 
         # Checks tween +values+ and resolves +log+ (nil: automatic) for
@@ -1638,7 +1594,7 @@ module MB
         # queueing it, so the buffer where it lands only reads: the events
         # and edge tables of the cycles #edges looks back over (the
         # generator's reach), of every unit to the end of the landing
-        # cycle, and those the chase reads (#event_at, #event_before).
+        # cycle, and the one the chase reads (#event_at).
         # +origin+ is where clip position 0 will be on the timeline
         # (Steer.origin; :clocked is not pregenerated), +epoch+ the epoch
         # of the Session it will play in.
@@ -1668,7 +1624,6 @@ module MB
           Generative::Steer.pregenerating(origin, epoch) do
             copy.edges(pos, (copy.send(:cycle_of, pos) + 1) * @length, early: true)
             copy.event_at(pos)
-            copy.event_before(pos)
             made = copy.send(:pregen_results)
           end
           @pregen = made
@@ -1787,51 +1742,6 @@ module MB
           hi = offs.max || offset - 1
           @edge_tables.shift if @edge_tables.length >= 16 * @units
           @edge_tables[key] = EdgeTable.new(cycle: cycle, offset: offset, events: events, ons: ons, offs: offs, lo: lo, hi: hi, base: base)
-        end
-
-        # The glide time for #tween: +time+ as given (a Duration becomes a
-        # tempo-following TempoNode), or by default each event's distance to
-        # the next start, in seconds at the current tempo.
-        def tween_time(time, transport)
-          case time
-          when Duration then TempoNode.new(time, mode: :seconds, transport: transport)
-          when nil
-            gaps = step_gaps
-            raise ArgumentError, 'A tween needs events, or an explicit time' if gaps.empty?
-            if gaps.values.uniq.length == 1
-              TempoNode.new(Duration.new(gaps.values.first), mode: :seconds, transport: transport)
-            else
-              # Each glide event's own length (its gap; MIDI::Event#length_hint),
-              # read with its note-on.  (A clip of gaps read as a second
-              # stream, as before omnibus13, switched to the next gap on
-              # the sample a launch chased the step before it from when the
-              # next step started between that sample and the next: an
-              # uneven tween launched there resumed a 1-beat step as if it
-              # were 3 beats long; SessionFuzz seed 116)
-              :length
-            end
-          else time
-          end
-        end
-
-        # The distance (whole notes) from each distinct event start to the
-        # next one (around the loop for looping clips; the last event's
-        # length otherwise), as a Hash of start => gap.
-        def step_gaps
-          starts = @events.map(&:start).uniq.sort
-          return {} if starts.empty?
-
-          starts.each_with_index.to_h { |st, i|
-            nxt = starts[i + 1]
-            gap = if nxt
-                    nxt - st
-                  elsif @loop
-                    @length - st + starts.first
-                  else
-                    @events.select { |e| e.start == st }.map(&:length).max
-                  end
-            [st, gap]
-          }.select { |_, g| g > 0 }
         end
 
         # Returns a non-looping clip that plays this clip +count+ times in a

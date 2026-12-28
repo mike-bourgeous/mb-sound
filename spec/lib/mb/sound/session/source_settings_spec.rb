@@ -164,6 +164,7 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
     {
       ->(v) { (v.hz.saw * 1.3).softclip(0.4, 0.83) } => ['softclip/threshold', 0.7, 0.2, 'softclip(0.7, 0.83)'],
       ->(v) { v.hz.saw.clip(-0.4, 0.8) } => ['clip/max', 0.5, 0.3, 'clip(-0.4, 0.5)'],
+      ->(v) { v.hz.saw.ease(MB::Sound::Curve[-1 => -0.5, 0 => 0.4, 1 => 0.2]) } => ['ease/in_high', 0.5, 0.7, 'ease(Curve[-1 => -0.5, 0 => 0.4, 1 => 0.2], in: -1.0..0.5)'],
       ->(v) { v.hz.saw.ease(:sine, in: -0.9..0.8, out: -1..1) } => ['ease/in_high', 0.3, 0.5, 'ease(:sine, in: -0.9..0.3, out: -1..1)'],
       ->(v) { v.hz.square.integral(leak: 0.013, range: -0.0006..0.0005) * 500 } => ['integral/low', -0.0001, -0.0003, 'range: -0.0001..0.0005'],
       ->(_v) { 3.hz.lfo.at(50..900).within(100.hz..200.hz).tone.saw } => ['within/low', 150, 120, /within\(150(\.0)?\.hz\.\.200(\.0)?\.hz\)/],

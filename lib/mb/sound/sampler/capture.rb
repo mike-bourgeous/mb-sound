@@ -83,6 +83,7 @@ module MB
 
         # Waits until #done? (up to +timeout+ seconds), returning self.
         def wait(timeout = nil)
+          Session.existing&.end_opening # (in a song file's opening lines: Session::Opening)
           @mutex.synchronize { @cond.wait(@mutex, timeout) unless @done }
           self
         end

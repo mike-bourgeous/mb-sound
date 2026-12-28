@@ -356,8 +356,12 @@ module GraphSweep
         c.sig.filter(:lowpass, cutoff: c.s.tween([300.0, 3000.0, 600.0], 1.n64, curve: :smooth), quality: 2) + c.notes.hz.glide(0.002, from: 110.hz).square.at(0.3)
       }],
       # Values with times, from the start and on the timeline (Sequence::TweenKeys)
+      ['tween in seconds, on a clock, and drawn', ->(c) {
+        c.sig * c.s.tween([0.0, 1.0, 0.25], 0.01.seconds, curve: :linear) + c.sig * c.s.tween([0.0, 0.5], 1.n64, loop: 2.n64).clocked(5/4r) + c.sig * c.s.tween(MB::Sound::Curve[0 => 0.1, 0.02 => 0.5])
+      }],
       ['tween with times and bar numbers', ->(c) {
-        c.sig * c.s.tween(0 => 0.0, 1.n64 => 1.0, 3.n64 => 0.25) + c.sig * c.s.tween(c.s.bar(1.02) => 0.0, c.s.bar(1.05) => 0.5)
+        c.sig * c.s.tween(0 => 0.0, 1.n64 => 1.0, 3.n64 => 0.25) + c.sig * c.s.tween(c.s.bar(1.02) => 0.0, c.s.bar(1.05) => 0.5) +
+          c.sig * c.s.tween(0 => 0.1, 1.n64.before => 0.8, 1.n64 => [0.3, :fast], 2.n64 => 0.5, loop: 3.n64)
       }],
       # A curve per step (Glide curve lists, Chase#index; tween-curves-1)
       ['tween with a curve per step', ->(c) {
@@ -453,7 +457,18 @@ module GraphSweep
 
       # Shapers
       ['shapers', ->(c) { c.sig.softclip + c.sig.clip(-0.3, 0.3) + c.sig.quantize(0.1) + c.sig.asoftclip + c.sig.aclip(-0.5, 0.2) + c.sig.aquantize(0.2) }],
+      ['drawn curves (an LFO, a wave, a level)', ->(c) {
+        wob = MB::Sound::Curve[0 => 0.2, 0.05 => [1, 0.4, :fast], 0.1 => 0.3, curve: :through]
+        c.sig * wob.lfo + 110.hz.wavetable(MB::Sound::Curve[0 => 0, 0.2 => 1, 0.6 => -0.8, curve: :through]) +
+          c.sig.compand(MB::Sound::Curve[-60.db => -60.db, -20.db => [-16.db, :smooth], 0.db => -10.db])
+      }],
       ['ease (CurveShaper)', ->(c) { c.sig.ease(:elastic) + c.sig.aease(:smoothstep) + c.sig.ease(:bounce, edges: :mirror) }],
+      ['ease and around through drawn curves (Curve::Points)', ->(c) {
+        pts = MB::Sound::Curve
+        c.sig.ease(pts[-1 => -0.5, -0.2 => 0.3, 0 => [0.1, -0.1], 1 => 0.8]) + c.sig.ease(pts[0 => [0, :elastic], 0.3 => [1, :hold], 1 => 0], in: -1..1, edges: :mirror) +
+          c.sig.lp4(c.mod(0, 1).ease(pts[0 => 300.hz, 0.4 => 4000.hz, 1 => 200.hz])) * c.mod(0, 1).aease(pts[0 => -30.db, 1 => 0.db, curve: :smooth]) +
+          c.sig.lp4(c.mod(-1, 1).around(900.hz, 1.oct, curve: pts[-1 => -1, 0.4 => 0, 1 => 0.5]))
+      }],
       ['derivative and integral (Derivative, Integral)', ->(c) {
         c.sig.derivative(per: :sample) + c.mod(-1, 1).slope(mode: :central) * 0.01 + c.sig.integral(leak: 0.002) * 100 +
           c.mod(0, 1).integral(reset: c.trigger, range: 0..0.2) + c.notes.number.integrate(per: :sample, leak: 64.samples) * 1e-3
@@ -495,18 +510,18 @@ module GraphSweep
         c.sig.formant(:a) + c.sig.formant(:a, :e, [[300, 0.db, 50], [900, -6.db, 60], [2500, -12.db, 100], [3300, -20.db, 120], [4000, -30.db, 150]], morph: c.mod(0, 1), shift: c.mod(-5, 5, 3), width: c.mod(0.5, 1.5, 2), voice: :soprano)
       }],
       ['tremolo drawn shape with a jump-cancelling seam (tremolo-seam-1)', ->(c) {
-        c.sig.trem(1.n32, shape: [[0, -1], [0.4, 1], [0.4, 0.3], [1, 0.5]], seam: true, seam_mode: :jump, depth: 18.db) +
-          c.stereo_sig.tremolo(13, shape: [[0, 1], [0.5, -1], [1, 0]], seam: 0.2, seam_mode: :jump, stereo_phase: 0.25).mixdown
+        c.sig.trem(1.n32, shape: MB::Sound::Curve[0 => -1, 0.4 => [1, 0.3], 1 => 0.5], seam: true, seam_mode: :jump, depth: 18.db) +
+          c.stereo_sig.tremolo(13, shape: MB::Sound::Curve[0 => 1, 0.5 => -1, 1 => 0], seam: 0.2, seam_mode: :jump, stereo_phase: 0.25).mixdown
       }],
       ['tremolo (Tremolo: LFO shapes, drawn shapes with a seam, depth nodes, stereo phase, tempo rates, mix)', ->(c) {
         c.sig.tremolo(9, depth: 12.db) + c.sig.tremolo(c.mod(2, 30), shape: :square, depth: 0, law: :linear, smooth: 0.002) +
-          c.sig.trem(1.n32, shape: [[0, 1], [0.3, -1], [0.3, 0.5], [1, -0.2]], seam: true, depth: c.mod(0.05, 0.9)) +
+          c.sig.trem(1.n32, shape: MB::Sound::Curve[0 => 1, 0.3 => [-1, 0.5], 1 => -0.2], seam: true, depth: c.mod(0.05, 0.9)) +
           c.stereo_sig.tremolo(11, stereo_phase: 0.5, shape: :triangle, mix: 0.6).mixdown + c.sig.tremolo(7, shape: :random, seed: 3, stereo_phase: 0.25).mixdown +
           # (effects-3: law blends and curves, smooth random, the :auto seam)
           c.sig.tremolo(6, law: 0.4, depth: c.mod(0.05, 0.9)) + c.sig.tremolo(1.n32, law: :bounce, depth: 0) +
-          c.sig.tremolo(9, shape: :smooth_random, seed: 4, law: :sqrt) + c.sig.trem(1.n16, shape: [[0, -1], [1, 1]], seam: :auto) +
+          c.sig.tremolo(9, shape: :smooth_random, seed: 4, law: :sqrt) + c.sig.trem(1.n16, shape: MB::Sound::Curve[0 => -1, 1 => 1], seam: :auto) +
           # (effects-4: a seam as a Length, random glides of 3 ms by default and hard steps with smooth: 0)
-          c.sig.trem(5, shape: [[0, 1], [0.5, -1], [1, 0]], seam: 4.ms) + c.sig.tremolo(c.mod(3, 20), shape: :random, seed: 6, smooth: 0)
+          c.sig.trem(5, shape: MB::Sound::Curve[0 => 1, 0.5 => -1, 1 => 0], seam: 4.ms) + c.sig.tremolo(c.mod(3, 20), shape: :random, seed: 6, smooth: 0)
       }],
       ['decimate (Decimator)', ->(c) { c.sig.decimate(c.mod(500, 9000)) + c.sig.lp4(900, resonance: 0.6).decimate(3000.5, jitter: 0.3) + c.sig.srr(c.notes.freq * 3.5) + c.sig.decimate(2500, mix: 0.4) + c.sig.decimate(c.mod(800, 6000), mix: c.mod(0.1, 0.9)) + c.sig.decimate(c.mod(700, 7000), interpolation: :linear, jitter: 0.2) }],
       ['crush (Crusher)', ->(c) { c.sig.crush + c.sig.crush(bits: c.mod(2, 12), rate: c.mod(500, 9000), mix: c.mod(0.1, 0.9)) + c.sig.lp4(900).bitcrush(bits: 3.5, rate: 4100.5, jitter: 0.3, mix: 0.6) + c.sig.crush(bits: 5, rate: nil) + c.sig.crush(bits: nil, rate: c.notes.freq * 3.5, interpolation: :linear) }],
@@ -1017,8 +1032,8 @@ module GraphSweep
       # a tween as a machine voice's knob and inside a named hit's block
       ['drums kit builder with console commands', ->(c) {
         c.s.kit(c.s.grid(32, kick: 'x.x.', snare: '.x.x')) {
-          tr909 :snare, snare: { tone: tween([0.2, 0.9], 1.n32, loop: true) }
-          voice(:kick) { |h| h.body(tween([60.0, 45.0], 1.n32, loop: true), decay: 0.1) + h.click }
+          tr909 :snare, snare: { tone: tween([0.2, 0.9], 1.n32, loop: 2.n32) }
+          voice(:kick) { |h| h.body(tween([60.0, 45.0], 1.n32, loop: 2.n32), decay: 0.1) + h.click }
         }
       }],
       # Live kit knobs (kit-live-1): voice settings given as knobs that move

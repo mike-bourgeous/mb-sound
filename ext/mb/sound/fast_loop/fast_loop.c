@@ -155,7 +155,9 @@ struct shaper_state {
 	struct clip_params cp;
 	_Bool aa, primed;
 	double x1, ap_x1, ap_y1;
-	VALUE state;
+	_Bool watched; // (a display shows its drive: lo and hi hold the input's range; mb_clip_watch)
+	double lo, hi;
+	VALUE state, drive;
 };
 
 struct svf_state {
@@ -824,8 +826,11 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 				if (err) rb_raise(rb_eArgError, "%s", err);
 				s->aa = k[3] != 0;
 				s->state = rb_ary_entry(objects, o[3]);
-				Check_Type(s->state, T_ARRAY);
-				if (RARRAY_LEN(s->state) != 4) rb_raise(rb_eArgError, "Shaper state must have four elements");
+				mb_clip_check_state(s->state);
+				s->drive = mb_clip_drive(s->state);
+				s->watched = !NIL_P(s->drive);
+				s->lo = s->watched ? NUM2DBL(rb_ary_entry(s->drive, 0)) : 0;
+				s->hi = s->watched ? NUM2DBL(rb_ary_entry(s->drive, 1)) : 0;
 				s->x1 = mb_finite_entry(s->state, 0);
 				s->ap_x1 = mb_finite_entry(s->state, 1);
 				s->ap_y1 = mb_finite_entry(s->state, 2);
@@ -1094,6 +1099,11 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 		}
 		OPCASE(OP_SHAPE) {
 			struct shaper_state *s = &shapers[p->st];
+			if (s->watched) {
+				double x = R[p->a];
+				s->lo = x < s->lo ? x : s->lo;
+				s->hi = x > s->hi ? x : s->hi;
+			}
 			mb_clip_run(&s->cp, &R[p->a], &R[p->dst], 1, s->aa, &s->x1, &s->ap_x1, &s->ap_y1, &s->primed);
 			NEXT;
 		}
@@ -1199,6 +1209,10 @@ sample_done:
 			rb_ary_store(s->state, 1, rb_float_new(s->ap_x1));
 			rb_ary_store(s->state, 2, rb_float_new(s->ap_y1));
 			rb_ary_store(s->state, 3, INT2NUM(1));
+		}
+		if (s->watched) {
+			rb_ary_store(s->drive, 0, rb_float_new(s->lo));
+			rb_ary_store(s->drive, 1, rb_float_new(s->hi));
 		}
 	}
 	for (size_t k = 0; k < nsvf; k++) {

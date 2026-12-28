@@ -62,7 +62,7 @@ RSpec.describe(MB::Sound::Clock) do
 
     it 'splits pieces at cells' do
       c = described_class.new(1.seconds)
-      pieces = c.pieces(700, 1700, free)
+      pieces = c.pieces(700...1700, free)
       expect(pieces.map { |a, b, _, _| [a, b] }).to eq([[700, 800], [800, 1600], [1600, 1700]])
       expect(pieces.map { |_, _, pos, _| pos }).to eq([700/48000r, 800/48000r, 1600/48000r])
     end

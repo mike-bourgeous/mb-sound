@@ -36,6 +36,68 @@ RSpec.describe(MB::Sound::Session::TempoChanges) do
     MB::Sound.seq(MB::Sound::C4, MB::Sound::E4, MB::Sound::G4).n16.loop.synth(voices: 2) { |v, _i| v.hz.asaw * v.gate * 0.2 }
   end
 
+  # (takes-rewind-1: "Background session stopped with an error: No knob
+  # :pace", from the next track on, for good)
+  describe 'a tempo that follows a knob that is gone' do
+    let(:knob) { 'knob :pace, 150, range: 60..200' }
+    let(:part) { ['track(:a, seq(C4, E4).n8.loop) { |c| c.tone.ramp.lp4(150) * c.gate * 0.2 }', 'bg :a, on: :now'] }
+
+    def type(s, *lines) = in_session(s) { lines.flatten.each { |l| MB::Sound.module_eval(l) } }
+
+    {
+      'clear_set' => [['tempo :pace'], ['clear_set']],
+      'clear_set, followed as knob(:pace)' => [['tempo knob(:pace)'], ['clear_set']],
+      'untrack of its track' => [['tempo :"a/lp4/cutoff"'], ['untrack :a']],
+      'a new sound on its track' => [['tempo :"a/lp4/cutoff"'], ['track(:a, seq(C4, E4).n8.loop) { |c| c.number * c.gate * 0.002 }']],
+    }.each do |label, (follow, lose)|
+      it "stays where it was after #{label}, and a new track plays, at any buffer size" do
+        sounds = [800, 367].map { |size|
+          s = new_session(MB::Sound::Sequence::Transport.new(bpm: 120), size)
+          type(s, knob, part, follow)
+          before = run(s, 48_000, size)[0]
+          expect(s.transport.bpm).to eq(150)
+          expect { type(s, lose) }.to output(/\A(clear_set: .*)?\z/m).to_stdout
+          type(s, 'track(:b, seq(C4, E4).n8.loop) { |c| c.number * c.gate * 0.002 }', 'bg :b, on: :now')
+          after = run(s, 48_000, size)[0]
+          expect(s.transport.bpm).to eq(150)
+          expect(after.abs.max).to be > 0.01
+          s.close
+          before.concatenate(after)
+        }
+        expect((sounds[0] - sounds[1]).abs.max).to be < 1e-5
+      end
+    end
+
+    it 'follows it again after an undo, or once a new knob has its name' do
+      type(session, knob, part, 'tempo :pace')
+      run(session, 8000)
+      expect { type(session, 'clear_set') }.to output(/cleared/).to_stdout
+      run(session, 8000)
+      type(session, 'undo on: :now', 'turn :pace, 90')
+      run(session, 8000)
+      expect(session.transport.bpm).to eq(90)
+      expect { type(session, 'clear_set') }.to output(/cleared/).to_stdout
+      type(session, part)
+      run(session, 8000)
+      expect(session.transport.bpm).to eq(90)
+      type(session, 'knob :pace, 170, range: 60..200')
+      run(session, 8000)
+      expect(session.transport.bpm).to eq(170)
+    end
+
+    it 'keeps the render thread of a realtime session going' do
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: :virtual), transport: transport, channels: 1, realtime: true, buffer_size: 800)
+      type(s, knob, part, 'tempo :pace')
+      MB::Sound::Internal.wait_audio(s, 0.2)
+      expect { type(s, 'clear_set') }.to output(/cleared/).to_stdout
+      type(s, part)
+      MB::Sound::Internal.wait_audio(s, 0.2)
+      expect([s.render_error, s.running?, s.transport.bpm]).to eq([nil, true, 150])
+    ensure
+      s&.close
+    end
+  end
+
   describe MB::Sound::Sequence::TempoMap do
     let(:map) { described_class.constant(120) }
 

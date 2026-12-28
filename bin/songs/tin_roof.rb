@@ -206,8 +206,8 @@ module MB::Sound
   # The performance: the form, plus a couple of nudges.
   def self.tin_roof_performance(seed: 1)
     tin_roof_form(seed: seed)
-    at_bar(18) { turn :space, 0.75, over: 4 }   # the bloom opens out
-    at_bar(30) { turn :wear, 0.3, over: 2 }     # a little age before the end
+    turn :space, 0.75, over: 4, at: bar(18)   # the bloom opens out
+    turn :wear, 0.3, over: 2, at: bar(30)     # a little age before the end
   end
 
   if main_script?(__FILE__)

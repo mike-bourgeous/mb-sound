@@ -109,12 +109,14 @@ module MB
           }
         end
 
-        # Cancels every Wait (FormMethods#at_marker's handles) still
-        # waiting or scheduled (Session#reset_scheduler).  Returns them.
-        def cancel_waits
-          waits = @mutex.synchronize { @waiting.values.flatten.grep(Wait) }
-          waits.each(&:cancel)
-        end
+        attr_reader :session
+
+        # Every Wait (FormMethods#at_marker's handles) still waiting for its
+        # marker.
+        def waits = @mutex.synchronize { @waiting.values.flatten.grep(Wait) }
+
+        # Cancels them (Session#reset_scheduler).  Returns them.
+        def cancel_waits = waits.each(&:take_out)
 
         # The handle FormMethods#at_marker returns: a block waiting for a
         # marker (it is the block #on keeps), which schedules its own block
@@ -123,9 +125,12 @@ module MB
         # either way.
         class Wait
           # The schedule handle once the marker was reached, else nil.
-          attr_reader :schedule
+          attr_reader :schedule, :label
 
-          # +schedule+ (a Proc of the Marker and its position) returns the
+          # Its place among what was typed, or nil (Undo#last_typed_line).
+          attr_reader :seq
+
+          # +schedule+ (a Proc of the Marker, its position, and #seq) returns the
           # schedule handle for the block.
           def initialize(markers, name, label, &schedule)
             @markers = markers
@@ -134,11 +139,12 @@ module MB
             @schedule_proc = schedule
             @schedule = nil
             @cancelled = false
+            @seq = markers.session.typed_seq
           end
 
           # Called by Markers when the marker is reached.
           def call(marker, pos)
-            @schedule = @schedule_proc.call(marker, pos) unless @cancelled
+            @schedule = @schedule_proc.call(marker, pos, @seq) unless @cancelled
           end
 
           # True once the marker was reached and the block scheduled.
@@ -151,12 +157,23 @@ module MB
           end
 
           # Stops waiting, and cancels the scheduled block if the marker was
-          # reached and it hasn't run.  Returns self.
+          # reached and it hasn't run; one undo step.  Returns self.
           def cancel
-            @cancelled = true
-            @markers.unwait(@name, self)
-            @schedule&.cancel
+            @markers.session.cancel(self)
             self
+          end
+
+          # (Cancels)
+          def take_out
+            @cancelled = true
+            @markers.unwait(@name, self) || !!@schedule&.take_out
+          end
+
+          def put_back
+            @cancelled = false
+            return @schedule.put_back if @schedule
+            @markers.on(@name, self)
+            true
           end
 
           # E.g. "at_marker :drop waits for the marker", or as the schedule

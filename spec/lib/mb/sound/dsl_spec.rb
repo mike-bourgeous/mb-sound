@@ -149,7 +149,7 @@ RSpec.describe('mb/sound/dsl') do
     expect_script_warnings(/is also a word of mb-sound's/)
     said = out.lines.grep_v(/word of mb-sound's/).join
     expect(status).to be_success, said
-    expect(said).to eq("#{ours}his block: the song has its own tween\nundef: MB::Sound::Notes::Glide\nmine 3\nmine again 4\n")
+    expect(said).to eq("#{ours}his block: the song has its own tween\nundef: MB::Sound::Sequence::Tween\nmine 3\nmine again 4\n")
   end
 
   it "doesn't wait again after an explicit wait, and ends right away on an exception" do
@@ -192,7 +192,7 @@ RSpec.describe('mb/sound/dsl') do
     RUBY
     expect(status).to be_success, out
     expect(out).to include('song.rb: :hat, :bass play looping clips, so this plays until Ctrl-C')
-    expect(out).to include('at_bar(9) { stop :hat }')
+    expect(out).to include('stop :hat, at: bar(9)')
     expect(out).to include('waited')
     expect(out).not_to include(':lead')
     expect_script_warnings(/play looping clips, so this plays until Ctrl-C/)

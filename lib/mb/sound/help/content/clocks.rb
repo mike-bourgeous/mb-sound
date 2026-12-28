@@ -32,6 +32,7 @@ module MB
         `clip.clocked(:tide)` (also `clip % 19.7.seconds`, `clip.at(138.75.bpm)`,
         `clip.over(19.7.seconds)`; graphs print `clocked`), or a whole track
         with `track :bowl, clock: :tide do |c| ... end`, or `bg ..., clock:`.
+        A tween too: `tween([300.hz, 3000.hz], 8.bars).clocked(:tide)`.
         Audio loops too: `pad.clocked(19.7.seconds)` stretches the loop to
         the period, keeping its pitch (`fit: :stretch`, the default), or
         `fit: :resample` plays it slower or faster like tape.
@@ -84,7 +85,10 @@ module MB
         over: 2.bars`), a fade, and on clips and samples a loop period (the
         loop spans that long: `bowl.over(19.7.seconds)`, the same as
         `bowl.clocked(19.7.seconds)`).  Stretching a clip to fit bars is not a
-        clock (scale its notes with `.stretch`).  `clip % x` is the clock by
+        clock (scale its notes with `.stretch`).  Turns and the fades of
+        `bg`, `stop`, and `mute` in bars arrive on their bar whatever the
+        tempo does on the way (`pause` holds them); in seconds (`over:
+        10.seconds`) they take their seconds.  `clip % x` is the clock by
         type too.  The tables below are the code's own (ArgTypes).
       TEXT
       section(&Help.arg_type_section(:over))
