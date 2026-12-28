@@ -9,8 +9,8 @@ module MB
     # pitch, so it lands in tune; the ring falls 60 dB over +decay+ while
     # the note is held and over +release+ after it.  Mono: a legato note
     # (one that touches or overlaps the last, or is slid to, `~A1`) glides
-    # there over +glide+ without a new strike (with +legato: false+ it is
-    # struck, gliding still).  The kick's
+    # there over +glide+ without a new strike; with +legato: false+, as
+    # :trap_808 and :dirty_808 have it, it is struck too, gliding still.  The kick's
     # click (+click+, brighter and taller with +tone+), then a drive stage
     # (the kick's soft clipper, driven up to +30 dB by +drive+) for the
     # harmonics that carry an 808 on small speakers.
@@ -99,12 +99,13 @@ module MB
       # build-time and level is the track's fader.
       KNOB_PARAMS = %i[decay release glide punch sweep settle settle_time settle_curve drive drive_track cutoff tone click keytrack].freeze
 
-      preset :trap_808, about: 'A trap 808: a long ring that falls onto each note, slides gliding between notes, some fuzz under a gentle lowpass',
-        tags: %i[808 bass sub trap hip_hop long]
+      preset :trap_808, about: 'A trap 808: a long ring that falls onto each note, joined notes gliding and struck, some fuzz under a gentle lowpass',
+        tags: %i[808 bass sub trap hip_hop long],
+        legato: false
 
       preset :dirty_808, about: 'A distorted 808: driven hard into a fuzz under a gentle lowpass, a bigger punch and a brighter click, for small speakers',
         tags: %i[808 bass distorted dirty drill trap],
-        decay: 2.5, punch: 0.8, sweep: 0.05, drive: 0.9, shaper: :fuzz, cutoff: 1800.0, tone: 0.7, click: 1.0, glide: 0.1, level: 0.448
+        decay: 2.5, punch: 0.8, sweep: 0.05, drive: 0.9, shaper: :fuzz, cutoff: 1800.0, tone: 0.7, click: 1.0, glide: 0.1, legato: false, level: 0.448
 
       # (:jungle_808 and :clean_808 open the lowpass at 20 kHz, not 0: a track
       # makes the setting a knob, and a knob at 0 is a filter at 0 Hz)
