@@ -152,11 +152,9 @@ module MB
           @pads = Array.new(@inputs.length)
           @out_sets = [nil, nil]
           @set = 0
-          @results = nil
-          @sampled = Array.new(@output_count, false)
-          @sampled_count = 0
           @node_type_name = 'Convolver'
           @outputs = @output_count == 1 ? [self].freeze : Array.new(@output_count) { |i| Output.new(convolver: self, index: i) }.freeze
+          @channel_frames = @output_count == 1 ? nil : ChannelFrames.new(@outputs)
         end
 
         def sources
@@ -247,21 +245,8 @@ module MB
           r && r[0]
         end
 
-        # For Output#sample: runs every output when one is sampled again
-        # (each output once per buffer, like Reverb's outputs).
-        def sample_internal(count, index:)
-          if @sampled[index] || @results.nil? && @sampled_count == 0
-            if @sampled[index] && @sampled_count < @output_count
-              warn "Convolver output #{index} sampled again before the others"
-            end
-            @sampled.fill(false)
-            @sampled_count = 0
-            @results = run(count)
-          end
-          @sampled[index] = true
-          @sampled_count += 1
-          @results&.[](index)
-        end
+        # For Output#sample: the next +count+ frames of output +index+.
+        def sample_internal(count, index:) = @channel_frames.take(index, count) { |n| run(n) }
 
         def to_s
           "Convolver (#{@impulse.length} ch, #{format('%.3f', @length / @sample_rate)} s, #{@plan})"

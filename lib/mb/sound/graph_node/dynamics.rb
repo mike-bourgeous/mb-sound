@@ -167,20 +167,8 @@ module MB
           # The sample rate.
           attr_reader :sample_rate
 
-          # Called by the outputs: processes a new frame when output +index+
-          # comes back for one, and returns its buffer (nil once ended).
-          def sample_internal(count, index)
-            if @sampled[index] || @frame.nil?
-              if @sampled.any? && !@sampled.all?
-                warn "#{self.class.name} output #{index} sampled again before the other outputs"
-              end
-              @sampled.fill(false)
-              @frame = frame_for(count)
-            end
-
-            @sampled[index] = true
-            @frame == :ended ? nil : @frame[index]
-          end
+          # Called by the outputs: the next +count+ frames of output +index+.
+          def sample_internal(count, index) = @channel_frames.take(index, count) { |n| frame_for(n) }
 
           private
 
@@ -352,8 +340,6 @@ module MB
           @held = {} # (live controls' last values, held if a node ends)
           @detectors = @link ? 1 : @inputs.length
           @description = description || @transfer.to_s
-          @sampled = Array.new(@inputs.length, false)
-          @frame = nil
           @ended = false
           @flushing = false
           @flushed = 0
@@ -378,6 +364,7 @@ module MB
           reset_state
 
           super(@inputs.each_with_index.map { |input, idx| Output.new(owner: self, index: idx, input: input) })
+          @channel_frames = ChannelFrames.new(@outputs)
         end
 
         # The audio delay in samples (the lookahead).

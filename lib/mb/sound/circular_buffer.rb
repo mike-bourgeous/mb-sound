@@ -355,7 +355,11 @@ module MB
         # Update default reader in single-reader mode
         @r0&.wrote(narray.length)
 
-        @readers&.map(&:length)&.max || length
+        return length if @readers.empty?
+
+        most = 0
+        @readers.each { |r| most = r.length if r.length > most }
+        most
       end
 
       # Returns the number of samples available for reading in single-reader

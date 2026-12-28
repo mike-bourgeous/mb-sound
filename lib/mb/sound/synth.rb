@@ -398,13 +398,12 @@ module MB
         @skip_idle = !!skip_idle
         @buf = nil
         @channel_bufs = nil
-        @sampled = []
-        @frame = nil
 
         @control_notes = Notes.new(@allocator.stream, sustain: false, sample_rate: @sample_rate) unless @output_controls.empty?
         @gain = make_gain
         @highpass = make_highpass(highpass)
         @core_outputs = @channels > 1 || @output_controls.include?(:pan) ? Array.new(@channels) { |c| Output.new(self, c) } : nil
+        @channel_frames = GraphNode::ChannelFrames.new(@core_outputs || [])
         @final = make_pan
 
         @node_type_name = "Synth (#{@allocator.mono? ? 'mono' : "#{voices} voices"})"
@@ -890,24 +889,11 @@ module MB
       # gives from then on is the +:tail+.
       def notes_over? = !@end_frame.nil? || ended?
 
-      # Used by Output#sample: computes a frame of every channel the first
-      # time any channel is sampled, or when a channel is sampled again
-      # (like ChannelMixer), and returns channel +index+.
+      # Used by Output#sample: the next +count+ frames of channel +index+.
       def sample_channel(count, index)
         return mix_mono(count) if @channels == 1
 
-        if @frame.nil? || @sampled.include?(index)
-          if !@sampled.empty? && @sampled.length != @channels
-            warn "#{self} output #{index + 1} sampled again before other outputs"
-          end
-          @sampled.clear
-          @frame = mix_channels(count)
-        end
-
-        return nil if @frame == :ended
-
-        @sampled << index
-        @frame[index]
+        @channel_frames.take(index, count) { |n| mix_channels(n) }
       end
 
       def sources

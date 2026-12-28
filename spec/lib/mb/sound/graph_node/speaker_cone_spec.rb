@@ -225,10 +225,12 @@ RSpec.describe(MB::Sound::GraphNode::SpeakerCone, :aggregate_failures) do
     expect { cone(30.hz.sine, events: [:flaps]) }.to raise_error(ArgumentError, /:turns and :speed/)
   end
 
-  it 'refuses outputs read with different counts in one frame' do
-    c = cone(50.hz.sine)
-    c.cone.sample(100)
-    expect { c.excursion.sample(50) }.to raise_error(ArgumentError, /read together/)
+  it 'gives outputs read with different counts the same frames' do
+    a, b = Array.new(2) { cone(50.hz.sine) }
+    a.cone.sample(100)
+    parts = [a.excursion.sample(50).dup, a.excursion.sample(50).dup]
+    b.cone.sample(100)
+    expect(parts[0].concatenate(parts[1])).to eq(b.excursion.sample(100))
   end
 
   it 'ends a tail after its input' do

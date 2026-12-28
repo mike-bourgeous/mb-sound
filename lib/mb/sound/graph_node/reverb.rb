@@ -1214,6 +1214,7 @@ module MB
           else
             @outputs = [self].freeze
           end
+          @channel_frames = @output_channels > 1 ? ChannelFrames.new(@outputs) : nil
 
           # TODO: realtime/MIDI parameter control of wet/dry
           # TODO: downmix matrix for multichannel outputs?
@@ -1345,7 +1346,7 @@ module MB
             diffusion_modulation: @diffusion_mod&.to_h,
           }.compact.freeze
 
-          @sampled_set = Set.new(0...@output_channels)
+          @mixed = Array.new(@output_channels) # (reused by #sample_internal)
           @dry_output = nil
           @pipeline_output = nil
         end
@@ -1803,30 +1804,19 @@ module MB
 
         # For internal use by ReverbOutput#sample.
         def sample_internal(count, index:)
-          if @sampled_set.include?(index)
-            if @sampled_set.length != @output_channels
-              # (once per call site, not every buffer, saying which reverb and
-              # why: a persona's per-channel bounce printed 42 of these and
-              # then filtered every later render's output; fixes-21)
-              name = respond_to?(:graph_node_name) && graph_node_name ? " #{graph_node_name}" : ''
-              MB::Sound::Internal.warn_once_per_site(
-                :reverb_output_order,
-                "the reverb#{name} with #{@output_channels} outputs had output #{index} read again before the others: " \
-                "something reads its outputs one at a time (play, bounce, or mix the whole bundle)"
-              )
+          @channel_frames.take(index, count) { |n|
+            update(n)
+            next nil if @dry_output.nil? || @pipeline_output.any?(&:nil?)
+
+            i = -1
+            while (i += 1) < @output_channels
+              @mixed[i] = mix_output(i) || begin
+                wet = @output_groups[i].sum * wet_gain(i)
+                (wet.inplace + @dry_groups[i].sum).not_inplace!
+              end
             end
-            @sampled_set.clear
-            update(count)
-          end
-
-          @sampled_set << index
-
-          return nil if @dry_output.nil? || @pipeline_output.any?(&:nil?)
-
-          mix_output(index) || begin
-            wet = @output_groups[index].sum * wet_gain(index)
-            (wet.inplace + @dry_groups[index].sum).not_inplace!
-          end
+            @mixed
+          }
         end
 
         # Generates and returns +count+ samples of the mixed dry and

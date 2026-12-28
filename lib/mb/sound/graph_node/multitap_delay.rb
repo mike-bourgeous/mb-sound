@@ -96,7 +96,12 @@ module MB
 
           # Returns +count+ samples from this delay tap, based on the delay
           # that was given to MultitapDelay#initialize.
-          def sample(count)
+          def sample(count) = @mtd.internal_sample(self, count)
+
+          # Do not use directly: the delays for the next +count+ frames (a Numeric or
+          # a per-sample NArray in samples, smoothed if smoothing is on), or nil if
+          # the delay time node ended.
+          def next_delays(count)
             delays = @time.samples(count, sample_rate)
             return nil if delays.nil?
             # (a knob at rest as the number it holds: GraphNode::Held)
@@ -112,8 +117,7 @@ module MB
               delays = Numo::SFloat.new(count).fill(delays) if delays.is_a?(Numeric)
               delays = MB::Sound::DelayLine.smooth(@smoother, delays)
             end
-
-            @mtd.internal_sample(self, count, delays, @read_state)
+            delays
           end
 
           # Changes the sample rate of all taps on this multitap delay and all
@@ -177,10 +181,6 @@ module MB
           @source = source.get_sampler
           @sources = { input: @source }.freeze
 
-          # Keeps track of which delays have already been processed, so we know
-          # when a new graph frame has started and don't over-sample the input.
-          @sampled = Set.new
-
           if delays.empty?
             raise ArgumentError, 'No delay taps were provided; give delay times (seconds, lengths, Durations, or graph nodes)'
           end
@@ -188,12 +188,14 @@ module MB
           @taps = delays.map.with_index { |d, idx|
             DelayTap.new(mtd: self, index: idx, delay: d, smoothing: smoothing)
           }
+          @channel_frames = ChannelFrames.new(@taps)
+          @tap_bufs = Array.new(@taps.length) # (each tap's reused buffer)
+          @frame = Array.new(@taps.length) # (reused by #read_taps)
 
           longest = @taps.filter_map { |t| t.max_delay_samples(@sample_rate) }.max
           initial = MB::Sound::Length.samples(initial_buffer, sample_rate: @sample_rate)
           initial = 1.1 * longest if longest && initial < 1.1 * longest
           @line = MB::Sound::DelayLine.new(initial.ceil)
-          @audio_buf = nil
 
           # The longest delay seen so far (sizes the ring-out after the
           # source ends; see #frame_input), and the samples left to ring
@@ -276,49 +278,53 @@ module MB
         end
         alias at_rate sample_rate=
 
-        # Do not use directly.  Called by DelayTap#sample to retrieve the
-        # delayed output for a given tap.  The first tap sampled in each graph
-        # frame reads the input and writes it to the shared delay line; every
-        # tap then reads the line at its own delays.
-        def internal_sample(tap, count, delays, state = nil)
-          if @sampled.include?(tap.index)
-            if @sampled.length < @taps.length
-              warn "Delay tap #{tap} on #{self} sampled again with #{@sampled.length} of #{@taps.length} sampled"
-            end
-
-            @sampled.clear
-            @audio_buf = nil
-          end
-
-          if @audio_buf.nil?
-            @audio_buf = frame_input(delays.is_a?(Numeric) ? count : delays.length)
-            return nil if @audio_buf.nil?
-          end
-
-          # Later taps may have longer delays (growing keeps the block)
-          longest = delays.is_a?(Numeric) ? delays : delays_max(delays)
-          @longest = longest if longest.finite? && longest > @longest
-          @line.prepare(@audio_buf.length, longest, @audio_buf.class)
-          @line.write(@audio_buf) unless @sampled.any?
-
-          @sampled << tap.index
-
-          length = delays.is_a?(Numeric) ? @audio_buf.length : MB::M.min(delays.length, @audio_buf.length)
-          # Each tap reads into its own reused buffer
-          out = (@tap_bufs ||= {})[tap.index]
-          out = @tap_bufs[tap.index] = @line.buffer_class.zeros(length) unless out && out.class == @line.buffer_class && out.length == length
-          @last_delays[tap.index] = delays.is_a?(Numeric) ? delays : delays[-1]
-          return carry_over(tap, length, delays, state, out) if @joining
-
-          @line.read(length, delays, interpolation: @interpolation, state: state, out: out)
-        end
+        # Do not use directly.  Called by DelayTap#sample: the next +count+ frames of
+        # tap +tap+.
+        def internal_sample(tap, count) = @channel_frames.take(tap.index, count) { |n| read_taps(n) }
 
         private
+
+        # The next piece of every tap (nil for one whose delay time has ended), or nil
+        # at the end: the input goes into the shared delay line, which each tap then
+        # reads at its own delays.
+        def read_taps(count)
+          audio = nil
+          i = -1
+          while (i += 1) < @taps.length
+            tap = @taps[i]
+            @frame[i] = nil
+            delays = tap.next_delays(count)
+            next if delays.nil?
+
+            fresh = audio.nil?
+            audio ||= frame_input(delays.is_a?(Numeric) ? count : delays.length)
+            return nil if audio.nil?
+
+            # Later taps may have longer delays (growing keeps the block)
+            longest = delays.is_a?(Numeric) ? delays : delays_max(delays)
+            @longest = longest if longest.finite? && longest > @longest
+            @line.prepare(audio.length, longest, audio.class)
+            @line.write(audio) if fresh
+
+            length = delays.is_a?(Numeric) ? audio.length : MB::M.min(delays.length, audio.length)
+            # Each tap reads into its own reused buffer
+            out = @tap_bufs[i]
+            out = @tap_bufs[i] = @line.buffer_class.zeros(length) unless out && out.class == @line.buffer_class && out.length == length
+            @last_delays[i] = delays.is_a?(Numeric) ? delays : delays[-1]
+            @frame[i] =
+              if @joining
+                carry_over(tap, length, delays, tap.read_state, out)
+              else
+                @line.read(length, delays, interpolation: @interpolation, state: tap.read_state, out: out)
+              end
+          end
+          audio && @frame
+        end
 
         # Seconds the taps cross over in when their number changed.
         CARRY_SECONDS = 0.005
 
-        # #internal_sample while this takes over from a multitap with another
+        # #read_taps while this takes over from a multitap with another
         # number of taps (#carry_adopt): a tap at the delay of one there goes
         # on as it, a new one fades in (from where the line has something for
         # it), and those without one here fade out in the last tap's output.
@@ -329,7 +335,7 @@ module MB
           at = @carried
           out[true] = out * (from + (1 - from) * ((Numo::SFloat.new(length).seq(at + 1) - wait) / n).clip(0, 1)) if at < wait + n && from != 1
 
-          if @sampled.length == @taps.length # (the frame's last)
+          if tap.index == @taps.length - 1 # (the piece's last)
             if at < n
               fade = (1 - Numo::SFloat.new(length).seq(at + 1) / n).clip(0, 1) * @carry_level
               @leaving.each { |d, s| out[true] = out + @line.read(length, d, interpolation: @interpolation, state: s) * fade }

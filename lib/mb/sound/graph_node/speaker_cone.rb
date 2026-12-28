@@ -240,7 +240,7 @@ module MB
           @graph_node_name = 'SpeakerCone'
 
           @results = Array.new(@outputs.length)
-          @read = Array.new(@outputs.length, -1)
+          @channel_frames = ChannelFrames.new(@outputs)
           @frame = -1
           @count = 0
           @done = false
@@ -293,18 +293,8 @@ module MB
           }
         end
 
-        # Do not use directly: called by each Output.  The first output read
-        # in a frame runs the model for every output.
-        def internal_sample(index, count)
-          if @read[index] == @frame || @frame < 0
-            return nil if @done
-            run(count)
-          elsif count != @count
-            raise ArgumentError, "SpeakerCone outputs must be read together with the same count (#{@outputs[index].name} asked #{count}, the frame is #{@count})"
-          end
-          @read[index] = @frame
-          @results[index]
-        end
+        # Do not use directly: called by each Output, for its next +count+ frames.
+        def internal_sample(index, count) = @channel_frames.take(index, count) { |n| @done ? nil : run(n) }
 
         # Do not use directly: an event from the displacement (+which+ :x)
         # or velocity (:v) detector (see SignalEvents::Detector).
@@ -452,6 +442,7 @@ module MB
 
           @n += count
           @done = true if @ended_at && @n >= @ended_at + @latency + @tail_samples
+          @results
         end
 
         # Places an impulse of height +h+ at output position +c+ (late

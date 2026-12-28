@@ -12,8 +12,7 @@ module MB
       # values of its onset sample.  Reads use the sample's band-limited
       # levels (or its drop-sample read), so pitched-up grains don't alias.
       #
-      # Stereo out: a MultiOutput node whose two outputs (#outputs) must be
-      # sampled in turn every buffer.  Kernel FastSampler.grains (exact
+      # Stereo out: a MultiOutput node of two outputs (#outputs).  Kernel FastSampler.grains (exact
       # Ruby mirror Granular::KernelRuby.grains); the same output at any
       # buffer size.  A plan boundary.  Never ends unless an input does.
       class Grains
@@ -166,8 +165,7 @@ module MB
           @seed = seed.nil? ? MB::Sound.next_seed : Integer(seed)
           @outputs = [Output.new(self, 0), Output.new(self, 1)].freeze
           @node_type_name = 'Grains'
-          @sampled = []
-          @out = nil
+          @channel_frames = ChannelFrames.new(@outputs)
           @bufs = nil
           @flip = 0
           @held_values = Array.new(INPUTS.length) # (inputs last read, for #catch_up_grains)
@@ -200,18 +198,8 @@ module MB
           (@slots[true, Granular::KernelRuby::ACTIVE].ne 0).count_true
         end
 
-        # Computes both outputs once per buffer and returns output +index+.
-        def sample_internal(count, index)
-          if @sampled.include?(index) || @out.nil?
-            # (one output read alone, e.g. `grains[0]`, is fine: the other
-            # is simply not used)
-            @sampled.clear
-            @out = compute(count)
-          end
-          return nil if @out.nil?
-          @sampled << index
-          @out[index]
-        end
+        # The next +count+ frames of output +index+.
+        def sample_internal(count, index) = @channel_frames.take(index, count) { |n| compute(n) }
 
         def sources
           @inputs.reject { |_, v| v.nil? || v.is_a?(Numeric) }
@@ -294,8 +282,7 @@ module MB
         # next grain.  On the swap frame; O(1).
         def carry_adopt(old)
           NodeTraits.swap_ivars(self, old, ADOPT_IVARS)
-          @out = nil # (computed again from the adopted state on the next read)
-          @sampled.clear
+          @channel_frames.clear # (computed again from the adopted state on the next read)
           nil
         end
 

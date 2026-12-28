@@ -1013,12 +1013,11 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       end
     end
 
-    it 'warns when an output is sampled again before the others' do
-      out = 1.constant.reverb(:room, output_channels: 2)
-      out[0].sample(100)
-      again = -> { out[0].sample(100) }
-      expect { again.() }.to output(/the reverb.* with 2 outputs had output 0 read again before the others: something reads its outputs one at a time/).to_stderr
-      expect { 3.times { again.() } }.not_to output.to_stderr # (once per call site)
+    it 'keeps for its other outputs what one is given before them' do
+      a, b = Array.new(2) { MB::Sound.seed(1); 110.hz.saw.reverb(:room, output_channels: 2) }
+      whole = Array.new(4) { a.outputs.map { |o| o.sample(100).dup } }
+      expect { 4.times { |i| expect(b[0].sample(100)).to eq(whole[i][0]) } }.not_to output.to_stderr
+      4.times { |i| expect(b[1].sample(100)).to eq(whole[i][1]) }
     end
   end
 

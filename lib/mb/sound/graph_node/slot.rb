@@ -235,9 +235,8 @@ module MB
           @last_count = 0
           @in_bufs = Array.new(@inputs.length)
           @data = []
-          @out = nil
           @out_bufs = nil
-          @sampled = nil
+          @channel_frames = nil
           @session = nil
           @scratch = {}.compare_by_identity
           @default_content = nil
@@ -247,7 +246,7 @@ module MB
           first = build(content)
           @channels = first.nodes.length
           @outputs = Array.new(@channels) { |i| Output.new(self, i) }.freeze
-          @sampled = Array.new(@channels, false)
+          @channel_frames = ChannelFrames.new(@outputs)
           first.started = true
           first.start = 0
           @chains << first
@@ -380,17 +379,8 @@ module MB
           @pending.last || current
         end
 
-        # Samples every channel when +index+ was read already this buffer
-        # (or on the first read), then gives channel +index+.
-        def sample_internal(count, index)
-          if @out.nil? || @sampled[index]
-            k = -1
-            @sampled[k] = false while (k += 1) < @sampled.length
-            @out = render(count)
-          end
-          @sampled[index] = true
-          @out && @out[index]
-        end
+        # The next +count+ frames of channel +index+.
+        def sample_internal(count, index) = @channel_frames.take(index, count) { |n| render(n) }
 
         # Builds +content+ on +arg+ (the stand-in): a block or callable
         # taking it, or a Rack applied to it.

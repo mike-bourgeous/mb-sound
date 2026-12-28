@@ -287,24 +287,21 @@ module MB
             @inputs = inputs.map(&:get_sampler)
             @recording = false
             @buffers = []
-            @sampled = Array.new(@inputs.length, false)
-            @data = nil
             super(@inputs.each_with_index.map { |input, idx| Output.new(tap: self, index: idx, input: input) })
+            @channel_frames = GraphNode::ChannelFrames.new(@outputs)
           end
 
           def sample_rate
             @inputs[0].sample_rate
           end
 
-          # Samples every input when output +index+ starts a new buffer.
+          # The next +count+ frames of input +index+, recorded with the others'.
           def sample_internal(count, index)
-            if @sampled[index] || @data.nil?
-              @sampled.fill(false)
-              @data = @inputs.map { |i| i.sample(count) }
-              @buffers << @data.map { |d| d&.dup } if @recording
-            end
-            @sampled[index] = true
-            @data[index]
+            @channel_frames.take(index, count) { |n|
+              data = @inputs.map { |i| i.sample(n) }
+              @buffers << data.map { |d| d&.dup } if @recording
+              data
+            }
           end
         end
 

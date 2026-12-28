@@ -136,11 +136,8 @@ module MB
           @ramp_length = 1
           @position = 0
 
-          @sampled = Array.new(@inputs.length, false)
-          @data = nil
-          @out = nil
-
           super(@inputs.each_with_index.map { |input, idx| Output.new(rider: self, index: idx, input: input) })
+          @channel_frames = ChannelFrames.new(@outputs)
         end
 
         # Another target (LUFS) from its next step on (GraphNode#ride's live
@@ -189,21 +186,10 @@ module MB
           "#<Rider #{channel_count} channels to #{format('%.1f', @target)} LUFS, gain #{format('%+.1f', @gain)} dB>"
         end
 
-        # Called by the outputs: processes every input when output +index+
-        # starts a new frame and returns that channel's ridden buffer (nil
+        # Called by the outputs: the next +count+ frames of that channel, ridden (nil
         # once every input has ended).
         def sample_internal(count, index)
-          if @sampled[index] || @data.nil?
-            if @sampled.any? && !@sampled.all?
-              warn "#{self.class.name} output #{index} sampled again before the other outputs"
-            end
-            @sampled.fill(false)
-            @data = @inputs.map { |i| i.sample(count) }
-            @out = process(@data)
-          end
-
-          @sampled[index] = true
-          @out && @out[index]
+          @channel_frames.take(index, count) { |n| process(@inputs.map { |i| i.sample(n) }) }
         end
 
         private

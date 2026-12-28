@@ -144,7 +144,7 @@ module MB
           @control = control
 
           @outputs = Array.new(@fractions.length) { |i| Output.new(self, i) }.freeze
-          @sampled = []
+          @channel_frames = GraphNode::ChannelFrames.new(@outputs)
           @data = nil
           @views = nil
 
@@ -201,19 +201,9 @@ module MB
           @frequency.is_a?(Numeric) ? @frequency : @frequency.value
         end
 
-        # Called by the outputs: computes a new frame of every copy's
-        # frequency once each output has been read (or one is read again),
-        # and returns copy +index+'s buffer (reused; overwritten by the next
-        # frame).
-        def sample_output(count, index)
-          if @frame.nil? || @sampled.include?(index)
-            @sampled.clear
-            return nil if (@frame = plan_frame(count)).nil?
-          end
-
-          @sampled << index
-          @frame[index]
-        end
+        # Called by the outputs: copy +index+'s next +count+ frequencies (reused;
+        # overwritten by the next piece).
+        def sample_output(count, index) = @channel_frames.take(index, count) { |n| @frame = plan_frame(n) }
 
         # Plan layer (see the class description and
         # Plan::MultiDescribable): one Op::UnisonCopy per copy, reading the

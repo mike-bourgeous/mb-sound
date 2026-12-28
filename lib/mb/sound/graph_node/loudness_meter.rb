@@ -9,9 +9,8 @@ module MB
       # console while it plays, or from a UI.
       #
       # It is a Channels bundle of pass-through outputs, so it plays and
-      # chains like any bundle.  Sample every output once per buffer, as a
-      # Session does (like mixers, the meter reads all of its inputs when an
-      # output is sampled again).
+      # chains like any bundle.  It measures its channels together, whichever
+      # is read first (ChannelFrames).
       #
       # Created with GraphNode#loudness_meter (alias #lufs_meter).
       #
@@ -87,11 +86,10 @@ module MB
           @weights = weights
           @true_peak = true_peak
           @sample_rate = @inputs[0].sample_rate.to_f
-          @sampled = Array.new(@inputs.length, false)
-          @data = nil
           reset
 
           super(@inputs.each_with_index.map { |input, idx| Output.new(meter: self, index: idx, input: input) })
+          @channel_frames = ChannelFrames.new(@outputs)
         end
 
         def sample_rate
@@ -172,29 +170,23 @@ module MB
           "#<LoudnessMeter #{channel_count} channels: #{self}>"
         end
 
-        # Called by the outputs: samples every input when output +index+
-        # starts a new frame, measures the frame, and returns the input
-        # buffer for +index+ (nil once that input has ended).
-        def sample_internal(count, index)
-          if @sampled[index] || @data.nil?
-            if @sampled.any? && !@sampled.all?
-              warn "#{self.class.name} output #{index} sampled again before the other outputs"
-            end
-            @sampled.fill(false)
+        # Called by the outputs: the next +count+ frames of input +index+ (nil once
+        # that has ended), measured with the others'.
+        def sample_internal(count, index) = @channel_frames.take(index, count) { |n| measure(n) }
 
-            @data = @inputs.map { |i| i.sample(count) }
-            live = @data.compact
-            if live.length == @data.length
-              @analyzer.process(@data)
-            elsif !live.empty?
-              # Ended channels count as silence while the others play on
-              n = live.map(&:length).max
-              @analyzer.process(@data.map { |d| d || Numo::SFloat.zeros(n) })
-            end
+        private
+
+        def measure(count)
+          data = @inputs.map { |i| i.sample(count) }
+          live = data.compact
+          if live.length == data.length
+            @analyzer.process(data)
+          elsif !live.empty?
+            # Ended channels count as silence while the others play on
+            n = live.map(&:length).max
+            @analyzer.process(data.map { |d| d || Numo::SFloat.zeros(n) })
           end
-
-          @sampled[index] = true
-          @data[index]
+          data
         end
       end
     end

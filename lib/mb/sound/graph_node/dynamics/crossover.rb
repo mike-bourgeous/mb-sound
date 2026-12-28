@@ -113,8 +113,6 @@ module MB
             @frequencies = freqs.map(&:to_f).freeze
             @order = order
             @sample_rate = @input.sample_rate.to_f
-            @sampled = Array.new(@frequencies.length + 1, false)
-            @frame = nil
             @buffer_sets = nil # (Dynamics::Framed.next_buffers)
             @buffer_index = nil
             @from = nil # (the program played last, while the next block glides from it)
@@ -122,6 +120,7 @@ module MB
             build
 
             super(Array.new(@frequencies.length + 1) { |i| Band.new(owner: self, index: i) })
+            @channel_frames = ChannelFrames.new(@outputs)
           end
 
           # The lower and upper crossover frequencies of band +index+ (nil
@@ -193,29 +192,21 @@ module MB
             "LR#{@order} crossover at #{@frequencies.map { |f| "#{MB::M.sigfigs(f, 4)} Hz" }.join(', ')}"
           end
 
-          # Called by the bands: splits a new frame when band +index+ comes
-          # back for one.
-          def sample_internal(count, index)
-            if @sampled[index] || @frame.nil?
-              if @sampled.any? && !@sampled.all?
-                warn "#{self.class.name} band #{index} sampled again before the other bands"
-              end
-              @sampled.fill(false)
-              data = @input.sample(count)
-              if data.nil? || data.empty?
-                @frame = :ended
-              else
-                n = data.length
-                outs = Dynamics::Framed.next_buffers(self, @frequencies.length + 1, n)
-                Kernels.crossover(outs, data, @program, @band_regs, @state, @registers, @from)
-                @from = nil
-                @playing = true
-                @frame = outs
-              end
-            end
-            @sampled[index] = true
-            @frame == :ended ? nil : @frame[index]
+          # Called by the bands: the next +count+ frames of band +index+.
+          def sample_internal(count, index) = @channel_frames.take(index, count) { |n| split(n) }
+
+          # The next piece of every band, or nil once the input has ended.
+          def split(count)
+            data = @input.sample(count)
+            return nil if data.nil? || data.empty?
+
+            outs = Dynamics::Framed.next_buffers(self, @frequencies.length + 1, data.length)
+            Kernels.crossover(outs, data, @program, @band_regs, @state, @registers, @from)
+            @from = nil
+            @playing = true
+            outs
           end
+          private :split
 
           # The kernel program (a DFloat of rows), band registers, and
           # register count, for specs.

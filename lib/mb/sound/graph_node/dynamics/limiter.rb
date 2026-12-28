@@ -53,8 +53,6 @@ module MB
             @true_peak = !!true_peak
             @link = !!link
             @detectors = @link ? 1 : @inputs.length
-            @sampled = Array.new(@inputs.length, false)
-            @frame = nil
             @buffer_sets = nil # (Framed.next_buffers)
             @frame_data = Array.new(@inputs.length) # (Framed#next_frame)
             @buffer_index = nil
@@ -65,6 +63,7 @@ module MB
             reset_state
 
             super(@inputs.each_with_index.map { |input, idx| Output.new(owner: self, index: idx, input: input) })
+            @channel_frames = ChannelFrames.new(@outputs)
           end
 
           # The audio delay in samples.

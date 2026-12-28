@@ -1009,8 +1009,7 @@ module MB
           def initialize(bank)
             @bank = bank
             @outputs = Array.new(bank.channels) { |i| Output.new(router: self, index: i) }.freeze
-            @sampled = Array.new(bank.channels, false)
-            @frame = nil
+            @channel_frames = ChannelFrames.new(@outputs)
             @node_type_name = 'FilterBank'
 
             # Set by the plan layer (see MB::Sound::Plan::MultiDescribable),
@@ -1025,20 +1024,8 @@ module MB
             @plan_excluded = nil
           end
 
-          # Called by the outputs: computes a new frame when output +index+
-          # comes back for one, and returns its buffer (nil once ended).
-          def sample_internal(count, index)
-            if @sampled[index] || @frame.nil?
-              if @sampled.any? && !@sampled.all?
-                warn "#{@bank} output #{index} sampled again before the other outputs"
-              end
-              @sampled.fill(false)
-              @frame = plan_frame(count) || :ended
-            end
-
-            @sampled[index] = true
-            @frame == :ended ? nil : @frame[index]
-          end
+          # Called by the outputs: the next +count+ frames of output +index+.
+          def sample_internal(count, index) = @channel_frames.take(index, count) { |n| plan_frame(n) }
 
           # One frame of every channel: from the plan region rooted here
           # while it plans, else the bank's own kernel call.

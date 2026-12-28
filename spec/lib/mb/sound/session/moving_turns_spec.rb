@@ -224,7 +224,7 @@ RSpec.describe('turns that move', :aggregate_failures) do
         play(s, 4800)
         run(s) { recall(:verse) }
         play(s, 4800)
-      }.to output(/output 1 sampled again/).to_stderr # (its left is read by nobody)
+      }.not_to output.to_stderr # (its left is read by nobody)
       expect([s.knobs[:k].mode, s.knobs[:z].value]).to eq([:follow, 1])
     end
 

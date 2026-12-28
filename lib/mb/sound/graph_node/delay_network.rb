@@ -225,9 +225,8 @@ module MB
           @lines = @inputs.map { MB::Sound::DelayLine.new(initial.ceil) }
           @longest = longest.to_f
 
-          @sampled = Set.new
+          @channel_frames = ChannelFrames.new(@taps)
           @outs = nil
-          @results = nil
           @in_bufs = Array.new(@inputs.length)
           @bound = MB::Sound::DelayLine::NETWORK_BOUND
           @ended = @inputs.map(&:nil?)
@@ -330,29 +329,9 @@ module MB
           @lines.all? { |l| l.holds_quiet?(window) }
         end
 
-        # Do not use directly.  Called by Tap#sample: the first tap read in a
-        # graph frame runs the network for every tap; each tap returns its
-        # own output.
-        def internal_sample(tap, count)
-          # (a tap read again after the network's last, short block: a Tee
-          # fanning the tap out asks again for the rest of the block it
-          # was short of; the other taps still get that last block)
-          return nil if @ring_done && @sampled.include?(tap.index)
-
-          if @sampled.include?(tap.index)
-            if @sampled.length < @taps.length
-              warn "Delay network tap #{tap} on #{self} sampled again with #{@sampled.length} of #{@taps.length} sampled"
-            end
-            @sampled.clear
-            @results = nil
-          end
-
-          if @sampled.empty?
-            @results = run(count)
-          end
-          @sampled << tap.index
-          @results&.[](tap.index)
-        end
+        # Do not use directly.  Called by Tap#sample: the next +count+ frames of tap
+        # +tap+ (the network runs for all of them).
+        def internal_sample(tap, count) = @channel_frames.take(tap.index, count) { |n| run(n) }
 
         private
 

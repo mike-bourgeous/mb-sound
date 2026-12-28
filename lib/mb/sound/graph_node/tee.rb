@@ -751,6 +751,7 @@ module MB
         # read ahead (Branch#lag).
         def start_with_others(branch)
           return if branch.index.nil? # (parked: #take_in comes here)
+          return ChannelFrames.of(@source)&.join(@source) if @branches.length == 1
           return unless @branches.any? { |b| !b.equal?(branch) && b.port }
 
           lag = @branches.filter_map { |b| b.lag if !b.equal?(branch) && !b.reader.overflowed? }.min
@@ -798,6 +799,7 @@ module MB
         # For internal use by Branch#sized_by=.
         def sizes_changed
           @sizes_version = nil
+          ChannelFrames.of(@source)&.sizes_differ
         end
 
         # For internal use by Branch#destroy.

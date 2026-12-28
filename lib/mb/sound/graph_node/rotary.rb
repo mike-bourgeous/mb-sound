@@ -169,9 +169,9 @@ module MB
         # [low, high] of +node+ split at +frequency+ Hz: Linkwitz-Riley
         # 4th order (each side two Butterworth SVFs, Q 1 / sqrt(2), so the
         # sum is flat).  Independent filters rather than #bands' Crossover:
-        # its bands must be read in lockstep, and a short read upstream (the
-        # input's end before the TAIL) put one band's Tee a frame ahead
-        # ("Crossover band 1 sampled again before the other bands").
+        # its bands had to be read in lockstep (until ChannelFrames), and a
+        # short read upstream (the input's end before the TAIL) put one band's
+        # Tee a frame ahead.
         def self.split(node, frequency)
           q = Math.sqrt(0.5)
           lo = node.filter(:lowpass, cutoff: frequency, quality: q).filter(:lowpass, cutoff: frequency, quality: q)

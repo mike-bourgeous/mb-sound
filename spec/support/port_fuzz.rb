@@ -50,6 +50,13 @@ module PortFuzz
     pan: "c.synth(voices: 3, seed: 3) { |v| v.hz.sine * #{ENV_} * G }.pan($l * 0.5)OS",
     # (a stereo sound beside its own copy)
     stereo: "z = c.synth(voices: 3, seed: 3) { |v| (v.hz.sine * #{ENV_} * G).pan(0.3) }; z * 0.5 + (z * 0.5)OS",
+    # (with a gain between, which asks one side again before the other: ChannelFrames)
+    gain: "z = c.synth(voices: 3, seed: 3) { |v| (v.hz.sine * #{ENV_} * G).pan(0.3) } * 0.5; z + zOS",
+    # (one side inside, the other not)
+    side: "z = c.synth(voices: 3, seed: 3) { |v| (v.hz.sine * #{ENV_} * G).pan(0.3) } * 0.5; z + channels(z.leftOS, z.right)",
+    # (what an effect makes of one channel)
+    echo: "z = c.synth(voices: 3, seed: 3) { |v| v.hz.sine * #{ENV_} * G }.ping_pong(0.11, feedback: 0.3) * 0.5; z + zOS",
+    chorus: "z = c.synth(voices: 3, seed: 3) { |v| v.hz.sine * #{ENV_} * G }.chorus; z * 0.5 + (z * 0.5)OS",
     # (a strike is one frame long, whatever the rate)
     strike: 'c.trigger.ping(330.hz, decay: 0.2)OS * G',
     # (and is read outside too)
@@ -59,7 +66,7 @@ module PortFuzz
   # { source => [in a `wire` line, in the code of voice v] }
   SOURCES = { lfo: ['$l', '$l'], velocity: [':velocity', 'v.velocity'] }.freeze
   # The kinds with voices that hold the knob, so that a note's value can move it.
-  PER_NOTE = %i[lfo synth bare pan stereo].freeze
+  PER_NOTE = %i[lfo synth bare pan stereo gain side echo chorus].freeze
   # Those whose LFO nothing else reads at first.
   ALONE = %i[lfo synth bare pan].freeze
 

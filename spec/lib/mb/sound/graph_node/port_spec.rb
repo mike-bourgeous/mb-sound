@@ -228,6 +228,31 @@ RSpec.describe(MB::Sound::GraphNode::Port) do
       end
     end
 
+    # (one side was asked again before the other, which missed those frames: 0.20 off
+    # in a sound of 0.08)
+    {
+      'a gain between' => 'y = z * 0.5; y + yOS', 'one side only' => 'y = z * 0.5; y + channels(y.leftOS, y.right)', 'a chorus' => 'y = z.mono.chorus; y * 0.5 + (y * 0.5)OS',
+      'an echo' => 'y = z.ping_pong(0.1); y * 0.5 + (y * 0.5)OS', 'a compressor' => 'y = z.compress; y * 0.5 + (y * 0.5)OS', 'a reverb' => 'y = z.reverb(:room, mix: 0.3); y * 0.5 + (y * 0.5)OS',
+    }.each do |what, code|
+      it "gives both sides of a stereo sound all of their frames: #{what}" do
+        play = ->(effect) {
+          s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256, raise_errors: true)
+          MB::Sound.seed(1)
+          MB::Sound.rewind
+          MB::Sound::Session.with_context(session: s) {
+            MB::Sound::Take.console_binding.eval("track(:x, seq(C3, G3).n8.loop) { |c| z = c.synth(voices: 2, seed: 3) { |v| (v.hz.saw.lp4(500) * v.amp_env(0.02, 0.1, 0.6, 0.1)).pan(0.3) }; #{code.gsub('OS', effect)} }; bg :x, on: :now")
+          }
+          b = Array.new(80) { s.process_buffer.map(&:dup) }
+          s.close
+          [0, 1].map { |c| Numo::DFloat.cast(SpecBuffers.join(b.map { |x| x[c] })) }
+        }
+        plain = play.('')
+        ['.oversample(2)', '.resample(96000).resample(48000)', '.with_buffer(300)'].each { |effect|
+          expect(play.(effect).zip(plain).map { |a, b| (a - b).abs.max / plain[0].abs.max }.max).to be < 2e-3, effect
+        }
+      end
+    end
+
     # (each line typed again read the last one's way out, through one more port)
     it 'reads a sound of the set as directly after its line is typed many times' do
       ev = ->(l) { MB::Sound::Session.with_context(session: session) { MB::Sound::Take.console_binding.eval(l) } }

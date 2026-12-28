@@ -304,8 +304,7 @@ module MB
           output_count = out_spec.is_a?(Integer) ? out_spec : output_channels
           @outputs = Array.new(output_count) { |idx| Output.new(mixer: self, index: idx) }.freeze
 
-          @sampled = Set.new
-          @output_data = nil
+          @channel_frames = ChannelFrames.new(@outputs)
         end
 
         # (the settings of a bundle of these outputs, for printing:
@@ -361,26 +360,9 @@ module MB
         end
         alias at_rate sample_rate=
 
-        # Called by Output#sample: computes a frame of every output (the first
-        # time any output is sampled, or when an output is sampled again;
-        # see #plan_frame), and returns output +index+.
-        def sample_internal(count, index)
-          if @sampled.include?(index) || @output_data.nil?
-            if @sampled.length != 0 && @sampled.length != @outputs.length
-              warn "#{self} output #{index} sampled again before other outputs"
-            end
-            @sampled.clear
-            @output_data = plan_frame(count)
-          end
-
-          return nil if @output_data.nil?
-
-          @sampled << index
-
-          # A reused buffer, like most nodes return; it is overwritten two
-          # frames later
-          @output_data[index]
-        end
+        # Called by Output#sample: the next +count+ frames of output +index+ (a
+        # reused buffer, overwritten two pieces later).
+        def sample_internal(count, index) = @channel_frames.take(index, count) { |n| plan_frame(n) }
 
         # Plan layer (see MB::Sound::Plan::MultiDescribable): a mixer with
         # real number gains computes each output as a weighted sum of its

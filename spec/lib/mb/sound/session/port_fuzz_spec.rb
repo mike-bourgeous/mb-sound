@@ -15,6 +15,10 @@ RSpec.describe('what an .oversample reads') do
     'an LFO that pans, which another reads' => [:pan, %i[share again], 128],
     'a knob with a wire' => [:lfo, %i[wire], 128],
     'a stereo sound that is read outside too' => [:stereo, [], 800],
+    'a stereo sound with a gain between' => [:gain, %i[again], 800],
+    'one side of a stereo sound' => [:side, [], 128],
+    'an echo that is read outside too' => [:echo, [], 367],
+    'a chorus that is read outside too' => [:chorus, [], 367],
     'a strike that is read outside too' => [:strikes, [], 128],
   }.each do |what, (kind, steps, size)|
     it "is as it is without: #{what}" do

@@ -58,13 +58,9 @@ RSpec.describe('render path code guards') do
   # BufferHelper.zero / BufferHelper.fill (alloc-2; omnibus13).
   RenderPathGuard::FILL_ALLOWED = [
     ['lib/mb/sound/graph_node/four_pole.rb', 'Numo::SFloat.new(count).fill(@last[key])', 'pads an input that ended (once)'],
-    ['lib/mb/sound/graph_node/multitap_delay.rb', 'Numo::SFloat.new(count).fill(delays)', 'smoothing a constant tap time (an option; allocates its buffer anyway; open: reuse one)'],
     ['lib/mb/sound/notes/poly_pressure.rb', 'Numo::SFloat.new(count).fill(v)', 'a new steady buffer only when the value changes'],
     ['lib/mb/sound/sq80.rb', 'Numo::SFloat.new(s.length).fill(value)', 'a new steady buffer only when the value changes'],
     ['lib/mb/sound/null_input.rb', 'Numo::SFloat.new(frames).fill(@fill)', 'grows the buffer (rarely)'],
-    *%w[dynamics.rb dynamics/crossover.rb loudness_meter.rb rider.rb filter_bank.rb].map { |f| ["lib/mb/sound/graph_node/#{f}", '@sampled.fill(false)', 'an Array (no allocation)'] },
-    ['lib/mb/sound/mastering/targeting.rb', '@sampled.fill(false)', 'an Array (no allocation)'],
-    ['lib/mb/sound/graph_node/convolver.rb', '@sampled.fill(false)', 'an Array (no allocation)'],
     ['lib/mb/sound/convolution.rb', 'y.fill(0.0)', "RubyEngine's per-output sums, an Array (the mirror)"],
     ['lib/mb/sound/graph_node/sub_lane.rb', '@out.fill(', 'an Array of outputs (no allocation)'],
   ].freeze

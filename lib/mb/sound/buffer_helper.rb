@@ -80,7 +80,7 @@ module MB
         length = @buflen if @buflen > length
 
         setup_buffer(
-          length: [@buflen, length].compact.max,
+          length: length,
           complex: @bufcomplex || complex,
           double: @bufdouble || double,
           temp: @buftemp || temp

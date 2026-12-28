@@ -193,13 +193,13 @@ module MB
           # order (the order #outputs gives)
           @output_map = {}
           @all_outputs = []
+          @channel_frames = ChannelFrames.new
+          @frame_buffers = [] # (every output's, reused by #advance)
           @event_outputs = []
           @delayed_outputs = []
 
           # The frame clock (absolute sample indices of the output timeline)
-          @frame_start = 0
           @frame_end = 0
-          @frame_length = 0
           @started = false
           @ended = false
           @tail_left = nil
@@ -486,27 +486,8 @@ module MB
 
         # --- Internals (outputs and detectors call these) ---
 
-        # The frame protocol: the first output to read a new frame advances
-        # every output by +count+ samples; the others read the frame already
-        # made.  Returns +output+'s buffer for the frame, or nil once the
-        # detector has ended.
-        def sample_for(output, count)
-          if output.read_pos == @frame_end
-            return nil if @ended && @frame_start == @frame_end
-            advance(count)
-            return nil if @frame_length == 0
-          elsif output.read_pos != @frame_start
-            # (an output that skipped frames: it rejoins at this one)
-            output.read_pos = @frame_start
-          end
-
-          if count != @frame_length && !(@tail_left && count > @frame_length)
-            raise ArgumentError, "Signal event outputs must be read with the same count in one frame (got #{count} after #{@frame_length})"
-          end
-
-          output.read_pos = @frame_end
-          output.buffer
-        end
+        # Output +output+'s next +count+ frames, or nil once the detector has ended.
+        def sample_for(output, count) = @channel_frames.take(output.order, count) { |n| advance(n) }
 
         # Places an event found by channel +ch+'s detector (see
         # SignalEvents::Detector for the arguments).  Called by the
@@ -607,8 +588,9 @@ module MB
 
         def register(key, outs)
           outs.each do |o|
-            o.read_pos = @frame_end
+            o.order = @all_outputs.length
             @all_outputs << o
+            @channel_frames.add(o)
             if o.is_a?(DelayedOutput)
               @delayed_outputs << o
             else
@@ -632,8 +614,10 @@ module MB
         end
 
         # Reads +count+ samples of input, runs the detectors, and renders
-        # every output's buffer for the frame.
+        # every output's buffer for the frame.  Returns those, or nil at the end.
         def advance(count)
+          return nil if @ended
+
           @started = true
           build_subscriptions if @subscriptions.nil?
 
@@ -662,18 +646,14 @@ module MB
             @tail_left -= length - valid
             if length <= 0
               @ended = true
-              @frame_start = @frame_end
-              @frame_length = 0
-              return
+              return nil
             end
             xs = (xs || Array.new(@inputs.length)).map { |b| padded(b, valid, length) }
             ds = @detect_given ? (ds || Array.new(@detects.length)).map { |b| padded(b, valid, length) } : xs
             @ended = true if @tail_left <= 0
           end
 
-          @frame_start = start
           @frame_end = start + length
-          @frame_length = length
 
           detect_length = @input_end ? [@input_end - start, 0].max : length
           detect_length = length if detect_length > length
@@ -685,6 +665,8 @@ module MB
 
           @event_outputs.each { |o| o.render(start, length) }
           @delayed_outputs.each { |o| o.render_delayed(o.source == :input ? xs[o.channel] : ds[o.channel], length) }
+          @all_outputs.each_with_index { |o, i| @frame_buffers[i] = o.buffer }
+          @frame_buffers
         end
 
         # +buf+'s first +valid+ samples, then zeros to +length+.
@@ -707,9 +689,8 @@ module MB
           # The event kinds this output listens to.
           attr_reader :kinds
 
-          # The output position the reader has reached (for the owner's
-          # frame protocol).
-          attr_accessor :read_pos
+          # Its place among the owner's outputs.
+          attr_accessor :order
 
           # The output buffer of the current frame.
           attr_reader :buffer
@@ -719,7 +700,7 @@ module MB
             @owner = owner
             @channel = index
             @kinds = kinds.freeze
-            @read_pos = 0
+            @order = nil
             @buffer = nil
             @latency = owner.latency
             @graph_node_name = nil
