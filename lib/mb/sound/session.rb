@@ -1372,9 +1372,16 @@ module MB
         @scheduler.schedule(time, period: period, description: description, epoch: epoch, owner: owner, label: label, exact: exact, held: held, seq: seq, &block)
       end
 
-      # A place among what was typed, for a block scheduled now; nil where nobody
-      # typed it (in a scheduled block), and in an older take (#old_blocks).
-      def typed_seq = old_blocks || Session.context&.source == :schedule ? nil : @journal.next_seq
+      # A place among what was typed, for +block+ scheduled now; nil where nobody
+      # typed it at the console: written in a file (a song, a script, one that is
+      # `load`ed), scheduled by another block, or in an older take (#old_blocks).
+      def typed_seq(block)
+        return nil if old_blocks || Session.context&.source == :schedule
+
+        # (typed code has no file: "(pry)", "(eval at ...)", "take line 3")
+        file = block.source_location&.first
+        @journal.next_seq if file.nil? || file.match?(/\A(?:\(|take line )/)
+      end
 
       # Starts the background rendering thread of a realtime session (and
       # opens its output) if it isn't running, so scheduled blocks run even
