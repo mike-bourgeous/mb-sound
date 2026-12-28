@@ -137,6 +137,24 @@ RSpec.describe(MB::Sound::Synth::Inlets) do
     end
   end
 
+  # A voice that wakes inside a block took the number as its samples have it, in 32
+  # bits.
+  it 'plays a Constant that the voices share as the number, also in a voice that wakes inside a block' do
+    play = ->(size, shared) {
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      cut, res, rel = [812.3, 0.37, 0.0531].map { |x| shared ? x.constant : x }
+      s = MB::Sound.seq(MB::Sound::C3, MB::Sound::R, MB::Sound::E3).n16.loop.synth(voices: 2) { |v|
+        (v.hz.saw.lp4(cut, resonance: res) * v.env(0.003, 0.05, 0.3, rel, gm: false)).proc { |b| b }
+      }
+      Array.new(48_000 / size) { s.sample(size).to_a }.flatten
+    }
+    [800, 333].each { |size|
+      got, ref = [true, false].map { |shared| play.(size, shared) }
+      expect(got.each_index.reject { |i| got[i] == ref[i] }.first(3)).to eq([]), "blocks of #{size}"
+    }
+  end
+
   # What one voice has read far ahead was dropped after 64 blocks, and the next
   # one to wake stopped the track.
   it 'keeps what a `.with_buffer` in a voice has read ahead until all have heard it' do

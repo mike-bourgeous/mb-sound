@@ -73,7 +73,7 @@ module MB
           @lead = at > here ? at - here : 0
           @seen = @inlet.frame
           @next_frame = at + count
-          @in_step = @inlet.whole?(at, count)
+          @in_step = @inlet.covers?(at, count)
           @inlet.take(at, count)
         end
 
@@ -199,8 +199,9 @@ module MB
           append(data) unless @past.nil?
         end
 
-        # True if frames +at+ and +count+ on are the block at hand.
-        def whole?(at, count) = at == @data_from && !@data.nil? && count == @data.length
+        # True if frames +at+ and +count+ on are in the block at hand: a number held
+        # for all of it is held for the part a voice reads that wakes in it.
+        def covers?(at, count) = !@data.nil? && at >= @data_from && at + count <= @data_from + @data.length
 
         # +count+ frames from frame +at+.
         def take(at, count)
