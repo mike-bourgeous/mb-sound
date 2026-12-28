@@ -503,7 +503,7 @@ module MB
         gaps = over.nil? ? Sequence::TweenKeys.steps(step, values.length, unit, transport) : Array.new(values.length, step)
         at = 0r
         rows = values.each_with_index.map { |v, i| [at, v].tap { at += gaps[i] } }
-        Sequence::TweenKeys.tween(rows, unit: unit, ends: Sequence::TweenKeys.ends(loop, rows[-1][0], unit, transport), **shape)
+        Sequence::TweenKeys.tween(rows, unit: unit, ends: Sequence::TweenKeys.ends(loop, rows[-1][0], unit, transport, over.nil? ? Array(step).first(values.length - 1) : [over]), **shape)
       end
 
       # Loudness falls for #bounce_hits' +:decay+ option, as the velocity

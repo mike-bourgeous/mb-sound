@@ -534,6 +534,8 @@ module MB
         elsif r.is_a?(Numeric) && !r.is_a?(Decibels) && name == :before
           n = RubyValue.receiver(r)
           "#{n}.bars.before (just before a place in time, so it says its unit: #{n}.bars.before => 5000.hz, #{n}.bars => 200.hz)"
+        elsif r.is_a?(LaunchPoint::Bar) && name == :before
+          "#{r} => [5000.hz, 200.hz] (a jump: the value it arrives at, and the one it goes on from)"
         elsif (r.is_a?(Length) || r.is_a?(Numeric)) && name == :after
           l = r.is_a?(Length) && RubyValue.text(r) || (r.is_a?(Numeric) ? "#{RubyValue.receiver(r)}.bars" : '4.bars')
           "#{l} (a point already means from there on: #{l}.before => 5000.hz, #{l} => 200.hz)"

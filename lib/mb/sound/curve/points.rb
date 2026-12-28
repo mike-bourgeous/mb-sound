@@ -506,15 +506,21 @@ module MB
           @round ||= Points.new([[0.0, first_value], *redrawn { |x| x }], curve: @written_curve, closed: true)
         end
 
+        # This curve for what plays up to its first point: with a jump there after
+        # 0, the value it arrives at until then.
+        def waiting
+          return self if @domain.begin <= 0 || @rows[0][1] == @rows[0][2]
+          Points.new([[0.0, fixed_end(false)], *redrawn { |x| x }], curve: @written_curve)
+        end
+
         # This curve for what goes round and round over 0 to +length+, its x
         # times +scale+: from its last point it goes back to its first by the
         # last one's shape (none, a jump, if it ends there), and before its first
         # it has that one's value.
         def looped(length, scale: 1)
           drawn = redrawn { |x| x * scale }
-          first = drawn[0][0] > 0
-          back = fixed_end(first)
-          drawn.unshift([0.0, back]) if first
+          back = fixed_end(false)
+          drawn.unshift([0.0, back]) if drawn[0][0] > 0
           drawn << [length, back] if length > drawn[-1][0]
           Points.new(drawn, curve: @written_curve, closed: true)
         end
@@ -540,6 +546,11 @@ module MB
         # octaves from C4, dB; plain x as they are).  With +round+ it goes from 0
         # to its last x again and again.
         def at(x, round: false)
+          if x.is_a?(Length::Before)
+            n = place_of(x)
+            n = (n % @domain.end).then { |r| r == 0 ? @domain.end : r } if round && @domain.end > 0
+            return value(n, side: :left)
+          end
           x = x.is_a?(Array) ? Numo::DFloat.cast(x.map { |v| place_of(v) }) : place_of(x) unless x.is_a?(Numo::NArray) || (x.is_a?(Numeric) && !x.is_a?(Decibels))
           return x.is_a?(Numo::NArray) ? map(x) : call(x) unless round
 

@@ -67,14 +67,19 @@ module MB
         end
 
         # Where a tween with `loop:` +loop+ starts over, in +unit+, or nil for
-        # one that plays once: with true at +last+, the last thing it plays,
-        # else after the length given (bars, if a plain number).
-        def ends(loop, last, unit, transport)
+        # one that plays once (or has one value, at its start): with true at
+        # +last+, the last thing it plays, else after the length given (bars, if
+        # a plain number).  +lengths+ are those it plays, as typed.
+        #
+        # A loop shorter than those is a mistake where both are of one kind.
+        # Beats against bars or seconds are shorter in one tempo or meter and
+        # longer in another: a line that was right when typed is built again
+        # after a `tempo`, to launch or to save, so there it starts over as
+        # written, before its last value, and says so.
+        def ends(loop, last, unit, transport, lengths)
           case loop
           when nil, false then return nil
-          when true
-            raise ArgumentError, 'This tween has one value, at its start, so there is nothing to loop; give it a second one, or a length (loop: 4.bars)' unless last > 0
-            return last
+          when true then return (last if last > 0)
           when Numeric then good = loop.real? && loop.to_f.finite? && loop > 0 && !loop.is_a?(Decibels)
           when Length then good = loop.fixed? && loop.to_f > 0
           end
@@ -84,14 +89,29 @@ module MB
           return last if (length - last).abs < 1e-9 # (a drawn curve's x are Floats)
           return length if length > last
           played = said(last, unit, transport)
-          raise ArgumentError, "A tween's loop: #{RubyValue.text(loop) || loop} is shorter than what it plays, #{played}; write loop: true (over again at its end) or #{played} and more"
+          short = "A tween's loop: #{RubyValue.text(loop) || loop} is shorter than what it plays"
+          raise ArgumentError, "#{short}, #{played}; write loop: true (over again at its end) or #{played} and more" if lengths.map { |l| kind(l) }.uniq == [kind(loop)]
+          warn "#{short} at this tempo and meter, #{played}: it starts over before its last value"
+          length
         end
 
-        # +length+ in +unit+ as Ruby.
+        # What length +l+ is measured in: :seconds, :bars, :beats, or :notes.
+        def kind(l)
+          l = l.length if l.is_a?(Length::Before)
+          case l
+          when Duration then l.in_bars ? :bars : (l.to_s.match?(/beats?\z/) ? :beats : :notes)
+          when Length then :seconds
+          else :bars
+          end
+        end
+
+        # +length+ in +unit+ as someone types it, in bars or seconds (a little
+        # more where that has no end).
         def said(length, unit, transport)
-          return RubyValue.text(length.denominator == 1 ? length.to_i.seconds : length.to_f.seconds) if unit == :seconds
-          bars = length / transport.bar_length
-          RubyValue.text(bars.denominator == 1 ? bars.to_i.bars : length.to_r.then { |l| Duration.new(l) })
+          n = unit == :seconds ? length : length / transport.bar_length
+          n = n.to_f.round(6).ceil(3)
+          n = n.to_i if n == n.to_i
+          "#{n}.#{unit == :seconds ? 'second' : 'bar'}#{'s' unless n == 1}"
         end
 
         # The tween of keyframes +keys+ ({ time => value }).
@@ -104,17 +124,19 @@ module MB
           unit = placed ? :bars : unit([*keys.keys.reject { |t| zero?(t) }, *(loop unless loop == true || !loop)])
           rows = rows(keys, unit, transport)
           raise ArgumentError, "Two of a tween's times are the same (#{keys.keys.map(&:inspect).join(', ')})" if rows.uniq(&:first).length < rows.length
-          ends = ends(loop, rows[-1][0], unit, transport)
-          # (its first value until its first time: the wait is a step of the loop)
-          if ends && rows[0][0] > 0
+          ends = ends(loop, rows[-1][0], unit, transport, keys.keys.reject { |t| zero?(t) })
+          whole = rows[-1][0] - rows[0][0] unless ends
+          # (its first value until its first time: the wait is a step of the
+          # loop, or what comes before a jump there)
+          if rows[0][0] > 0 && (ends || !rows[0][1].equal?(rows[0][2]))
             count = rows.length
-            rows.unshift([0r, rows[0][2]])
+            rows.unshift([placed ? rows[0][0] - 1 : 0r, rows[0][1]])
             options[:curve] = [options[:curve][0], *Array.new(count) { |i| options[:curve][i % options[:curve].length] }] if Curve.list?(options[:curve])
           end
 
           # (a beat in a bar is another part of it in another meter)
           redraw = ->(meters) { keyed(keys, transport: Transport.new.tap { |t| t.meters = meters }, **options).curve } if placed && keys.each_key.any? { |b| b.beat != 1 }
-          tween(rows, unit: unit, ends: ends, redraw: redraw, **options)
+          tween(rows, unit: unit, ends: ends, whole: whole, redraw: redraw, **options)
         end
 
         # The tween that reads drawn curve +curve+ (Curve::Reading): its x are
@@ -145,17 +167,22 @@ module MB
           pace = if unit == :seconds then transport.whole_notes_per_second
                  else bar ? transport.bar_length : 1r
                  end
+          whole = curve.domain.end.to_r - curve.domain.begin.to_r
           if loop
             scale = in_seconds && over.nil? && unit == :whole_notes ? transport.whole_notes_per_second.to_r : 1
             raise ArgumentError, "A looping tween goes from 0 to a last x after it (this curve's go from #{curve.domain.begin} to #{curve.domain.end})" if curve.domain.begin < 0 || (loop == true && curve.domain.end <= 0)
             per = bar ? pace : 1
             last = curve.domain.end.to_r * scale
-            ends = ends(loop, last * per, unit, transport) / per
+            lengths = over.nil? ? curve.points.map(&:first).reject { |x| zero?(x) } : [over]
+            ends = ends(loop, last * per, unit, transport, lengths) / per
             curve = curve.looped(ends == last ? curve.domain.end * scale : ends, scale: scale)
-            ends = curve.domain.end.to_r
+            ends = curve.domain.end.to_r if ends >= last
+            whole = ends
+          else
+            curve = curve.waiting
           end
           Tween.new(
-            curve: curve, unit: unit, pace: pace, ends: ends, align: align, whole: curve.domain.end.to_r - curve.domain.begin.to_r,
+            curve: curve, unit: unit, pace: pace, ends: ends, align: align, whole: whole,
             name: name, transport: transport
           )
         end

@@ -56,6 +56,7 @@ RSpec.describe('MB::Sound::Curve[x => value]', :aggregate_failures) do
     expect(two.fit.to_ruby).to eq("#{two.to_ruby}.fit")
     expect(ruby.(two.to_ruby)).to eq(two)
     expect(two.fit.closed.map(x)).to eq(one.fit.closed.map(x))
+    expect([two.at(4.bars.before), two.at(4.bars), two.at(12.bars.before, round: true)]).to eq([1, 0.3, 1])
     # (16 beats are the same place; alone it is a point)
     expect(ruby.('Curve[0 => 0, 16.beats.before => 1, 4.bars => 0.3]').rows[1]).to eq([4.0, 1.0, 0.3])
     expect(ruby.('Curve[0 => 0, 4.seconds.before => [1, :hold], 6.seconds => 0]').rows).to eq(ruby.('Curve[0 => 0, 4.seconds => [1, :hold], 6.seconds => 0]').rows)

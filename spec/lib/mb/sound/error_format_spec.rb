@@ -327,6 +327,7 @@ RSpec.describe(MB::Sound::ErrorFormat) do
     # (tween-loop-1)
     it 'says what goes just before a place in time, and that nothing goes after one' do
       expect(described_class.summary((4.before rescue $!))).to include('did you mean 4.bars.before (').and include('4.bars.before => 5000.hz, 4.bars => 200.hz')
+      expect(described_class.summary((MB::Sound.bar(4).before rescue $!))).to include('did you mean bar(4) => [5000.hz, 200.hz] (')
       expect(described_class.summary((8.bars.after rescue $!))).to include('did you mean 8.bars (a point already means from there on')
     end
 
