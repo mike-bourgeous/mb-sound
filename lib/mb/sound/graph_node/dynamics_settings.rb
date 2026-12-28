@@ -190,13 +190,13 @@ module MB
         # :"x/bands/edge[0]".
         module Bands
           extend MB::Sound::Presettable
-          param :frequency, 1000.0, range: 20.0..16000.0, unit: 'Hz', role: :tone, description: 'Where two bands meet'
+          param :frequency, 1000.0, range: 20.0..16000.0, unit: 'Hz', role: :tone, each: :edge, description: 'Where two bands meet'
         end
 
         # :"x/squeeze".
         module Squeeze
           extend MB::Sound::Presettable
-          param :frequency, 1000.0, range: 30.0..16000.0, unit: 'Hz', role: :tone, description: 'Where two bands meet'
+          param :frequency, 1000.0, range: 30.0..16000.0, unit: 'Hz', role: :tone, each: :split, description: 'Where two bands meet'
           param :depth, 0.5, range: 0.0..1.0, role: :mix, description: 'How much of the squeezed sound is mixed in'
           param :time, 1.0, range: 0.1..10.0, curve: :exp, role: :time, description: 'Scale on every attack and release'
           param :upward, 1.0, range: 0.0..1.0, role: :level, description: 'How much quiet sounds are raised'

@@ -428,7 +428,7 @@ module MB
 
           cells = EffectSection.new(MultitapSettings, :multitap, self)
           room = [MB::Sound::Length.seconds(initial_buffer, sample_rate: reader_rate).to_f, DelayMethods.room(delays, 0)].max if cells.live?
-          keys = cells.members(:tap, :time, delays.length) { |i| i }
+          keys = cells.members(:time, delays.length) { |i| i }
           delays = delays.zip(keys).map { |d, k| cells.live_time(k, d) } if cells.live?
           if loops
             DelayMethods.tap_gains(feedback, delays.length) # (checks it)
@@ -437,7 +437,7 @@ module MB
                       cells.off(:feedback, 'each tap has its own')
                       # (a tap at 0 or nil isn't fed back: it has no gain to turn)
                       most = DelayMethods.gain_room(feedback)
-              names = cells.members(:tap, :gain, delays.length, param: ->(d, i) { most[i] ? d.with(range: most[i], default: feedback[i].to_f) : d }) { |i| [:feedback, i] }
+              names = cells.members(:gain, delays.length, param: ->(d, i) { most[i] ? d.with(range: most[i], default: feedback[i].to_f) : d }) { |i| [:feedback, i] }
                       feedback.zip(names).map { |g, k| g.nil? || g == 0 ? (cells.off(k, 'at 0 the tap is not fed back'); g) : cells.live(k, g) }
                     else
                       cells.off(:gain, 'feedback: is one number for all the taps')
