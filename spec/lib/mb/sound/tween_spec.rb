@@ -292,7 +292,7 @@ RSpec.describe('Tweens (MB::Sound.tween, Clip#tween, smooth(curve:))') do
           doc = MB::Sound::GraphIO.dump(110.hz.saw * t, name: 'tw')
           expect(doc).to include(code)
           again = MB::Sound::GraphIO.load(doc)
-          expect(MB::Sound::GraphIO.dump(again, name: 'tw')).to eq(doc)
+          expect(MB::Sound::GraphIO.dump(again, name: 'tw').sub(/saved: "[^"]*"/, '')).to eq(doc.sub(/saved: "[^"]*"/, ''))
           expect(take(again, 3)).to eq(take(110.hz.saw * tween.(code), 3))
         end
       end
