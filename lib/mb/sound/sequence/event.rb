@@ -139,6 +139,14 @@ module MB
           with(start: at, length: len, last: last && MB::M.min(last, len))
         end
 
+        # A copy that is heard for +len+ whole notes: its length as written
+        # is what gives that (#sounds).
+        def sounding(len)
+          return sized(len) if legato.nil? || slid || legato == false
+          tied = last && len + last * (1 - legato)
+          sized(tied && tied >= last ? tied : len / legato)
+        end
+
         # Returns a copy of this event with the given attributes changed.
         def with(**changes)
           dup.tap { |e| changes.each { |k, v| e[k] = v } }

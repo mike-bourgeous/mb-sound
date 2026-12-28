@@ -23,7 +23,8 @@ module MB
         # default, like #permute), so the same call gives the same feel.
         # Notes of a non-looping clip don't move before 0.  A note that was
         # written up to the next one's start still ends there, wherever that
-        # went, so a line's notes meet as they did (Clip.rejoined).
+        # went, and one with a gap after it keeps one, so a line's notes meet
+        # as they did (Clip.rejoined, Feel.keep_gaps).
         #
         # A looping clip is humanized per cycle (a Variation, see
         # #variations and #events_for): a note moved across the loop
@@ -66,7 +67,8 @@ module MB
         # don't move before 0.  +next_seed+ is the next cycle's.
         def self.humanized(events, amount, velocity, seed, cycle, next_seed = seed)
           moved = moved_by(events, amount, velocity, seed, cycle)
-          rejoined(events, moved, cycle) { moved_by(events, amount, velocity, next_seed, cycle) }
+          after = cycle && (next_seed == seed ? moved : moved_by(events, amount, velocity, next_seed, cycle))
+          Feel.keep_gaps(events, rejoined(events, moved, cycle) { after }, cycle, after)
         end
 
         # (.humanized's draws)
@@ -121,7 +123,8 @@ module MB
         # Integer note division like 16, a Duration, or Rational whole
         # notes), or +:amount+ (0..1) of the way there.  Notes more than
         # +:window+ (a length; nil for any distance) from their step stay
-        # where they are.  Lengths stay, unless +:ends+ is true (note ends
+        # where they are.  Lengths stay, but where a gap to the next note would
+        # close or open (Feel.keep_gaps), unless +:ends+ is true (note ends
         # move to the grid too, at least one step after the start).  Notes
         # of a looping clip wrap around its length.  MIDI::Stream#quantize
         # takes the same options, moving live notes to the next step.
@@ -135,7 +138,7 @@ module MB
           amount = Duration.rational(amount)
           window = window && Duration.whole_notes(window)
 
-          map_clip { |e|
+          map_moved { |e|
             target = Feel.quantize_step(e.start, grid, window: window)
             next e if target.nil?
 
@@ -146,10 +149,16 @@ module MB
               length = MB::M.max(stop - start, amount == 1 ? grid : 0r)
               length = e.length if length <= 0
             end
-            start = @loop ? start % @length : MB::M.max(start, 0r)
             e.sized(length, at: start)
           }
         end
+
+        # #map_clip for a block that moves notes in time, a few ms or steps:
+        # they meet as they did (Feel.keep_gaps), and those of a loop wrap.
+        def map_moved(&map)
+          map_cycles { |events, _cycle| Feel.moved_notes(events, events.map(&map), @loop ? @length : nil) }
+        end
+        private :map_moved
 
         # Returns a clip with swing: within each pair of +grid+ steps (an
         # Integer note division like 16, or a Duration), the second step

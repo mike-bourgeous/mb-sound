@@ -264,6 +264,43 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
     end
   end
 
+  # (the maintainer, 2026-12-27: those words say "a struck thing")
+  it 'strikes every note where the strikes add, joined or not, unless told to go on' do
+    m = MB::Sound
+    volume = ->(line, more = nil, **o) {
+      x = samples(line, seconds: 1, **o) { |v| m.with_seed(1) { v.amp_env(0.002, 0.1, 0, 0.05).tap { |e| more&.call(e) } } }
+      Array.new(4) { |i| x[(i * 12_000)...(i * 12_000 + 2400)].max > 0.3 }
+    }
+    joined = m.seq(m::C3, m::E3, m::G3, m::C3).n8.legato(1)
+    # (three echoes a dotted eighth apart overlap the note and each other)
+    echoed = m.seq(m::C4.n4, m::R.n2.dotted).echo(3.n16, 3)
+    %i[add string ring bell].each do |kind|
+      expect(volume.(joined, retrigger: kind)).to eq([true] * 4), kind.to_s
+      x = samples(echoed, seconds: 1.4, retrigger: kind) { |v| v.amp_env(0.002, 0.1, 0, 0.05) }
+      expect(Array.new(4) { |i| x[(i * 18_000)...(i * 18_000 + 2400)].max > 0.1 }).to eq([true] * 4), kind.to_s
+      expect(volume.(joined, ->(e) { e.legato(true) }, retrigger: kind)).to eq([true, false, false, false]), kind.to_s
+      expect(volume.(joined, retrigger: kind, legato: true)).to eq([true, false, false, false]), kind.to_s
+    end
+    expect(volume.(joined, ->(e) { e.retrigger(:add) })).to eq([true] * 4)
+    expect(volume.(joined)).to eq([true, false, false, false])
+
+    # (the pitch goes by its own setting: it slides)
+    f = samples(joined, retrigger: :add) { |v| v.hz.glide(0.1).freq }
+    expect(f[14_400]).to be_between(m::C3.frequency + 5, m::E3.frequency - 5)
+  end
+
+  it 'takes the last of a wave\'s free and retrigger, and says so' do
+    m = MB::Sound
+    sync = nil
+    joined = m.seq(m::C3, m::E3).n8
+    { free: :retrigger, retrigger: :free }.each do |first, last|
+      expect { samples(joined, seconds: 0.1) { |v| v.hz.sine.public_send(first).public_send(last).tap { |t| sync = [t.free?, t.key_sync?] } } }
+        .to output(/#{last} overrides #{first}/).to_stderr
+      expect(sync).to eq(last == :free ? [true, false] : [false, true])
+    end
+    expect { samples(joined, seconds: 0.1) { |v| v.hz.sine.free } }.not_to output(/overrides/).to_stderr
+  end
+
   # (what nobody says goes by a rule; its knob, back where it was made, is
   # unsaid again.  A typed line had kept the depth of an attack that was gone.)
   it 'goes by its rule again once a turn is undone, or the line is typed again' do

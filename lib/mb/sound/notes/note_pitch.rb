@@ -8,7 +8,8 @@ module MB
       # polyphonic Synth's voice at every note.  In a mono voice each tone
       # says itself what it does otherwise: #retrigger, #legato.  Calling #free, #lfo, #sync, or #softsync
       # drops the key sync quietly, since those mean the tone isn't reset by
-      # notes; #reset replaces it; #rnd keeps it (a random phase at each
+      # notes (after a #retrigger, #free says so: of the two the last call
+      # wins); #reset replaces it; #rnd keeps it (a random phase at each
       # note).
       class KeyedTone < MB::Sound::Tone
         include MeetSettings
@@ -24,11 +25,18 @@ module MB
         # note has the same start, with the click of the step.  With
         # `.legato(false)` too, at joined notes as well.  Without it the wave
         # runs on there, and starts over only from silence.  In a polyphonic
-        # Synth every wave starts at every note.  Returns self.
+        # Synth every wave starts at every note.  After #free it is key synced
+        # again, with a warning.  Returns self.
         #
         #     v.hz.sine.retrigger * v.amp_env(0.001, 0.2, 0.3, 0.05)   # a bass that knocks
         def retrigger(on = true)
           raise ArgumentError, "A wave's retrigger is true or false (got #{on.inspect}); an envelope's is an amount" unless on == true || on == false
+          if on && free? && @key_notes
+            override_warning('retrigger overrides free (it starts over at notes again)')
+            configure { @free = false }
+            key_sync(@key_notes.own_key_trigger)
+          end
+          @starts_over = on
           own_trigger&.retrigger = on
           self
         end
@@ -56,6 +64,7 @@ module MB
             @reset_to = nil
             @key_sync = @reset
             @key_trigger = trigger
+            @key_notes = trigger.notes if trigger.respond_to?(:notes)
           end
         end
 
@@ -81,6 +90,8 @@ module MB
         end
 
         def free(free = true)
+          override_warning('free overrides retrigger (it never starts over)') if free && @starts_over
+          @starts_over = false if free
           drop_key_sync if free
           super
         end

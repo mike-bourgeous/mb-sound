@@ -84,8 +84,14 @@ module MB
 
         # True if it goes on through a legato note, whatever its shape: unless
         # #legato says otherwise, or for one that doesn't say, the voice
-        # (Synth's +legato:+).
-        def goes_on? = @legato.nil? ? @notes.part_legato != false : @legato
+        # (Synth's +legato:+).  One that adds its strikes (+retrigger: :add+:
+        # a struck thing, as a Synth's :add, :string, and :ring make all of
+        # its envelopes) strikes at every note, joined or not, unless
+        # something says `legato: true` (the maintainer, 2026-12-27).
+        def goes_on?
+          return @legato unless @legato.nil?
+          @retrigger == :add ? @notes.part_legato == true : @notes.part_legato != false
+        end
 
         # The seconds from a strike to silence while the key stays down.
         def struck_seconds

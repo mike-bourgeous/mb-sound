@@ -60,6 +60,8 @@ module MB
 
           private
 
+          def keeps_gaps? = true
+
           def tail_seconds
             Param.param?(@time) ? seconds_of(Param.largest(@time, 0.05)) : seconds_of(@time)
           end
@@ -98,6 +100,8 @@ module MB
           end
 
           private
+
+          def keeps_gaps? = true
 
           def tail_seconds
             transport.seconds_of(@grid)
@@ -156,6 +160,8 @@ module MB
 
           private
 
+          def keeps_gaps? = true
+
           def tail_seconds
             transport.seconds_of(@template.grid * 2)
           end
@@ -187,6 +193,8 @@ module MB
           end
 
           private
+
+          def keeps_gaps? = true
 
           def tail_seconds
             transport.seconds_of(@grid * 2)

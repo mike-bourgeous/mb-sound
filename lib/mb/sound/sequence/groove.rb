@@ -105,18 +105,16 @@ module MB
         # A clip with +clip+'s notes moved +amount+ of the way to the
         # template's positions (the nearest step plus its offset) and their
         # velocities scaled +velocity+ of the way to its levels (by default
-        # the same as +amount+).  Lengths stay; loops wrap.
+        # the same as +amount+).  Lengths stay, but where a gap to the next
+        # note would close or open (Feel.keep_gaps); loops wrap.
         def apply(clip, amount: 1, velocity: nil)
           Feel.check_fraction('Groove amount', amount)
           velocity = amount if velocity.nil?
           Feel.check_fraction('Groove velocity', velocity)
           amount = Duration.rational(amount)
-          loop = clip.looping?
-          len = clip.length
-          clip.send(:map_clip) { |e|
+          clip.send(:map_moved) { |e|
             t, i = target(e.start)
             start = e.start + (t - e.start) * amount
-            start = loop && len > 0 ? start % len : MB::M.max(start, 0r)
             e.with(start: start, velocity: Groove.level(e.velocity, @levels[i], velocity))
           }
         end
