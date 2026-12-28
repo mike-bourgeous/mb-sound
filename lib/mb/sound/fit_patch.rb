@@ -394,7 +394,7 @@ module MB
       def write(name, text, path: nil, file: true, fresh: false)
         path = path_of(name, path)
         if file
-          readable!(path) unless fresh
+          readable!(name, path) unless fresh
           file = !unreadable(path) if Session.context&.replaying?
         end
         if file
@@ -413,10 +413,16 @@ module MB
       def unreadable(path) = Internal.unreadable(path) { GraphIO.parse(path).declarations }
 
       # Raises Error, naming the file, what is wrong, and what to do
-      # (+instead+), when the fit's document at +path+ can't be read.  A
-      # take's replay plays on (.write leaves the file alone then).
-      def readable!(path, instead: 'mend it, rename it, or give the fit another name')
-        return if Session.context&.replaying?
+      # (+instead+), when fit +name+'s document at +path+ can't be read.
+      # The take's line keeps that (Take.note_choice), so its replay stops
+      # where the line did, and nowhere else, whatever the file holds then.
+      def readable!(name, path, instead: 'mend it, rename it, or give the fit another name')
+        if Session.context&.replaying?
+          return unless Take.replay_choice(:fit, name.to_sym) == :unreadable
+          raise Error, "fit #{name}: its file couldn't be read when the take was played, so this line did nothing"
+        end
+        return unless unreadable(path)
+        Take.note_choice(:fit, name.to_sym, :unreadable)
         Internal.readable!(path, instead: instead, error: Error) { GraphIO.parse(path).declarations }
       end
 
