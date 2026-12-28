@@ -250,12 +250,11 @@ foghorn amp ENV: - | - | - | - | amp_env/attack | amp_env/decay | amp_env/sustai
 foghorn amp AMP: softclip[3]/threshold | drive | mix[2]/crossover[1].level | mix[2]/crossover.level | filter/cutoff/mix[1]/aftertouch.level | filter/cutoff/mix[1]/mod.level | softclip[3]/limit | filter/cutoff/aclip[1]/min
 foghorn mod MOD: lfo/tone/frequency | depth | delay | from | - | - | - | -
 foghorn fx FX: bands/edge[0]/frequency | - | - | - | - | - | - | -
-fretless_bass source SOURCE: glide | attack | adsr_decay | adsr_release | sub | lp4/cutoff/adsr/sustain | phase | saw_phase
-fretless_bass filter FILTER: cutoff | lp4/resonance | hammer | mwah | lp4/cutoff/env/attack | lp4/cutoff/env/decay | lp4/cutoff/env/sustain | release
+fretless_bass source SOURCE: ping[1]/decay | hammer | glide | sub | phase | saw_phase | ping[1]/phase | sine_phase
+fretless_bass filter FILTER: cutoff | lp4/resonance | mwah | lp4/drive | lp4/cutoff/env/attack | lp4/cutoff/env/decay | lp4/cutoff/env/sustain | release
 fretless_bass amp ENV: - | - | - | - | env/attack | decay | env/sustain | release
-fretless_bass amp AMP: lp4/cutoff/mix[1]/delay.level | lp4/cutoff/mix[1]/number.level | lp4/cutoff/aclip[1]/min | lp4/cutoff/aclip[1]/max | - | - | - | -
-fretless_bass mod MOD: vibrato/tone/frequency | lp4/cutoff/mix[2]/number.level | lp4/cutoff/mix[2]/trigger.level | vibrato/tone/phase | - | - | - | -
-fretless_bass fx FX: lp4/cutoff/delay/wet | lp4/cutoff/delay/dry | time | max_delay | - | - | - | -
+fretless_bass amp AMP: env/retrigger | env/legato | - | - | - | - | - | -
+fretless_bass mod MOD: vibrato/tone/frequency | vibrato/tone/phase | - | - | - | - | - | -
 funk_bass source SOURCE: saw/phase | sine/phase | - | - | - | - | - | -
 funk_bass filter FILTER: lp4/cutoff | lp4/resonance | bite | lp4/drive | lp4/cutoff/filter_env/attack | lp4/cutoff/filter_env/decay | lp4/cutoff/filter_env/sustain | lp4/cutoff/filter_env/release
 funk_bass amp ENV: - | - | - | - | amp_env/attack | decay | amp_env/sustain | amp_env/release

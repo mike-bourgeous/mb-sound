@@ -20,11 +20,10 @@ param :release, (0.01..2.0).at(0.12), description: "Release in seconds"
 param :hammer, (0.0..1.0).at(0.0), description: "Joined notes: 0 slides to them, 1 puts a finger down on the way up and pulls it off on the way down"
 
 synth(Notes.new(midi), voices: 1) { |v|
-  sig = v.number
-  sig2 = sig - sig.delay(1.samples, smooth: false)
-  fx = v.gate.delay(1.samples, smooth: false)
-  sig3 = sig2.aclip(0, 1) * fx
+  sig = v.number.derivative(per: :sample)
+  sig2 = 0 ** v.trigger(legato: true)
+  sig3 = (sig / 128).ceil * sig2
   sig4 = v.hz.glide(glide * (1 - hammer) + hammer * 0.003).vibrato(4.6, depth: v.mod * 0.35)
-  env = adsr(0.002, 0.12, 0, 0.05, trigger: (sig2 * -1).aclip(0, 1) * fx)
-  ((sig4.saw.free(true) * 0.6 + sig4.triangle.free(true) * 0.5).lp4((env * 1.25 - sig3.sample_hold(((v.trigger + sig2 * sig2) * 120.db).aclip(0, 1)).smooth(5.ms) * 0.5).around(v.env(0.02, 0.7, 0.1, release, gm: false, curve: [-24, 24, 24]).no_velocity.around(v.env(0.001, 0.08, 0, 0.05, gm: false).no_velocity.around(v.aftertouch.around((v.velocity - 0.75).around(v.keytrack.around(cutoff, 0.5.oct), 2.0.oct), 1.5.oct), 2.5.oct), mwah * 2.4, curve: :pitch), hammer, curve: :pitch), resonance: mwah * 0.15) * (mwah * 0.25 + 1) + sig4.sine.free(true) * sub + (sig3.ping(140, decay: 0.09) * 0.25 + sig3.ping(720, decay: 0.02) * 0.12) * hammer) * (env * hammer * 0.3 + 1) * v.env(0.004, decay, 0.5, release, gm: false)
+  sig5 = ((sig / -128).ceil * sig2).integral(per: :sample, leak: 0.05)
+  ((sig4.saw.free(true) * 0.6 + sig4.triangle.free(true) * 0.5).lp4(v.env(0.02, 0.7, 0.1, release, gm: false, curve: [-24, 24, 24]).no_velocity.around(v.env(0.001, 0.08, 0, 0.05, gm: false).no_velocity.around((sig5 * 1.25 - sig3.sample_hold(0 ** (sig2 * 0 ** (sig * sig))) * 0.5).around(v.aftertouch.around((v.velocity - 0.75).around(v.keytrack.around(cutoff, 0.5.oct), 2.0.oct), 1.5.oct), hammer, curve: :pitch), 2.5.oct), mwah * 2.4, curve: :pitch), resonance: mwah * 0.15) * (mwah * 0.25 + 1) + sig4.sine.free(true) * sub + (sig3.ping(140, decay: 0.09) * 0.25 + sig3.ping(720, decay: 0.02) * 0.12) * hammer) * (sig5 * hammer * 0.3 + 1) * v.env(0.004, decay, 0.5, release, gm: false)
 } * 0.3737

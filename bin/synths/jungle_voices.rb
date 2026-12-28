@@ -340,20 +340,21 @@ module MB::Sound
         # is named).  Its pitch is there in 3 ms: a hammered or pulled note's
         # jumps within 10 ms, with hardly a change in level, where a pluck
         # stops the string for 20 to 50 (Reboursière et al., NIME 2012).
-        step = v.number - v.number.delay(1.samples, smooth: false)
-        held = v.gate.delay(1.samples, smooth: false)
-        down = step.aclip(0, 1) * held # an impulse where a finger comes down on a held string
-        off = (step * -1).aclip(0, 1) * held # ... and where one comes off
+        # (step: how many semitones each sample is from the last)
+        step = v.number.derivative(per: :sample)
+        joined = 0 ** v.trigger(legato: true) # (0 on the sample of a strike, else 1)
+        down = (step / 128).ceil * joined # an impulse where a finger comes down on a held string
+        off = (step / -128).ceil * joined # ... and where one comes off
         f = v.hz.glide(k[:glide] * (1 - k[:hammer]) + k[:hammer] * 0.003).vibrato(4.6, depth: v.mod * 0.35)
         # down: a soft knock on the board, and a duller note until the next
         knock = down.ping(140, decay: 0.09) * 0.25 + down.ping(720, decay: 0.02) * 0.12
-        dull = down.sample_hold(((v.trigger + step * step) * 1e6).aclip(0, 1)).smooth(5.ms)
+        dull = down.sample_hold(0 ** (joined * 0 ** (step * step)))
         # off: the finger plucks the lower note lightly, half as wide as a strike
-        pull = MB::Sound.adsr(0.002, 0.12, 0, 0.05, trigger: off)
+        pull = off.integral(per: :sample, leak: 0.05) # (1, falling to a third in 50 ms)
         pluck = v.env(0.001, 0.08, 0, 0.05, gm: false).no_velocity
         mwah = v.env(0.02, 0.7, 0.1, k[:release], gm: false, curve: [-24, 24, 24]).no_velocity
-        cut = mwah.around(pluck.around(played_cutoff(v, k[:cutoff], keys: 0.5, wheel: 0), 2.5.oct), k[:mwah] * 2.4, curve: :pitch)
-        cut = (pull * 1.25 - dull * 0.5).around(cut, k[:hammer], curve: :pitch)
+        cut = (pull * 1.25 - dull * 0.5).around(played_cutoff(v, k[:cutoff], keys: 0.5, wheel: 0), k[:hammer], curve: :pitch)
+        cut = mwah.around(pluck.around(cut, 2.5.oct), k[:mwah] * 2.4, curve: :pitch)
         # (free: a note taking over a sounding one keeps the phase, no click)
         strings = (f.saw.free * 0.6 + f.triangle.free * 0.5).lp4(cut, resonance: k[:mwah] * 0.15)
         body = strings * (k[:mwah] * 0.25 + 1) + f.sine.free * k[:sub] + knock * k[:hammer]
