@@ -250,7 +250,7 @@ foghorn amp ENV: - | - | - | - | amp_env/attack | amp_env/decay | amp_env/sustai
 foghorn amp AMP: softclip[3]/threshold | drive | mix[2]/crossover[1].level | mix[2]/crossover.level | filter/cutoff/mix[1]/aftertouch.level | filter/cutoff/mix[1]/mod.level | softclip[3]/limit | filter/cutoff/aclip[1]/min
 foghorn mod MOD: lfo/tone/frequency | depth | delay | from | - | - | - | -
 foghorn fx FX: bands/edge[0]/frequency | - | - | - | - | - | - | -
-fretless_bass source SOURCE: ping[1]/decay | hammer | glide | sub | phase | saw_phase | ping[1]/phase | sine_phase
+fretless_bass source SOURCE: glide | sub | hammer | ping[1]/decay | phase | saw_phase | ping[1]/phase | sine_phase
 fretless_bass filter FILTER: cutoff | lp4/resonance | mwah | lp4/drive | lp4/cutoff/env/attack | lp4/cutoff/env/decay | lp4/cutoff/env/sustain | release
 fretless_bass amp ENV: - | - | - | - | env/attack | decay | env/sustain | release
 fretless_bass amp AMP: env/retrigger | env/legato | - | - | - | - | - | -

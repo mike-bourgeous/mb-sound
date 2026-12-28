@@ -181,7 +181,17 @@ module MB
               return false if cable_base?(k, d)
               return true unless declared?(k)
 
-              d.owner == MB::Sound::Envelope || d.owner == MB::Sound::Tone && d.role == :level
+              d.owner == MB::Sound::Envelope || d.owner == MB::Sound::Tone && d.role == :level || knock?(k, d)
+            end
+
+            # True if inner knob +k+ (of declaration +d+) is how long a resonator
+            # rings that the code tunes with a number, not to the note: a knock
+            # in a sound, no voice of it.
+            def knock?(k, d = declaration(k))
+              return false unless d.owner == GraphNode::Resonator && d.member == :decay
+
+              f = k.cell.container.entry(Session::Name.join(*Session::Name[k.cell.path].parts[0...-1], :freq))&.knob
+              !f.nil? && inner?(f)
             end
 
             def short(owner) = owner == Notes::KeyedLfo ? 'Tone' : owner.name.to_s.delete_prefix('MB::Sound::')

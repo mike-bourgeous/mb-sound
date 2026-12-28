@@ -501,7 +501,23 @@ module MB
               detail, front = list.partition { |k| detail?(k) }
               phases, others = front.partition { |k| (@entry[k]&.label || leaf(k)).to_s.split.last.to_s.match?(PHASE) }
               # (what a touch would rebuild the sound for, after what turns)
-              panel_first(others) + phases + detail.partition { |k| @entry[k]&.state != :rebuild }.flatten(1)
+              panel_first(own_first(others)) + phases + detail.partition { |k| @entry[k]&.state != :rebuild }.flatten(1)
+            end
+
+            # +list+ with the panel's knobs that only take part in another's
+            # setting (fretless_bass's `hammer`, which shortens the glide time)
+            # after the panel's others: the setting is the one's named after it.
+            def own_first(list)
+              part = {}
+              @info.nodes.each { |n|
+                n.param_feeds.each { |_, names|
+                  mine = names.select { |k| (v = @session.knob_named(k)) && Session::Knobs.panel_knob?(v) }
+                  main = mine.find { |k| n.label.to_s == leaf(k) }
+                  (mine - [main]).each { |k| part[k] = true } if main
+                }
+              }
+              late, ahead = list.partition { |k| part[@entry[k]&.name || k] }
+              late.empty? ? list : ahead + late
             end
 
             # +list+ with the inner numbers that give way to a panel's knobs

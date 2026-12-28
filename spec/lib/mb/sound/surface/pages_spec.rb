@@ -124,6 +124,13 @@ RSpec.describe('the front pages', :aggregate_failures) do
 
   # (`delay(0.3)` alone is one node, with no builder around it, whose time is
   # its delay: touching the second one took the first away)
+  # (the maintainer's glide and sub moved over for them; fixes-1228)
+  it 'keeps a knob that takes part in another one\'s setting, and how long a knock rings, after the panel\'s others' do
+    played(-> { MB::Sound.track(:lead, MB::Sound.seq(MB::Sound::C2, MB::Sound::E2).n4.loop, MB::Sound::L.inst.fretless_bass); MB::Sound.bg(:lead, on: :now) }) do |i, _|
+      expect(i.slots.pages[:source].first.slots.first(4).map(&:name)).to eq(%i[lead/glide lead/sub lead/hammer lead/ping[1]/decay])
+    end
+  end
+
   it 'offers no number whose first touch would take a knob away' do
     code = {
       delay: ->(x) { x.delay(0.3) }, delay2: ->(x) { x.delay(0.3, smooth: 0.1) }, delay3: ->(x) { x.delay(0.3, feedback: 0.4) },
