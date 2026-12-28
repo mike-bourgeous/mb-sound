@@ -179,7 +179,7 @@ module MB
         def begin_block(count)
           if @past.nil?
             keep if behind?
-          elsif (@asked_apart -= 1) <= 0 && !behind?
+          elsif (@asked_apart -= 1) <= 0 && @read <= @frame && !behind? # (a `.with_buffer` may have read far ahead)
             @past = nil
           end
           @base = @frame

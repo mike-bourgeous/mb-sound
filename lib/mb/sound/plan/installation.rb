@@ -72,6 +72,7 @@ module MB
           @restart_watches = []
           @watched = {}.compare_by_identity
           @stale = false
+          @played = false
           @generation = 0
           @rebuilds = 0
           @retired = {}.compare_by_identity
@@ -400,13 +401,15 @@ module MB
         # Compiles every region that hasn't played yet (see
         # Region#precompile), here and in the installations of nodes this
         # one found already planned (e.g. a Synth's lanes when a Session
-        # adds the Synth), so playing starts without compiling.
+        # adds the Synth), so playing starts without compiling.  Those that have
+        # played rebuild at their own next block: this may run beside it, on
+        # another thread.
         def precompile
           others = @seen.each_key.filter_map { |n|
             next unless n.is_a?(Describing)
             owner = n.instance_variable_get(:@plan_region) || n.instance_variable_get(:@plan_member)
             owner&.installation unless owner&.installation.equal?(self)
-          }.uniq
+          }.uniq.reject(&:played?)
           ([self] + others).each do |inst|
             inst.regions.each(&:precompile)
             # Nodes found unsupported while compiling (e.g. a shaper of a
@@ -420,6 +423,9 @@ module MB
           end
           self
         end
+
+        # True once a region here has run a block, or one it had before a rebuild.
+        def played? = @played || @regions.any?(&:played?)
 
         # Rebuilds after a structural change (see Plan.changed), and
         # regroups the new regions (see #lane_groups) unless +regroup+ is
@@ -771,6 +777,7 @@ module MB
           old.each do |r|
             next if kept.key?(r)
 
+            @played = true if r.played?
             r.uninstall
             # Counts carry over to the regions on the same roots
             c = (@retired[r.root] ||= [0, 0])

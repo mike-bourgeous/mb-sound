@@ -241,7 +241,7 @@ module MB
         # only the region computing +node+ (see Installation#inputs_ended).
         # +structure: :branch+ says that Tee +node+ (or a Tee's source)
         # gained a branch (Tee#add_branch): installations that read it only
-        # at their boundary recompute their shared inputs and nothing else
+        # at their boundary rebuild nothing
         # (see Installation#branch_added).  +structure: :inputs+ says that
         # +node+'s own inputs were replaced by nodes no plan holds yet (a
         # live cable written into a parameter the node keeps itself; see

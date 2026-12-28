@@ -300,11 +300,14 @@ module MB
           !!@recompile
         end
 
+        # True once it has run a block.
+        def played? = @planned_blocks > 0 || @unfused_blocks > 0
+
         # Compiles a region that hasn't played yet ahead of time (from
         # Plan.install, so a live graph's first block doesn't compile;
         # its tones start when it plays).  Returns the program or nil.
         def precompile
-          return @program unless @planned_blocks == 0 && @unfused_blocks == 0
+          return @program if played?
 
           if @recompile
             @recompile = false

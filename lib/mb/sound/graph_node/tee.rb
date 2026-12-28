@@ -643,7 +643,7 @@ module MB
           list = old.index ? @branches : Tee.parking&.branches || []
           i = list.index { |b| b.equal?(old) }
           list[i] = new if i
-          Plan.changed(self)
+          Plan.changed(self) if old.index # (one that a build has parked reads nothing yet: #take_in says so)
           branches_changed
         end
 
@@ -752,12 +752,7 @@ module MB
           # (a new reader: plans that only read this Tee at their boundary
           # needn't rebuild; see Plan::Installation#branch_added)
           Plan.changed(self, structure: :branch)
-          Plan.changed(@source, structure: :branch)
-          # (a Tee of a branch: the node behind the branch gained the
-          # reader, and a region may compute it; no installation holds a
-          # branch.  Knobs fixes 3, the round's second adversarial review,
-          # finding 11: its region kept running, read from outside it)
-          Plan.changed(@original_source, structure: :branch) unless @original_source.equal?(@source)
+          source_gained_reader
 
           branch
         end
@@ -791,8 +786,23 @@ module MB
           end
           branches_changed
           Plan.changed(self, structure: :branch)
+          source_gained_reader
+        end
+
+        # Tells the plans that hold the source that it has one more reader here.
+        private def source_gained_reader
           Plan.changed(@source, structure: :branch)
-          Plan.changed(@original_source, structure: :branch) unless @original_source.equal?(@source)
+          # (a Tee of a branch: the node behind the branch gained the
+          # reader, and a region may compute it; no installation holds a
+          # branch.  Knobs fixes 3, the round's second adversarial review,
+          # finding 11: its region kept running, read from outside it)
+          #
+          # What is behind a Port gained none: the Port is its reader.  Voices built
+          # beside the block that plays (`turn :"x/voices", 6`) had the plans that
+          # play `o = 3.hz.lfo` rebuilt under it, and the track stopped.
+          return if @original_source.equal?(@source) || @source.is_a?(Port)
+
+          Plan.changed(@original_source, structure: :branch)
         end
 
         # For internal use: puts the new +branch+ where the furthest of the

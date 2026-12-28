@@ -76,6 +76,50 @@ RSpec.describe(MB::Sound::Synth::Inlets) do
     expect(kept.inspect[/size=(\d+)/, 1].to_i).to be < 4
   end
 
+  # The thread that types the turn builds the voices, beside the block that
+  # plays.  Their Ports' readers had the plans of what is behind the Ports
+  # rebuilt there, in the middle of that block: the track stopped.
+  it 'leaves the plans that play alone as voices are built beside them' do
+    session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+    lfo = nil
+    MB::Sound::Session.with_context(session: session) do
+      MB::Sound.track(:x, MB::Sound.seq(MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n8.loop) { |c|
+        lfo = 3.hz.lfo
+        c.synth(voices: 3) { |v| v.hz.saw.lp4(900) * lfo * v.amp_env(0.01, 0.1, 0.6, 0.1) }
+      }
+      MB::Sound.bg(:x, on: :now)
+    end
+    40.times { session.process_buffer }
+    playing = ObjectSpace.each_object(MB::Sound::Plan::Installation).select { |i| i.played? && i.settled? && i.regions.any? }
+    expect(playing).not_to be_empty
+    was = playing.map(&:rebuilds)
+    MB::Sound::Session.with_context(session: session) { MB::Sound.turn(:'x/voices', 7) }
+    expect(playing.map(&:rebuilds)).to eq(was)
+    expect(playing.reject(&:settled?)).to eq([])
+    60.times { session.process_buffer }
+    expect(session.players).to have_key(:x)
+    synth = ObjectSpace.each_object(MB::Sound::Synth).find { |y| y.inlets.any? { |i| i.tee.original_source.equal?(lfo) } }
+    expect(synth.voices).to eq(7)
+  ensure
+    session&.close
+    MB::Sound.rewind
+  end
+
+  # What one voice has read far ahead was dropped after 64 blocks, and the next
+  # one to wake stopped the track.
+  it 'keeps what a `.with_buffer` in a voice has read ahead until all have heard it' do
+    play = ->(size) {
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      lfo = 3.hz.lfo
+      s = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3, MB::Sound::R, MB::Sound::G3).n8.loop.synth(voices: 3) { |v|
+        (v.hz.sine.unison(2, detune: 0.1) * (lfo * 0.3 + 0.5)).with_buffer(4096) * v.amp_env(0.01, 0.1, 0.5, 0.05)
+      }
+      Array.new(61_440 / size) { s.sample(size).to_a }.flatten
+    }
+    expect(play.(32)).to eq(play.(128))
+  end
+
   it 'gives the same samples as unplanned, at any block sizes' do
     a = render(make_synth, sizes)
     b = unplanned { render(make_synth, sizes) }
