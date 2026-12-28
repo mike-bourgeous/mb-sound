@@ -20,6 +20,8 @@ module SpawnSites
     'lib/mb/sound/sound_guard/runner.rb' => 'rake golden:check renders each piece in its own process and waits for them ' \
                                             'by pid (a rake task: nothing plays)',
     'lib/mb/sound/sound_guard/golden_set.rb' => 'rake golden tasks read the checkout\'s git state (nothing plays)',
+    'lib/mb/sound/graph_io/converter.rb' => 'bin/convert_saved.rb makes and runs an older mb-sound (a script run by hand: ' \
+                                            'nothing plays, and only it loads this file)',
     'lib/mb/sound/plot/make_font.rb' => 'a developer script that rebuilds the plot font with ffmpeg (run by hand)',
     'lib/mb/sound/granular/kernel_ruby.rb' => 'not a process: the Ruby grain kernel\'s own #spawn (a grain)',
     'gems/mb-term/lib/mb/term/input/reline_keys.rb' => 'mb-term reads `stty -a` once per process (memoized) when the ' \

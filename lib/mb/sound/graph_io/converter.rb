@@ -244,7 +244,8 @@ module MB
         # timeline and the random draws at their start.
         def fresh
           MB::Sound.rewind
-          session = Session.new(output: NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: BLOCK, channels: 2, raise_errors: true)
+          session = Session.new(output: NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: BLOCK, channels: 2, raise_errors: true,
+                                transport: Sequence::Transport.new)
           MB::Sound.with_seed(1) { Session.with_context(session: session) { yield session } }
         ensure
           session&.close
