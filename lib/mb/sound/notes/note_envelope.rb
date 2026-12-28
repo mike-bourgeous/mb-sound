@@ -288,12 +288,22 @@ module MB
           t = @times[name]
           return t.constant_samples(@sample_rate) / @sample_rate unless t.node?
 
-          given = @base_times.fetch(name, t.length)
+          given = unmoved(@base_times.fetch(name, t.length))
           k = GraphNode::Declared.knob_of(given) || GraphNode::Declared.knob_of(t.node)
           return Length.seconds(given, sample_rate: @sample_rate).to_f if k.nil? && (given.is_a?(Numeric) || (given.is_a?(Length) && given.fixed?))
           v = knob_value(k, as_code)
           return nil unless v.is_a?(Numeric)
           k.spec.param&.type == :duration ? Sequence.current_transport.seconds_of(v).to_f : v.to_f
+        end
+
+        # What the wire (`around`) on time +node+ moves it from, where it moves it
+        # by nothing now; else +node+.
+        def unmoved(node)
+          map = node.respond_to?(:sample) ? GraphNode.climb_tee_tree(node) : nil
+          return node unless map.is_a?(GraphNode::MapNode)
+          amount = map.amount
+          amount = knob_value(GraphNode::Declared.knob_of(amount)) if amount.respond_to?(:sample)
+          amount.respond_to?(:zero?) && amount.zero? ? unmoved(map.base) : node
         end
 
         # Knob +k+'s value now, or the one the code gave it (while a line

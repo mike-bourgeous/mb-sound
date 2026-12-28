@@ -301,6 +301,19 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
     end
   end
 
+  # (a wired time couldn't be told, so the voice never counted as silent and
+  # its wave ran on where it had started over: a wire that moves nothing
+  # changed the sound; cable_controllers_spec heard it)
+  it 'knows how long an envelope lasts whose time a wire moves by nothing' do
+    s = session
+    run(s, "track(:x, #{line}) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.amp_env(0.001, 0.05, 0, 0.02) } }; bg :x")
+    levels(s, 1)
+    env = -> { s.instance_variable_get(:@players).values.flat_map { |pl| pl.input.nodes.flat_map(&:graph) }.grep(MB::Sound::Notes::NoteEnvelope).last }
+    run(s, 'wire :"x/amp_env/release", :velocity, 0; wire :"x/amp_env/decay", :velocity, 0')
+    levels(s, 1)
+    expect([env.().struck_seconds, env.().release_seconds]).to match([be_within(1e-6).of(0.051), be_within(1e-6).of(0.02)])
+  end
+
   it 'keeps a slide through an echo or a strum' do
     clip = MB::Sound.seq(MB::Sound::A1, ~MB::Sound::A1, MB::Sound::C2, MB::Sound::A1).n8
     slid = ->(c) { c.events.select(&:slid).map(&:start) }
