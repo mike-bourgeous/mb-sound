@@ -231,7 +231,7 @@ RSpec.describe MB::Sound::GraphIO::SetWriter::Expanded do
           role = MB::Sound::Library::Bench.role_of(e)
           clip = role == :drums || e.name.to_s.match?(/kit|breaks/) ? "#{MB::Sound::Library::Source.clip(e)}.loop.named(:chords)" : chord.delete_prefix('chords = ')
           line = "track :pad, chords, #{e.head_path}"
-          diffs = pasted("chords = #{clip}", line, again: ("chords = #{clip}\n#{line}" if self.class.starts_over?(e)), turns: v ? { MB::Sound::Session::Name.param(:pad, name).to_s.delete_prefix('pad/') => v } : {}, buffers: 150, except: (%r{/reverb/level\z} if self.class.old_reverb?(e)))
+          diffs = pasted("chords = #{clip}", line, again: ("chords = #{clip}\n#{line}" if self.class.starts_over?(e)), turns: v ? { MB::Sound::Session::Name.param(:pad, name).to_s.delete_prefix('pad/') => v } : {}, buffers: 150, except: (self.class.old_reverb?(e) ? %r{/(reverb/level|retrigger)\z} : %r{/retrigger\z})) # (an envelope's goes by its attack, and the code printed has the turned one)
           @sessions.each(&:close).clear
           next if diffs.uniq == same
           loud = diffs.each_with_index.select { |d, _| d > self.class.floor_of(e) }

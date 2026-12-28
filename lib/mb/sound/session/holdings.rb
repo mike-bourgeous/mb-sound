@@ -123,12 +123,23 @@ module MB
         # --- knobs and cables -----------------------------------------------
 
         def knobs
-          @session.knobs.filter_map { |n, k| [n.to_s, knob(k)] if !@amounts.key?(k) && ours?(n) && !unbuilt?(k) && !(k.cell && alone?(@arrangement.tracks[@session.whose(n)])) }.to_h
+          @session.knobs.filter_map { |n, k| [n.to_s, knob(k)] if !@amounts.key?(k) && ours?(n) && !unbuilt?(k) && !by_rule?(k) && !(k.cell && alone?(@arrangement.tracks[@session.whose(n)])) }.to_h
         end
 
         # True for a number of a kit's voice as its code has it: another
         # Session has the voice once it has played.
         def unbuilt?(k) = k.sound&.kit? && k.cell&.literal? && !Library::Variants.edited?(k, @session) && k.cc.nil? && k.cables.empty?
+
+        # True for a knob of a setting that nobody said, at the number its rule
+        # came to (Unsaid): nothing the set must hold.  One whose attack was
+        # turned comes back with another number there, and plays the same.
+        def by_rule?(k)
+          return false unless k.cell&.literal? && k.cables.empty? && k.cc.nil? && k.cell.container.respond_to?(:entry)
+          (k.cell.container.entry(k.cell.path)&.nodes || []).any? { |n, name|
+            at = n.unsaid_at(name) if name && n.is_a?(Unsaid)
+            !at.nil? && (at == true ? 1.0 : at || 0.0) == k.latest_value
+          }
+        end
 
         def knob(k)
           spec = @session.sound_spec(k) || k.spec

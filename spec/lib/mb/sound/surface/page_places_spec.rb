@@ -188,9 +188,9 @@ RSpec.describe('the place of a setting, kept', :aggregate_failures) do
 
   describe 'a save and a load' do
     # Numbers inside the sound that turn (no panel's), +n+ of them spread
-    # over the pages.
+    # over the pages; no tempo length, which takes lengths.
     def inner(s, n)
-      list = info(s).nodes.flat_map(&:entries).select { |e| e.state == :live && e.name && (k = s.knob_named(e.name)) && MB::Sound::UI::Inspect::Settings.inner?(k) && k.value.instance_of?(Float) }.map(&:name).uniq
+      list = info(s).nodes.flat_map(&:entries).select { |e| e.state == :live && e.name && (k = s.knob_named(e.name)) && MB::Sound::UI::Inspect::Settings.inner?(k) && k.value.instance_of?(Float) && k.spec.param&.type != :duration }.map(&:name).uniq
       n >= list.length ? list : Array.new(n) { |i| list[i * (list.length - 1) / [n - 1, 1].max] }
     end
 
