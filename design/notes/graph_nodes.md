@@ -68,7 +68,7 @@ Every consumer of GraphNodes calls `get_sampler` on the node(s) it stores in its
 - A channel nobody reads is kept 4096 frames at most, one that falls behind a second (`KEEP`); after that only the latest piece is, and a late read says so once.
 - **What rests keeps in step with the other channels too.**  ChannelFrames can't tell a side that is about to be read from one whose track is muted or waits for its bar, so whoever keeps a resting graph in step (`Session::Strip#asleep_reads`, `Synth#boundary`, `Drums::Voice#boundary`) asks `Tee#readers`, which for one channel are the readers of all of them, and `Tee#catch_up` moves to where the other channels are.  Each such Tee counts the others' readers in its `branch_version` (`BranchWatch`).  Before, `mute :r` and `unmute :r` half a second later played the right side half a second late from then on.
 - Nodes with a place for each channel already don't use it: a file's channels (`InputChannelSplit`), a mix (`MixSource`), a bus tap, a sampler layer's `SubLane` (`ChannelFramesSweep::OWN_WAY` says how each keeps it).
-- Specs: `graph_node/channel_frames_spec.rb`, whose sweep (`spec/support/channel_frames_sweep.rb`) finds every such node in the graph sweep's graphs, asks its sides unevenly, and compares with asking in turn; a class it doesn't find fails it.
+- Specs: `session/channels_in_step_spec.rb` (sides in two tracks, by name and in random lines: `FUZZ=40`), and `graph_node/channel_frames_spec.rb`, whose sweep (`spec/support/channel_frames_sweep.rb`) finds every such node in the graph sweep's graphs, asks its sides unevenly, and compares with asking in turn; a class it doesn't find fails it.
 
 ### DSL names are reserved on node classes
 

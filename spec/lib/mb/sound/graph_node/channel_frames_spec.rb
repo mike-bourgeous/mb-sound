@@ -137,6 +137,16 @@ RSpec.describe(MB::Sound::GraphNode::ChannelFrames, :aggregate_failures) do
     expect(dry.sample(100)[0]).to eq(2000)
   end
 
+  # (a mono synth had no readers, so its sleeping voices fell behind what they share)
+  it "gives a Tee's readers: its own, or those of every channel of its source's node" do
+    n = Counting.new(2)
+    l, r = n.outputs.map(&:get_sampler)
+    expect(l.owner_tee.readers).to eq([l, r])
+    mono = MB::Sound.seq(60).synth(voices: 1) { |v| v.hz.sine }
+    b = mono.get_sampler
+    expect(b.owner_tee.readers).to eq([b])
+  end
+
   it 'forgets what was made with #clear' do
     n = Counting.new(2)
     n.outputs[0].sample(100)

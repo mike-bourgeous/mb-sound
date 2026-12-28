@@ -41,8 +41,9 @@ module MB
         ENDED = [].freeze
         private_constant :ENDED
 
-        # That of the node that +output+ is a channel of, or nil.
-        def self.of(output) = output.instance_variable_get(:@channel_frames)
+        # That of the node that +output+ is a channel of, or nil.  (A variable of the
+        # output's own: a mono Synth has a @channel_frames too, and is one node.)
+        def self.of(output) = output.instance_variable_get(:@channel_of)
 
         # The channels, in order.
         attr_reader :outputs
@@ -63,7 +64,7 @@ module MB
 
         # Adds a channel, which starts with the next piece.
         def add(output)
-          output.instance_variable_set(:@channel_frames, self)
+          output.instance_variable_set(:@channel_of, self)
           @outputs << output
           @taken << !@piece.nil?
           @kept << nil
