@@ -487,7 +487,7 @@ module MB
             if n.is_a?(Notes::Node) && n.notes.equal?(voice.notes) && !n.sources.empty?
               n.graph(include_tees: true).each { |u| (through ||= {}.compare_by_identity)[u] = true }
             end
-            next unless n.is_a?(GraphNode::Tee::Branch) && n.ear.nil?
+            next unless n.is_a?(GraphNode::Tee::Branch) && n.ear.nil? && !voice.outside?(n) # (behind a Port it has)
 
             tee = n.owner_tee
             source = tee.sources[:input]
