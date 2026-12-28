@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 53,
+graph 54,
   name: "chip_lead",
   kind: :synth,
   saved: "2026-12-24T04:32:37Z",
@@ -20,7 +20,7 @@ param :glide, (0.0..0.5).at(0.0), description: "Slide between overlapping notes 
 param :even, (0.0..1.0).at(1.0), description: "The pulse's shape at the same tone and loudness, a switch: 1 its peaks evened out, kinder to clippers and mastering, 0 the plain lopsided pulse"
 
 (synth(Notes.new(midi), voices: 1, retrigger: :reuse) { |v|
-  osc = v.hz.glide(glide, legato: true).transpose((v.env(0, 0.034, 0, 0.001, gm: false, curve: :linear).no_velocity * 100).aclip(0, 1) * flick).vibrato(6.5, depth: vibrato * v.env(0.35, 0, 1, 0.1, gm: false).no_velocity + v.mod * 0.5).pwm(duty - (v.velocity - 0.75) * 0.1).square.free(true)
+  osc = v.hz.glide(glide).transpose((v.env(0, 0.034, 0, 0.001, gm: false, curve: :linear).no_velocity * 100).aclip(0, 1) * flick).vibrato(6.5, depth: vibrato * v.env(0.35, 0, 1, 0.1, gm: false).no_velocity + v.mod * 0.5).pwm(duty - (v.velocity - 0.75) * 0.1).square.free(true)
   sig = v.freq
   fx = even.aquantize(1).smooth(0.01)
   (osc * (1 - fx) + osc.filter(:allpass, cutoff: (sig * 1.5).aclip(20, 20000), quality: 0.5).filter(:allpass, cutoff: (sig * 4).aclip(20, 20000), quality: 0.5).filter(:allpass, cutoff: (sig * 10).aclip(20, 20000), quality: 0.5) * fx) * v.env(0.001, decay, 0.35, 0.05, gm: false).aquantize(0.06666666666666667).smooth(0.001)

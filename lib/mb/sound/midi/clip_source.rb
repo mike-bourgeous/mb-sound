@@ -154,6 +154,9 @@ module MB
           @ring_from = nil # (where #ring_out landed, stream time)
           @ring_choke = false
           @ring_keys = false
+          @legato_session = @legato_name = @legato_seen = @legato_outer = nil # (see Legato)
+          @slide_to = nil # (see #slid_to?)
+          @legato_knob = @legato_left = @legato_now = @open = @chain = @ending = nil
         end
 
         # What the keys play here beside the clip, for a source on the clip
@@ -558,7 +561,7 @@ module MB
           since += @clip.length if since < 0 && looping
           # (the event's length from here as its length hint, like a
           # note-on read partway through its note)
-          event = note_event(e, time)&.with_length_hint(Sequence::Duration.new(MB::M.max(e.length - since, 0r)))
+          event = note_event(e, time)&.with_length_hint(Sequence::Duration.new(MB::M.max(e.sounds - since, 0r)))
           Chase.new(
             generation: @generation, time: time, event: event, starts: since == 0,
             resume: resumed?(pos, since) ? transport.seconds_of(since) : nil,
@@ -793,7 +796,7 @@ module MB
           keyed = @follow_key && clip_written_key
           on = ->(e, x) {
             note = keyed ? key_note_on(e.value, @clock ? key_position_now : x + @origin) : e.value
-            Event.note_on(note, e.velocity, channel: @channel, time: at.(x), pitch: e.pitch, flam: e.flam, reverse: e.reverse, length_hint: Sequence::Duration.new(e.length))
+            Event.note_on(note, e.velocity, channel: @channel, time: at.(x), pitch: e.pitch, flam: e.flam, reverse: e.reverse, length_hint: Sequence::Duration.new(e.sounds))
           }
           # (a note that began before a start, a seek, or a swap never played)
           first = @clock || @played_from.nil? ? nil : @played_from - @origin
@@ -1001,6 +1004,17 @@ module MB
           @clip_position = pos
           @lazy_from = nil
           @quiet_frame = nil
+          @slide_to = nil
+          legato_restart
+        end
+
+        # True if the note that starts at clip position +time+ is slid to from
+        # one before it (Seq::Step#slide), and notes where +event+'s own slide
+        # reaches.
+        def slid_to?(event, time)
+          to = @slide_to
+          @slide_to = event.slid ? time + event.length : nil unless to && time <= to && !event.slid
+          !to.nil? && time <= to
         end
 
         def read_events(from, to)
@@ -1023,7 +1037,10 @@ module MB
         # (Clip#sounding_at), read at stream time +time+.
         def sounding_here(time, pos, early: false)
           fills = @clock ? nil : ->(x) { transport.fills.names_at(x + @origin) }
-          @clip.steered? ? steering(time, pos, nil) { @clip.sounding_at(pos, fills: fills, early: early) } : @clip.sounding_at(pos, fills: fills, early: early)
+          knob = legato_knob
+          return [] if knob && @clip.played_through # (its next step is near)
+          share = knob && legato_share(knob, pos, time)
+          @clip.steered? ? steering(time, pos, nil) { @clip.sounding_at(pos, fills: fills, early: early, share: share) } : @clip.sounding_at(pos, fills: fills, early: early, share: share)
         end
 
         def note_on_here(e, off, pos, time, key_pos)
@@ -1071,7 +1088,7 @@ module MB
           # grid); the clip position catches up when it's next needed, at
           # the same tempo.  A new tempo or clip, a jump, or a pending swap
           # takes the full read.
-          if (q = @quiet_frame) && !@early && @pending_swap.nil? && @clip.equal?(@quiet_clip) &&
+          if legato_knob.nil? && (q = @quiet_frame) && !@early && @pending_swap.nil? && @clip.equal?(@quiet_clip) &&
               transport.whole_notes_per_second.equal?(@quiet_wnps)
             r = @quiet_rate
             d = to.denominator
@@ -1133,6 +1150,8 @@ module MB
           end
           @quiet_frame = nil
           return Stream::NO_EVENTS if @hold_state == :held
+
+          legato_restart
 
           @hold_state = :held
           [Jump.new(from)]
@@ -1458,26 +1477,39 @@ module MB
           end
           start = @flam_lead && @flam_start
 
-          found = if @clip.steered?
+          knob = legato_knob
+          if knob && (played = chain_events(from, to, wn_from, wn_to))
+            return @clip.controls? ? with_controls(played, from, wn_from, wn_to, wnps, early) : played
+          end
+
+          turned = knob || @legato_left ? legato_turnover(knob, from, wn_from, fills, early) : nil
+
+          found = if knob && @clip.steered?
+                    steering(from, wn_from, wnps, ahead: start ? Sequence::TempoMap.whole_notes_for(flam_window, wnps) : 0) { legato_edges(knob, from, wn_from, wn_to, wnps, early, fills) }
+                  elsif knob
+                    legato_edges(knob, from, wn_from, wn_to, wnps, early, fills)
+                  elsif @clip.steered?
                     steering(from, wn_from, wnps, ahead: start ? Sequence::TempoMap.whole_notes_for(flam_window, wnps) : 0) { @clip.edges(wn_from, wn_to, early: early, fills: fills) }
                   else
                     @clip.edges(wn_from, wn_to, early: early, fills: fills)
                   end
-          arm_quiet(to, wn_to, wnps) if @flam_lead.nil? && @clock.nil? && self.class.quiet_reads
+          arm_quiet(to, wn_to, wnps) if knob.nil? && @flam_lead.nil? && @clock.nil? && self.class.quiet_reads
           keyed = @follow_key && clip_written_key
-          out = found.empty? ? Stream::NO_EVENTS : found.filter_map { |time, type, event, cycle|
+          out = found.empty? && turned.nil? ? Stream::NO_EVENTS : found.filter_map { |time, type, event, cycle|
             t = from + Sequence::TempoMap.seconds_for(time - wn_from, wnps)
             if type == :on
+              slid = slid_to?(event, time)
               next if start && event.flam && time >= start
               # The note's length from here (its note-on may have moved to
               # a read start), in whole notes so it follows the tempo
-              hint = Sequence::Duration.new(MB::M.max(cycle * @clip.length + event.start + event.length - time, 0r))
+              hint = Sequence::Duration.new(MB::M.max(cycle * @clip.length + event.start + (knob ? event.sounds(@legato_now) : event.sounds) - time, 0r))
               note = keyed ? key_note_on(event.value, @clock ? clock_timeline(t) : time + @origin) : event.value
-              Event.note_on(note, event.velocity, channel: @channel, time: t, pitch: event.pitch, flam: event.flam, length_hint: hint, reverse: event.reverse)
+              Event.note_on(note, event.velocity, channel: @channel, time: t, pitch: event.pitch, flam: event.flam, length_hint: hint, reverse: event.reverse, slid: slid)
             else
               Event.note_off(keyed || @key_chains ? key_note_off(event.value) : event.value, channel: @channel, time: t)
             end
           }
+          out = turned + out if turned && !turned.empty?
           out = with_controls(out, from, wn_from, wn_to, wnps, early) if @clip.controls?
           return out unless start
 

@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 53,
+graph 54,
   name: "neon_poly",
   kind: :synth,
   saved: "2026-12-22T11:06:54Z",

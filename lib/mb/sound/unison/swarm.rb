@@ -32,7 +32,7 @@ module MB
       end
 
       # Builds a swarm of +pitch+ (see Pitch#swarm for the arguments).
-      def self.swarm(pitch, count, chord:, detune:, glide:, overshoot:, scatter:, from:, legato:, drift:, drift_rate:, shape: nil, cycles: nil, **unison, &block)
+      def self.swarm(pitch, count, chord:, detune:, glide:, overshoot:, scatter:, from:, legato:, retrigger:, drift:, drift_rate:, shape: nil, cycles: nil, **unison, &block)
         notes_pitch = pitch.is_a?(Notes::NotePitch)
         glide = notes_pitch ? SWARM_GLIDE : nil if glide == :auto
         if !notes_pitch && (glide || scatter || from || (overshoot && overshoot != 0) || shape)
@@ -57,7 +57,7 @@ module MB
             # tone and detune) comes after the glide, so take it off
             own = p.is_a?(CopyPitch) ? p.notes_pitch.settings[:transpose] + p.offset_value - p.shift : p.settings[:transpose]
             start = band ? p.unison_copy.rand(band) - own : scatter
-            p = p.glide(glide, legato: legato, from: start, overshoot: overshoot, shape: shape, cycles: cycles)
+            p = p.glide(glide, legato: legato, retrigger: retrigger, from: start, overshoot: overshoot, shape: shape, cycles: cycles)
           end
           if drift
             rate = p.unison_copy.pick(drift_rate)

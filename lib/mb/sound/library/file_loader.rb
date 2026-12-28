@@ -7,7 +7,7 @@ module MB
       # GraphIO::Loader's rules: values, recorded DSL calls, build blocks;
       # no eval, no flow control):
       #
-      #     library 11                                  # the format (optional)
+      #     library 12                                  # the format (optional)
       #     reverb :big_plate, room_size: 0.6, decay: 3.5, damping: 0.4, seed: 2,
       #       tags: %i[bright big], about: 'A big bright plate'
       #     chorus :slow_juno, rates: [0.3], min: 0.00166, max: 0.00535, tags: %i[gentle]

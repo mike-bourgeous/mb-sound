@@ -182,8 +182,8 @@ module MB::Sound
   # (patches-2, 2026-10-13); the same for the Reese and the flute.
   def self.jungle_sub_voice(midi, level: 0.3, glide: 0.05, release: 0.12)
     sub = synth(midi, voices: 1) { |v|
-      p = v.hz.glide(glide, legato: true)
-      (p.sine.free + p.transpose(12).sine.free * 0.15) * v.env(0.006, 0.2, 0.85, release, gm: false).legato(:touching)
+      p = v.hz.glide(glide)
+      (p.sine.free + p.transpose(12).sine.free * 0.15) * v.env(0.006, 0.2, 0.85, release, gm: false)
     }
     level ? sub * level : sub
   end
@@ -192,11 +192,11 @@ module MB::Sound
   # lowpass breathing between +low+ and +high+ Hz on a 2-bar LFO.
   def self.jungle_reese_voice(midi, level: 0.32, detune: 16.cents, low: 260, high: 700, glide: 0.06, release: 0.15)
     reese = synth(midi, voices: 1) { |v|
-      p = v.hz.glide(glide, legato: true)
+      p = v.hz.glide(glide)
       saws = p.unison(2, detune: detune, phase: 0.0) { |c, _i| c.saw.free }
       breath = 1.bar.hz.transpose(-12).lfo.at(low..high)
       body = saws.lp4(breath, resonance: 0.2)
-      (body * 0.9 + p.sine.free * 0.6) * v.env(0.02, 0.3, 0.9, release, gm: false).legato(:touching)
+      (body * 0.9 + p.sine.free * 0.6) * v.env(0.02, 0.3, 0.9, release, gm: false)
     }.softclip(0.5, 0.95)
     level ? reese * level : reese
   end
@@ -245,7 +245,7 @@ module MB::Sound
   # node; +feedback+) and a hall.
   def self.jungle_flute_voice(midi, send: 0.3, level: 0.17, feedback: 0.35, breath: 0.05, glide: 0.04, attack: 0.04)
     lead = synth(midi, voices: 1) { |v|
-      p = v.hz.glide(glide, legato: true).vibrato(5.2, depth: 15.cents, delay: 0.25)
+      p = v.hz.glide(glide).vibrato(5.2, depth: 15.cents, delay: 0.25)
       air = noise.filter(:bandpass, cutoff: 2600, quality: 1.2) * breath
       (p.triangle.free * 0.6 + p.sine.free * 0.5 + air) * v.env(attack, 0.3, 0.8, 0.25, gm: false)
     }

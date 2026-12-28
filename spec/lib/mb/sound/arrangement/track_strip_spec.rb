@@ -208,7 +208,7 @@ RSpec.describe('a track as a channel strip', :aggregate_failures) do
 
     it 'loads levels and pans written as knob lines' do
       text = <<~RUBY
-        graph 53, name: "old", kind: :set
+        graph 54, name: "old", kind: :set
         knob :"pad/level", (0.0..4.0).at(0.5)
         knob :"pad/pan", (-1.0..1.0).at(0.25)
 

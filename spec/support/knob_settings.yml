@@ -610,12 +610,19 @@
   "velocity": live
   "choke": live
   "lift": live
+"Notes::KeyedTone":
+  "retrigger": note
+  "legato": note
+"Notes::KeyedLfo":
+  "retrigger": note
+  "legato": note
 "Notes::Glide":
   "time": live
   "from": note
   "overshoot": note
   "shape": note
   "cycles": note
+  "retrigger": note
   "legato": note
   "marks": exempt
 "Notes::Cutoff":
@@ -778,7 +785,7 @@
   "settle_curve": switch
   "drive_track": live
   "shaper": swap
-  "retrigger": note
+  "legato": swap
 "Boom":
   "drop": live
   "sweep": live

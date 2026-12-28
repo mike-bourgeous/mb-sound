@@ -184,7 +184,7 @@ module MB
               d.owner == MB::Sound::Envelope || d.owner == MB::Sound::Tone && d.role == :level
             end
 
-            def short(owner) = owner.name.to_s.delete_prefix('MB::Sound::')
+            def short(owner) = owner == Notes::KeyedLfo ? 'Tone' : owner.name.to_s.delete_prefix('MB::Sound::')
 
             # What tells row nodes apart when their own numbers are knobs,
             # each by the number the code gave it: [name, number, knob] for

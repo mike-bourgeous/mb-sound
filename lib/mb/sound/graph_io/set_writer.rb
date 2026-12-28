@@ -3,11 +3,11 @@ require_relative 'set_writer/expanded'
 module MB
   module Sound
     module GraphIO
-      # Writes a set document (`graph 53, kind: :set`): the Set layer of a
+      # Writes a set document (`graph 54, kind: :set`): the Set layer of a
       # Session (an Arrangement) as the console commands that make it, so a
       # set can be reopened (graph-io phase 3):
       #
-      #     graph 53, name: "night_bus", kind: :set, saved: ..., mb_sound: ...
+      #     graph 54, name: "night_bus", kind: :set, saved: ..., mb_sound: ...
       #     knob :cut, 700.0, range: 100.0..8000.0, curve: :exp, unit: "Hz"
       #
       #     bpm 124

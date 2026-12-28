@@ -5,7 +5,7 @@ module MB
   module Sound
     module GraphIO
       # A graph document's header and the objects a load bound: the format
-      # version and metadata (`graph 53, name: ..., saved: ...`), the inputs
+      # version and metadata (`graph 54, name: ..., saved: ...`), the inputs
       # (`inputs :midi`), and the knobs (`param :drive, 1.0, range: ...`).
       # GraphIO.document_of(graph) returns the Document of a loaded graph,
       # and GraphIO.dump reuses it when the graph is saved again.
@@ -250,7 +250,7 @@ module MB
           @header[:kind]
         end
 
-        # True for a rack document (`graph 53, ..., rack: :arack`): loading it
+        # True for a rack document (`graph 54, ..., rack: :arack`): loading it
         # gives a Rack (applied when its inputs are given), and its knob
         # lines are the rack's knobs.
         def rack?

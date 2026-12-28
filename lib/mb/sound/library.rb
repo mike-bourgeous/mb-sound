@@ -30,12 +30,12 @@ module MB
         kit: :kit, seq: :clip, gen: :generator, flow: :flow, master: :master, set: :set, env: :envelope, edit: :sample_edit,
       }.freeze
 
-      # The library file format's version (`library 11` at the top of a file;
+      # The library file format's version (`library 12` at the top of a file;
       # optional, a file without it is read as the current format).  Raising it
       # takes a GraphIO::Step, and older files are refused, as older graph
       # documents are: what 1 to 10 changed is in GraphIO::LAST_READER's copy of
       # this file.
-      FORMAT = 11
+      FORMAT = 12
 
       # Words of graph document names that become tags (the genre prefix of
       # the persona panel's presets: dnb_reese is tagged dnb).

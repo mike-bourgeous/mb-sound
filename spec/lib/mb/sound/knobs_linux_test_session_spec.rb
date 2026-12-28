@@ -67,10 +67,10 @@ RSpec.describe('live knobs: the Linux test, Session side', :aggregate_failures) 
 
       said { run(s, 'track :lead, L.inst.acid') }
       render(s, 4.5) # (a playing track's new instrument lands at its launch point)
-      # (acid's own: v.env(0.002, 3.5, 0.0, 0.008, ...))
+      # (acid's own: v.env(0.002, 0.671, 0.5, 0.008, ...))
       expect(value(s, :"lead/env/attack")).to be_within(1e-9).of(0.002)
-      expect(value(s, :"lead/env/decay")).to be_within(1e-9).of(3.5)
-      expect(value(s, :"lead/env/sustain")).to eq(0)
+      expect(value(s, :"lead/env/decay")).to be_within(1e-9).of(0.671)
+      expect(value(s, :"lead/env/sustain")).to eq(0.5)
       expect(value(s, :"lead/env/release")).to be_within(1e-9).of(0.008)
       expect(s.container?(:lead).knobs.select { |k| k.cell && k.edited? }.map(&:name)).to eq([])
 
@@ -95,7 +95,7 @@ RSpec.describe('live knobs: the Linux test, Session side', :aggregate_failures) 
       said { run(s, 'track :lead, L.inst.acid') }
       render(s, 0.1)
       expect(value(s, :"lead/env/attack")).to be_within(1e-9).of(0.002)
-      expect(value(s, :"lead/env/decay")).to be_within(1e-9).of(3.5)
+      expect(value(s, :"lead/env/decay")).to be_within(1e-9).of(0.671)
       expect(s.container?(:lead).knobs.select { |k| k.cell && k.edited? }.map(&:name)).to eq([])
 
       said { run(s, 'undo') }

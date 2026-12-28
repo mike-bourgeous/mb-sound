@@ -146,7 +146,7 @@ RSpec.describe MB::Sound::Library do
   describe 'library files on shelves' do
     let(:file) do
       <<~RUBY
-        library 11
+        library 12
         wide = 0.6
         reverb :big_plate, room_size: wide, decay: 3.5, damping: 0.4, seed: 2,
           tags: %i[glassy], about: 'A big bright plate'
@@ -164,7 +164,7 @@ RSpec.describe MB::Sound::Library do
 
     it "loads a reverb preset's Range and Array of shifts (reverb-shift-4)" do
       write('fx/shifts.rb', <<~RUBY)
-        library 11
+        library 12
         reverb :climber, room_size: 0.6, decay: 2, shift: 15..25, seed: 2
         reverb :twoway, room_size: 0.6, decay: 2, shift: [2, -2], diffusion_shift: -3..3, seed: 2
       RUBY
@@ -203,7 +203,7 @@ RSpec.describe MB::Sound::Library do
 
     it 'keeps an entry line\'s meta: as the entry\'s description, never its index (metadata-2)' do
       write('fx/described.rb', <<~RUBY)
-        library 11
+        library 12
         reverb :dusty_room, decay: 1.5, tags: %i[small], about: 'A small room',
           meta: { author: 'mb', notes: ['from the old demo'], tags: [:huge], about: 'not searched', pack: :demo }
         clip :walk_b, seq(A2, C3).n8.loop, meta: { license: 'CC0-1.0' }
@@ -218,7 +218,7 @@ RSpec.describe MB::Sound::Library do
       expect(index.find('huge').entries.map(&:name)).not_to include(:dusty_room)
       expect(index.find('small').entries.map(&:name)).to include(:dusty_room)
 
-      write('fx/bad_meta.rb', "library 11\nreverb :z1, decay: 2, meta: { by: 220.hz }\n")
+      write('fx/bad_meta.rb', "library 12\nreverb :z1, decay: 2, meta: { by: 220.hz }\n")
       expect { lib::FileLoader.load(File.join(user, 'fx/bad_meta.rb'), shelf: lib.shelf(:user)) }.to raise_error(MB::Sound::GraphIO::LoadError, /plain values only/)
     end
 

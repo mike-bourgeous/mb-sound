@@ -1,6 +1,6 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 53,
+graph 54,
   name: "night_bus",
   kind: :set,
   saved: "2026-12-24T08:24:24Z",
@@ -62,7 +62,7 @@ track(:bass, level: 1.4) { |clip|
 }
 track(:hook, level: 0.8) { |clip|
   (synth(clip, voices: 1) { |n|
-    pitch = n.hz.glide(0.025, legato: true)
+    pitch = n.hz.glide(0.025)
     src = pitch.pwm(0.16) * 0.6
     vowel = 0.31.hz.lfo.triangle * 0.5 + 0.5
     body = src.lp4(cut, resonance: 0.5)
@@ -77,7 +77,7 @@ track(:hook, level: 0.8) { |clip|
 }
 track(:hook_far, level: 0.8) { |clip|
   (synth(clip, voices: 1) { |n|
-    pitch = n.hz.glide(0.025, legato: true)
+    pitch = n.hz.glide(0.025)
     src = pitch.pwm(0.16) * 0.6
     vowel = 0.31.hz.lfo.triangle * 0.5 + 0.5
     body = src.lp4(cut, resonance: 0.5)
@@ -92,7 +92,7 @@ track(:hook_far, level: 0.8) { |clip|
 }
 track(:hook_rise, level: 0.8) { |clip|
   (synth(clip, voices: 1) { |n|
-    pitch = n.hz.glide(0.025, legato: true)
+    pitch = n.hz.glide(0.025)
     src = pitch.pwm(0.16) * 0.6
     vowel = 0.31.hz.lfo.triangle * 0.5 + 0.5
     body = src.lp4(cut, resonance: 0.5)
@@ -107,7 +107,7 @@ track(:hook_rise, level: 0.8) { |clip|
 }
 track(:hook_wash, level: 0.45) { |clip|
   (synth(clip, voices: 1) { |n|
-    pitch = n.hz.glide(0.025, legato: true)
+    pitch = n.hz.glide(0.025)
     src = pitch.pwm(0.16) * 0.6
     vowel = 0.31.hz.lfo.triangle * 0.5 + 0.5
     body = src.lp4(cut, resonance: 0.5)

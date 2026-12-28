@@ -31,6 +31,12 @@ module MB
         # Velocity for accented events (e.g. 'X' in a Grid).
         ACCENT_VELOCITY = 1.0
 
+        # The share of its length a written note sounds for unless its clip
+        # says another (#legato; the maintainer, 2026-12-26: "Is
+        # `legato(0.99)` the default?" "yes"): there is a gap, however small,
+        # so every note of a plain line is struck, and `.legato(1)` joins them.
+        LEGATO = 99/100r
+
         # The Events in this clip, sorted by start time.
         attr_reader :events
 
@@ -134,14 +140,15 @@ module MB
           @other_stroke = nil # (see #bake_alternating)
           @graph_recipe = nil
           @graph_io_document = nil
+          @through = nil # (see #played_through)
           # (stable: notes starting together keep their order, the same on
           # every platform; Ruby's sort leaves ties in an order that differs
           # between Linux and macOS)
           @events = events.sort_by.with_index { |e, i| [e.start, i] }.freeze
           @values = values&.uniq&.freeze
           @performed = !!performed
-          max_end = @events.map(&:end_time).max || 0
-          @length = (length || max_end).to_r
+          @length = (length || @events.map(&:end_time).max || 0).to_r
+          max_end = @events.map { |e| e.start + e.sounds }.max || 0
           @controls = Clip.check_controls(controls, @length)
           @loop = !!loop
           @seed = Integer(seed)
@@ -449,7 +456,7 @@ module MB
           lanes = @controls.filter_map { |l| l.map_points { |p, v| [p, v] if p < span } }
           map_cycles(length: span, controls: lanes) { |events, _cycle|
             events.select { |e| e.start < span }.map { |e|
-              e.end_time > span ? e.with(length: span - e.start) : e
+              e.end_time > span ? e.sized(span - e.start) : e
             }
           }
         end
@@ -457,8 +464,8 @@ module MB
         # Splits every event into repeated hits of length +sub+ (an Integer
         # note division or Rational whole notes), keeping the original event
         # lengths.  The last hit of each event is shortened if needed.  Like
-        # #ratchet, this applies to every note in the clip, and ordering
-        # with #legato matters in the same way.
+        # #ratchet, this applies to every note in the clip, and each hit
+        # sounds for the note's #legato of its length.
         #
         # +:velocity+ may be a Range to ramp velocity from the first hit to
         # the last (e.g. 0.3..1.0 for a crescendo).
@@ -488,9 +495,8 @@ module MB
         # sequence.  Set step lengths first: on a Seq, ratchet resolves unset
         # lengths to quarter notes and returns a plain Clip.
         #
-        # Ordering with #legato matters: legato before ratchet squeezes all
-        # the hits into the shortened note, while legato after ratchet
-        # shortens each hit, leaving a gap after every hit.
+        # Each hit sounds for the note's #legato of its own length, said
+        # before or after: `legato(0.5)` leaves a gap after every hit.
         #
         # Examples:
         # With +:rate+ (a Duration, a Length, or whole notes), the hits are
@@ -545,7 +551,7 @@ module MB
           factor = factor.to_r
           raise ArgumentError, 'Stretch factor must be positive' unless factor > 0
           lanes = @controls.map { |l| l.map_points { |p, v| [p * factor, v] } }
-          map_clip(length: @length * factor, controls: lanes) { |e| e.with(start: e.start * factor, length: e.length * factor) }
+          map_clip(length: @length * factor, controls: lanes) { |e| e.with(start: e.start * factor, length: e.length * factor, last: e.last && e.last * factor) }
         end
 
         # Half time: every time and length (and the loop) +factor+ times as
@@ -595,7 +601,13 @@ module MB
         # Returns a clip where every note sounds for +fraction+ of its length,
         # leaving the rest of each step silent (or overlapping the next note
         # if +fraction+ is more than 1): the gate time of a sequencer, from
-        # staccato (0.5, #staccato) to notes that touch (1).  Note start times
+        # staccato (0.5, #staccato) to notes that touch (1).  Written notes
+        # sound for LEGATO (0.99) of theirs unless told another, so each is
+        # struck; at 1 and above they join, and a mono sound goes on through
+        # them as each of its parts says (their +legato:+; MIDI::Touching).
+        # It is a setting of the notes, not a cut: the last one said wins, and
+        # #ratchet, #swing, and the like see the whole steps.  On a track it
+        # is the knob :"bass/legato".  Note start times
         # don't change.  Slid notes (Seq::Step#slide, `~C4`) keep their overlap.
         #
         # Example:
@@ -609,8 +621,11 @@ module MB
         def legato(fraction)
           return note_length(fraction) if fraction.is_a?(Duration) || fraction.is_a?(MB::Sound::Length)
           fraction = Clip.check_legato(fraction)
-          map_clip { |e| e.slid ? e : e.with(length: e.length * fraction) }
+          map_clip { |e| e.slid ? e : e.with(legato: Clip.legato_mark(fraction)) }
         end
+
+        # An Event's legato mark for +fraction+: nil for a whole note.
+        def self.legato_mark(fraction) = fraction == 1 ? nil : fraction
 
         # Returns a clip where every note lasts +length+ (a Duration like
         # 1.n16, a Length like 50.ms read at the current tempo, an Integer
@@ -622,7 +637,7 @@ module MB
         #     seq(C4, E4, G4).n4.note_length(1.n16)   # short plucks on quarter notes
         def note_length(length)
           length = Duration.whole_notes(length)
-          map_clip { |e| e.slid ? e : e.with(length: length) }
+          map_clip { |e| e.slid ? e : e.with(length: length, legato: nil, last: nil) }
         end
 
         # Short notes: legato(0.5).
@@ -1003,11 +1018,15 @@ module MB
         # at, the one it started at], as #edges plays them (+fills+ as there; a steered clip decides here
         # what a read from +pos+ would decide first).  +early+ leaves out those that
         # a read from +pos+ with its own +early+ plays there (#edges).
-        def sounding_at(pos, fills: nil, early: false)
+        # +share+: with every note sounding for that share of its length
+        # rather than its own (a track's legato knob).
+        def sounding_at(pos, fills: nil, early: false, share: nil)
           return [] if pos <= 0 || (@length <= 0 && @events.empty?)
 
           here = @loop ? cycle_of(pos) : 0
-          range = @loop ? (MB::M.max(here - @lookback, 0)..here + @lookahead) : (0..0)
+          back = @lookback
+          back = MB::M.max(back, (share * (@events.map(&:length).max || @length) / @length).ceil + 1) if share && @loop
+          range = @loop ? (MB::M.max(here - back, 0)..here + @lookahead) : (0..0)
           range.flat_map { |cycle|
             base = cycle * @length - (@steer_lead || 0)
             tables = if @units > 1 then (0...@units).filter_map { |k| edge_table(cycle, k) if base + @unit_starts[k] < pos }
@@ -1015,17 +1034,18 @@ module MB
                      else [edge_table(cycle)]
                      end
             tables.flat_map { |table|
-              next [] unless table.hi >= pos && table.lo < pos
+              next [] unless (share || table.hi >= pos) && table.lo < pos
 
               table.events.each_index.filter_map { |i|
                 on = table.ons[i]
                 on = 0r if cycle == 0 && on < table.offset
-                next unless on < pos && table.offs[i] > pos
-                next if early && cycle > 0 && on < table.offset && table.offset >= pos
                 e = table.events[i]
+                off = share ? table.ons[i] + e.sounds(share) : table.offs[i]
+                next unless on < pos && off > pos
+                next if early && cycle > 0 && on < table.offset && table.offset >= pos
                 next unless plays?(e, cycle, table.base + i)
                 next if e.fill_mark && !e.plays_in_fill?(fills ? fills.call(on) : FillMap::NONE)
-                [e, table.offs[i], on]
+                [e, off, on]
               }
             }
           }
@@ -1480,7 +1500,7 @@ module MB
         # at their start.
         def polyphony
           tiny = Rational(1, 2**40)
-          spans = @events.map { |e| [e.start, e.start + MB::M.max(e.length, tiny)] }
+          spans = @events.map { |e| [e.start, e.start + MB::M.max(e.sounds, tiny)] }
           if @loop && @length > 0
             spans = spans.flat_map { |s, e|
               (((-e) / @length).floor..((@length - s) / @length).ceil).filter_map { |k|
@@ -1503,6 +1523,49 @@ module MB
           list << list.last.source while list.last.source
           list
         end
+
+        # What a clip that #arp or #echo made plays, for a track's legato knob
+        # (MIDI::ClipSource::Legato): [the line before it, the transforms from
+        # there as [name, args, kwargs, block]], or nil for a clip that isn't
+        # made so, or by something that streams can't do.
+        def played_through
+          return @through[1] if @through.is_a?(Array) && @through[0] == :known
+
+          found = through_from
+          @through = [:known, found].freeze
+          found
+        end
+
+        # Notes that this clip is +source+ played through +spec+ (a
+        # MIDI::Transform::Spec).  Returns self.
+        def made_through(source, spec)
+          @through = [source, spec].freeze
+          self
+        end
+
+        # (#played_through; the clip and its transforms kept once asked)
+        def through_from
+          return nil unless @events.empty? || @events.any? { |e| e.legato == false }
+          return nil if @events.empty? && @through.nil? && @source.nil?
+
+          if @through
+            source, spec = @through
+            from = source.played_through
+            return from ? [from[0], from[1] + spec.steps] : [source, spec.steps]
+          end
+          return nil unless @source && @derivation && (from = @source.played_through)
+
+          name, args, kwargs, block = @derivation
+          # (a loop as long as its transforms made it isn't its line's)
+          return (from[0].length == @length ? [from[0].loop(*args, **kwargs), from[1]] : nil) if name == :loop && args.empty? && !@source.looping?
+          return [from[0], from[1] + args[0].steps] if name == :bake && args[0].is_a?(MIDI::Transform::Spec) && kwargs.empty?
+          return nil unless STREAMED.include?(name)
+          [from[0], from[1] + [[name, args, kwargs, block]]]
+        end
+        private :through_from
+
+        # Transforms after an #arp or #echo that MIDI streams have too.
+        STREAMED = %i[transpose within vel].freeze
 
         # The transform that made this clip from its #source ([name, args,
         # kwargs, block]; see DERIVATIONS), or nil.
@@ -1739,7 +1802,7 @@ module MB
             base = 0
           end
           ons = events.map { |e| offset + e.start }.freeze
-          offs = events.each_with_index.map { |e, i| ons[i] + e.length }.freeze
+          offs = events.each_with_index.map { |e, i| ons[i] + e.sounds }.freeze
           lo = ons.min || offset
           hi = offs.max || offset - 1
           @edge_tables.shift if @edge_tables.length >= 16 * @units
@@ -1774,7 +1837,7 @@ module MB
               hits = hits_of.call(e)
               hits.map.with_index { |(offset, length), idx|
                 v = Clip.ratchet_velocity(e.velocity, velocity, idx, count || hits.length)
-                e.with(start: e.start + offset, length: length, velocity: v)
+                e.with(start: e.start + offset, length: length, last: nil, velocity: v)
               }
             }
           }

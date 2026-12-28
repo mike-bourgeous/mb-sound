@@ -35,7 +35,7 @@
 #     bg :acid, acid_voice(line, decay: 0.8)          # a shorter MEG (exponential, curve 30; default 1.56 s)
 #     bg :acid, acid_voice(line, env_curve: :linear, decay: 0.6, accent_decay: 0.2)  # the earlier linear MEG
 #     # Marks work in any seq, not just acid ones:
-#     bg :lead, seq(E4, !G4, ~A4, B4, R, !D5, T, B4).n8.loop.synth(voices: 1) { |v| v.hz.glide(40.ms, legato: true).saw.lp4(v.cutoff(900), resonance: 0.5) * v.amp_env.legato }
+#     bg :lead, seq(E4, !G4, ~A4, B4, R, !D5, T, B4).n8.loop.synth(voices: 1) { |v| v.hz.glide(40.ms).saw.lp4(v.cutoff(900), resonance: 0.5) * v.amp_env.legato }
 
 require 'bundler/setup'
 require 'mb-sound'

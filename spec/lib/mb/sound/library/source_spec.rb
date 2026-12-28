@@ -98,7 +98,7 @@ RSpec.describe MB::Sound::Library::Source do
   it 'writes out a library file\'s instrument and chain' do
     FileUtils.mkdir_p(user)
     File.write(File.join(user, 'lines.rb'), <<~'RUBY')
-      library 11
+      library 12
       instrument :keysy, tags: %i[keys] do |midi|
         # a plain saw
         synth(midi, voices: 4) { |v| v.hz.saw.lp4(900) * v.amp_env }
@@ -121,15 +121,12 @@ RSpec.describe MB::Sound::Library::Source do
   it 'writes a shipped document\'s words as they are' do
     entry = MB::Sound::L.inst.fretless_bass
     code = described_class.text(entry)
-    expect(code).to include('.legato(:touching)')
-    expect(code).not_to match(/\.legato\b(?!\()/)
     expect(compare(entry, code)).to match([be > 0.005, 0.0])
   end
 
   it "writes acid in the tuning its `with` says, at that tuning's level" do
     acid = MB::Sound::L.inst.acid
-    held = { env: { legato: :touching }, diode: { cutoff: { acid_env: { legato: :touching } } } }
-    { acid => ['-6.4.db', 'old = false'], acid.with(**held) => ['-5.3.db', 'old = false'], acid.with(diode: { drive_mode: :input }) => ['-4.6.db', 'old = true'] }.each do |entry, texts|
+    { acid => ['-6.4.db', 'old = false'], acid.with(diode: { drive_mode: :input }) => ['-4.6.db', 'old = true'] }.each do |entry, texts|
       code = described_class.text(entry)
       expect(code).to include(*texts)
       expect(compare(entry, code)).to match([be > 0.005, be < 1e-6]), texts.to_s
@@ -233,7 +230,7 @@ RSpec.describe MB::Sound::Library::Source do
     FileUtils.mkdir_p(File.join(user, 'tight.mbg', 'assets'))
     File.write(File.join(user, 'tight.mbg', 'assets', 'a.wav'), '')
     File.write(File.join(user, 'tight.mbg', 'tight.mbg.rb'), <<~'RUBY')
-      graph 53, name: "tight", kind: :synth
+      graph 54, name: "tight", kind: :synth
       inputs midi: :notes; param :cutoff, (20.0..2000.0).at(500.0); x = 2; synth(midi) { |v| v.hz.saw.lp4(cutoff * x) } + Sample['assets/a.wav'].node
     RUBY
     lib.reload!

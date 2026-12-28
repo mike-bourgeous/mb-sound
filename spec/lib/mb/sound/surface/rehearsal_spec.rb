@@ -40,7 +40,7 @@ RSpec.describe 'a session at the control surface', :aggregate_failures, render_b
 
   it 'has the attack on fader 5 and slider 5 in one instrument after another, and undo brings the first back as it was left' do
     show(:page3)
-    expect(r.title).to eq('DESIGN  AMP ENV (lead)')
+    expect(r.title).to eq('DESIGN  AMP ENV 1/2 (lead)')
     expect(r.labels.last(4)).to eq(%w[attack decay sustain release])
     expect(r.sliders).to eq(r.columns)
     r.fader(5, 0.7)

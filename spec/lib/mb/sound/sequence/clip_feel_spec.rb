@@ -14,7 +14,9 @@ RSpec.describe(MB::Sound::Sequence::Clip, :midi_transforms) do
       expect(offsets.any?(&:negative?) || h.events.first.start == 0).to eq(true)
       expect(riff.humanize(1.n64, seed: 2).events).to eq(h.events)
       expect(riff.humanize(1.n64, seed: 3).events).not_to eq(h.events)
-      expect(h.events.map(&:length)).to eq(riff.events.map(&:length))
+      # (each still ends where the next begins)
+      expect(h.events.each_cons(2).map { |a, b| b.start - a.end_time }.uniq).to eq([0])
+      expect(h.events.map(&:legato).uniq).to eq([99/100r])
     end
 
     it 'keeps non-looping notes from starting before 0' do
@@ -232,7 +234,7 @@ RSpec.describe(MB::Sound::Sequence::Clip, :midi_transforms) do
     it 'bakes echoes of a non-looping clip into a longer clip' do
       b = MB::Sound.seq(MB::Sound::C4).n8.bake(MB::Sound.echo(1.n8, 2, pitch: 12, velocity: 0.5))
       expect(b.events.map { |e| [e.value, e.start, e.length, e.velocity] }).to eq([
-        [60, 0r, 1/8r, 0.75], [72, 1/8r, 1/8r, 0.375], [84, 1/4r, 1/8r, 0.1875],
+        [60, 0r, 99/800r, 0.75], [72, 1/8r, 99/800r, 0.375], [84, 1/4r, 99/800r, 0.1875],
       ])
       expect(b.length).to eq(3/8r)
       expect(b.looping?).to eq(false)
@@ -529,6 +531,13 @@ RSpec.describe(MB::Sound::Sequence::Clip, :midi_transforms) do
           uneven = MB::Sound.seq(MB::Sound::C2).n2 & MB::Sound.seq([MB::Sound::E3, MB::Sound::G3]).n4
           u = uneven.strum(1.n16, :alternate).loop
           expect(u.events.map(&:end_time).max).to be <= u.length
+        end
+
+        # (its other stroke had lengths already cut to 0.99, and no share)
+        it 'joins both strokes alike' do
+          c = chord.strum(1.n32, :alternate).loop
+          expect(c.events.map(&:legato).uniq.length).to eq(1)
+          expect(c.legato(1).events.map(&:sounds).uniq).to eq([1/4r])
         end
 
         it 'does with a count, keeps its notes and the session\'s seeds, and leaves the other directions alone' do

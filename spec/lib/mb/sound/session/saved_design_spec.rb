@@ -183,7 +183,7 @@ RSpec.describe('a saved set with designed tracks, reloaded in a fresh process', 
   # A set a designed track saved before format 33 (made by knobs-m3b's
   # code, 74a66d1cc): a knob line for every cell, the code's numbers.
   OLD_DESIGNED_SET = <<~'MBG'
-    graph 53, name: "old_designed", kind: :set, saved: "2026-12-20T08:04:14Z", mb_sound: "0.12.0.usegit (74a66d1)"
+    graph 54, name: "old_designed", kind: :set, saved: "2026-12-20T08:04:14Z", mb_sound: "0.12.0.usegit (74a66d1)"
     knob :"a/amp_env/attack", (0.0001.seconds..10000.ms).at(10.ms), clamp: false, description: "Attack time"
     knob :"a/amp_env/decay", (0.0001.seconds..30000.ms).at(100.ms), clamp: false, description: "Decay time"
     knob :"a/amp_env/sustain", (0.0..1.0).at(0.7), description: "Sustain level (of the peak)"

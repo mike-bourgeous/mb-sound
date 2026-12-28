@@ -87,7 +87,7 @@ RSpec.describe(MB::Sound::Session::Holds, :aggregate_failures) do
   end
 
   it 'drops a held wire\'s stream on the hold\'s frame (its note ends there) and plays it in time when released, at any buffer size' do
-    lines = { 0 => ['track(:lead, q: 1) { |c| c.number * c.gate }', 'bg :clock, 0.constant, on: :now', 'wire :lead, seq(C4, E4, G4, nil).n4.loop.stream'] }
+    lines = { 0 => ['track(:lead, q: 1) { |c| c.number * c.gate }', 'bg :clock, 0.constant, on: :now', 'wire :lead, seq(C4, E4, G4, nil).n4.legato(1).loop.stream'] }
     # (landing between buffers' starts: the hold at 1.25 s inside G4, the
     # release at 2.75 s inside E4)
     held = lines.merge(50_000 => ['hold :lead, on: 1.n8'], 121_000 => ['unhold :lead, on: 1.n8'])

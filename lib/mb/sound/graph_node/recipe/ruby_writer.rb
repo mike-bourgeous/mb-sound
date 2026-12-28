@@ -1503,8 +1503,12 @@ module MB
               return text
             end
             names = clip.events.all? { |e| !e.value.is_a?(Integer) || MB::Sound::Sequence::Event.note_value?(e.value) }
+            # (one share of their lengths for every note: a call after the rows)
+            shares = clip.events.reject(&:slid).map(&:legato).uniq
+            legato = shares[0] if shares.length == 1 && shares[0]
             rows = clip.events.map { |e|
               marks = MB::Sound::SequenceMethods::EVENT_MARKS.to_h { |k| [k, e[k]] }.compact
+              marks.delete(:legato) if legato || e.legato == false
               v = names && e.value.is_a?(Integer) ? NoteName.new(MB::Sound::Sequence::Event.note_name(e.value)) : e.value
               [e.start, e.length, v, e.velocity, *(marks.empty? ? [] : [marks])]
             }
@@ -1517,6 +1521,7 @@ module MB
             ck = MB::Sound::Sequence::Keyed.key_of(clip)
             kwargs[:key] = KeyValue.new(ck.to_ruby) if ck
             text = events_text(rows, kwargs, indent)
+            text += ".legato(#{num(legato)})" if legato
             text += ".named(#{clip.name.inspect})" if clip.named?
             text
           end
@@ -1556,6 +1561,7 @@ module MB
             # literal prints the same text again)
             text += ".#{plan.default[0]}" if plan.default
             text += ".vel(#{value(plan.vel, indent)})" if plan.vel
+            text += ".legato(#{num(plan.legato)})" if plan.legato
             text += plan.align ? ".loop(align: #{plan.align.inspect})" : '.loop' if plan.loop
             text
           end

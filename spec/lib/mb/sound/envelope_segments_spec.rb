@@ -167,7 +167,7 @@ RSpec.describe(MB::Sound::Envelope, 'multi-segment envelopes') do
     end
   end
 
-  describe 'retrigger: :zero (restart from zero)' do
+  describe 'retrigger: 1 (restart from zero)' do
     # Gate on at 0 and again at 0.3 s (after a 1-sample gap), so the
     # second note starts while the first is sounding
     def regate
@@ -178,7 +178,7 @@ RSpec.describe(MB::Sound::Envelope, 'multi-segment envelopes') do
     end
 
     it 'drops to 0 at a note start while sounding, then attacks again' do
-      zero = MB::Sound.adsr(0.05, 0.1, 0.6, 0.2, gate: regate, retrigger: :zero, curve: :linear)
+      zero = MB::Sound.adsr(0.05, 0.1, 0.6, 0.2, gate: regate, retrigger: 1, curve: :linear)
       plain = MB::Sound.adsr(0.05, 0.1, 0.6, 0.2, gate: regate, curve: :linear)
       z = collect(zero, 48000)
       p = collect(plain, 48000)
@@ -191,18 +191,18 @@ RSpec.describe(MB::Sound::Envelope, 'multi-segment envelopes') do
 
     it 'gives the C kernel and the Ruby mirror the same samples, also with S shapes' do
       [:exp, :s].each do |shape|
-        a = MB::Sound.adsr(0.05, 0.1, 0.6, 0.2, gate: regate, retrigger: :zero, shape: shape)
-        b = MB::Sound.adsr(0.05, 0.1, 0.6, 0.2, gate: regate, retrigger: :zero, shape: shape)
+        a = MB::Sound.adsr(0.05, 0.1, 0.6, 0.2, gate: regate, retrigger: 1, shape: shape)
+        b = MB::Sound.adsr(0.05, 0.1, 0.6, 0.2, gate: regate, retrigger: 1, shape: shape)
         expect(collect(a, 48000).to_a).to eq(collect(b, 48000, kernels: :ruby).to_a), shape.to_s
       end
     end
 
     it 'leaves the default unchanged (no flag) and is offered by sq80_env as restart: true' do
       expect(MB::Sound.adsr.kernel_config[0] & described_class::FLAG_ZERO).to eq(0)
-      expect(MB::Sound.adsr(retrigger: :zero).kernel_config[0] & described_class::FLAG_ZERO).not_to eq(0)
-      expect(MB::Sound.sq80_env(restart: true).retrigger).to eq(:zero)
-      expect(MB::Sound.sq80_env.retrigger).to eq(:restart)
-      expect { MB::Sound.adsr(retrigger: :nope) }.to raise_error(ArgumentError, /zero/)
+      expect(MB::Sound.adsr(retrigger: 1).kernel_config[0] & described_class::FLAG_ZERO).not_to eq(0)
+      expect(MB::Sound.sq80_env(restart: true).retrigger_mode).to eq(1)
+      expect(MB::Sound.sq80_env.retrigger_mode).to eq(nil)
+      expect { MB::Sound.adsr(retrigger: :nope) }.to raise_error(ArgumentError, /0.*1.*:add/)
     end
   end
 

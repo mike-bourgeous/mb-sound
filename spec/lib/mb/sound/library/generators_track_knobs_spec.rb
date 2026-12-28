@@ -179,7 +179,7 @@ RSpec.describe MB::Sound::Library::Generators, 'track knobs', :aggregate_failure
     dir = File.dirname(tmp_path('presets/x'))
     FileUtils.mkdir_p(File.join(dir, 'gen'))
     File.write(File.join(dir, 'gen', 'mine.rb'), <<~RUBY)
-      library 11
+      library 12
       generator :mine, instrument: :tr909 do |seed: 1|
         param :energy, (0.0..1.0).at(0.4)
         param :hold, (0.05..1.0).at(0.5)

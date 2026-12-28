@@ -1,40 +1,35 @@
 module MB
   module Sound
     module MIDI
-      # Which notes play on from the last one: the one rule that strikes
-      # (Envelope#legato, Notes#trigger) and slides (Notes::NotePitch#glide)
-      # go by (the maintainer, 2026-12-24: "Touching notes each get their
-      # attack; only overlapping notes or ties (~) slide without one, as on
-      # a 303").
+      # Which notes are legato: the one rule for what goes on through a note
+      # or starts over at it (envelopes, waves, triggers: Notes::Joins), and
+      # for what slides (Notes::NotePitch#glide).  The maintainer,
+      # 2026-12-26: "legato 1.0 (touching) and above, and overlapping midi
+      # notes, would be considered legato."
       #
-      # A note overlaps the last when it starts while that is held, or is
-      # marked MIDI::Event#legato? (a mono Synth's lane marks its
-      # takeovers).  It touches the last when it starts on the sample the
-      # last one ends on, whichever event comes first: notes written end to
-      # end.  Live input is read in the order it came, so a key that goes
-      # down before the last comes up overlaps it, however short.
+      # A note is legato if it starts while the last is held, on the sample
+      # the last one ends on (whichever event comes first: notes written end
+      # to end, `.legato(1)`), or is marked MIDI::Event#legato? (a mono
+      # Synth's lane marks its takeovers).  After a gap, however small, it is
+      # struck; so is every note of a plain clip, whose notes sound for 0.99
+      # of their lengths (Sequence::Clip::LEGATO).  Live input is read in the
+      # order it came, so a key that goes down before the last comes up
+      # overlaps it, however short, and one that goes down after doesn't
+      # touch it.
       module Touching
-        # The values of a +legato:+ setting: no note plays on, those that
-        # overlap the last, and those that overlap or touch it.
-        MODES = [false, true, :touching].freeze
-
-        # +value+ of a +legato:+ as one of MODES (:overlap is true).  Raises
-        # ArgumentError with +message+ for another.
-        def self.legato(value, message = 'legato: is false, true (notes that overlap the last), or :touching (those that touch it too)')
-          case value
-          when nil, false then false
-          when true, :overlap then true
-          when :touching then :touching
-          else raise ArgumentError, "#{message}; got #{value.inspect}"
-          end
+        # +value+ of a +legato:+ (true, false, or nil: not said) of +what+.
+        # Raises ArgumentError for another.
+        def self.legato(value, what)
+          return value if value.nil? || value == true || value == false
+          old = "; that is true now: notes that touch are legato" if %i[touching overlap].include?(value)
+          raise ArgumentError, "#{what} legato: is true (legato notes go on) or false (they are struck too) (got #{value.inspect}#{old})"
         end
 
-        # True while an older take replays (Session#old_strikes), whose
-        # `.legato` held through touching notes too.
-        def self.old?
-          return false unless defined?(MB::Sound::Session)
-          session = MB::Sound::Session.context&.session
-          session.respond_to?(:old_strikes) && !!session.old_strikes
+        # Whether +stream+ plays live input, also as a Synth's lane (which says
+        # it isn't, LaneSource#realtime_input?: the overlapping notes on one
+        # key are settled there).
+        def self.live?(stream)
+          stream.respond_to?(:allocator) ? live?(stream.allocator.stream) : stream.realtime_input?
         end
 
         # +events+ (in time order) with the ends of held notes before the

@@ -85,7 +85,6 @@ RSpec.describe(MB::Sound::Session::Context, :aggregate_failures) do
     mb_sound_fx_track: 'Arrangement::Fx.for_track: [track, Session, its insert links] while a track\'s effect chain builds',
     mb_sound_generator_homes: 'Library::Generators.with_homes: the defaults of the generator params moving params steer, while an entry builds (motifs density home)',
     mb_sound_hands_build: "Session::Hands.building: the build of a track's graph, whose clip sources get its keys",
-    mb_sound_held_build: 'Library::Former.building: a sound whose `with` holds its envelopes through touching notes, for its level then (Former.held?)',
     mb_sound_curve_walk: 'Curve::Points#walk: a buffer of its own for each thread (curves are shared)',
     mb_param_peek: 'MIDI::Param.peek: reads that decide nothing',
     mb_sound_color_text: 'ColorPolicy.with_color: text made for the tiled screen\'s page pane keeps its colors whatever the output',

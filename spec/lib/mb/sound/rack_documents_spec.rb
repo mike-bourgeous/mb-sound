@@ -73,7 +73,7 @@ RSpec.describe('rack documents') do
     end
 
     it 'refuses share: in graph documents that are not racks' do
-      expect { io.load("graph 53\nknob :x, 0.5, share: true\nx * 1") }.to raise_error(io::LoadError, /share: and follow: are for rack documents/)
+      expect { io.load("graph 54\nknob :x, 0.5, share: true\nx * 1") }.to raise_error(io::LoadError, /share: and follow: are for rack documents/)
     end
 
     it 'refuses composed racks' do
@@ -145,18 +145,18 @@ RSpec.describe('rack documents') do
     end
 
     it 'loads documents with untyped inputs' do
-      doc = io.parse("graph 53\ninputs :midi, :input\nparam :x, 1\ninput * x")
+      doc = io.parse("graph 54\ninputs :midi, :input\nparam :x, 1\ninput * x")
       expect(doc.input_types).to eq(midi: :notes, input: :audio)
       expect(doc).not_to be_rack
-      g = io.load("graph 53\ninputs :input\ninput * 2", inputs: { input: 1.constant })
+      g = io.load("graph 54\ninputs :input\ninput * 2", inputs: { input: 1.constant })
       expect(g.sample(4)[0]).to eq(2)
       expect(io.dump(g)).to include('inputs input: :audio')
     end
 
     it 'checks typed inputs and outputs lines' do
-      expect { io.parse("graph 53\ninputs sig: :sound\nsig") }.to raise_error(io::LoadError, /port type/)
-      expect { io.parse("graph 53\noutputs :midi\n1.constant") }.to raise_error(io::LoadError, /outputs takes port types/)
-      doc = io.parse("graph 53\ninputs sig: :audio\noutputs :audio\nsig")
+      expect { io.parse("graph 54\ninputs sig: :sound\nsig") }.to raise_error(io::LoadError, /port type/)
+      expect { io.parse("graph 54\noutputs :midi\n1.constant") }.to raise_error(io::LoadError, /outputs takes port types/)
+      doc = io.parse("graph 54\ninputs sig: :audio\noutputs :audio\nsig")
       expect(doc.input_types).to eq(sig: :audio)
       expect(doc.outputs).to eq([:audio])
     end
@@ -331,10 +331,10 @@ RSpec.describe('rack documents') do
         io.save(:halve, s.arack(:halve) { |sig| sig * s.knob(:amount, 0.5) })
         other = MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 1, sleep: false))
         begin
-          g = MB::Sound::Session.with_context(session: other) { io.load("graph 53\n4.constant.then(&rack(:halve))") }
+          g = MB::Sound::Session.with_context(session: other) { io.load("graph 54\n4.constant.then(&rack(:halve))") }
           expect(g.sample(4)[0]).to eq(2)
           expect(other.racks[:halve]).to be_a(MB::Sound::Rack)
-          expect { MB::Sound::Session.with_context(session: other) { io.load("graph 53\n4.constant.then(&rack(:halv))") } }.to raise_error(io::LoadError, /rack :halv isn't defined/)
+          expect { MB::Sound::Session.with_context(session: other) { io.load("graph 54\n4.constant.then(&rack(:halv))") } }.to raise_error(io::LoadError, /rack :halv isn't defined/)
         ensure
           other.close
         end

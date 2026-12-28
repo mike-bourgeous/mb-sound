@@ -253,7 +253,7 @@ module MB::Sound
   # 4 bars by default (FUNK_TALKBOX_VOWEL_RATE; 2 bars before).
   def self.funk_talkbox_voice(midi, level: 1, echo: 0.22, glide: 0.045, octave: -1, air: 0.7, width: 0.45, vowels: [:u, :o, :a, :e], groove: 0.6, groove_rate: 1.n8, vowel_rate: FUNK_TALKBOX_VOWEL_RATE)
     synth(midi, voices: 1) { |v|
-      f = v.hz.glide(glide).vibrato(5.2, depth: 0.25, delay: 0.25)
+      f = v.hz.glide(glide, retrigger: 0).vibrato(5.2, depth: 0.25, delay: 0.25)
       buzz = f.transpose(12 * octave)
       src = buzz.saw * 0.6 + buzz.pulse(0.2) * 0.5
       src += src.filter(:highpass, cutoff: 1800, quality: 0.7) * air if air > 0

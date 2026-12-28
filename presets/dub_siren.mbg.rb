@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 53,
+graph 54,
   name: "dub_siren",
   kind: :synth,
   saved: "2026-12-22T07:57:58Z",
@@ -21,7 +21,7 @@ param :release, (0.01..3.0).at(0.15), description: "Release in seconds"
 synth(midi, voices: 1) { |v|
   swing = v.lfo(rate * 2 ** (v.mod * 3), shape: :triangle, sync: :key)
   turn = swing * (1 - shape) + (swing * 20).aclip(-1, 1) * shape
-  f = v.hz.glide(0.08).transpose(turn * depth)
+  f = v.hz.glide(0.08, retrigger: 0).transpose(turn * depth)
   cut = (cutoff * 2 ** (v.velocity * 1.5 - 1.1 + v.aftertouch * 2)).aclip(20, 18000)
   (f.square.free(true) * 0.5 + f.triangle.free(true) * 0.6).lp4(cut, resonance: 0.3).named("filter") * v.amp_env(0.004, 0.2, 0.9, release, gm: false)
 }.ping_pong(3.n16, feedback: echo, wet: echo, low_cut: 350, high_cut: 2600).at(-3.9.db)

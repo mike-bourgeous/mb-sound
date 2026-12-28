@@ -33,6 +33,18 @@ RSpec.describe(MB::Sound::Notes, 'acid helpers') do
       expect(a[0]).to eq(1.0) # default velocity 0.75 >= 0.7
       expect(n.accent).to equal(n.accent)
     end
+
+    it 'is the accent of the note struck last with struck: true' do
+      a1 = MB::Sound::A1
+      # (the slide joins the accent to the note before it, and the last note to the accent)
+      n = MB::Sound.acid(a1, ~a1, ~!a1, a1, !a1, a1).notes(transport: transport)
+      plain, struck = render([n.accent, n.accent(struck: true)], (step * 6).round)
+      at = ->(x) { Array.new(6) { |i| x[((i + 0.25) * step).round] } }
+      expect(at.(plain)).to eq([0, 0, 1, 0, 1, 0])
+      expect(at.(struck)).to eq([0, 0, 0, 0, 1, 0])
+      # (a struck accent on the very sample)
+      expect((plain - struck)[(4 * step - 10).round..].abs.max).to eq(0)
+    end
   end
 
   describe '#accent_sweep' do
@@ -92,6 +104,18 @@ RSpec.describe(MB::Sound::Notes, 'acid helpers') do
       env, = render([n.acid_env(decay: 1)], (step * 2).round)
       s = step.round
       expect(env[s + 10]).to be < env[s - 10]
+    end
+
+    # (the maintainer, 2026-12-27, of an accent joined to the last note: "Is
+    # something jumping the filter envelope?  It sounds like the sweep is cut
+    # short": it took 0.52 s for the 1.56 s of the fall under way)
+    it 'falls on at a joined accent as it was struck to' do
+      a1 = MB::Sound::A1
+      [1.56, 1.56.constant].each do |decay|
+        lines = [[a1, a1, !a1, a1], [a1, a1, a1, a1]].map { |notes| MB::Sound.seq(*notes).n8.legato(1).notes(transport: transport) }
+        joined, plain = lines.flat_map { |n| render([n.acid_env(decay: decay)], (step * 8).round) }
+        expect((joined - plain).abs.max).to be < 1e-6
+      end
     end
 
     it 'takes a decay node' do

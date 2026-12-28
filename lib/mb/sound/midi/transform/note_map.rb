@@ -16,16 +16,91 @@ module MB
         # time is the played time), and may override #map_other for
         # non-note events (passed through at their time by default).  Poly
         # pressure follows the newest outputs of its key.
+        #
+        # One that delays each note by its own amount (#keeps_gaps?) keeps how
+        # they met: a note let go before the next one still ends before it,
+        # and one held into it still does (the maintainer, 2026-12-27; clips:
+        # Sequence::Feel.keep_gaps).  Note-offs move for it, those still
+        # waiting to go out, and never to before the note that moves them was
+        # played, so any read size gives the same.  A note-on goes out later
+        # than it would, by a sample (SAMPLE), only where it has no delay and
+        # the end before it does: they would fall on one sample, which joins
+        # them (the coordinator, 2026-12-27).
         class NoteMap < Scheduled
+          # The gap kept before the next note, at most (seconds).
+          KEPT_GAP = 1/500r
+
+          # What a note-on is late to be struck after an end on its very time.
+          SAMPLE = 1/44_100r
+
           def initialize(parent, length: nil, **options)
             super(parent, **options)
             @length = length
             @chains = {} # [channel, played note] => Array of chains, each an Array of [note, channel, id, delay, played time, planned]
             # Subclasses that move note-offs recompute length hints
             @moves_offs = method(:note_off_time).owner != NoteMap
+            @exact_times = false # (#exact_times!)
+            @begun = [] # [played time, time sent] of the notes on whose time may still count
+            @let_go = [] # [played end, end sent, id, start sent, note, channel, velocity, the earliest end] of those off, still waiting
+          end
+
+          # For an arpeggiator that reads this one, near or far: no note-on a
+          # sample late to be struck (#struck_delay).  Its steps are on the
+          # grid, a note a sample after one waits for the next, and what it
+          # plays strikes by its own gate.
+          def exact_times!
+            @exact_times = true
           end
 
           private
+
+          # True for a transform that delays notes by different amounts.
+          def keeps_gaps? = false
+
+          # Note +e+ goes out at +start+: moves the ends of those let go
+          # before it, where a delay of theirs would carry them into it, and
+          # of those that end on its very moment to where it is now.
+          def meet_note(e, start)
+            @let_go.each do |l|
+              next if l[1] < e.time # (out already, or not, by the read size)
+              gap = MB::M.min(e.time - l[0], KEPT_GAP)
+              if gap <= 0
+                stop = start if l[1] < start
+                l[7] = MB::M.max(start, l[7]) # (it reaches that one, whatever comes)
+              elsif start - l[1] < gap / 2
+                stop = [start - gap, e.time, l[7]].max
+              end
+              next if stop.nil? || stop <= l[3] || stop == l[1]
+
+              i = @queue.index { |q| q[4] == l[2] && q[3].type == :note_off } or next
+              @queue.delete_at(i)
+              l[1] = stop
+              schedule_off(Event.note_off(l[4], l[6], channel: l[5], time: stop), l[2])
+            end
+            @begun.reject! { |on, out| out < e.time && on < e.time }
+            @begun << [e.time, start]
+          end
+
+          # How long to hold note-on +e+, due after +delay+, so that it comes
+          # after the ends of the notes let go before it (not of one that a grid
+          # moved to the same place, which begins there with it).
+          def struck_delay(e, delay)
+            return delay if @exact_times
+            @let_go.reject! { |l| l[1] < e.time - SAMPLE }
+            @let_go.each { |l|
+              late = MB::M.min(l[1] - e.time, 0r) + SAMPLE
+              delay = late if l[0] < e.time && l[7] <= e.time && l[3] < e.time && delay < late
+            }
+            delay
+          end
+
+          # When the last of the notes that started while one was down, from
+          # +on_time+ to +time+, goes out: it doesn't end before (0: none did).
+          def reach_of(on_time, time)
+            reach = 0r
+            @begun.each { |on, out| reach = out if on > on_time && on <= time && out > reach }
+            reach
+          end
 
           def input_event(e)
             case e.type
@@ -52,6 +127,7 @@ module MB
 
           def note_on(e)
             chain = map_on(e).map { |out, delay|
+              delay = struck_delay(e, delay) if keeps_gaps?
               out = out.at(e.time + delay)
               planned = !@length && planned_length(out)
               out = out.with_length_hint(output_hint(out, e, delay, planned))
@@ -64,6 +140,7 @@ module MB
               [out.note, out.channel, id, delay, e.time, planned]
             }
             (@chains[[e.channel, e.note]] ||= []) << chain
+            meet_note(e, e.time + chain.map { |c| c[3] }.min) if keeps_gaps? && !chain.empty?
           end
 
           def note_off(e)
@@ -77,6 +154,11 @@ module MB
               # A planned note-off went out at note-on; an earlier played
               # note-off still ends the note (the ledger drops it after)
               time = planned ? e.time + delay : note_off_time(e.time, delay, on_time)
+              if keeps_gaps?
+                reach = reach_of(on_time, e.time)
+                time = reach if reach > time
+                @let_go << [e.time, time, id, on_time + delay, note, channel, e.velocity, reach]
+              end
               schedule_off(Event.note_off(note, e.velocity, channel: channel, time: time), id)
             end
           end
@@ -129,6 +211,8 @@ module MB
 
           def cut_state
             @chains.clear
+            @begun.clear
+            @let_go.clear
           end
 
           # The note-on Event as #map_on would first send it, for Notes'

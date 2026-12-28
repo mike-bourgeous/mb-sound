@@ -206,7 +206,7 @@ module MB
           result
         end
 
-        # Loads a rack document (`graph 53, ..., rack: :arack`; see
+        # Loads a rack document (`graph 54, ..., rack: :arack`; see
         # RackWriter): returns its Rack, whose block walks the body for each
         # application with the ports bound to the values given and the
         # knob lines made as the rack's knobs (RackMethods#rack_knob, so they

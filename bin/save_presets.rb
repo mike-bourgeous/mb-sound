@@ -134,7 +134,7 @@ module MB::Sound
     ambient_rainstick: 5.7,
     ambient_rin: -2.2,
     anthem_lead: 2.9,
-    bleep: -0.6,
+    bleep: -2.6, # (2 dB down since every note of a plain line strikes)
     bowed_glass: -2.9,
     braam: -3.2,
     brass_section: -2.0,
@@ -525,11 +525,9 @@ module MB::Sound
   # The text of a preset document without the lines that change on every
   # save (the time and the library version) and with its format version
   # left out (a format bump alone doesn't make every preset out of date),
-  # for comparisons.  An envelope's `.legato(:touching)` counts as the
-  # scripts' `.legato`: the presets keep how notes that touch sounded before
-  # 2026-12-25, when the scripts' word changed its meaning.
+  # for comparisons.
   def self.preset_body(path)
-    File.read(path).lines.reject { |l| l.match?(/^\s*(saved|mb_sound):/) }.join.sub(/^graph \d+,/, 'graph N,').gsub('.legato(:touching)', '.legato')
+    File.read(path).lines.reject { |l| l.match?(/^\s*(saved|mb_sound):/) }.join.sub(/^graph \d+,/, 'graph N,')
   end
 
   if main_script?(__FILE__)

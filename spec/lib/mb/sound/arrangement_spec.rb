@@ -243,8 +243,8 @@ RSpec.describe(MB::Sound::Arrangement) do
     # A patch whose tail rings for 1 s after the clip's last note
     before { set.track(:s) { |c| c.synth(voices: 1) { |v| v.number * v.env(0, 0, 1, 1.0).no_velocity } } }
 
-    let(:one) { MB::Sound.seq(MB::Sound::C3).n4 }
-    let(:looped) { MB::Sound.seq(MB::Sound::D3).n4.loop }
+    let(:one) { MB::Sound.seq(MB::Sound::C3).n4.legato(1) }
+    let(:looped) { MB::Sound.seq(MB::Sound::D3).n4.legato(1).loop }
 
     it 'builds the patch again when the one-shot ended and its tail still rings' do
       within { set.play(:s, one, start_time: 0) }
@@ -312,7 +312,7 @@ RSpec.describe(MB::Sound::Arrangement) do
     # Note edges (gate * note number) of track :p over two scenes
     def edges_with(size: 800, **options)
       set.track(:p, **options) { |c| c.gate * c.number }
-      quarter = ->(n) { MB::Sound.seq(n, MB::Sound::Rest).n8.loop }
+      quarter = ->(n) { MB::Sound.seq(n, MB::Sound::Rest).n8.legato(1).loop }
       set.scene(:pa, p: quarter.(MB::Sound::C3))
       set.scene(:pb, p: quarter.(MB::Sound::D3))
       session.add(MB::Sound::GraphNode::Constant.new(0, sample_rate: 48000), name: :clock, on: :now)

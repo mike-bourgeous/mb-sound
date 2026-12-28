@@ -15,9 +15,9 @@ RSpec.describe('Tweening reference outputs') do
   after { MB::Sound.rewind }
 
   it 'keeps glides unchanged' do
-    expect(digest(mel.notes.hz.glide(150.ms).freq)).to eq('af9ea94f38a55686')
-    expect(digest(mel.notes.hz.glide(150.ms, overshoot: 0.2).freq)).to eq('14db6cb23237889d')
-    expect(digest(mel.notes.hz.glide(100.ms, from: 440.hz).freq)).to eq('81530cceaf3dd9dc')
+    expect(digest(mel.notes.hz.glide(150.ms, retrigger: 0).freq)).to eq('af9ea94f38a55686')
+    expect(digest(mel.notes.hz.glide(150.ms, retrigger: 0, overshoot: 0.2).freq)).to eq('14db6cb23237889d')
+    expect(digest(mel.notes.hz.glide(100.ms, retrigger: 0, from: 440.hz).freq)).to eq('81530cceaf3dd9dc')
   end
 
   # Swarm digests re-recorded 2026-10-08 after merging tweening onto master-ai:

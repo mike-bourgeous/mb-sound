@@ -181,6 +181,7 @@ module MB
         @copy_failed = {} # (BuildCopies: a copy's player name => the build revision its rebuild failed at)
         @copy_players = {} # (BuildCopies: player names a copy was noted for => true)
         @patch_checked = nil # (PatchCheck: patch => clips checked)
+        @slurs_said = {} # (SlurHint: the tracks that said it)
         @failed_tracks = {} # track name => why its last definition failed (see #track, #scene)
         @last_patch_error = nil # (PatchCheck#report_patch_error)
         @demo_document = nil
@@ -505,7 +506,7 @@ module MB
         own = @session.knobs.keys.select { |kn|
           next false unless kn.is_a?(Symbol) && Session::Name.under?(kn, name)
           nm = Session::Name[kn]
-          !(nm.owner == name && (nm.level? || nm.auto? || nm.key? || nm.pan?))
+          !(nm.owner == name && nm.strip?)
         }
         return [[], []] if own.empty?
         read = knobs_used_outside(name)
@@ -644,7 +645,6 @@ module MB
           return MB::Sound.live_error(ArgumentError.new("track #{name.inspect} wasn't changed: #{voice.to_ruby} matches several ports (listed above); give one of the names shown")) if voice.lookup == :ambiguous
           warn "track #{name.inspect} plays nothing: #{voice.to_ruby} #{voice.lookup == :not_found ? 'found no port (above)' : "didn't open its port (above)"}; give the track line again once the port is there (midi_ports :out lists them)" unless NoDevices.unsaid?
         end
-        entry = Library::Former.entry(entry) if entry
         patch = InstrumentPatch.patch(entry) if entry
         # (a sampler instrument plays the track's clips: InstrumentPatch.voice?)
         patch = InstrumentPatch.voice_patch(voice) if voice
@@ -760,6 +760,7 @@ module MB
         # (its own names only: a knob another thread made meanwhile, a learn
         # or the next scene's, isn't the swap's)
         fresh = had&.patch? && patch ? (@session.knobs.keys - knobs_before).select { |kn| kn.is_a?(Symbol) && Session::Name.under?(kn.name, name) } : []
+        seen = checked_build&.graph || @checked_graph
         @checked_graph = nil
         begin
           unless @session.names.claim(name, :track)
@@ -855,6 +856,7 @@ module MB
         ready(tr)
         # (its `bg` takes the build the check made)
         keep_build(name, for_play) if for_play && !@session.playing_after_queue?(name)
+        slur_hint(name, tr.clip, seen) if tr.patch?
         name
       ensure
         @session.stop_ahead(specs) if specs

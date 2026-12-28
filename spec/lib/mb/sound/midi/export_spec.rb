@@ -18,7 +18,7 @@ RSpec.describe(MB::Sound::MIDI::Export) do
 
   # [start, length, value, velocity] of a clip's events.
   def notes_of(clip)
-    clip.events.map { |e| [e.start, e.length, e.value, e.velocity] }
+    clip.events.map { |e| [e.start, e.sounds, e.value, e.velocity] }
   end
 
   # The notes of a clip as MIDI writes them: velocities as 1..127.
@@ -47,7 +47,7 @@ RSpec.describe(MB::Sound::MIDI::Export) do
 
   describe 'clips' do
     it 'writes notes, rests, chords, and velocities that midi_clip reads back exactly' do
-      riff = MB::Sound.seq(MB::Sound::A2, MB::Sound::Rest, [MB::Sound::C3, MB::Sound::E3], MB::Sound::G3.n8, MB::Sound::Tie, MB::Sound::A3).n16.vel(0.6).loop
+      riff = MB::Sound.seq(MB::Sound::A2, MB::Sound::Rest, [MB::Sound::C3, MB::Sound::E3], MB::Sound::G3.n8, MB::Sound::Tie, MB::Sound::A3).n16.legato(1).vel(0.6).loop
       path = tmp_path('riff.mid')
       r = riff.save_midi(path)
       expect(r.tracks).to eq([['riff', 1, 5]])
@@ -55,6 +55,9 @@ RSpec.describe(MB::Sound::MIDI::Export) do
       expect(r.to_s).to include('wrote', 'riff (ch 1): 5 notes')
 
       expect(imported_notes(path, bars: 1)).to eq(midi_notes(riff))
+      # (as they sound: a written note a hundredth short, to the tick)
+      MB::Sound.seq(MB::Sound::A2).n4.save_midi(tmp_path('short.mid'))
+      expect(imported_notes(tmp_path('short.mid'), bars: 1)).to eq([[0r, 950/3840r, 45, 95]])
       seq = read_seq(path)
       expect(seq.ppqn).to eq(960)
       expect(seq.tracks.map(&:name)).to eq(%w[Conductor riff])
@@ -131,7 +134,7 @@ RSpec.describe(MB::Sound::MIDI::Export) do
     end
 
     it 'saves cycles or bars of a loop, generators making each cycle anew' do
-      gen = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3, MB::Sound::G3, MB::Sound::B3).n8.loop.permute(vary: true, seed: 3)
+      gen = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3, MB::Sound::G3, MB::Sound::B3).n8.legato(1).loop.permute(vary: true, seed: 3)
       path = tmp_path('gen.mid')
       r = gen.save_midi(path, cycles: 3)
       expect(r.length).to eq(3 * gen.length)
@@ -228,7 +231,7 @@ RSpec.describe(MB::Sound::MIDI::Export) do
       number_track(set, :x)
       number_track(set, :y)
       set.scene(:a, x: MB::Sound.seq(MB::Sound::C4).n4.loop)
-      set.scene(:b, x: MB::Sound.seq(MB::Sound::E4, MB::Sound::G4).n4.loop, y: MB::Sound.seq(MB::Sound::C2).n2.loop)
+      set.scene(:b, x: MB::Sound.seq(MB::Sound::E4, MB::Sound::G4).n4.loop, y: MB::Sound.seq(MB::Sound::C2).n2.legato(1).loop)
       set
     end
 
@@ -393,7 +396,7 @@ RSpec.describe(MB::Sound::MIDI::Export) do
       len = clip.length * cycles
       t = ->(x) { Rational((x * 3840).round, 3840) }
       evs = (0..cycles).flat_map { |c|
-        clip.events_for(c).map { |e| [[t.(e.start + c * clip.length), 0r].max, t.(e.start + c * clip.length + e.length), e.value.to_i, MB::M.clamp((e.velocity * 127).round, 1, 127)] }
+        clip.events_for(c).map { |e| [[t.(e.start + c * clip.length), 0r].max, t.(e.start + c * clip.length + e.sounds), e.value.to_i, MB::M.clamp((e.velocity * 127).round, 1, 127)] }
       }.select { |s, _, _, _| s < t.(len) }
       evs.sort_by!.with_index { |(s, *), i| [s, i] }
       evs.each_with_index.map { |(s, e, v, vel), i|

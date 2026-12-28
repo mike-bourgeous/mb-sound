@@ -5,13 +5,13 @@ RSpec.describe(MB::Sound::Notes::KeyTrigger, :check_shared) do
     MB::Sound::Notes.new(MIDIListSource.new(events, ev.cc(99, 0, time: 1000r)))
   end
 
-  # Mono: 69 at 0, struck again at 0.21 s while held (both released at 0.3
+  # Mono: 69 at 0, struck again at 0.21 s, 1 ms after it ends (released at 0.3
   # s, a 50 ms release), then a fresh 69 at 0.71 s.  The half sample keeps
   # the strikes off sample boundaries.
   let(:events) {
     [
-      ev.note_on(69, 1.0), ev.note_on(69, 0.5, time: 21/100r + 1/96000r),
-      ev.note_off(69, time: 3/10r), ev.note_off(69, time: 3/10r),
+      ev.note_on(69, 1.0), ev.note_off(69, time: 209/1000r), ev.note_on(69, 0.5, time: 21/100r + 1/96000r),
+      ev.note_off(69, time: 3/10r),
       ev.note_on(69, 1.0, time: 71/100r + 1/96000r), ev.note_off(69, time: 8/10r),
     ]
   }
@@ -40,14 +40,37 @@ RSpec.describe(MB::Sound::Notes::KeyTrigger, :check_shared) do
     expect((keyed[fresh...fresh + 200] - free[fresh...fresh + 200]).abs.max).to be > 0.1
   end
 
-  it 'still resets at re-strikes with :restart envelopes' do
-    keyed, free = render(:restart)
-    expect(keyed[0...restrike].to_a).to eq(free[0...restrike].to_a)
-    expect((keyed[restrike...restrike + 200] - free[restrike...restrike + 200]).abs.max).to be > 0.1
+  # (a wave that starts over while the volume goes on is a click)
+  it 'runs on at a note struck while the last still sounds, whatever the envelope does' do
+    [0, 0.5, 1, nil].each do |from|
+      keyed, free = render(from)
+      expect(keyed[0...fresh].to_a).to eq(free[0...fresh].to_a), from.inspect
+    end
+  end
+
+  # (the maintainer: "clicks may be desired in some sounds")
+  it 'starts over there with retrigger, on the note, whatever the volume does' do
+    [1, 0.5, 0].each do |from|
+      v = notes_for(*events)
+      env = v.amp_env(0.001, 1, 0.5, 0.05).retrigger(from)
+      tone = v.hz.sine.retrigger
+      out = Array.new(100) { [env.sample(480).dup, tone.own_trigger.sample(480).dup] }.transpose.map { |l| SpecBuffers.join(l) }
+      at = out[1].to_a.each_index.select { |i| out[1][i] > 0 }
+      expect(at).to eq([0, restrike, fresh]), from.inspect
+    end
+  end
+
+  it 'takes a legato note as a struck one with legato(false)' do
+    held = [ev.note_on(69, 1.0), ev.note_on(57, 1.0, time: 1/5r), ev.note_off(57, time: 1/2r)]
+    at = ->(tone) { x = SpecBuffers.join(40.times.map { tone.own_trigger.sample(480).dup }); x.to_a.each_index.select { |i| x[i] > 0 } }
+    v = notes_for(*held)
+    v.amp_env(0.001, 1, 0.5, 0.05).legato(false).retrigger
+    expect(at.(v.hz.sine.retrigger)).to eq([0])
+    expect(at.(v.hz.sine.retrigger.legato(false))).to eq([0, 9600])
   end
 
   it 'gives the same samples whether the envelope or the tone is sampled first, and at other buffer sizes' do
-    [:add, :restart].each do |mode|
+    [:add, 0, 1].each do |mode|
       a = render(mode)[0]
       expect(render(mode, env_first: true)[0].to_a).to eq(a.to_a), mode.to_s
 
@@ -79,10 +102,11 @@ RSpec.describe(MB::Sound::Notes::KeyTrigger, :check_shared) do
     expect(k[0]).to eq(1.0)
   end
 
-  it 'is the same as #trigger without envelopes, or before any envelope is :add' do
+  it 'is the same as #trigger for struck notes without envelopes' do
     v = notes_for(*events)
     trig = v.trigger
     key = v.key_trigger
+    expect(v.volume_envelopes).to eq([])
     out = 100.times.map { [trig.sample(480).dup, key.sample(480).dup] }.transpose.map { |l| SpecBuffers.join(l) }
     expect(out[1].to_a).to eq(out[0].to_a)
   end

@@ -217,9 +217,10 @@ module MB
             if v.nil? || v.rest?
               next
             elsif v.tie?
-              out[-1] = out[-1].with(length: out[-1].length + per) if out.last && out.last.end_time == per * i
+              out[-1] = out[-1].with(length: out[-1].length + per, last: per) if out.last && out.last.end_time == per * i
             elsif v.value && v.length.nil? && v.clip.nil?
-              out << Sequence::Event.new(start: per * i, length: per, value: v.value, velocity: v.velocity || Sequence::Clip::DEFAULT_VELOCITY, pitch: v.pitch)
+              out << Sequence::Event.new(start: per * i, length: per, value: v.value, velocity: v.velocity || Sequence::Clip::DEFAULT_VELOCITY, pitch: v.pitch,
+                                          legato: Sequence::Clip::LEGATO)
             else
               raise ArgumentError, "chop_events takes slices, names, [slice, semitones], T, and R (got #{s.inspect})"
             end

@@ -240,7 +240,7 @@ RSpec.describe(MB::Sound::Structure, :aggregate_failures) do
       expect(r.tempo).to be_within(0.05).of(60)
       expect(r.compound).to have_attributes(kind: :ternary, regridded?: false)
       expect(r.compound.tempo).to be_within(0.05).of(90)
-      expect(r.compound.note).to include('6/8 at 90.0')
+      expect(r.compound.note).to match(%r{6/8 at (90\.0|89\.99)\b}) # (89.9968 and 89.9895 are both 90 here)
       expect(r.bars.map(&:meter).uniq).to eq(['4/4'])
 
       r = MB::Sound.analyze_form(six_eight(70, bars: 6))

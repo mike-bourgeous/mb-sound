@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 53,
+graph 54,
   name: "funk_talkbox",
   kind: :synth,
   saved: "2026-12-02T07:17:58Z",
@@ -14,7 +14,7 @@ param :glide, (0.0..0.5).at(0.045), description: "Talkbox glide in seconds (0.04
 param :echo, (0.0..1.0).at(0.22), description: "Talkbox echo level 0..1 (0.22)"
 
 (synth(midi, voices: 1) { |v|
-  f = v.hz.glide(glide).vibrato(5.2, depth: 0.25, delay: 0.25)
+  f = v.hz.glide(glide, retrigger: 0).vibrato(5.2, depth: 0.25, delay: 0.25)
   buzz = f.transpose(-12)
   sig = buzz.saw * 0.6 + buzz.pulse(0.2) * 0.5
   src = sig + sig.filter(:highpass, cutoff: 1800, quality: 0.7) * 0.7

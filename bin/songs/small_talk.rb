@@ -151,7 +151,7 @@ module MB::Sound
     R, R, G1, T, T, T, G1, T, R, R, Bb1, T, G1, T, T, R,
     R, R, G1, T, T, T, D2, T, T, R, C2, T, Bb1, T, G1, T,
   ].freeze
-  SMALL_TALK_HOOK = seq(*SMALL_TALK_HOOK_STEPS).n16.swing(SMALL_TALK_SWING).loop(align: :launch)
+  SMALL_TALK_HOOK = seq(*SMALL_TALK_HOOK_STEPS).n16.legato(1).swing(SMALL_TALK_SWING).loop(align: :launch)
 
   # The tease's 8 bars of the talking bass: the hook three and a half
   # times, then one G1 held for the whole last bar, which the patch dives
@@ -159,7 +159,7 @@ module MB::Sound
   # level, replacing that bar's faster notes (maintainer, 2026-10-12).
   SMALL_TALK_TEASE = seq(
     *SMALL_TALK_HOOK_STEPS * 3, *SMALL_TALK_HOOK_STEPS.first(16), G1, *[T] * 15,
-  ).n16.swing(SMALL_TALK_SWING).loop(align: :launch)
+  ).n16.legato(1).swing(SMALL_TALK_SWING).loop(align: :launch)
 
   # The chant's motif: one bar on the G minor triad (repeated and moved by
   # the ghost chords).
@@ -305,10 +305,10 @@ module MB::Sound
     end
     h2, h3 = sub_harmonics
     low_sub = synth(clip, voices: 1) { |v|
-      pitch = v.hz.glide(0.04, legato: true)
+      pitch = v.hz.glide(0.04)
       tone = pitch.sine
       tone = (tone + pitch.transpose(12).sine * h2 + pitch.transpose(12 * Math.log2(3)).sine * h3) * (1 / Math.sqrt(1 + h2**2 + h3**2)) if h2 > 0 || h3 > 0
-      tone * v.env(0.004, 0.3, 0.8, 0.08, gm: false).legato(:touching)
+      tone * v.env(0.004, 0.3, 0.8, 0.08, gm: false)
     }
     echo = talk.delay(1.n8.dotted, feedback: 0.25, wet: 1, dry: 0).filter(:highpass, cutoff: 500, quality: 0.7) * 0.12
     low = ((talk + echo) * (round1 ? 0.6 : 0.7) + low_sub * sub * 0.34).filter(:lowpass, cutoff: cutoff, quality: round1 ? 0.8 : 1.3)
@@ -354,7 +354,7 @@ module MB::Sound
   # :echo knobs) are its dotted-eighth delay send.
   def self.small_talk_chant(clip, send: 0.3, feedback: 0.3, level: 0.7)
     chant = synth(clip, voices: 1) { |v|
-      pitch = v.hz.glide(0.03, legato: true).vibrato(5.3, depth: 18.cents, delay: 0.15)
+      pitch = v.hz.glide(0.03).vibrato(5.3, depth: 18.cents, delay: 0.15)
       saws = pitch.saw * 0.5 + pitch.transpose(0.1).saw * 0.5
       vowel = v.env(0.08, 0.25, 0.55, 0.2, curve: :smooth, gm: false)
       sung = saws.formant(:u, :o, :a, voice: :tenor, morph: vowel)

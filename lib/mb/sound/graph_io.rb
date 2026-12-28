@@ -9,7 +9,7 @@ module MB
     # header:
     #
     #     # mb-sound graph document: ...
-    #     graph 53, name: "dark_hall", kind: :effect, saved: "2026-10-11T14:02:11Z", mb_sound: "0.12.0"
+    #     graph 54, name: "dark_hall", kind: :effect, saved: "2026-10-11T14:02:11Z", mb_sound: "0.12.0"
     #     inputs :input
     #     param :mix, 0.4, range: 0.0..1.0
     #
@@ -45,6 +45,7 @@ module MB
       # LAST_READER's copy of this file.
       FORMATS = {
         53 => :point_curves, # curves by their points, `Curve[0 => 0, 1 => 1]`
+        54 => :legato_notes, # notes that touch are legato; `legato:` true or false, `retrigger:` 0 to 1
       }.freeze
       FORMAT = FORMATS.keys.max
 

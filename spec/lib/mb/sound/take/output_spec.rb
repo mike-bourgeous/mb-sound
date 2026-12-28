@@ -312,7 +312,6 @@ RSpec.describe(MB::Sound::Take::Output) do
         fade_out: nil,
         replace_declick: true,
         midi_one_based: true,
-        touching_strikes: true,
         exact_points: true,
         typed_blocks: true,
         ends: 5/4r,

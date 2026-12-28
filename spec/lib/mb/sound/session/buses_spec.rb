@@ -605,7 +605,7 @@ RSpec.describe(MB::Sound::Session::Buses) do
       MB::Sound::Session.with_context(session: session) do
         four = MB::Sound.grid(16, kick: 'X...X...X...X...').loop(align: :launch)
         hats = MB::Sound.grid(16, kick: 'X...X...X...X...', closed_hat: '5.5.5.5.5.5.5.5.').loop(align: :launch)
-        bass = MB::Sound.seq(MB::Sound::A1).n4.loop(align: :launch)
+        bass = MB::Sound.seq(MB::Sound::A1).n4.legato(1).loop(align: :launch)
         MB::Sound.track(:drums) { |kit| MB::Sound.tr808(kit) * 0 }
         MB::Sound.track(:bass) { |c| (c.notes.gate * 0.5).duck(:drums, only: :kick, amount: -24.db, release: 1.n16) }
         MB::Sound.scene(:a, drums: four)
