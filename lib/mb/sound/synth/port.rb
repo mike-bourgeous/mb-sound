@@ -156,7 +156,6 @@ module MB
           @synth = synth
           @tee = tee
           @branch = reader ? tee.replace(reader) : tee.add_branch
-          @branch.inlet = self
           @frame = @base = @read = @data_from = 0
           @data = @held = nil
           @views = GraphNode::FrozenView.new
@@ -176,9 +175,6 @@ module MB
         # The frame at which what a voice reads now is heard.
         def heard_at = @base + @synth.heard_at
 
-        # The frames read from the source and not heard yet (between two blocks).
-        def ahead = MB::M.max(@read - @frame, 0)
-
         # Reads the source for the synth's next +count+ frames.
         def begin_block(count)
           if @past.nil?
@@ -191,7 +187,9 @@ module MB
           n = @frame - @read
           @data = nil
           @held = nil
-          return if n <= 0 # (a voice read as far already)
+          return @branch.read_on = -n if n <= 0 # (a voice read as far already)
+
+          @branch.read_on = 0
 
           @data_from = @read
           data = read(n)&.then { |buf| own(buf) }
@@ -289,6 +287,7 @@ module MB
           if at + count > @read
             @branch.owner_tee.keep_tail
             append(read(at + count - @read))
+            @branch.read_on = @read - @frame
           end
           i = at - @past_from
           raise GraphNode::Tee::BranchBufferOverflow, "a voice reads frame #{at}, which isn't kept any more (from #{@past_from})" if i < 0

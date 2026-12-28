@@ -318,7 +318,8 @@ module MB
             @sources = { tee: @tee }
             @ear = nil
             @port = nil
-            @inlet = @reads_for = nil
+            @reads_for = nil
+            @read_on = 0
             @made_by = Tee.being_built
             @own_copy = nil
             @held_window = nil
@@ -344,8 +345,9 @@ module MB
           # nil.
           attr_accessor :reads_for
 
-          # The Synth::Inlet whose place at the source it is, or nil.
-          attr_accessor :inlet
+          # The frames its reader has taken before they are heard, where that is a
+          # Synth::Inlet (a number, not the Inlet: a source outlives what read it).
+          attr_accessor :read_on
 
           # Reads from +tee+ on from here, wherever that is, in place of its own:
           # the node it was made for goes on reading it.
@@ -514,8 +516,8 @@ module MB
           end
 
           # The source's frames its Tee has read from what is heard of this branch
-          # on: those unread, and those its Port (or Synth::Inlet) has taken ahead.
-          def lag = unread + ((@port || @inlet)&.ahead || 0)
+          # on: those unread, and those its Port or a Synth::Inlet has taken ahead.
+          def lag = unread + (@port ? @port.ahead : @read_on)
 
           # The frames of the node behind it (through a Port too) that have been
           # read from what this branch gives next on.
@@ -800,7 +802,7 @@ module MB
           return if branch.index.nil? # (parked: #take_in comes here)
           return ChannelFrames.of(@source)&.join(@source) if @branches.length == 1
           later = heard_later(branch)
-          return unless later > 0 || @branches.any? { |b| !b.equal?(branch) && (b.port || b.inlet) }
+          return unless later > 0 || @branches.any? { |b| !b.equal?(branch) && (b.port || b.read_on > 0) }
 
           lag = @branches.filter_map { |b| b.lag + later if !b.equal?(branch) && !b.reader.overflowed? }.min
           return if lag.nil? || lag > @cbuf_size

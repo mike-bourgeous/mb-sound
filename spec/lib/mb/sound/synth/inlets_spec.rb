@@ -58,6 +58,24 @@ RSpec.describe(MB::Sound::Synth::Inlets) do
     expect(reads.values).to all(eq(32_000))
   end
 
+  # `$l` plays on while the lines that read it are typed again: each one's
+  # voices were kept for as long as it did.
+  it 'leaves nothing at a source that keeps a synth no longer used' do
+    lfo = 2.hz.lfo
+    kept = ObjectSpace::WeakKeyMap.new
+    make = -> {
+      s = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3).n8.loop.synth(voices: 2) { |v| v.hz.saw.lp4(lfo * 300 + 900) * v.amp_env }
+      s.sample(256)
+      kept[s] = true
+      nil
+    }
+    8.times { make.() }
+    4.times { GC.start }
+    expect(lfo.sample(16)).not_to be_nil
+    # (the stack may hold one or two)
+    expect(kept.inspect[/size=(\d+)/, 1].to_i).to be < 4
+  end
+
   it 'gives the same samples as unplanned, at any block sizes' do
     a = render(make_synth, sizes)
     b = unplanned { render(make_synth, sizes) }
