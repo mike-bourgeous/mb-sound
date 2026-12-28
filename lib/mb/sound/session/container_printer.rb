@@ -99,6 +99,7 @@ module MB
         # the values its cells have now, those of its knobs that +away+ (a
         # block) picks], those with any first.
         def calls_now(&away)
+          @own_code = true
           nodes = @session.player_graph(@name) || (@session.arrangement.idle_graph(@name) rescue nil)
           all = Container.walk(Array(nodes))
           all += all.filter_map { |n| GraphNode::Recipe.bundle_of(n) }
@@ -108,6 +109,8 @@ module MB
             own = section_of(n) || n
             [own.respond_to?(:container_path) && own.container_path || n.object_id, call, now, shown.select(&away)]
           }.partition { |x| x[3].any? }.flatten(1)
+        ensure
+          @own_code = false
         end
 
         private
@@ -403,7 +406,9 @@ module MB
         # True if +o+'s parameter +name+ is at the number the code (or the
         # preset it named) gave.
         def print_written?(o, name, v)
-          w = o.cell_of(name)&.cell&.written
+          cell = o.cell_of(name)&.cell
+          # (what a `with` gave isn't in the instrument's own code: #calls_now)
+          w = @own_code && !cell&.base.nil? ? cell.base : cell&.written
           w.is_a?(Numeric) && same?(w, v)
         end
 

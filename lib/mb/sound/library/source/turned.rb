@@ -23,25 +23,25 @@ module MB
           end
 
           # Writes the arguments that +now+ (a Call) has and +was+, the call that
-          # made the node at +path+, doesn't.  Returns how many, 0 when the call
-          # can't be told from another.
+          # made the node at +path+, doesn't, once.  Returns true, or false where the
+          # call can't be told from another.
           def write(path, was, now)
             args = now.args.each_index.reject { |i| same?(was.args[i], now.args[i]) }
             keys = now.kwargs.keys.reject { |k| was.kwargs.key?(k) && same?(was.kwargs[k], now.kwargs[k]) }
-            return 0 unless args.all? { |i| i < was.args.length && plain?(was.args[i]) && plain?(now.args[i]) } &&
+            return false unless args.all? { |i| i < was.args.length && plain?(was.args[i]) && plain?(now.args[i]) } &&
               keys.all? { |k| (!was.kwargs.key?(k) || plain?(was.kwargs[k])) && plain?(now.kwargs[k]) }
 
             nodes = @found.select { |n| of?(n, was) }
-            return 0 unless nodes.length == 1 && @calls.none? { |p, c| p != path && of?(nodes[0], c) }
+            return false unless nodes.length == 1 && @calls.none? { |p, c| p != path && of?(nodes[0], c) }
 
             node = nodes[0]
             given = keywords(node)
-            return 0 unless keys.all? { |k| given.key?(k) || !was.kwargs.key?(k) }
+            return false unless keys.all? { |k| given.key?(k) || (!was.kwargs.key?(k) && takes?(was, k)) }
 
             args.each { |i| replace(node.arguments.arguments[i], now.args[i]) }
             more = keys.reject { |k| given[k] && replace(given[k].value, now.kwargs[k]) }
             add(node, more.map { |k| "#{k}: #{@print.(now.kwargs[k])}" }) unless more.empty?
-            args.length + keys.length
+            true
           end
 
           # The text with what was written.
@@ -82,6 +82,16 @@ module MB
             when Prism::SymbolNode then node.unescaped.to_sym == v
             else true
             end
+          end
+
+          # True if the method that +c+ calls takes keyword +k+ (`acid_env` makes
+          # an envelope, and takes few of an envelope's settings).
+          def takes?(c, k)
+            return true unless c.receiver.respond_to?(c.name)
+            # (the recorder's own method, which takes anything, is in front)
+            m = c.receiver.method(c.name)
+            m = m.super_method while m.super_method && m.parameters.any? { |type, _| type == :keyrest }
+            m.parameters.any? { |type, n| type == :keyrest || (%i[key keyreq].include?(type) && n == k) }
           end
 
           def plain?(v) = v.is_a?(Numeric) || v.is_a?(Symbol) || v == true || v == false || !RubyValue.text(v).nil?

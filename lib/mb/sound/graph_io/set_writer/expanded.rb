@@ -25,6 +25,12 @@ module MB
         # it prints with every setting; a track of your own code as its block,
         # its params as `param` lines too.
         module Expanded
+          # Names that no variable can have.
+          RESERVED = %w[
+            alias and begin break case class def defined? do else elsif end ensure false for if in it module next nil not or redo rescue retry return self
+            super then true undef unless until when while yield
+          ].freeze
+
           private
 
           # Track +tr+'s lines; +opts+ its options, +clip_text+ its clip's name.
@@ -49,11 +55,17 @@ module MB
 
           # Library instrument +entry+ of track +name+ written out.
           def expanded_entry(name, tr, entry, head, tail)
-            binds = [*bind_lines(name, tr.patch), *fx_bind_lines(name, tr)]
+            bound = tr.patch.respond_to?(:literal_bindings) ? tr.patch.literal_bindings : []
+            params, inside = bound.partition { |t, _| t.kind == :document }
+            binds = [*bind_lines(name, tr.patch, inside), *fx_bind_lines(name, tr)]
             now = entry_now(name, entry)
             return [*Library::Source.kit(now, head: head, tail: tail).lines(chomp: true), *binds] if entry.kind == :kit
 
             parts = Library::Source.parts_of(now).with(after: binds)
+            # (a param bound to a knob of the set reads it)
+            params.each { |t, knob|
+              parts = parts.with(params: parts.params.map { |l| l.match?(/\A\w+ = param :"?#{Regexp.escape(t.param.to_s)}\b/) ? "#{l[/\A\w+/]} = knob(#{knob.inspect})" : l })
+            }
             printed = parts.params.join("\n")
             entry.params.each_key { |n| @said.delete(@session.knobs[Session::Name.param(name, n)]) unless printed.match?(/param :"?#{Regexp.escape(n.to_s)}\b/) }
             parts = parts.with(body: turned_body(name, parts.body))
@@ -72,9 +84,9 @@ module MB
             return body unless calls.first&.last&.any?
 
             text = Library::Source::Turned.new(body.join("\n"), calls.map { |path, was, *| [path, was] }) { |v| lit(v) }
-            calls.take_while { |x| x[3].any? }.each { |path, was, now, ks|
-              next if ks.all? { |k| @said.key?(k) }
-              ks.each { |k| @said[k] = true } if text.write(path, was, now) == ks.length
+            # (every voice has the node: its call is written once)
+            calls.take_while { |x| x[3].any? }.uniq { |path, was, *| [path, was.name, was.args.length, was.kwargs.keys] }.each { |path, was, now, ks|
+              ks.each { |k| @said[k] = true } if text.write(path, was, now)
             }
             text.text.split("\n", -1)
           end
@@ -118,7 +130,9 @@ module MB
             panel = c ? c.tap(&:panel_scan).knobs.select { |k| k.cell&.kind == :panel && k.cell.container.equal?(c) && leaf.(k).match?(/\A[a-z_]\w*\z/) } : []
             panel = panel.sort_by { |k| order.index(k.name) || order.length }
             before = @knob_nodes
-            @knob_nodes = before.dup.tap { |h| panel.each { |k| h[k] = leaf.(k) } }
+            taken = [*RESERVED, *(tr.patch.respond_to?(:patch_block) ? tr.patch.patch_block : tr.patch).parameters.map { |_, n| n.to_s }]
+            var = ->(k) { leaf.(k).then { |n| taken.include?(n) ? "#{n}_" : n } }
+            @knob_nodes = before.dup.tap { |h| panel.each { |k| h[k] = var.(k) } }
             lines = block_statement(:track, [name, *(own ? [own] : [])], {}, tr.patch, [probe_clip(name, tr)], "track #{name.inspect}", values: c&.values_now(shown = Set.new.compare_by_identity), copies: held_copies(name))
             shown&.each { |k| @said[k] = true }
             open = "track(#{head.delete_prefix('track ')}) {"
@@ -128,7 +142,7 @@ module MB
             if body.empty? then body = ["  #{first.delete_suffix('}').strip}"]
             else body = [*("  #{first.strip}" unless first.strip.empty?), *body[..-2]]
             end
-            params = panel.map { |k| @said[k] = true; "  #{leaf.(k)} = #{param_now(k, leaf.(k))}" }
+            params = panel.map { |k| @said[k] = true; "  #{var.(k)} = #{param_now(k, leaf.(k))}" }
             [*lines[...i], "#{head}#{tail} do#{" |#{input}|" if input}", *params, *([''] unless params.empty?), *body, 'end',
              *build_bind_lines(name, tr.patch), *fx_bind_lines(name, tr)]
           ensure
@@ -157,6 +171,14 @@ module MB
             ]
           end
 
+          # True if new code that writes the sound's own number at +k+ leaves its
+          # value: not where a `with` gave it, or for an edit of an unnamed node.
+          def stays?(k)
+            c = k.cell
+            given = !c.base.nil? && !Library::Variants.same?(c.base, c.written)
+            !given && (c.kind != :role || !k.edited?)
+          end
+
           # The `turn` lines of track +name+'s knobs whose values its code
           # doesn't have: those that new code keeps, and those of unnamed
           # nodes, which it starts at its own number.
@@ -166,7 +188,7 @@ module MB
             knobs = c.knobs.select { |k|
               k.cell&.container.equal?(c) && !k.follow_source && !@said&.key?(k) && turned?(k)
             }
-            knobs.partition { |k| k.cell.kind != :role }.map { |l| l.map { |k| "turn #{k.name.inspect}, #{k.typed_text(value_now(k))}" } }
+            knobs.partition { |k| stays?(k) }.map { |l| l.map { |k| "turn #{k.name.inspect}, #{k.typed_text(value_now(k))}" } }
           end
         end
       end

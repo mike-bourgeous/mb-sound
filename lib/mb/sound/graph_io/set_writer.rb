@@ -214,7 +214,7 @@ module MB
           # (knobs print as the names the set's `knob` lines define; a name
           # that isn't a Ruby identifier, like a bound literal's :"bass/resonance",
           # as knob(:"bass/resonance"))
-          @knob_nodes = @knobs.each_with_object({}.compare_by_identity) { |(n, k), h| h[k] = GraphIO.knob_reference(n) }
+          @knob_nodes = @knobs.each_with_object({}.compare_by_identity) { |(n, k), h| h[k] = @expand ? "knob(#{n.inspect})" : GraphIO.knob_reference(n) } # (code to paste has no `knob` header names)
           @used = Set.new(@knobs.keys.map(&:to_s))
           @strip_knobs = Set.new # (level and pan knobs saved on their track's line: #strip_options)
           @placed = Set.new.compare_by_identity # (cells whose definitions the code printed: #definitions)
@@ -1118,7 +1118,7 @@ module MB
           inputs = wires.inputs.merge(inputs) if sources && @clip_names
           named = (@clip_names || {}).each_with_object({}) { |(obj, n), h| h[n] = obj unless inputs.values.any? { |i| i.equal?(obj) } || root.equal?(obj) }
           GraphNode::Recipe::RubyWriter.new(
-            root, inputs: named.merge(inputs.transform_keys(&:to_s)), seeds: :marked, knob_nodes: @knob_nodes, assets: @assets, values: values, copies: copies
+            root, inputs: named.merge(inputs.transform_keys(&:to_s)), seeds: @expand ? false : :marked, knob_nodes: @knob_nodes, assets: @assets, values: values, copies: copies
           )
         end
 

@@ -141,6 +141,24 @@ RSpec.describe MB::Sound::GraphIO::SetWriter::Expanded do
     expect(diffs.uniq).to eq(same)
   end
 
+  # (the review's: written once for every voice, not for one; `with`'s values;
+  # what a param is bound to; seeds the code never named; names)
+  {
+    'an envelope whose numbers are turned, in every voice' =>
+      ['track :pad, chords, L.inst.reed_piano', { 'amp_env/segment[1]/curve': 25, 'env/attack': 0.02 }, /v\.env\(0\.02,/],
+    'the numbers that `with` gave' => ['track :pad, chords, L.inst.init.with(filter: { drive: 2 })', {}, /resonance: reso, drive: 2/],
+    'a param bound to a knob of the set' => ["knob :cut, (200.0..5000.0).at(700.0)\ntrack :pad, chords, L.inst.init\nbind :pad, cutoff: :cut", {}, /cutoff = knob\(:cut\)/],
+    'a unison of your own, which draws its phases' => ['track(:pad, chords) { |m| synth(m) { |v| v.hz.saw.unison(3, detune: 10).lp4(800) * v.amp_env } }', {}, /\A(?!.*seed)/m],
+    'your own code reading a knob of the set' => ["knob :cut, (200.0..5000.0).at(700.0)\ntrack(:pad, chords) { |m| synth(m) { |v| v.hz.saw.lp4(knob(:cut)) * v.amp_env } }", {}, /lp4\(knob\(:cut\)\)/],
+    'params named like a word of Ruby, or like the notes' =>
+      ['track(:pad, chords) { |midi| a = param(:end, (0.0..1.0).at(0.5)); b = param(:midi, (0.0..1.0).at(0.5)); synth(midi) { |v| v.hz.saw.lp4(800) * a * b * v.amp_env } }', {}, /end_ = param :end/],
+  }.each do |what, (lines, turns, text)|
+    it "plays on: #{what}" do
+      diffs = pasted(chord, lines, turns: turns, except: (/pad\/cutoff/ if what.include?('bound'))) { |_, code| expect(code).to match(text) }
+      expect(diffs.uniq).to eq(same)
+    end
+  end
+
   it 'prints a kit with every setting at its value, what else it was given too' do
     session("beat = grid(16, kick: 'x...x...x...x...').to_clip.loop", 'track :pad, beat, L.kit.tr909.with(shuffle: 2)') { |s|
       sound.turn(:'pad/kick/decay', 0.4)
@@ -171,6 +189,23 @@ RSpec.describe MB::Sound::GraphIO::SetWriter::Expanded do
       4.times { s.process_buffer }
       expect(sound.update!(:pad).to_s).to include('1 parameter written')
     }
+  end
+
+  it 'prints code that builds, with every number inside every shipped instrument turned', slow: true do
+    wrong = MB::Sound::Library.index.entries.select { |e| e.kind == :instrument && e.shelf.shipped? }.filter_map do |e|
+      session("chords = #{MB::Sound::Library::Source.clip(e)}.named(:chords)", "track :pad, chords, #{e.head_path}", buffers: 2) { |s|
+        c = s.container_track(:pad)
+        c.panel_scan
+        c.knobs.each { |k| k.set(k.latest_value * 0.83, frame: 0) if k.cell&.container.equal?(c) && k.latest_value.is_a?(Numeric) && !k.spec.choices? && !k.spec.param&.stepped? }
+        2.times { s.process_buffer }
+        paste(expanded)
+      }
+      @sessions.each(&:close).clear
+      nil
+    rescue SyntaxError, StandardError => x
+      "#{e.name}: #{x.class} #{x.message.lines.first(3).join[0, 300]}"
+    end
+    expect(wrong).to eq([])
   end
 
   # The reverbs of documents from before set format 50 say their level in
