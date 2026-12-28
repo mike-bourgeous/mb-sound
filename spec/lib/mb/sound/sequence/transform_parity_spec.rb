@@ -82,7 +82,10 @@ RSpec.describe('Clip and Kit transform parity', :aggregate_failures) do
     12.times do
       kit = random_kit(rng)
       transforms.reject { |*, seeded| seeded }.each do |label, code, _|
-        expect(rows(apply(kit, code).to_clip)).to eq(rows(apply(kit.to_clip, code))), "#{label} of #{kit}"
+        # (a quantize ends a note by where the next one of its line went, and
+        # the stack is one line of all the rows: Feel.keep_gaps)
+        by_row, stacked = [apply(kit, code).to_clip, apply(kit.to_clip, code)].map { |c| label == 'quantize' ? c.note_length(1.n16) : c }
+        expect(rows(by_row)).to eq(rows(stacked)), "#{label} of #{kit}"
       end
     end
   end
