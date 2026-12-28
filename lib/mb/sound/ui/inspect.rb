@@ -590,7 +590,7 @@ module MB
                   add.(knob_entry(session, arr, kn, label, kind, shown[name]&.value))
                   next
                 end
-                next unless b
+                next if b.nil? || INTERNAL_SETTINGS.include?(name)
 
                 v = shown[name]&.value
                 t = entry[:targets]&.[]([i, name])
@@ -729,9 +729,9 @@ module MB
 
           # DSL arguments that are plumbing, not settings (a filter call's
           # type and in-place switch): never entries (surface-entries-1's
-          # question 3, option a).  And an envelope's `.legato(false)`, a
-          # knob of its own.
-          INTERNAL_SETTINGS = %i[filter_or_type in_place legato_legato].freeze
+          # question 3, option a).  And an envelope's `.legato(false)` and
+          # `.retrigger(0)`, each a knob of its own.
+          INTERNAL_SETTINGS = %i[filter_or_type in_place legato_legato from_retrigger].freeze
 
           # +list+ (Entries) with names unique: bind's rule names a literal
           # after its setting unless the graph reads that knob already, so

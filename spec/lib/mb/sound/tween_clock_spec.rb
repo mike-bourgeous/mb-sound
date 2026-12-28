@@ -620,7 +620,7 @@ RSpec.describe 'Tweens that keep time' do
   it 'leaves glides between notes as they were' do
     outs = ['', '; at_bar(2.5) { tempo 60 }'].map { |code|
       s = session
-      run(s, "bg :x, seq(C4, G4).n1.loop.hz.glide(1.bar, shape: :linear).freq * 0.001, on: :now, fade: 0#{code}")
+      run(s, "bg :x, seq(C4, G4).n1.loop.hz.glide(1.bar, shape: :linear, retrigger: 0).freq * 0.001, on: :now, fade: 0#{code}")
       SpecBuffers.join(Array.new(240) { s.process_buffer[0].dup })
     }
     expect(outs[0][96_000]).not_to eq(outs[0][190_000])
