@@ -550,6 +550,13 @@
   "sustain_time": live
   "release": live
   "link": swap
+"GraphNode::Dynamics::EnvelopeFollower":
+  "attack": live
+  "release": live
+  "detector": switch
+  "rms": live
+  "link": swap
+  "db": swap
 "GraphNode::Dynamics::Crossover":
   "edge.frequency": live
   "order": exempt

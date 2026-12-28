@@ -206,6 +206,13 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
       expect { s.save_mapping(:'../x') }.to raise_error(ArgumentError, /Mapping names are words/)
       File.write(path, "focus :x do\n  system 'true'\nend\n")
       expect { s.load_mapping(:mine) }.to raise_error(StandardError, /system/)
+
+      # (fit-keep-1: a file that can't be read is never written over)
+      ["focus :x do\n  system 'true'\nend\n", "#{text}(((", text[0, text.rindex(' do') + 3]].each do |bad|
+        File.write(path, bad)
+        expect { s.save_mapping(:mine) }.to raise_error(ArgumentError, /#{Regexp.escape(path)} can't be read, so nothing was written: line \d+: .*save under another name/)
+        expect(File.read(path)).to eq(bad)
+      end
     end
 
     it 'says when the device goes and connects again when it is back (the port watch)' do

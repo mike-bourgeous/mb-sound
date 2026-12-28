@@ -379,7 +379,8 @@ module MB
           text = pr.to_ruby
           Surface::Generic.parse(text, path) # (what is saved reads back)
           FileUtils.mkdir_p(File.dirname(path))
-          File.write(path, "# mb-sound learned controller: `surface 'port', profile: :generic, learned: #{name.inspect}` uses it\n#{text}")
+          Internal.readable!(path) { Surface::Generic.load(path) }
+          Internal.replace_file(path, "# mb-sound learned controller: `surface 'port', profile: :generic, learned: #{name.inspect}` uses it\n#{text}")
           path
         end
 
@@ -403,7 +404,8 @@ module MB
           text = mapping
           Surface::Mappings.parse(text, path) # (what is saved reads back)
           FileUtils.mkdir_p(File.dirname(path))
-          File.write(path, "# mb-sound control surface mapping: `surface.load_mapping #{name.inspect}` uses it (see help :surface)\n#{text}")
+          Internal.readable!(path) { Surface::Mappings.load_all(path) }
+          Internal.replace_file(path, "# mb-sound control surface mapping: `surface.load_mapping #{name.inspect}` uses it (see help :surface)\n#{text}")
           path
         end
 

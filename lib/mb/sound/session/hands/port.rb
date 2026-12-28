@@ -401,7 +401,7 @@ module MB
               end
               if id != @last_id
                 s = @hub.span
-                missed = id > @last_id + (s ? 1 : 0)
+                missed = id > @last_id + (s ? 1 : 0) || !@pending.empty?
                 @last_id = id
                 @pending = NONE.dup
                 if s
@@ -411,12 +411,9 @@ module MB
                   s.events.each { |st| st.frame >= base ? @pending << st.event.at(from + Rational(st.frame - base, rate)) : missed = true }
                 end
                 end_missed(from) if missed && !@down.empty?
-                note_down unless @pending.empty?
               end
               @pending = stood + @pending if stood && !stood.empty?
-
-              n = @pending.index { |e| e.time >= to } || @pending.length
-              @pending.shift(n)
+              hand_out(to)
             end
           end
         end

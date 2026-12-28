@@ -524,6 +524,44 @@ module MB
         end
         alias transient_shaper transients
 
+        # This sound's level (envelope follower).
+        #
+        # How loud the sound is at each moment, as a signal that moves
+        # anything.  See Dynamics::EnvelopeFollower.
+        #
+        # The level is linear, 0 in silence and about 1 for a full-scale sine,
+        # so `noise * keys.envelope` is noise as loud as the keys.  It rises
+        # over +attack+ (default 5 ms) and falls over +release+ (100 ms);
+        # both follow knobs, LFOs, and the tempo (`release: 1.n8`).  Where
+        # `env` and `adsr` make an envelope from a note, this makes one from
+        # a sound.
+        #
+        # +detector+ says what is measured: :peak (default), the waveform's
+        # peaks; :rms, its power over +rms+ (10 ms; a sine reads 0.71),
+        # nearer to loudness, and the steadiest on low notes with a fast
+        # +release+; or :hilbert, the magnitude of the analytic signal
+        # (#hilbert_iir), which holds still on a sine but follows the beats
+        # of a rich sound's harmonics, and may go above 1 (a full-scale
+        # saw reads up to 1.7).
+        #
+        # Stereo gives one level for both sides, the louder's (+link+);
+        # `link: false` gives each side its own.  `db: true` gives the level
+        # in dB, -200 in silence.  No latency.
+        #
+        # Examples (bin/sound.rb):
+        #     play keys + noise.hp1(3000) * keys.envelope(release: 0.3) * 0.2   # hiss that breathes with the keys
+        #     play pad.lp4(300 + drums.envelope(release: 0.2) * 4000)           # each hit opens the filter
+        #     play noise * bass.envelope(detector: :rms, release: 20.ms)        # fast, with less buzz from the bass's own cycles
+        def envelope(attack: 0.005, release: 0.1, detector: :peak, rms: 0.01, link: true, db: false)
+          cells = EffectSection.new(DynamicsSettings::Follower, :envelope, self)
+          node = Dynamics::EnvelopeFollower.new(
+            outputs, attack: cells.live_time(:attack, attack), release: cells.live_time(:release, release), rms: cells.live_time(:rms, rms),
+            detector: detector, link: link, db: db
+          )
+          cells.hand(:detector, detector) { |d| node.detector = d }
+          cells.built(node.channel_count == 1 ? node.outputs[0] : node)
+        end
+
         # Splits this signal into Linkwitz-Riley bands for the block to process.
         # The bands split at +frequencies+ (Hz numbers or Pitches, increasing)
         # with crossovers of +order+ 2, 4 (default), or 8; the block gets one

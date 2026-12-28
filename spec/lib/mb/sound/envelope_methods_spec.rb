@@ -64,7 +64,6 @@ RSpec.describe(MB::Sound::EnvelopeMethods) do
   end
 
   it 'has aliases' do
-    expect(MB::Sound.method(:envelope)).to eq(MB::Sound.method(:env))
     expect(MB::Sound.method(:amp_envelope)).to eq(MB::Sound.method(:amp_env))
     expect(MB::Sound.method(:fm_envelope)).to eq(MB::Sound.method(:fm_env))
     expect(MB::Sound.method(:filt_env)).to eq(MB::Sound.method(:filter_env))

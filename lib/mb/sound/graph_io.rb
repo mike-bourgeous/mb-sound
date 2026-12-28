@@ -556,6 +556,7 @@ module MB
           assets = Assets.new
           text = dump(graph, name: name, assets: assets, left_out: left_out, **opts)
           dir = bundle_dir(path)
+          keep_unreadable!(path)
           keep_tracks!(name, path, left_out.reject { |_, why| why == SetWriter::ASKED })
 
           if assets.empty? && bundle != true
@@ -585,6 +586,13 @@ module MB
           end
           FileUtils.rm_f(path)
           File.join(dir, File.basename(path))
+        end
+
+        # Raises +error+ if the document at +path+ (or its bundle) is there and
+        # can't be read (a typo, half a file, a newer mb-sound's): a save in
+        # its place would lose what it holds without a word (fit-keep-1).
+        def keep_unreadable!(path, error: DumpError)
+          [path, bundle_document(bundle_dir(path))].compact.each { |old| Internal.readable!(old, error: error) { parse(old) } }
         end
 
         # Raises DumpError if the set document at +path+ (or its bundle) has one
@@ -1003,7 +1011,9 @@ module MB
       end
 
       # Saves like #save, replacing preset +name+ if it exists (the user
-      # shelf's git history keeps the old one).
+      # shelf's git history keeps the old one), unless its file can't be read
+      # (a typo, half a file, a newer mb-sound's): then it says why and
+      # changes nothing.
       #
       #     save! :dark_hall, g
       def save!(name, graph, tags: nil, about: nil, **opts)
