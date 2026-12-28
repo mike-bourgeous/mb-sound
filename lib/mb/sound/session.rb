@@ -3060,7 +3060,13 @@ module MB
           p.cpu = (p.cpu || 0.0) + elapsed if @ui_feed
           check_speed(p, Session.without_gc(elapsed, gc), frames)
           p.read_to = base + offset + frames
-          read_on_to(p, p.read_to + asleep_after) if last # the rest of the buffer after a mute ramp
+          if last && asleep_after > 0
+            # The rest of the buffer after a mute ramp.  (A shared sound's
+            # branch reads into the buffer it gave: the ramp faded what comes
+            # after it, up to 5 ms on, a click that differed by buffer size)
+            data = data&.map { |d| d&.dup }
+            read_on_to(p, p.read_to + asleep_after)
+          end
 
           if data.nil? || data.empty? || data.all? { |d| d.nil? || d.empty? }
             retire(p, at: base + offset)
