@@ -86,7 +86,7 @@ RSpec.describe MB::Sound::GraphIO::SetWriter::Expanded do
   it 'prints the clip, the line, the param lines at their turned values, and the synth, which goes on as it was in one undo step' do
     diffs = pasted(chord, 'track :pad, chords, L.inst.acid, fx: L.fx.hall, level: -10.db', turns: { cutoff: 900, 'filter/cutoff': 80, 'fx/decay': 5 }) { |s, code|
       expect(code).to match(/\Achords = seq\(.*\n# L\.inst\.acid: .*\ntrack :pad, chords, fx: :hall, level: -10\.0\.db do \|source\|\n  cutoff = param :cutoff, \(40\.0\.\.4000\.0\)\.at\(900\.0\)/)
-      expect(code).to include('synth(source, voices: 1)', 'filter(:highpass, cutoff: 80', '# only slides')
+      expect(code).to include('synth(source, voices: 1)', 'filter(:highpass, cutoff: 80', '# slides (~A2)')
       expect(code).to end_with("end\n# (:pad keeps these when this goes over it; anywhere else, type them too)\n# turn :\"pad/fx/decay\", 5\n")
       expect(entry_of(s)).to be_nil
       paste('undo')

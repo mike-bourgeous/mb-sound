@@ -963,7 +963,7 @@ module GraphSweep
       ['notes nodes', ->(c) {
         n = c.notes
         n.gate + n.trigger + n.number / 100.constant + n.velocity + n.lift + n.choke + n.freq / 1000.constant +
-          n.bend + n.pressure + n.aftertouch + n.poly_pressure + n.mod + n.key_trigger + n.accent + n.cc(74) + n.nrpn(129, range: 0..2) + n.cc([1, 33]) + n.learn + n.trigger(legato: true) + n.reverse_mark
+          n.bend + n.pressure + n.aftertouch + n.poly_pressure + n.mod + n.key_trigger + n.accent + n.accent(struck: true) + n.cc(74) + n.nrpn(129, range: 0..2) + n.cc([1, 33]) + n.learn + n.trigger(legato: true) + n.reverse_mark
       }],
       ['notes envelopes and voice helpers', ->(c) {
         n = c.notes
@@ -1264,6 +1264,7 @@ module GraphSweep
     'MB::Sound::Notes::NoteEnvelope::GmTime' => 'reads a note stream',
     'MB::Sound::Notes::EnvelopeInputs::Port' => 'reads a note stream',
     'MB::Sound::Notes::Aftertouch' => 'reads a note stream',
+    'MB::Sound::Notes::StruckAccent' => "holds the notes' accent",
     'MB::Sound::Notes::Cutoff' => 'reads a note stream',
     'MB::Sound::Notes::Resonance' => 'reads a note stream',
     'MB::Sound::Notes::Quality' => 'reads a note stream',

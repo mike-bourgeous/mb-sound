@@ -44,6 +44,7 @@ SettingStates.example('MB::Sound::Notes::Pressure', 'pressure', silent: { 'press
 SettingStates.example('MB::Sound::Notes::PolyPressure', 'poly_pressure', silent: { 'poly_pressure/smooth' => SettingStates::STILL }) { |v| v.hz.saw * (v.poly_pressure(smooth: 0.03) + 0.5) }
 SettingStates.example('MB::Sound::Notes::FadeIn', 'vibrato/fade_in', written: ->(n, x) { ->(v) { v.hz.vibrato(6, depth: 0.5, delay: x).saw } if n.end_with?('/delay') }) { |v| v.hz.vibrato(6, depth: 0.5, delay: 0.05).saw }
 SettingStates.example('MB::Sound::Notes::Accent', 'accent') { |v| v.hz.saw * (v.accent(0.76) + 0.5) }
+SettingStates.without('MB::Sound::Notes::StruckAccent', 'struck_accent', "what turns is the threshold of the accent it holds") { |v| v.hz.saw * (v.accent(0.76, struck: true) + 0.5) }
 SettingStates.example('MB::Sound::Envelope', 'adsr', silent: SettingStates::NOTE_SWITCHES.('adsr')) { |v|
   v.hz.saw * MB::Sound.adsr(0.01, 0.05, 0.3, 0.05, trigger: v.trigger, velocity: v.velocity, sensitivity: 0.2..1, hold: 0.1)
 }

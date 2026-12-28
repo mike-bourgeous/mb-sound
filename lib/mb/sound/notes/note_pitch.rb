@@ -31,7 +31,7 @@ module MB
         #     v.hz.sine.retrigger * v.amp_env(0.001, 0.2, 0.3, 0.05)   # a bass that knocks
         def retrigger(on = true)
           raise ArgumentError, "A wave's retrigger is true or false (got #{on.inspect}); an envelope's is an amount" unless on == true || on == false
-          if on && free? && @key_notes && !@reset && !@sync_source # (a synced wave starts over with its master)
+          if on && free? && @key_notes && @reset.nil? && @sync_source.nil? # (a synced wave starts over with its master)
             override_warning('retrigger overrides free (it starts over at notes again)')
             configure { @free = false }
             key_sync(@key_notes.own_key_trigger)

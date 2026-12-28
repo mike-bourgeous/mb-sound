@@ -90,7 +90,7 @@ module MB
         # something says `legato: true` (the maintainer, 2026-12-27).
         def goes_on?
           return @legato unless @legato.nil?
-          @retrigger == :add ? @notes.part_legato == true : @notes.part_legato != false
+          @retrigger == :add && @notes.mono_voice? ? @notes.part_legato == true : @notes.part_legato != false
         end
 
         # The seconds from a strike to silence while the key stays down.
