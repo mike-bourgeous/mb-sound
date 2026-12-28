@@ -40,7 +40,7 @@ RSpec.describe(MB::Sound::Session::Strip) do
   # (the rest of the buffer was read into the shared sound's one buffer before
   # the ramp took its samples: it faded what comes 5 ms later; fixes-1228)
   it 'fades what the shared sound plays then, whatever the buffer size, where a mute or solo ends inside a buffer' do
-    count = ->(change, size) {
+    count = lambda do |change, size|
       s = MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 1, sleep: false),
                                  transport: MB::Sound::Sequence::Transport.new(bpm: 120), channels: 1, buffer_size: size, realtime: false, raise_errors: true)
       n = -1
@@ -52,7 +52,7 @@ RSpec.describe(MB::Sound::Session::Strip) do
       SpecBuffers.join(Array.new(3200 / size) { s.process_buffer[0].dup })
     ensure
       s&.close
-    }
+    end
     ramp = Numo::SFloat.cast(Array.new(3200) { |i| i < 240 ? (6400 + i) / 65_536.0 * (1 - i / 240.0) : 0 })
     { mute: ->(s) { s.mute(:b) }, solo: ->(s) { s.solo(:a) } }.each do |name, change|
       [128, 320, 640, 800, 1600].each { |size| expect((count.(change, size) - ramp).abs.max).to be < 1e-6, "#{name} at #{size}" }
