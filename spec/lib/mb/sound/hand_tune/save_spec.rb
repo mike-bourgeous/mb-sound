@@ -262,6 +262,46 @@ RSpec.describe('MB::Sound::HandTune.save_fit', :aggregate_failures) do
       end
     end
 
+    # (without the refusal in the take, its replay ran the line: up to 0.29
+    # from what was played)
+    {
+      'tune' => SV_TUNE, 'fit_patch' => "track :lead, fit_patch(:lead_fit, #{SV_CODE.inspect}, #{SV_PARAMS})",
+      'retune with code' => "retune :lead, #{SV_CODE.sub('CLIP', 'midi').sub('saw', 'square').inspect}", 'retune from the file' => 'retune :lead',
+      'save_fit' => 'save_fit :lead', 'restore_fit' => 'restore_fit :lead, 1',
+    }.each do |command, line|
+      it "refuses #{command} in a take's replay where it was refused live, and the undo after it takes back the same turn" do
+        good = nil
+        steps = {
+          0 => [SV_TUNE], 10 => ['turn :"lead/cutoff", 400'], 15 => ['save_fit :lead'], 18 => ['turn :"lead/cutoff", 2000', 'turn :"lead/resonance", 0.6'], 22 => ['save_fit :lead'],
+          40 => ['turn :"lead/cutoff", 5000'], 50 => [line], 60 => ['undo'],
+        }
+        take = MB::Sound::Take.new(session: session)
+        b = MB::Sound::Take.console_binding
+        MB::Sound.seed(5)
+        out = []
+        errors = []
+        expect {
+          200.times do |i|
+            File.write(fit_file, "#{good = File.read(fit_file)}(((") if i == 45
+            steps.fetch(i, []).each do |code|
+              MB::Sound::Session.with_context(session: session) { take.line(code, b) }
+            rescue MB::Sound::FitPatch::Error => e
+              errors << [i, e.message]
+            end
+            out << session.process_buffer[0].dup
+          end
+        }.to output(/saved lead/).to_stdout
+        expect(errors.length).to eq(1)
+        expect(errors[0]).to match([50, /can't be read, so nothing was written/])
+        expect(knob(:"lead/cutoff")).to eq(2000.0)
+        File.write(fit_file, good) # (mended since)
+        live = SpecBuffers.join(out)
+        data = replayed(take)
+        expect((data[0...live.length] - live).abs.max).to eq(0)
+        expect(File.read(fit_file)).to eq(good)
+      end
+    end
+
     it 'keeps edits by hand it writes over in versions/, and says where' do
       expect { perform({ 0 => [SV_TUNE] }, buffers: 1) }.to output(/fit patch lead_fit/).to_stdout
       edited = File.read(fit_file).sub('at(1234.5)', 'at(1300.0)')
