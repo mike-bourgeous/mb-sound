@@ -1,3 +1,5 @@
+require_relative '../../../../support/in_step_fuzz'
+
 # Two tracks play a side each of one stereo sound.  Whatever one of them does (muted,
 # waiting for its bar, stopped, typed again), its side has to come back in step with
 # the other, as a shared mono sound does (GraphNode::ChannelFrames, Tee#readers).  The
@@ -109,6 +111,39 @@ RSpec.describe('the channels of a sound in more than one track') do
     }
     expect(out[1].abs.max).to be > 0.05
     expect((out[0] - out[1]).abs.max).to be < 1e-6
+  end
+
+  # (the replaced player waited for its start with the graph that undo gave back to
+  # the track: both read it, and the sound ran 1.6 times too fast)
+  it 'is read by one player after `undo` of a line typed while its track waits for its start again' do
+    [128, 512].each do |size|
+      session(size)
+      InStepFuzz.made = 0
+      type('$y = (100.7.hz.sine * 0.1 + 0.05.hz.ramp).proc { |d| InStepFuzz.count(d) }.pan(0.0)')
+      type('track :l, channels($y.left, 0.constant), on: :now')
+      play(5.5)
+      type('track :r, channels(0.constant, $y.right * 1), on: 1.bar')
+      play(4.3)
+      type('seek 1')
+      play(0.3)
+      type('track :r, channels(0.constant, $y.right * 0.5), on: :now')
+      play(0.2)
+      type('undo')
+      before = InStepFuzz.made
+      play(6)
+      frames = 6 * 48_000 / size * size
+      expect(InStepFuzz.made - before).to be_within(size).of(frames), "#{size} frames: made #{InStepFuzz.made - before} for #{frames}"
+      expect_in_step("#{size} frames")
+      @session.close
+    end
+  end
+
+  # (its first three failed so; the rest are for FUZZ=N)
+  it 'has what is shared make each frame once, and every player where it is, through random lines',
+     render_budget: { seconds: 200 + Integer(ENV['FUZZ'] || 0) * 60, reason: 'histories of forty steps, in one session each' } do
+    seeds = [1048, 3078, 6082, *(1..Integer(ENV['FUZZ'] || 0))]
+    failures = seeds.filter_map { |s| InStepFuzz.run(s) }
+    expect(failures).to eq([]), failures.join("\n\n")
   end
 
   it 'comes back in step through random lines', render_budget: { seconds: Integer(ENV['FUZZ'] || 6) * 50, reason: 'six histories of six lines, each heard for 2.6 s' } do

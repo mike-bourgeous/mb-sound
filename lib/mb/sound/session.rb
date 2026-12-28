@@ -2796,6 +2796,11 @@ module MB
       # player's main out wherever it goes.
       def play_player(p, mix, from, to, per_sample, count, stem: nil)
         if p.start >= to && !live_while_paused?(p, from)
+          # (one that was replaced or stopped goes, though it waits: it read on
+          # beside the player that an undo gave its graph to, and what they
+          # share ran too fast)
+          return retire(p, keep: p.keep) if p.started && p.stop_at && p.stop_at <= from
+
           # (a started graph waiting for its start again after a backward
           # seek: clocks keep running meanwhile; see Clocks)
           p.waited = true if p.started
