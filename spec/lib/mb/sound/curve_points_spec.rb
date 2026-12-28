@@ -253,6 +253,18 @@ RSpec.describe('MB::Sound::Curve[x => value]', :aggregate_failures) do
     end
   end
 
+  it 'is what `plot` shows of a tween, once around, in bars or seconds' do
+    MB::Sound.bpm(120)
+    drawn = []
+    allow(MB::Sound).to receive(:plot_chart) { |chart, **| drawn << chart }
+    MB::Sound.module_eval('meter 3, 4; plot tween([200.hz, 4000.hz], 1.bar, loop: 1.5.bars); plot tween(0 => 0, 2.seconds => 1)')
+    expect(drawn.map(&:title)).to eq(['tween smoothstep (bars, over again at 1.5)', 'tween smoothstep (seconds)'])
+    expect(drawn[0].marks[0].x.max).to be_within(1e-6).of(1.5)
+    expect(drawn[1].marks[0].x.max).to be_within(1e-6).of(2)
+  ensure
+    MB::Sound.module_eval('meter 4, 4')
+  end
+
   it 'plots over its own x' do
     x, y = MB::Sound.send(:overlay_arrays, curve[1 => 0, 2 => [1, 4], 3 => 5], 9)
     expect(x.to_a).to eq([1, 1.25, 1.5, 1.75, 2, 2, 2.25, 2.5, 2.75, 3])
