@@ -22,7 +22,8 @@ RSpec.describe('#delay, when it plays the dry sound (carols-answers-1)', :aggreg
 
   def heard(s, seconds) = Array.new((seconds * 60).round) { s.process_buffer.map(&:dup) }.transpose.map { |c| Numo::DFloat.hstack(c) }
 
-  def saved(s) = MB::Sound::Session.with_context(session: s) { io.dump(s.arrangement) }
+  # (without the time it was saved at)
+  def saved(s) = MB::Sound::Session.with_context(session: s) { io.dump(s.arrangement) }.sub(/saved: "[^"]*", /, "")
 
   # A session with set +text+ loaded.
   def loaded(text) = session.tap { |s| MB::Sound::Session.with_context(session: s) { io.load(text) } }

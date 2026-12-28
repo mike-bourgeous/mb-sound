@@ -30,7 +30,7 @@ module MB
         # they show.
         KINDS = {
           steps: 'a choice or stepped value: one dot',
-          pan: 'centered (pan, balance, a range around zero): from the center out to either side',
+          pan: 'centered (pan, balance, a curve\'s joint, a range around zero): from the center out to either side',
           width: 'wider as it rises (bandwidth in octaves, unison spread, stereo width, detune): out from the center',
           quality: 'narrower as it rises (Q, quality, resonance): in toward the center',
           level: 'a level or gain: a bar from the left',
@@ -56,7 +56,8 @@ module MB
 
         # Name parts that say a kind (checked after the Param's type).
         NAMES = {
-          pan: /(\A|_)(pan|balance|bal)(\z|_)/,
+          # (a joint: held at 0, a straight line at 0.5, smooth at 1)
+          pan: /(\A|_)(pan|balance|bal|joint)(\z|_)/,
           width: /(\A|_)(width|spread|stereo|detune|bandwidth|bw|octaves)(\z|_)/,
           quality: /(\A|_)(resonance|reso|res|q|quality)(\z|_)/,
           level: /(\A|_)(level|gain|volume|vol|amp|mix|wet|dry|send)(\z|_)/,

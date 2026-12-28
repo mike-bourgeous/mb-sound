@@ -376,7 +376,10 @@ module MB
             bar = ((s.pos - f.from) / len).floor + 1
             bar = bar.clamp(1, [bars.ceil, 1].max)
             x = c.line(0, [f.section.to_s, :key], [" #{f.pass}#{f.looping ? ' ∞' : ''} ", :dim])
-            x = c.meter(bars > 0 ? (bar - 1 + (s.beat.to_f - 1) / (len * 4).to_f) / bars : 0.0, width: 8, x: x, y: 0, role: :key)
+            # (from the section's own start, which needn't be on a bar line: a
+            # module's pattern break, a skip)
+            through = f.to > f.from ? ((s.pos - f.from) / (f.to - f.from)).to_f.clamp(0.0, 1.0) : 0.0
+            x = c.meter(through, width: 8, x: x, y: 0, role: :key)
             x = c.line(0, [" #{bar}/#{Panes.fmt(bars)}", :dim], x: x)
             c.line(0, ["  #{c.glyph(:arrow)} ", :dim], [f.next ? f.next.to_s : '?', f.committed ? :name : :dim], [" #{f.next_at}", :dim], x: x)
           end
@@ -1632,16 +1635,23 @@ module MB
 
           def initialize
             super(:plot, rate: 4, height: 16, width: 80, title: 'plot', min_height: 4,
-                         description: "the console's last plot (plot, spectrum, chart { }) while the tiled screen is up; the next plot replaces it, q or ui.plot false closes it")
+                         description: "the console's last plot (plot, spectrum, chart { }) while the tiled screen is up; plot :bass and plot :\"bass/wave\" follow the track; the next plot replaces it, q or ui.plot false closes it")
             @figure = nil
             @seq = 0
           end
 
-          # The figure shown (a Plot::Chart or Figure), or nil.
+          # The figure shown (a Plot::Chart or Figure, or a Plot::TrackPlot that
+          # gives one each time it is drawn), or nil.
           attr_reader :figure
 
-          # Shows +figure+ next.
+          # Times a second one that follows its track is drawn.
+          FOLLOW_RATE = 15
+
+          def rate = @figure.respond_to?(:current) ? FOLLOW_RATE : super
+
+          # Shows +figure+ next (nil: none).
           def show(figure)
+            @figure.close if @figure.respond_to?(:close)
             @figure = figure
             @seq += 1
             self
@@ -1667,7 +1677,7 @@ module MB
               state[:cells] = cells
               state[:look] = lk
             end
-            live.draw(@figure, c.grid, x: c.x, y: c.y)
+            live.draw(@figure.respond_to?(:current) ? @figure.current : @figure, c.grid, x: c.x, y: c.y)
           end
 
           def key_close(_state) = :close

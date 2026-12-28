@@ -23,7 +23,7 @@ module MB
         # The Library::Entry track +track+ (a Symbol) plays in +session+, or
         # nil (a patch block, a graph, no such track).
         def entry(track, session: Session.current)
-          tr = session.arrangement.tracks[track.to_sym] or return nil
+          tr = session.arrangement.tracks[Session::Name[track].symbol] or return nil
           Arrangement::InstrumentPatch.entry_of(tr.patch)
         end
 
@@ -31,7 +31,7 @@ module MB
         # track's knobs can be saved into; else raises ArgumentError saying
         # why, naming +verb+ (the command).
         def document_entry(track, verb: 'save', session: Session.current)
-          tr = session.arrangement.tracks[track.to_sym]
+          tr = session.arrangement.tracks[Session::Name[track].symbol]
           raise ArgumentError, "#{verb}: no track #{track.inspect}#{GraphIO.suggest(track, session.arrangement.tracks.keys)}" unless tr
           e = Arrangement::InstrumentPatch.entry_of(tr.patch)
           unless e

@@ -71,7 +71,7 @@ RSpec.describe("A playing track's line typed again", :aggregate_failures) do
     'an instrument setting' => [line.(riff, s::L.inst.acid), line.(riff, s::L.inst.acid.with(cutoff: 900))],
     "a clip of the block's own" => [line.(riff) { |_| voice.(s.seq(a1, c2).n8.loop) }, line.(riff) { |_| voice.(s.seq(a1, d2).n8.loop) }],
     'a tween where a number was' => [after_voice.() { |x| x.lp4(3000) }, after_voice.() { |x| x.lp4(s.tween([300.hz, 3000.hz], 7.bars)) }],
-    "a looping tween's values" => [after_voice.() { |x| x.lp4(s.tween([300.hz, 3000.hz], 2.bars, loop: true)) }, after_voice.() { |x| x.lp4(s.tween([300.hz, 2000.hz], 1.bars, loop: true)) }],
+    "a looping tween's values" => [after_voice.() { |x| x.lp4(s.tween([300.hz, 3000.hz], 2.bars, loop: 4.bars)) }, after_voice.() { |x| x.lp4(s.tween([300.hz, 2000.hz], 1.bars, loop: 2.bars)) }],
     "an LFO's rate" => [after_voice.() { |x| x * 1.bars.lfo.at(0.2..1) }, after_voice.() { |x| x * 2.bars.lfo.at(0.2..1) }],
     "an LFO's range" => [after_voice.() { |x| x * 1.bars.lfo.at(0.2..1) }, after_voice.() { |x| x * 1.bars.lfo.at(0.5..1) }],
     "a delay's time and feedback" => [after_voice.() { |x| x.delay(0.2, feedback: 0.3) }, after_voice.() { |x| x.delay(0.1, feedback: 0.1) }],

@@ -1088,7 +1088,7 @@ module MB
           k = heard_view { knob!(name) }
           yield k.name if block_given? && (g = @render_lock.synchronize { @knob_gestures[k.name] }) && !g.knob.equal?(k)
           raise ArgumentError, "Turn #{k.name.inspect} to a real number (got #{value.inspect})" unless value.is_a?(Numeric) && value.real? && value.finite?
-          v = Float(GraphNode::Knob.number(k.spec.clamp(value)))
+          v = Float(GraphNode::Knob.number(k.spec.reached(value, from: k.latest_value)))
           @render_lock.synchronize {
             f = @frame
             g = @knob_gestures[k.name]

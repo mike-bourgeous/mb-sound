@@ -127,8 +127,9 @@ module MB
         # for the steps a foreground `play` makes (see #note_audition).  +waited+
         # is true for one that puts back a line `undo` took back, which was no
         # step (LaterLines); +order+ is its place among what was typed.  +flip+ is what a
-        # COMPARE of two versions left heard (Versions::Flip).
-        Step = Struct.new(:label, :changes, :extras, :cancelled, :line, :audition, :waited, :order, :flip, keyword_init: true) do
+        # COMPARE of two versions left heard (Versions::Flip).  +typed+ is the place of the
+        # scheduled block that made it, if one did.
+        Step = Struct.new(:label, :changes, :extras, :cancelled, :line, :audition, :waited, :order, :flip, :typed, keyword_init: true) do
           # The label and where the step's changes land, e.g. "go :drop
           # lands 9:1".
           def to_s
@@ -152,10 +153,10 @@ module MB
           @undo_lock.synchronize { @undo_stack.dup }
         end
 
-        # What `changes` lists: the undo steps, and after them the lines that
-        # wait for their bar, which `undo` takes back too.
+        # What `changes` lists: the undo steps, and after them the lines and
+        # blocks (`every`, `at_bar`) that wait for their bar, which `undo` takes back too.
         def undo_list
-          undo_steps + later_lines.sort_by(&:seq).map { |l| Step.new(label: "#{l.label} lands #{l.lands}", changes: [], extras: []) }
+          undo_steps + (later_lines + typed_blocks).sort_by(&:seq).map { |l| Step.new(label: l.is_a?(LaterLines::Line) ? "#{l.label} lands #{l.lands}" : l.to_s, changes: [], extras: []) }
         end
 
         # The redo steps, most recently undone last.
@@ -298,7 +299,7 @@ module MB
 
           @undo_lock.synchronize {
             @undo_stack << Step.new(label: label, changes: changes, extras: extras, cancelled: cancelled, line: changes.first&.entry&.line, audition: Session.context&.audition,
-                                    order: @journal.last_seq)
+                                    order: @journal.last_seq, typed: Session.context&.typed)
             @redo_stack.clear unless landing_line? # (nobody typed anything then)
           }
           prune_steps
@@ -354,7 +355,8 @@ module MB
         # Pops up to +count+ steps from +from+, launches the state from
         # before each one (cancelling changes that haven't landed), and
         # pushes the steps that do the reverse onto +to+.  An `undo` first takes
-        # back a line that waits for its bar, if that was typed last (LaterLines).
+        # back a line or a block that waits for its bar, if that was typed last
+        # (LaterLines, #typed_blocks).
         def shift_steps(from, to, verb, count, at, start_time)
           reverses = []
           count.times do
@@ -379,13 +381,18 @@ module MB
           reverses.empty? ? nil : reverses
         end
 
-        # The line that waits and was typed after everything the undo list has, or
-        # nil.  In a scheduled block, none is.
+        # The line or block that waits and was typed after everything the undo list
+        # has, or nil.  What a block did has the place where the block was typed:
+        # nobody typed it when it ran.  In a scheduled block, none is.
         def last_typed_line
           return nil if Session.context&.source == :schedule
-          l = @render_lock.synchronize { @later_lines.max_by(&:seq) } or return nil
-          l if @undo_lock.synchronize { @undo_stack.all? { |st| (st.order || 0) < l.seq } }
+          l = (later_lines + typed_blocks).max_by(&:seq) or return nil
+          l if @undo_lock.synchronize { @undo_stack.all? { |st| st.typed ? st.typed <= l.seq : (st.order || 0) < l.seq } }
         end
+
+        # The blocks that wait and that somebody typed (`every`, `at_bar`, `after`,
+        # `at_marker`), as handles.
+        def typed_blocks = scheduled.select(&:seq) + markers.waits.select(&:seq)
 
         # Puts the turns and cable edits at the top of the undo list that were made
         # on a sound which has left since (a fader moved while another instrument

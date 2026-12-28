@@ -81,6 +81,7 @@ require_relative 'session/racks'
 require_relative 'session/slots'
 require_relative 'session/ui_feed'
 require_relative 'session/audio_stats'
+require_relative 'session/track_scope'
 require_relative 'session/warming'
 require_relative 'session/carry'
 require_relative 'session/set_clear'
@@ -166,6 +167,7 @@ module MB
       include SafetyLimiter
       include UIFeed
       include AudioStatsHooks
+      include TrackScope::Watching
       include Warming
       include Rows
       include Links
@@ -544,6 +546,7 @@ module MB
         @taps = []
         @heard_taps = nil # (see #add_tap)
         @audio_stats = nil # (per-second levels; AudioStats)
+        @track_scope = nil # (one player's last samples, for a plot; TrackScope)
         @master_chains = []
         @order = []
         @next_serial = 0
@@ -599,6 +602,7 @@ module MB
         @reverb_makeup = true
         @echo_dry = nil
         @old_points = false
+        @old_blocks = false
         @stems = nil
         @master_block = nil
         @master_preset = nil
@@ -1354,9 +1358,13 @@ module MB
       # scheduled it (:user, :form, :take, :script; see Scheduler::Entry)
       # and +label+ the command to show.  See Scheduler for how and when
       # blocks run (and Scheduler::Entry for +:exact+).
-      def schedule(time, period: nil, description: nil, epoch: nil, owner: :user, label: nil, exact: false, held: nil, &block)
-        @scheduler.schedule(time, period: period, description: description, epoch: epoch, owner: owner, label: label, exact: exact, held: held, &block)
+      def schedule(time, period: nil, description: nil, epoch: nil, owner: :user, label: nil, exact: false, held: nil, seq: nil, &block)
+        @scheduler.schedule(time, period: period, description: description, epoch: epoch, owner: owner, label: label, exact: exact, held: held, seq: seq, &block)
       end
+
+      # A place among what was typed, for a block scheduled now; nil where nobody
+      # typed it (in a scheduled block), and in an older take (#old_blocks).
+      def typed_seq = old_blocks || Session.context&.source == :schedule ? nil : @journal.next_seq
 
       # Starts the background rendering thread of a realtime session (and
       # opens its output) if it isn't running, so scheduled blocks run even
@@ -1651,6 +1659,10 @@ module MB
       # were typed, not where they land (LaterLines#later).
       attr_accessor :old_points
 
+      # True while a take from before 2026-12-27 replays: `undo` steps over a
+      # scheduled block typed last, and a repeating one that raises goes on.
+      attr_accessor :old_blocks
+
       # Stops calling a block given to #add_tap.
       def remove_tap(block)
         @mutex.synchronize {
@@ -1872,6 +1884,10 @@ module MB
             # Post-chain master gain (pre-chain is in #render_span), each span
             # with its own (GainChanges)
             r = r.map { |c| c * @master_gain } if @master_gain_post && @master_gain != 1
+            # (more spans come: the next one of this length writes into the
+            # same reused buffers; a tempo cell that ended in a buffer's
+            # middle lost its first half to the second)
+            r = r.map(&:dup) if n < remaining
             if first.nil?
               first = r
             else
@@ -3099,6 +3115,7 @@ module MB
               len = MB::M.min(d.length, frames)
               r = pans ? pans[c] : ramp
               @audio_stats&.add(p.name, c, d, base + offset, len, r) # (a copy for the per-second levels)
+              @track_scope&.add(p.name, c, d, base + offset, len, r) # (`plot :bass`)
               # (Kernels.add_at: the same float steps without views)
               next if Kernels.add_at(m, offset, d, len, r)
               d = d[0...len]
@@ -3276,24 +3293,33 @@ module MB
       # nodes are much slower on their first buffers).
       SLOW_WARMUP_BUFFERS = 5
 
-      # Buffers to average when deciding whether a player is too slow.
+      # Spans (buffers, or the parts one is cut into) to average when deciding
+      # whether a player is too slow.
       SLOW_WINDOW = 10
 
       # Records how long +record+ (a player or master chain with a +loads+
-      # field) took for a buffer of +frames+, returning its average fraction
-      # of the buffer time over the last SLOW_WINDOW buffers if that is over
-      # 75% after SLOW_WARMUP_BUFFERS and a full window, or nil.
+      # field) took for a span of +frames+, returning its share of the time the
+      # last SLOW_WINDOW spans play if that is over 75% after SLOW_WARMUP_BUFFERS
+      # and a full window, or nil.  Time over time, not the mean of the spans'
+      # shares: a tempo change lands on a frame of its own, and a span of one frame
+      # costs most of what a buffer does ("531% of its audio buffer time", his
+      # take of 2026-12-27, for a pad at a few percent).
       def sustained_load(record, elapsed, frames)
-        record.loads ||= { buffers: 0, recent: [] }
+        record.loads ||= { buffers: 0, recent: [], frames: [] }
         record.loads[:buffers] += 1
         return nil if record.loads[:buffers] <= SLOW_WARMUP_BUFFERS
 
         recent = record.loads[:recent]
-        recent << elapsed * output.sample_rate / frames
-        recent.shift if recent.length > SLOW_WINDOW
+        lengths = record.loads[:frames]
+        recent << elapsed
+        lengths << frames
+        if recent.length > SLOW_WINDOW
+          recent.shift
+          lengths.shift
+        end
         return nil if recent.length < SLOW_WINDOW # one spike isn't sustained
 
-        average = recent.sum / recent.length
+        average = recent.sum * output.sample_rate / lengths.sum
         average > 0.75 ? average : nil
       end
 

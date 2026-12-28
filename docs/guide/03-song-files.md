@@ -95,6 +95,12 @@ Without `bar`, the times count from where the sound starts: `tween(0 =>
 with the song: when the tempo changes on the way, it still arrives on its
 bar.
 
+For a jump on the way, say where it arrives just before a place and what it
+goes on from there: `tween(0 => 200.hz, 4.bars.before => 5000.hz, 4.bars =>
+200.hz, 8.bars => 900.hz)` climbs for four bars and drops on the downbeat.
+`loop: 10.bars` after them takes two more to come back to 200, and starts
+over.
+
 Now from the command line:
 
 ```sh
@@ -177,8 +183,8 @@ that moment:
 
 - `at_bar(9) { ... }` runs the commands inside at the start of bar 9.
 - `after(2) { ... }` two bars from now; `after(in: 1.beat) { ... }` a beat.
-- `every(4) { ... }` every four bars (it gives back a handle with
-  `.cancel`).
+- `every(4) { ... }` every four bars.  It prints how to stop it (`cancel 2`),
+  and `undo` right after it takes it back.
 - `tempo 140, over: 8.bars` speeds up gradually.
 
 ```ruby

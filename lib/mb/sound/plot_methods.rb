@@ -369,6 +369,18 @@ module MB
         [xs, ys]
       end
 
+      # #plot of a name (Plot::TrackPlot).
+      private def plot_track(name, samples:, graphical:, spectrum:, all:)
+        raise ArgumentError, "plot #{name.inspect} takes no #{all ? 'all:' : 'spectrum:'} (ui.show :spectrum shows the mix's spectrum)" if spectrum || all
+        return nil if Session.context&.replaying?
+
+        live = Plot::TrackPlot.of(name, Session.current, samples: samples).wait
+        kept = !graphical && plotter.then { |p| p.respond_to?(:print) && p.print } && Plot::Plotter.sink&.call(live)
+        kept ? nil : plot_chart(live.current, graphical: graphical)
+      ensure
+        live&.close unless kept
+      end
+
       # Shows a Plot chart or figure through the plotter (or returns its
       # lines when the plotter's print is off).
       private def plot_chart(chart, graphical: false)
@@ -385,13 +397,28 @@ module MB
       # then the entirety of the file, tone, or data will be plotted in slices of
       # +samples+ samples.
       #
-      # A Curve is drawn over its x.
+      # A Curve is drawn over its x, and a tween (all of it, or once around if
+      # it loops) over the bars or seconds it counts from where it starts.
+      #
+      # A track's name shows its sound as it reaches the mix, and the path of a
+      # drawn curve or wave in it that curve as its knobs have it now.  In a tiled
+      # screen's plot pane both follow the track until the next plot:
+      #
+      #     plot :bass
+      #     plot :"bass/wave"
       #
       # With +spectrum+, plots each slice's spectrum in dB over frequency in
       # Hz (log, with note names, like Plot.spectrum; DC left out) at
       # +sample_rate+ (the tone's or node's rate, else 48 kHz).
       def plot(file_tone_data, samples: 960, offset: 0, all: false, graphical: false, spectrum: false, sample_rate: nil)
         return overlay(file_tone_data, samples: samples, graphical: graphical) if file_tone_data.is_a?(Curve)
+
+        if file_tone_data.is_a?(Sequence::Tween) && !spectrum && !all
+          xs, ys = overlay_arrays(file_tone_data.curve, samples)
+          return overlay([xs * file_tone_data.shown_scale, ys], title: file_tone_data.shown_title, graphical: graphical)
+        end
+
+        return plot_track(file_tone_data, samples: samples, graphical: graphical, spectrum: spectrum, all: all) if file_tone_data.is_a?(Symbol) || file_tone_data.is_a?(Integer)
 
         # FIXME: This function is hard to read
         sample_rate ||= file_tone_data.respond_to?(:sample_rate) && !file_tone_data.is_a?(Filter) ? file_tone_data.sample_rate : 48000

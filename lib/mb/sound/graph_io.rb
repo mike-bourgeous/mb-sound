@@ -100,7 +100,8 @@ module MB
       # 2026-12-01; the maintainer: "tween" as a word doesn't imply
       # looping): `tween` plays once by default, so looping tweens print
       # `loop: true`; older documents' tweens without `loop:` load with
-      # `loop: true`, as they played then (Loader#old_tween_arguments).
+      # `loop: true` (Loader#old_tween_arguments), which since tween-loop-1
+      # (2026-12-27) starts over at the last value, not a step later.
       # The same format raised the :hot mastering preset's softclipper 3 dB
       # (the maintainer, 2026-12-03); older documents' `:hot` without
       # `clip_limit:` load with `clip_limit: 0.db` (Loader#old_hot_arguments).

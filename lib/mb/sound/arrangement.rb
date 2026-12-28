@@ -202,6 +202,7 @@ module MB
         @checked_graph = nil # (PatchCheck: the graph #check_patch built last, for #unread_track_knobs)
         @build_knob_lock = Mutex.new
         @idle_graphs = {} # (PatchCheck#idle_graph: track name => [patch, clip, graph])
+        @bind_refusal = nil # (LiteralBinding)
         @idle_lock = Mutex.new
         @start_tracks = nil # (#start_tracks: a loaded set's `playing` line)
         @captures = nil # (Recording: name => clip)

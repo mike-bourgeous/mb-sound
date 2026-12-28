@@ -38,6 +38,8 @@ module MB
       # maintainer's `fadeout :bass`, then `fadein :bass`, which wasn't a
       # command): command => its opposite, both console commands listed in
       # help (the guard spec checks them as it checks PAIRS).
+      CANCEL = 'cancel 2 (a scheduled block, by its number: scheduled lists them), cancel (every one of them), or undo (the one just typed)'
+
       WORD_PAIRS = {
         fadeout: :fadein,
         stop: :resume,
@@ -62,6 +64,9 @@ module MB
                     ->(*) { STOP_REC_AUDIO }],
         rec: ['a MIDI rec ends by itself after its length, and undo takes one back before it lands',
               ->(*) { 'undo (a MIDI rec that has not landed; one that has ends by itself after its length), or stop_rec_audio (a recording of the master bus)' }],
+        # (his take of 2026-12-27: `every(1.beat) { ... }`, then `unschedule`
+        # and `unevery`)
+        **%i[every at_bar after].to_h { |w| [w, ['cancel takes blocks back, and undo the one typed last', ->(*) { CANCEL }]] },
       }.freeze
 
       # Words that start with un- or dis- and are no opposite of a
@@ -74,6 +79,7 @@ module MB
       OTHER_WORDS = {
         disconnect: LEFT_OUT[:connect][1],
         unconnect: LEFT_OUT[:connect][1],
+        unschedule: LEFT_OUT[:every][1],
         **%i[stop_rec stop_recording stop_audio stop_record end_rec end_recording rec_stop rec_off].to_h { |w| [w, LEFT_OUT[:rec_audio][1]] },
       }.freeze
 

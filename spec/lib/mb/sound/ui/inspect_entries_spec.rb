@@ -243,6 +243,21 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
     # (a time at zero steps its position, a ratio can't leave zero)
     expect(MB::Sound::UI::KnobTurns.turned(spec, 0.0, MB::Sound::UI::KnobTurns::STEP)).to be > 0
   end
+
+  # (his take of 2026-12-27: Right held on an acid's attack, "a 56 second
+  # attack"; an envelope's times may leave their range in code)
+  it 'stops at the ends of a time that code may set past them, and leaves one beyond an end where it is' do
+    turned = MB::Sound::UI::KnobTurns.method(:turned)
+    step = MB::Sound::UI::KnobTurns::STEP
+    spec = MB::Sound::GraphNode::Knob::Spec.new(name: :"x/env/attack", default: (0.0001..10.0).at(5.0), curve: :exp, clamp: false)
+    expect([spec.clamp?, spec.range.end]).to eq([false, 10])
+    up = down = 5.147
+    500.times { up = turned.(spec, up, step); down = turned.(spec, down, -step) }
+    expect([up, down]).to eq([10, spec.range.begin])
+    expect([spec.end?(up), spec.end?(9.9)]).to eq([true, false])
+    expect(turned.(spec, 12.0, step)).to eq(12)
+    expect(turned.(spec, 12.0, -step)).to be_between(11, 12)
+  end
 end
 
 # The entries sweep (live-params-1): every shipped instrument's entries

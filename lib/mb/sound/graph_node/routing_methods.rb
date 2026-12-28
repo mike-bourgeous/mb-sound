@@ -65,7 +65,7 @@ module MB
         # Example (bin/sound.rb):
         #     knob :flow, 1.0, range: 0.25..4
         #     clock :tide, 20.seconds, speed: :flow
-        #     bg :pad, 110.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 8.bars, loop: true).clocked(:tide))
+        #     bg :pad, 110.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 8.bars, loop: 16.bars).clocked(:tide))
         #     bg :rise, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 4.bars).clocked(3/2r))  # there in 4 bars of a tempo half as fast again
         def clocked(clock)
           unless is_a?(Sequence::Tween)
