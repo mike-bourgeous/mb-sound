@@ -344,7 +344,10 @@ module MB
           mine = GraphNode.graph(self, include_tees: true).reject { |n| n.equal?(self) }
           nodes = mine.select { |n| excl[n] }
 
-          reason = nil
+          # (something in the voice reads it at sizes of its own, e.g. an
+          # `.oversample` beside the dry sound: it would keep its place for one
+          # channel, and the others would miss what was rendered)
+          reason = 'read at other sizes than its Synth lane\'s' if @outputs.any? { |o| o.instance_variable_get(:@internal_tee)&.branches&.any?(&:sized_by) }
           # Nodes read directly (not through a Tee) by both sides would be
           # read once per buffer by the rest and not at all while asleep
           nodes.each do |n|

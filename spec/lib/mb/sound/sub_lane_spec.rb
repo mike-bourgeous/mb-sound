@@ -165,6 +165,17 @@ RSpec.describe(MB::Sound::GraphNode::SubLane, :aggregate_failures) do
     def sources = { input: @input }
   end
 
+  # (the right side missed the first block: 0.6 off in 2.0)
+  it 'gives both sides all of their frames where the voice reads it at other sizes too' do
+    d = Numo::SFloat.cast(Array.new(3000) { |i| Math.sin(i * 0.05) })
+    smp = m::Sample[[d, d * 0.5]].looped(1000...2900)
+    make = ->(keys, pan) { m::Sampler::Instrument.new(envelope: [0.002, 0.05, 0.6, 0.03]) { |i| i.region(smp, keys: keys, pan: pan) } }
+    inst = m::Sampler::Instrument.layered(make.(0..127, 0.3), make.(60..68, -0.3))
+    play = ->(size) { -> { riff.synth(voices: 2) { |v| s = inst.play(v) * 0.5; size ? s + s.with_buffer(size) : s + s } } }
+    ref, = render(play.(nil), [256], 24_000)
+    [300, 512].each { |size| expect_same(ref, render(play.(size), [256], 24_000)[0], "with_buffer(#{size})") }
+  end
+
   it 'stays awake if it reads lane nodes without a Tee, naming the reason' do
     inst = layered
     _, synth = render(-> {
