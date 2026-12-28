@@ -350,7 +350,9 @@ module MB
         glide jumps (`retrigger: 0`: it slides).  Each is a knob: `turn :"bass/env/retrigger", 1`.
         So a joined line on an envelope that decays to zero (sustain 0) is
         one note that dies away: give it some sustain, or `.legato(false)`
-        to strike every note.
+        to strike every note.  `synth(voices: 1, legato: false)` says it
+        for all of a voice's envelopes, and is one knob: `turn
+        :"bass/synth/legato", true` joins a house bass.
 
         `tween(values, step)` moves through keyframes
         once, with `step` between each two (not the whole length), and
@@ -1043,11 +1045,12 @@ module MB
         source; none: live `midi`), a pitch for one half note
         (`bass808(E1)`), a preset, and settings: `bass808(clip, :dirty_808,
         decay: 1.5)`.  Presets: :trap_808 (the default: a long ring,
-        slides, some fuzz under a lowpass), :dirty_808 (fuzz driven hard, a
-        bigger punch),
+        some fuzz under a lowpass), :dirty_808 (fuzz driven hard, a
+        bigger punch), which strike slid and joined notes as they glide,
         :jungle_808 (melodic jungle: a short fall, then a ring held as
         long as the note, a touch of drive), :clean_808 (a gentle fall,
-        then a held sine).  Settings (Params, so they are knobs on a
+        then a held sine), which only glide there.  `legato: true` or false
+        says it for any of them.  Settings (Params, so they are knobs on a
         track): decay, release, glide, punch (a share of the note's
         frequency: 0.45 is the 808 kick's pitch sigh, 1 an octave, 20 a
         zap; or an Interval: 12.st, 50.cents, 1.oct), sweep (how long that

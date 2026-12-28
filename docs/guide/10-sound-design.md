@@ -151,7 +151,9 @@ too.  That puts a click on each note, the knock some basses want.
 from zero at each: `v.hz.glide(60.ms).saw * v.amp_env(0.003, 0.4, 0.3, 0.05,
 retrigger: 1)`.  With a sustain of 0 instead of 0.3 a joined
 line is one note that dies away: `.legato(false)` on that envelope plucks
-every note.
+every note.  `c.synth(voices: 1, legato: false)` says it for all of them,
+as the library's house bass does, and is one knob:
+`turn :"bass/synth/legato", true`.
 
 Go far past 1 and each note is still held when the next ones start.
 Give that to an arpeggiator, and the line plays its own chords:

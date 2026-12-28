@@ -24,9 +24,33 @@ RSpec.describe('library sounds in a joined line', :aggregate_failures) do
 
   it 'strikes every note where the sound says so, and only there' do
     strikes.each { |n| expect(envelopes(n).map(&:goes_on?).uniq).to eq([false]), n.to_s }
-    %i[acid bleep sync_lead hoover fretless_bass bamboo_flute foghorn].each { |n| expect(envelopes(n).map(&:goes_on?).uniq).to eq([true]), n.to_s }
-    expect(envelopes(:roller).map(&:goes_on?)).to contain_exactly(true, false) # (the sub, and its tick)
+    # (roller: the sub and its tick)
+    %i[acid roller bleep sync_lead hoover fretless_bass bamboo_flute foghorn].each { |n| expect(envelopes(n).map(&:goes_on?).uniq).to eq([true]), n.to_s }
     %i[house_bass pulse_bass].each { |n| expect((levels(n, 1) - levels(n, 0.99)).abs.max).to be < 1, n.to_s }
+  end
+
+  # (the maintainer, 2026-12-27, of the house bass: "I assume that I'll have a
+  # knob somewhere I can turn to change envelope retriggering behavior")
+  it 'has one knob for all envelopes where it strikes, on its AMP page, that a set keeps' do
+    session = -> { MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800, channels: 2, raise_errors: true) }
+    level = ->(s) { x = Numo::DFloat.cast(SpecBuffers.join(Array.new(120) { s.process_buffer[0].dup }))[-48_000..]; 10 * Math.log10((x**2).mean) }
+    within = ->(s, code) { MB::Sound::Session.with_context(session: s) { MB::Sound.module_eval(code) } }
+    %i[house_bass pulse_bass].each do |n|
+      a = session.call
+      within.(a, "track :b, seq(C2, C2, G2, C2).n8.legato(1).loop, L.inst.#{n}; bg :b")
+      struck = level.(a)
+      within.(a, 'turn :"b/synth/legato", true')
+      expect(level.(a)).to be < struck - 3, n.to_s
+      table = MB::Sound::UI::Inspect::Gatherer.new.call(a, { track: :b }).slots
+      expect(table.pages[:amp].flat_map(&:slots).compact.map(&:name)).to include(:"b/synth/legato")
+
+      text = MB::Sound::GraphIO.dump(a.arrangement, name: 'set')
+      b = session.call
+      within.(b, 'nil').then { MB::Sound::Session.with_context(session: b) { MB::Sound::GraphIO.load(text, session: b); MB::Sound.bg(:b) } }
+      expect(level.(b)).to be < struck - 3, n.to_s
+    ensure
+      [a, b].compact.each(&:close)
+    end
   end
 
   it 'goes on where it says nothing, held by its sustain' do

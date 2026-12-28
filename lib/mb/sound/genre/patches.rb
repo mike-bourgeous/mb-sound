@@ -135,12 +135,13 @@ module MB
         # 240` is genre-fixes' bass.  Mono.
         def house_bass(source, cutoff: 200, env: 2.5, resonance: 0.3, body: 0.7, decay: 1.n8.dotted, sustain: 0.25,
                        filter_decay: 0.12, filter_sustain: 0.08, level: 1.0)
-          out = MB::Sound.synth(source, voices: 1) { |v|
-            # the filter opens env octaves on each note, joined to the last
-            # or not, and falls back
-            fenv = v.env(0.001, filter_decay, filter_sustain, 0.04, gm: false).legato(false)
+          # legato: false strikes a note joined to the last one too
+          # (`synth/legato`, one knob for both envelopes)
+          out = MB::Sound.synth(source, voices: 1, legato: false) { |v|
+            # the filter opens env octaves on each note and falls back
+            fenv = v.env(0.001, filter_decay, filter_sustain, 0.04, gm: false)
             # the level, a little louder for harder notes
-            amp = v.env(0.002, decay, sustain, 0.04, gm: false).legato(false) * (v.velocity * 0.4 + 0.6)
+            amp = v.env(0.002, decay, sustain, 0.04, gm: false) * (v.velocity * 0.4 + 0.6)
             saw = v.hz.saw.lp4(2 ** (fenv * env) * cutoff, resonance: resonance)
             tone = body == 0 ? saw : saw + v.hz.sine * body
             (tone * amp).softclip(0.7, 0.97)
@@ -194,7 +195,7 @@ module MB
         end
 
         # A techno roller: a short sub sine (lowpassed at +cutoff+ Hz, one
-        # voice) with a tick of filtered noise on every note (a bandpass
+        # voice) with a tick of filtered noise on every struck note (a bandpass
         # +tone+ times the note's frequency; +noise+ its level), and only
         # the part above 250 Hz (the tick and the sub's attack) in a small
         # room (+room+ wet), so the roll reads as a rhythm above the kick
@@ -203,10 +204,10 @@ module MB
         # noise and/or reverb, clashes with 808 kick").  Stereo.
         def roller(source, cutoff: 120, noise: 1.0, tone: 24, room: 0.35, level: 1.0)
           dry = MB::Sound.synth(source, voices: 1) { |v|
-            # the low end, and a tick of noise on every note, joined or not,
-            # so small speakers hear the rhythm
+            # the low end, and a tick of noise on every struck note, so small
+            # speakers hear the rhythm
             sub = (v.hz.sine * v.env(0.002, 0.14, 0.5, 0.04, gm: false)).filter(:lowpass, cutoff: cutoff, quality: 0.7)
-            tick = MB::Sound.noise.filter(:bandpass, cutoff: v.freq * tone, quality: 1.4) * v.env(0.001, 0.05, 0, 0.03, gm: false).legato(false)
+            tick = MB::Sound.noise.filter(:bandpass, cutoff: v.freq * tone, quality: 1.4) * v.env(0.001, 0.05, 0, 0.03, gm: false)
             sub + tick * noise
           } * level
           # only what is above 250 Hz goes to the room: the sub stays dry

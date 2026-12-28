@@ -304,6 +304,7 @@ module MB
         raise ArgumentError, 'Pass a block that builds the graph of one voice from |v, index|' unless block
 
         @part_legato = MIDI::Touching.legato(legato, 'Synth')
+        @says_legato = !legato.nil?
         @part_retrigger = nil
         if retrigger.is_a?(Numeric) && retrigger.real? && retrigger.between?(0, 1)
           @part_retrigger = retrigger.to_f
@@ -974,6 +975,19 @@ module MB
         return yield unless shared&.active?
 
         shared.window(offset, count, &block)
+      end
+
+      # True for a mono synth whose code says how its parts take a joined note
+      # (+legato:+), whatever it was turned to since.
+      def says_legato? = @says_legato && @allocator.mono?
+
+      # Its settings, with the one for how all its envelopes take a joined note
+      # where the code says it (`synth(voices: 1, legato: false)`): one knob on
+      # the pages for a sound with a word of its own.
+      def param_info
+        return super unless says_legato?
+        k = cell_of(:legato)
+        k&.name ? super.merge(legato: GraphNode::Traversable.describe_param(k)).freeze : super
       end
 
       private
