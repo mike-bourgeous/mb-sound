@@ -166,7 +166,12 @@ module MB
             reached.each_key.group_by(&:owner_tee).each { |tee, branches|
               tee.port(branches, rate, mode: mode, container: container) unless inside[tee] || tee.sample_rate.to_f == rate.to_f
             }
-            inside.each_key { |tee| tee.container = container } if container
+            # (the other channels of a node too, also one that nothing has read yet:
+            # its first reader set the node's rate, and that of what is in here)
+            inside.keys.each { |tee|
+              tee.container = container
+              ChannelFrames.of(tee.sources[:input])&.tees&.each { |t| t.container = container }
+            } if container
             Internal.with_local(:mb_sound_port_bring, true) { nodes.each { |n| n.sample_rate = rate } }
           end
 

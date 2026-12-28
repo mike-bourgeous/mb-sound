@@ -591,8 +591,7 @@ module MB
           i = list.index { |b| b.equal?(old) }
           list[i] = new if i
           Plan.changed(self)
-          @branch_version += 1
-          Tee.branch_changes += 1
+          branches_changed
         end
 
         # For internal use by Branch#move_to: +b+ reads elsewhere.
@@ -689,8 +688,7 @@ module MB
           branch.frame = @frame || 0
 
           @branch_index += 1
-          @branch_version += 1
-          Tee.branch_changes += 1
+          branches_changed
 
           @branches << branch
           start_with_others(branch)
@@ -737,8 +735,7 @@ module MB
             @branches << branch
             start_with_others(branch)
           end
-          @branch_version += 1
-          Tee.branch_changes += 1
+          branches_changed
           Plan.changed(self, structure: :branch)
           Plan.changed(@source, structure: :branch)
           Plan.changed(@original_source, structure: :branch) unless @original_source.equal?(@source)
@@ -794,6 +791,33 @@ module MB
           data
         end
 
+        # Every reader of the source: this Tee's branches, and for one channel of a
+        # node those of its others too, which the node makes together: what keeps
+        # one in step has to keep them all (Session::Strip#asleep_reads,
+        # Synth#boundary).
+        def readers = ChannelFrames.of(@source)&.branches || @branches
+
+        # Calls the block with this Tee, and with those of the other channels (see
+        # #readers).
+        def with_channels
+          yield self
+          ChannelFrames.of(@source)&.outputs&.each { |o|
+            t = o.instance_variable_get(:@internal_tee)
+            yield t unless t.nil? || t.equal?(self)
+          }
+        end
+
+        private def branches_changed
+          @branch_version += 1
+          Tee.branch_changes += 1
+          ChannelFrames.of(@source)&.readers_changed(self)
+        end
+
+        # For internal use by ChannelFrames#readers_changed.
+        def channel_readers_changed
+          @branch_version += 1
+        end
+
         # For internal use by Branch#sized_by=.
         def sizes_changed
           @sizes_version = nil
@@ -803,8 +827,7 @@ module MB
         # For internal use by Branch#destroy.
         def remove_branch(b)
           @branches.delete(b)
-          @branch_version += 1
-          Tee.branch_changes += 1
+          branches_changed
           Plan.changed(self)
           Plan.changed(@source)
           @source.branch.destroy if @branches.empty? && @source.is_a?(Port)
@@ -814,8 +837,7 @@ module MB
         # so nothing is kept for it here (it stays in the graph).
         def let_go(b)
           @branches.delete(b)
-          @branch_version += 1
-          Tee.branch_changes += 1
+          branches_changed
           Plan.changed(self)
           Plan.changed(@source)
         end
@@ -899,6 +921,21 @@ module MB
         # non-overflowed reader with the least left to read (all readers
         # share one write position).
         def catch_up(branch)
+          skipped = catch_up_branch(branch)
+          extra = catch_up_channel(branch)
+          skipped && skipped + extra
+        end
+
+        # The same for a channel of a node whose others are read: moves +branch+ to
+        # where those are, returning the frames skipped.
+        private def catch_up_channel(branch)
+          extra = ChannelFrames.of(@source)&.behind(@source, unread(branch)) || 0
+          # (read, so that this Tee's other readers get them still)
+          internal_sample(branch, extra) if extra > 0
+          extra
+        end
+
+        private def catch_up_branch(branch)
           return 0 if @branches.length <= 1
 
           if @buffered
@@ -963,6 +1000,7 @@ module MB
             end
           end
           resume_lockstep
+          list.each { |b| catch_up_channel(b) } if ChannelFrames.of(@source)
         end
 
         # See Branch#unread.  (A Tee's only branch reads from the source

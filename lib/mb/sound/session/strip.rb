@@ -380,7 +380,7 @@ module MB
           # `x * 0.1 + lfo * 0.1` while another played `x` left its own
           # `lfo` branch unread, and unmuting it after a second raised
           # BranchBufferOverflow
-          qualifies = ->(n) { !other.(n) && n.owner_tee.branches.any? { |b| !b.equal?(n) && (other.(b) || cables.key?(b)) } }
+          qualifies = ->(n) { !other.(n) && n.owner_tee.readers.any? { |b| !b.equal?(n) && (other.(b) || cables.key?(b)) } }
           followed = cache && cache[5].equal?(cables) && followed_asleep_reads(cache, input, structure)
           if followed
             branches, watch, tees, gone = followed
@@ -617,7 +617,7 @@ module MB
           count = ->(id, n, by) {
             c = (counts[id] || 0) + by
             c > 0 ? counts[id] = c : counts.delete(id)
-            tees[n.owner_tee] = true if n.is_a?(GraphNode::Tee::Branch)
+            n.owner_tee.with_channels { |t| tees[t] = true } if n.is_a?(GraphNode::Tee::Branch)
           }
           entries&.each do |e|
             e[4].each { |n| count.(n.__id__, n, 1) }
@@ -758,7 +758,7 @@ module MB
             mine = members.key?(input)
             other = ->(n) { id = n.__id__; (counts[id] || 0) - (mine && own_set[id] ? 1 : 0) > 0 }
             shared = own.select { |n|
-              n.is_a?(GraphNode::Tee::Branch) && n.reader && !other.(n) && n.owner_tee.branches.any? { |b| !b.equal?(n) && (other.(b) || cables.key?(b)) }
+              n.is_a?(GraphNode::Tee::Branch) && n.reader && !other.(n) && n.owner_tee.readers.any? { |b| !b.equal?(n) && (other.(b) || cables.key?(b)) }
             }
             upstream = {}
             shared.each { |n| n.graph(include_tees: true).each { |u| upstream[u.__id__] = true unless u.equal?(n) } }
@@ -935,7 +935,7 @@ module MB
           branches = mine.values.reject { |n| played.(n.__id__) }
           tees = branches.map(&:owner_tee).uniq(&:__id__)
           watch = GraphNode::BranchWatch.new(tees) # (before reading their branches)
-          read = tees.to_h { |t| [t.__id__, t.branches.any? { |b| cables.key?(b) || played.(b.__id__) }] }
+          read = tees.to_h { |t| [t.__id__, t.readers.any? { |b| cables.key?(b) || played.(b.__id__) }] }
           [watch, starting, branches.select { |n| read[n.owner_tee.__id__] }]
         end
 

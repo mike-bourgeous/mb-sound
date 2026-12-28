@@ -522,7 +522,7 @@ module MB
           set = @set
           built = @built
           shared = @tee_branches.select { |n|
-            n.owner_tee.branches.any? { |b| !set[b.__id__] && !(built && built[b]) }
+            n.owner_tee.readers.any? { |b| !set[b.__id__] && !(built && built[b]) }
           }
           upstream = {}
           shared.each { |n| n.graph(include_tees: true).each { |u| upstream[u.__id__] = true unless u.equal?(n) } }

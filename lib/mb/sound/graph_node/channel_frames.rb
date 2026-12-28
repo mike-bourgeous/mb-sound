@@ -11,8 +11,8 @@ module MB
       # The node makes a piece of all its channels at a time.  While they take turns,
       # each is given its buffer of that piece as it is.  When one asks again before
       # the others have theirs, what those lack is kept for them (in a CircularBuffer
-      # for each, made then), and read from there until they have been level for a
-      # while.
+      # for each, made then).  They read from there as long as something above them
+      # reads at sizes of its own, and until they have been level for a while.
       #
       #     @outputs = [Output.new(self, 0), Output.new(self, 1)]
       #     @channel_frames = ChannelFrames.new(@outputs)
@@ -23,7 +23,7 @@ module MB
       #     end
       class ChannelFrames
         # What is kept for a channel at most.  For one that falls further behind
-        # nothing is kept, until it is read again.
+        # only the latest piece is kept, until it is read again.
         KEEP = 48_000
 
         # The same for one that nothing reads, as far as is known: enough for what a
@@ -32,8 +32,9 @@ module MB
         ROOM = 4096
 
         # The reads in turn after which the channels are given the node's own buffers
-        # again.  (Those are good until its next piece but one: a reader may hold one
-        # while another channel is asked twice.)
+        # again, if nothing reads at sizes of its own.  (A node may use a buffer
+        # again for its next piece, while a reader still holds it if another channel
+        # was asked twice.)
         LEVEL = 64
 
         # The place of a piece once the node has ended.
@@ -54,7 +55,7 @@ module MB
           @asked = 0
           @kept = [] # (a CircularBuffer each, once needed)
           @read = [] # (who has been read)
-          @lost = [] # (who nothing is kept for)
+          @lost = [] # (who only the latest piece is kept for)
           @apart = false # (true while they read from what is kept)
           @level = 0
           outputs.each { |o| add(o) }
@@ -77,7 +78,8 @@ module MB
         def take(index, count, &)
           @read[index] = true
           found(index) if @lost[index]
-          return take_kept(index, count, &) if @apart
+          return take_kept(index, count, &) if @apart && count > 0
+          return Numo::SFloat[] if count == 0
 
           if @piece.nil? || @taken[index]
             return part(index, count, &) unless @piece.nil? || turn_over?
@@ -120,23 +122,52 @@ module MB
         def join(output)
           return if @piece.nil? && !@apart
 
-          index = @outputs.index { |o| o.equal?(output) }
-          lag = nil
-          @outputs.each_with_index { |o, i|
-            next if i == index || (branches = readers(i)).nil?
-
-            n = waiting(i) + branches.map(&:lag).min
-            lag = n if lag.nil? || n < lag
-          }
-          @lost[index] = false
-          return if lag.nil? || waiting(index) == lag
+          extra = behind(output, 0)
+          return if extra == 0
 
           part_ways unless @apart
-          have = waiting(index)
-          have > lag ? @kept[index].discard(have - lag) : keep(index, Numo::SFloat.zeros(lag - have))
+          b = @kept[index_of(output)]
+          b.discard(MB::M.min(extra, b.length)) if b
+        end
+
+        # How many frames a reader of +output+ that has +unread+ of them in its Tee
+        # is behind the furthest reader of another channel.  Between blocks, for
+        # one whose graph rests or waits to start (Tee#catch_up): what plays has
+        # read what it needs then.
+        def behind(output, unread)
+          return 0 if @piece.nil? && !@apart
+
+          index = index_of(output)
+          @lost[index] = false # (it isn't left behind, but looked after)
+          lead = nil
+          i = -1
+          while (i += 1) < @outputs.length
+            next if i == index || (list = readers(i)).nil?
+
+            made = waiting(i)
+            list.each { |b| lead = made + b.lag if lead.nil? || made + b.lag < lead }
+          end
+          lead.nil? ? 0 : MB::M.max(waiting(index) + unread - lead, 0)
+        end
+
+        # The Tee of each channel, made if nothing has read it yet.
+        def tees = @outputs.map { |o| o.instance_variable_get(:@internal_tee) || o.instance_variable_set(:@internal_tee, Tee.new(o, 0)) }
+
+        # Every Tee branch that reads a channel.
+        def branches = @outputs.flat_map { |o| o.instance_variable_get(:@internal_tee)&.branches || [] }
+
+        # A channel's Tee gained or lost a reader: the others' count it too, since
+        # who keeps in step with whom depends on it (BranchWatch).
+        def readers_changed(tee)
+          @outputs.each { |o|
+            t = o.instance_variable_get(:@internal_tee)
+            t.channel_readers_changed unless t.nil? || t.equal?(tee)
+          }
         end
 
         private
+
+        def index_of(output) = @outputs.index { |o| o.equal?(output) }
 
         def piece_of(made) = made.nil? || made == :ended ? ENDED : made
 
@@ -147,6 +178,16 @@ module MB
             return false unless @taken[i] || @lost[i] || @piece[i].nil?
           end
           true
+        end
+
+        # The channels are level: they take turns again, unless they may part any
+        # time (Tee::Branch#sized_by).
+        def take_turns
+          @level = 0
+          return if @outputs.any? { |o| o.instance_variable_get(:@internal_tee)&.branches&.any?(&:sized_by) }
+
+          @apart = false
+          @kept.each_with_index { |b, i| b.discard(b.length) if b && @lost[i] }
         end
 
         # What the channels haven't had is kept for them, and what comes too.
@@ -177,7 +218,7 @@ module MB
           end
           have = b ? MB::M.min(b.length, count) : 0
           data = have > 0 ? b.read(have) : nil
-          @apart = false if (@level += 1) > LEVEL && !kept?
+          take_turns if (@level += 1) > LEVEL && !kept?
           data
         end
 
@@ -197,25 +238,25 @@ module MB
           list unless list.nil? || list.empty?
         end
 
-        # True if something is kept for a channel.
+        # True if something is kept for a channel that is read.
         def kept?
           i = -1
           while (i += 1) < @kept.length
             b = @kept[i]
-            return true if b && b.length > 0
+            return true if b && b.length > 0 && !@lost[i]
           end
           false
         end
 
         def keep(index, data)
-          return if data.nil? || data.empty? || @lost[index]
+          return if data.nil? || data.empty?
 
           b = @kept[index]
           have = b ? b.length : 0
-          if have > 0 && have + data.length > (@read[index] || readers(index) ? KEEP : ROOM)
+          if have > 0 && (@lost[index] || have + data.length > (@read[index] || readers(index) ? KEEP : ROOM))
+            b.buffer_size > ROOM && !@lost[index] ? b = @kept[index] = nil : b.discard(have)
             @lost[index] = true
-            @kept[index] = nil
-            return
+            have = 0
           end
           if b.nil?
             b = @kept[index] = CircularBuffer.new(buffer_size: MB::M.max(ROOM, data.length * 2))

@@ -113,7 +113,7 @@ RSpec.describe(MB::Sound::GraphNode::ChannelFrames, :aggregate_failures) do
     40.times { l.sample(100) }
     expect(n.frames.waiting(4)).to eq(4000)
     200.times { l.sample(100) }
-    expect(n.frames.instance_variable_get(:@kept)[4..]).to all(be_nil)
+    expect(n.frames.instance_variable_get(:@kept)[4..].map(&:buffer_size)).to all(be <= described_class::ROOM)
     expect(l.sample(100)).to equal(n.instance_variable_get(:@bufs)[3])
   end
 

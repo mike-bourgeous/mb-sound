@@ -1393,11 +1393,11 @@ module MB
         return true if n.ear # (it keeps its place in the block as it is read)
 
         set = voice.node_ids
-        return true if n.owner_tee.branches.any? { |b| !set[b.__id__] && !unread_branch?(b) }
+        return true if n.owner_tee.readers.any? { |b| !set[b.__id__] && !unread_branch?(b) }
 
         # (inside an `.oversample` around the synth: through its port)
         port = n.owner_tee.sources[:input]
-        port.is_a?(GraphNode::Port) && port.branch.owner_tee.branches.length > 1
+        port.is_a?(GraphNode::Port) && port.branch.owner_tee.readers.length > 1
       end
 
       # True if Tee branch +b+ was made while building the lanes and is in
@@ -1900,7 +1900,7 @@ module MB
           when Sequence::TempoNode
             restart_tempo(n) unless shared_node?(n)
           when GraphNode::Tee::Branch
-            (shared[n.owner_tee] ||= []) << n if n.owner_tee.branches.length > 1 && read_elsewhere?(voice, n)
+            (shared[n.owner_tee] ||= []) << n if n.owner_tee.readers.length > 1 && read_elsewhere?(voice, n)
           end
         end
         voice.parts.each { |p| p.lane_skipped(frames) }

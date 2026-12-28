@@ -15,6 +15,8 @@ module ChannelFramesSweep
     sizes: [[[[0, 100], [1, 256], [0, 300], [1, 144]], [100, 156, 144]]] * 4,
     # (the first side's buffer is still held as the others go on by as much)
     held: [[[[0, 128], [1, 256], [0, 128]], [128, 128]]] * 5,
+    # (the same once they have long been in turn)
+    held_in_turn: [*[[[[0, 16], [1, 16]], [16]]] * 70, [[[0, 128], [1, 256], [0, 128]], [128, 128]]],
   }.freeze
 
   # The classes whose channels have a place of their own, and how.
