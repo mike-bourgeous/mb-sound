@@ -110,7 +110,6 @@ module MB
           @ended_at += by if @ended_at
           at = ->(v) { v.nil? || v.infinite? ? v : ((v / from.to_r + by) * to.to_r).to_f.round(3) }
           @strike_times = @strike_times.transform_values(&at) if @strike_times
-          @due = at.(@due)&.round if @due
           @later = at.(@later)&.round if @later
           self
         end

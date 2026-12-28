@@ -72,7 +72,7 @@ module MB::Sound
     accent_decay: Notes::ACID_ENV_ACCENT_DECAY, gain: ACID_GAIN
   )
     pitch = n.hz.glide(glide)
-    osc = (wave.to_sym == :square ? pitch.square : pitch.saw).retrigger
+    osc = wave.to_sym == :square ? pitch.square : pitch.saw
 
     acc = n.accent
     meg = n.acid_env(decay: decay, accent_decay: accent_decay, curve: env_curve).retrigger
@@ -109,7 +109,7 @@ module MB::Sound
 
     # VEG: a gate-cut decay to half (slides and joined notes keep it going;
     # the start of a 303's 3.5 s fall to nothing); accents add level.  Every
-    # other note starts from zero, the wave too
+    # other note starts from zero
     veg = n.env(0.002, 0.671, 0.5, 0.008, sensitivity: 1.0..1.0, curve: [0, 5.75, 0], gm: false).retrigger
     amp = veg * (acc * (accent * 0.45) + sw * (accent * 0.14) + 0.55)
 

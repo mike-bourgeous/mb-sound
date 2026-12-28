@@ -13,9 +13,19 @@ RSpec.describe('library sounds in a joined line', :aggregate_failures) do
     10 * Numo::NMath.log10((x.reshape(seconds * 4, 12_000)**2).mean(1) + 1e-12)
   end
 
+  # Every envelope of the one voice of a sound's graph.
+  def envelopes(name)
+    clip = MB::Sound.seq(MB::Sound::C2).n8.loop
+    nodes = MB::Sound.channels(MB::Sound::L.inst.public_send(name).call(clip)).to_a.flat_map(&:graph).uniq
+    nodes.grep(MB::Sound::Notes::NoteEnvelope).select { |e| e.notes.mono_voice? }
+  end
+
   strikes = %i[house_bass pulse_bass stab dnb_boom ambient_gong ambient_rainstick]
 
-  it 'strikes every note where the sound says so' do
+  it 'strikes every note where the sound says so, and only there' do
+    strikes.each { |n| expect(envelopes(n).map(&:goes_on?).uniq).to eq([false]), n.to_s }
+    %i[acid bleep sync_lead hoover fretless_bass bamboo_flute foghorn].each { |n| expect(envelopes(n).map(&:goes_on?).uniq).to eq([true]), n.to_s }
+    expect(envelopes(:roller).map(&:goes_on?)).to contain_exactly(true, false) # (the sub, and its tick)
     %i[house_bass pulse_bass].each { |n| expect((levels(n, 1) - levels(n, 0.99)).abs.max).to be < 1, n.to_s }
   end
 
@@ -42,17 +52,12 @@ RSpec.describe('library sounds in a joined line', :aggregate_failures) do
   it 'dies away in none that says nothing, but the 808s' do
     shipped = Dir["#{MB::Sound::GraphIO.library_presets_dir}/{*,*/*}.mbg.rb"].select { |f| File.read(f).match?(/^(synth|\(synth|voice = synth).*voices: 1\b/) }
     names = shipped.map { |f| File.basename(f, '.mbg.rb').to_sym } + %i[acid house_bass roller stab]
+    names = (names + strikes) & MB::Sound::L.inst.names.map(&:to_sym)
     expect(names.length).to be > 25
-    names &= MB::Sound::L.inst.names.map(&:to_sym)
     dying = names.select { |n|
-      clip = MB::Sound.seq(MB::Sound::C2).n8.loop
-      nodes = MB::Sound.channels(MB::Sound::L.inst.public_send(n).call(clip)).to_a.flat_map(&:graph).uniq
-      envs = nodes.grep(MB::Sound::Notes::NoteEnvelope)
-      envs.map(&:notes).uniq.select(&:mono_voice?).any? { |v|
-        v.volume_envelopes.all? { |e| e.struck_seconds.finite? && e.legato_mode.nil? } && v.volume_envelopes.any?
-      }
+      volumes = envelopes(n).map(&:notes).uniq.flat_map(&:volume_envelopes)
+      volumes.any? && volumes.all? { |e| e.struck_seconds.finite? && e.legato_mode.nil? }
     }
     expect(dying).to eq([])
-    expect(strikes - MB::Sound::L.inst.names.map(&:to_sym)).to eq([])
   end
 end

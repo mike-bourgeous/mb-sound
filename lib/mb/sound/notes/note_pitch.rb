@@ -14,18 +14,19 @@ module MB
         include MeetSettings
         include Unsaid
 
-        option :retrigger, [false, true], role: :shape, tier: :note, place: { nil => nil }, description: 'The wave starts over at a struck note while the last still sounds, once the volume is at zero (an envelope with retrigger 1)',
+        option :retrigger, [false, true], role: :shape, tier: :note, place: { nil => nil }, description: 'The wave starts over at a struck note while the last still sounds, at once (a click, where the volume is up); false: it runs on',
           read: -> { own_trigger&.retrigger }, write: ->(v) { @key_trigger.retrigger = v }
         option :legato, [false, true], role: :shape, tier: :note, place: { nil => nil }, description: 'The wave runs on through a legato note; false: as at a struck one',
           read: -> { (t = own_trigger) && unsaid(:legato, t.legato, t.goes_on?) }, write: ->(v) { @key_trigger.legato = said(:legato, v) }
 
         # Has the wave start over also at a note struck while the last still
-        # sounds, on the sample where the volume is at zero: heard with a
-        # volume envelope that starts from zero (`v.amp_env(...).retrigger`),
-        # as a 303 played hard.  Without it the wave runs on there.  In a
-        # polyphonic Synth every wave starts at every note.  Returns self.
+        # sounds, on the note's own sample, whatever the volume does: every
+        # note has the same start, with the click of the step.  With
+        # `.legato(false)` too, at joined notes as well.  Without it the wave
+        # runs on there, and starts over only from silence.  In a polyphonic
+        # Synth every wave starts at every note.  Returns self.
         #
-        #     v.hz.saw.retrigger * v.amp_env(0.003, 0.4, 0, 0.05).retrigger
+        #     v.hz.sine.retrigger * v.amp_env(0.001, 0.2, 0.3, 0.05)   # a bass that knocks
         def retrigger(on = true)
           raise ArgumentError, "A wave's retrigger is true or false (got #{on.inspect}); an envelope's is an amount" unless on == true || on == false
           own_trigger&.retrigger = on

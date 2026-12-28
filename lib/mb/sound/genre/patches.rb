@@ -162,7 +162,9 @@ module MB
         def acid(source, cutoff: 300, reso: 0.6, env_mod: 3.0, glide: 0.06, drive: 1.5, gain: 3.0)
           old = Library::Former.old?
           out = MB::Sound.synth(source, voices: 1) { |v|
-            pitch = v.hz.glide(glide) # slides (~A2) and joined notes glide
+            # slides (~A2) and joined notes glide; the wave runs on through every
+            # note (a `.retrigger` on it adds a click to each)
+            pitch = v.hz.glide(glide)
             acc = v.accent # 1 on accented notes (!A2)
             meg = v.acid_env.retrigger # opens the filter, from zero on each note, faster on accents
             # accents in a row push the filter higher each time
@@ -183,7 +185,7 @@ module MB
             # 2026-12-24).  The sweep falls through a long or slid accent,
             # and the ring with it.
             ring = old ? reso : (v.gate.smooth(2.ms) - 1 - acc * (1 - sweep) * 0.13).around(reso, 60.db)
-            (pitch.saw.retrigger.diode(cut, resonance: ring, drive: drive, **(old ? { drive_mode: :input } : {})) * amp * gain).filter(:highpass, cutoff: 35, quality: 0.7).softclip(0.6, 0.95)
+            (pitch.saw.diode(cut, resonance: ring, drive: drive, **(old ? { drive_mode: :input } : {})) * amp * gain).filter(:highpass, cutoff: 35, quality: 0.7).softclip(0.6, 0.95)
           }
           leveled(:acid, out, old: old)
         end

@@ -139,13 +139,13 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
     # master-ai 90c57a108 (format 37), before the drive moved, acid's
     # resonance opened with the note, and the wave voices were tuned again:
     # every track line (and the knob line with it) plays them for good.  (Its
-    # notes joined, as they were then; acid's levels are legato-1's, whose
-    # every note starts from zero.)
+    # notes joined, as they were then; acid's levels are today's, where a
+    # joined note goes on: older files play by the rule there is.)
     def self.old_levels = {
       ['L.inst.acid', nil] =>
-        [[-13.16, -45.29], [-11.25, -41.72], [-9.88, -39.36], [-24.71, -54.79], [-15.17, -43.08], [-13.12, -43.53]],
+        [[-13.16, -45.29], [-12.24, -45.29], [-11.8, -45.33], [-26.53, -60.36], [-15.31, -44.2], [-13.19, -43.88]],
       ['L.inst.acid', 'knob :"lead/diode/resonance", (0.0..1.0).at(0.85), written: 0.6'] =>
-        [[-13.34, -42.86], [-11.41, -39.85], [-10.05, -37.79], [-24.89, -53.59], [-15.36, -40.86], [-13.27, -40.88]],
+        [[-13.34, -42.86], [-12.37, -42.74], [-11.89, -42.45], [-26.6, -59.2], [-15.49, -41.62], [-13.32, -41.21]],
       ['L.inst.square_bass', nil] =>
         [[-9.45, -42.6], [-7.81, -40.93], [-8.57, -45.3], [-15.0, -54.28], [-12.25, -41.28], [-9.61, -45.34]],
       ['L.inst.square_bass', 'knob :"lead/lp4/drive", (0.0..16.0).at(6.0), written: 2.5'] =>

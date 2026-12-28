@@ -375,9 +375,9 @@ module MB
 
       # The key sync trigger (a Notes::KeyTrigger, which has the rules):
       # where a wave starts over.  In a mono voice that is at a note that
-      # comes to silence; a wave whose volume goes on runs on, since a step
-      # in it is a click.  With +retrigger: true+ also at a note struck while
-      # the last still sounds, once the volume is at zero.  In a voice of a
+      # comes to silence; a wave whose volume goes on runs on.  With
+      # +retrigger: true+ also at a note struck while the last still sounds,
+      # at once, click and all.  In a voice of a
       # polyphonic Synth it is at every note, but those that add energy to a
       # voice that still rings (Envelope +retrigger: :add+; e.g. Synth's
       # +retrigger: :add+, :ring, :string).
@@ -1035,7 +1035,7 @@ module MB
         tone = tempo ? rate.lfo : KeyedLfo.new(frequency: rate, sample_rate: @sample_rate).lfo
         # (a voice of its own for each note: it starts at every one, also where
         # the wave runs on, #key_trigger)
-        restart = -> { !mono_voice? ? trigger : own_key_trigger(retrigger: retrigger.nil? ? true : retrigger, legato: legato, wait: false) }
+        restart = -> { !mono_voice? ? trigger : own_key_trigger(retrigger: retrigger.nil? ? true : retrigger, legato: legato, wave: false) }
         tone = case wave
                when :sine then tone
                when :noise then tone.asquare

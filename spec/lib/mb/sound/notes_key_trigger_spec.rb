@@ -48,16 +48,15 @@ RSpec.describe(MB::Sound::Notes::KeyTrigger, :check_shared) do
     end
   end
 
-  it 'starts over there with retrigger, once the volume is at zero' do
-    full = (MB::Sound::Envelope::CHOKE_TIME * 48000).round
-    { 1 => [0, restrike + full, fresh], 0.5 => [0, fresh], 0 => [0, fresh] }.each do |from, wanted|
+  # (the maintainer: "clicks may be desired in some sounds")
+  it 'starts over there with retrigger, on the note, whatever the volume does' do
+    [1, 0.5, 0].each do |from|
       v = notes_for(*events)
       env = v.amp_env(0.001, 1, 0.5, 0.05).retrigger(from)
       tone = v.hz.sine.retrigger
       out = Array.new(100) { [env.sample(480).dup, tone.own_trigger.sample(480).dup] }.transpose.map { |l| SpecBuffers.join(l) }
       at = out[1].to_a.each_index.select { |i| out[1][i] > 0 }
-      expect(at).to eq(wanted), from.inspect
-      expect(out[0][restrike + full]).to be < 0.02 if from == 1
+      expect(at).to eq([0, restrike, fresh]), from.inspect
     end
   end
 
@@ -67,7 +66,7 @@ RSpec.describe(MB::Sound::Notes::KeyTrigger, :check_shared) do
     v = notes_for(*held)
     v.amp_env(0.001, 1, 0.5, 0.05).legato(false).retrigger
     expect(at.(v.hz.sine.retrigger)).to eq([0])
-    expect(at.(v.hz.sine.retrigger.legato(false))).to eq([0, 9600 + (MB::Sound::Envelope::CHOKE_TIME * 48000).round])
+    expect(at.(v.hz.sine.retrigger.legato(false))).to eq([0, 9600])
   end
 
   it 'gives the same samples whether the envelope or the tone is sampled first, and at other buffer sizes' do

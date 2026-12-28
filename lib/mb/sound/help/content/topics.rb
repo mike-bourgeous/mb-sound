@@ -344,8 +344,8 @@ module MB
         (`legato: false` on a part: there it is struck too).  At a struck
         one an envelope starts from where it is, lower the slower its
         attack (`retrigger:` from 0, where it is, to 1, zero), a wave
-        starts over only from silence (`.saw.retrigger`: also where its
-        volume starts from zero), an LFO on the keys (`v.lfo(5)`) starts
+        starts over only from silence (`.saw.retrigger`: at every one, with
+        the click of it), an LFO on the keys (`v.lfo(5)`) starts
         over at every one (`retrigger: false`: only from silence), and a
         glide jumps (`retrigger: 0`: it slides).  Each is a knob: `turn :"bass/env/retrigger", 1`.
         So a joined line on an envelope that decays to zero (sustain 0) is

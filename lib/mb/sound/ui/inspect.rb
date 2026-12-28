@@ -1315,8 +1315,8 @@ module MB
             r = value.(n, :release)
             # (one that starts below where it is falls first, so its tail moves
             # the next note: Notes::Strikes)
-            # (or a wave waits for it to be silent, where the voice's volume
-            # doesn't say it is one: Notes#volume_envelopes)
+            # (or a wave starts over where it is silent, where the voice's
+            # volume doesn't say it is one: Notes#volume_envelopes)
             falls = obj.is_a?(Notes::NoteEnvelope) && (obj.strike_depth > 0 || obj.notes.volume_envelopes.include?(obj))
             if a && r && a <= MASKING_RELEASE && !falls
               out[:release] = "heard only within the amp env's #{Panes.fmt(a * 1000)} ms release (it ends the note first)".freeze
@@ -1344,8 +1344,7 @@ module MB
 
         # { :legato or :retrigger => why +clip+ doesn't make it heard } of part
         # +obj+ (Notes::MeetSettings), row +n+: no note is legato; none is
-        # struck while the last still sounds; or a wave would start over where
-        # its volume isn't at zero.
+        # struck while the last still sounds.
         def meet_unheard(n, obj, clip, knobs)
           return {} unless clip && obj.is_a?(Notes::MeetSettings)
           names = %i[legato retrigger].select { |x| n.params.values.key?(x) }
@@ -1365,8 +1364,6 @@ module MB
           volumes = obj.is_a?(Notes::NoteEnvelope) ? [obj] : obj.own_trigger&.notes&.volume_envelopes || []
           if volumes.any? && !struck_sounding?(clip, volumes.map { |e| e.release_seconds }.max)
             out[:retrigger] = 'every note here comes to silence, where it starts anew anyway'
-          elsif obj.is_a?(Notes::KeyedTone) && volumes.any? { |e| e.strike_depth < 1 }
-            out[:retrigger] = "heard where its volume starts from zero (the amp env's retrigger at 1): elsewhere the wave runs on, or it would click"
           end
           out
         end

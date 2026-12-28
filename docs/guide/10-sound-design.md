@@ -145,10 +145,11 @@ turn :"bass/glide/retrigger", 0 # now it slides to every note, gap or not
 
 Each part says for itself what it does.  `retrigger:` is for struck
 notes: an envelope starts from where it is (0) or from zero (1), a glide
-slides (0) or jumps (1), and `.saw.retrigger` starts the wave over too.
+slides (0) or jumps (1), and `.saw.retrigger` starts the wave over
+too.  That puts a click on each note, the knock some basses want.
 `legato: false` has a part treat joined notes as struck.  An acid line is
-all of it from zero: `v.hz.glide(60.ms).saw.retrigger * v.amp_env(0.003,
-0.4, 0.3, 0.05, retrigger: 1)`.  With a sustain of 0 instead of 0.3 a joined
+from zero at each: `v.hz.glide(60.ms).saw * v.amp_env(0.003, 0.4, 0.3, 0.05,
+retrigger: 1)`.  With a sustain of 0 instead of 0.3 a joined
 line is one note that dies away: `.legato(false)` on that envelope plucks
 every note.
 

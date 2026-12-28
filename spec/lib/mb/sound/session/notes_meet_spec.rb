@@ -103,18 +103,19 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
   end
 
   # (a wave that starts over under a volume that goes on steps by up to its
-  # whole height)
-  it 'never steps: not a struck wave under a volume that goes on, nor one from zero' do
+  # whole height: a click, for a sound that asks for it)
+  it 'steps at a struck note with a wave that says retrigger, and at no other' do
     step = ->(x) { (x[12_001 - 200..12_600] - x[12_000 - 200..12_599]).abs.max }
     wave = ->(v) { v.hz.transpose(-12).sine }
     own = 2 * Math::PI * 131 / 48_000 # (a sine of the higher note)
-    joins.each_value do |clip|
+    joins.each do |how, clip|
       c = clip.(MB::Sound)
+      clicks = %i[gap].include?(how)
       [nil, 0, 0.5, 1].each do |from|
         [false, true].each do |again|
           x = samples(c) { |v| (again ? wave.(v).retrigger : wave.(v)) * v.amp_env(0.003, 0.4, 0.7, 0.05, gm: false).retrigger(from) }
           # (the choke's 3 ms and the 3 ms attack are the fastest things there)
-          expect(step.(x)).to be < own + 0.035, "#{c.to_ruby} retrigger #{from.inspect}, wave #{again}"
+          expect(step.(x)).to (again && clicks ? be > own + 0.1 : be < own + 0.035), "#{c.to_ruby} retrigger #{from.inspect}, wave #{again}"
         end
       end
     end

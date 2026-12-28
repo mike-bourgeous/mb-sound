@@ -31,7 +31,7 @@ module MB
       #
       # It is worked out from the notes and the envelope's times alone, so
       # whoever asks gets the same answer: the envelope's own inputs
-      # (EnvelopeInputs), and the waves that wait for the volume to be at zero
+      # (EnvelopeInputs), and the waves that start over where the volume is at zero
       # (KeyTrigger), whichever is computed first in a block and whatever its
       # size.  Places are samples of the stream's time at the reader's rate,
       # kept in a Hash that is the asking node's own (its state, which goes
