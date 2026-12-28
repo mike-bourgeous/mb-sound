@@ -24,7 +24,7 @@ module MB
       class Step
         # The steps since formats FIRST, oldest first.
         LIST = [
-          Step.new(graph: 53, library: 11, reader: 'c938cc136', about: 'the words for how notes meet', change: LegatoStep.method(:call)),
+          Step.new(graph: 53, library: 11, reader: '34b84576e', about: 'the words for how notes meet', change: LegatoStep.method(:call)),
         ].freeze
 
         # The formats that LAST_READER converts every older one to.

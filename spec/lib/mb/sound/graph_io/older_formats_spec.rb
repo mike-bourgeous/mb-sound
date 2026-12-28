@@ -91,6 +91,23 @@ RSpec.describe('files of older formats', :aggregate_failures) do
     end
   end
 
+  it 'copies the sounds of a bundle, and never over another sound of that name' do
+    bundle = File.dirname(tmp_path('b/x.mbg/x.mbg.rb'))
+    doc = File.join(bundle, 'x.mbg.rb')
+    FileUtils.mkdir_p(File.join(bundle, 'assets'))
+    File.write(doc, "graph #{io::FORMAT}, name: \"x\"\n\n220.hz.sine.at(0.1)\n")
+    File.binwrite(File.join(bundle, 'assets/a.flac'), 'mine')
+    to = File.dirname(tmp_path('bto/x'))
+    run = ->(dir) { Open3.capture2e(File.join(root, 'bin/convert_saved.rb'), '--seconds', '0', '--to', dir, doc, chdir: root) }
+    expect(run.(to)[0]).to include('as it is written now')
+    expect([File.read(File.join(to, 'x.mbg.rb')), File.binread(File.join(to, 'assets/a.flac'))]).to eq([File.read(doc), 'mine'])
+    expect(run.(bundle)[0]).to include('as it is written now') # (its own folder: nothing to do)
+    File.binwrite(File.join(to, 'assets/a.flac'), 'another')
+    out, status = run.(to)
+    expect([status.success?, out]).to match([false, /NOT WRITTEN: \S+a\.flac is there and is another sound/])
+    expect([File.binread(File.join(to, 'assets/a.flac')), File.binread(File.join(bundle, 'assets/a.flac'))]).to eq(%w[another mine])
+  end
+
   it 'names a file so that the line runs as it is, spaces and all' do
     expect(io.too_old('is graph format 9', '/tmp/Application Support/a.mbg.rb')).to include('--to DIR /tmp/Application\\ Support/a.mbg.rb writes')
   end

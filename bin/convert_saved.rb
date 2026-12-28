@@ -72,10 +72,15 @@ MB::Sound.script(
   converter.new(seconds: p.seconds, apart: p.apart).convert(files.keys).each do |r|
     target = p.in_place ? r.path : File.join(p.to, files[r.path])
     text = r.converted || (File.read(r.path) if p.to)
+    # (a bundle's sounds go with it: { file => where })
+    assets = p.to && File.dirname(r.path).end_with?('.mbg') ? File.join(File.dirname(r.path), 'assets') : nil
+    sounds = assets ? Dir.glob('**/*', base: assets).select { |f| File.file?(File.join(assets, f)) }.to_h { |f| [File.join(assets, f), File.join(File.dirname(target), 'assets', f)] } : {}
+    other = sounds.find { |from, to| File.exist?(to) && !FileUtils.identical?(from, to) }&.last
     how = if r.problem then "NOT CONVERTED: #{r.problem}"
           elsif p.to && text && File.exist?(target) && File.read(target) != text
             # (the file itself, where --to is its own folder, or a newer one)
             "NOT WRITTEN: #{target} is there and says something else (give --to another folder, or move it away)"
+          elsif other then "NOT WRITTEN: #{other} is there and is another sound (give --to another folder, or move it away)"
           elsif !r.changed? then 'as it is written now'
           elsif r.apart && r.apart > p.apart then "NOT WRITTEN: #{r.apart.round(1)} dB apart (--apart #{r.apart.ceil} writes it)"
           elsif r.apart.nil? then 'converted, not compared'
@@ -85,10 +90,11 @@ MB::Sound.script(
     puts "#{r.path} (#{r.kind} #{r.format}): #{how}"
     next if how.start_with?('NOT')
 
-    if p.to
-      FileUtils.mkdir_p(File.dirname(target))
-      assets = File.join(File.dirname(r.path), 'assets')
-      FileUtils.cp_r(assets, File.dirname(target)) if File.dirname(r.path).end_with?('.mbg') && File.directory?(assets)
+    FileUtils.mkdir_p(File.dirname(target)) if p.to
+    sounds.each do |from, to|
+      next if File.exist?(to)
+      FileUtils.mkdir_p(File.dirname(to))
+      FileUtils.cp(from, to)
     end
     MB::Sound::Internal.replace_file(target, text) if text
   end
