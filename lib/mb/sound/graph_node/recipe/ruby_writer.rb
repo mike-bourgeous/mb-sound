@@ -1817,11 +1817,15 @@ module MB
             return block.graph_io_source if block.respond_to?(:graph_io_source)
 
             file, line = block.source_location
-            return nil unless file && File.file?(file)
-
             require 'prism'
-            @parsed ||= {}
-            tree = (@parsed[file] ||= Prism.parse_file(file).value)
+            # (one typed at the console: the lines Pry ran, numbered as it does)
+            if file == '(pry)' && defined?(::Pry) && ::Pry.respond_to?(:line_buffer)
+              tree = Prism.parse(::Pry.line_buffer.drop(1).join).value
+            else
+              return nil unless file && File.file?(file)
+              @parsed ||= {}
+              tree = (@parsed[file] ||= Prism.parse_file(file).value)
+            end
             found = []
             walk = ->(node, parent) {
               return if node.nil?

@@ -344,6 +344,7 @@ module MB
             when Numeric
               raise ArgumentError, "Gesture times are 0 or more (got #{t})" unless t.real? && t >= 0
               t.to_r * bar_length / per_sample.to_r
+            when Length::Before then raise ArgumentError, "A turn can't jump, so it takes no #{t.inspect}; a tween can: turn :cut, tween(0 => 200, #{t.inspect} => 5000, #{RubyValue.text(t.length)} => 200)"
             else
               raise ArgumentError, "Gesture times are note lengths (1.n8), Lengths (480.samples, 250.ms), or bars (got #{t.inspect})"
             end

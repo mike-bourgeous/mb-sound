@@ -549,4 +549,12 @@ RSpec.describe(MB::Sound::GraphNode::Recipe, :aggregate_failures) do
       end
     end
   end
+
+  # (a library sound's code pasted at the console, L.inst.felt_piano's
+  # `aease(->(t) { ... })`: the set with it couldn't be saved)
+  it 'finds the code of a lambda typed at the console' do
+    line = 'shaped = 1.hz.lfo.aease(->(t) { t * t })'
+    stub_const('Pry', Class.new { define_singleton_method(:line_buffer) { ['', "x = 1\n", "#{line}\n"] } })
+    expect(MB::Sound.module_eval(line, '(pry)', 2).to_ruby).to include('->(t) { t * t }')
+  end
 end

@@ -95,6 +95,12 @@ Without `bar`, the times count from where the sound starts: `tween(0 =>
 with the song: when the tempo changes on the way, it still arrives on its
 bar.
 
+For a jump on the way, say where it arrives just before a place and what it
+goes on from there: `tween(0 => 200.hz, 4.bars.before => 5000.hz, 4.bars =>
+200.hz, 8.bars => 900.hz)` climbs for four bars and drops on the downbeat.
+`loop: 10.bars` after them takes two more to come back to 200, and starts
+over.
+
 Now from the command line:
 
 ```sh

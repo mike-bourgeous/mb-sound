@@ -357,10 +357,11 @@ module GraphSweep
       }],
       # Values with times, from the start and on the timeline (Sequence::TweenKeys)
       ['tween in seconds, on a clock, and drawn', ->(c) {
-        c.sig * c.s.tween([0.0, 1.0, 0.25], 0.01.seconds, curve: :linear) + c.sig * c.s.tween([0.0, 0.5], 1.n64, loop: true).clocked(5/4r) + c.sig * c.s.tween(MB::Sound::Curve[0 => 0.1, 0.02 => 0.5])
+        c.sig * c.s.tween([0.0, 1.0, 0.25], 0.01.seconds, curve: :linear) + c.sig * c.s.tween([0.0, 0.5], 1.n64, loop: 2.n64).clocked(5/4r) + c.sig * c.s.tween(MB::Sound::Curve[0 => 0.1, 0.02 => 0.5])
       }],
       ['tween with times and bar numbers', ->(c) {
-        c.sig * c.s.tween(0 => 0.0, 1.n64 => 1.0, 3.n64 => 0.25) + c.sig * c.s.tween(c.s.bar(1.02) => 0.0, c.s.bar(1.05) => 0.5)
+        c.sig * c.s.tween(0 => 0.0, 1.n64 => 1.0, 3.n64 => 0.25) + c.sig * c.s.tween(c.s.bar(1.02) => 0.0, c.s.bar(1.05) => 0.5) +
+          c.sig * c.s.tween(0 => 0.1, 1.n64.before => 0.8, 1.n64 => [0.3, :fast], 2.n64 => 0.5, loop: 3.n64)
       }],
       # A curve per step (Glide curve lists, Chase#index; tween-curves-1)
       ['tween with a curve per step', ->(c) {
@@ -1029,8 +1030,8 @@ module GraphSweep
       # a tween as a machine voice's knob and inside a named hit's block
       ['drums kit builder with console commands', ->(c) {
         c.s.kit(c.s.grid(32, kick: 'x.x.', snare: '.x.x')) {
-          tr909 :snare, snare: { tone: tween([0.2, 0.9], 1.n32, loop: true) }
-          voice(:kick) { |h| h.body(tween([60.0, 45.0], 1.n32, loop: true), decay: 0.1) + h.click }
+          tr909 :snare, snare: { tone: tween([0.2, 0.9], 1.n32, loop: 2.n32) }
+          voice(:kick) { |h| h.body(tween([60.0, 45.0], 1.n32, loop: 2.n32), decay: 0.1) + h.click }
         }
       }],
       # Live kit knobs (kit-live-1): voice settings given as knobs that move

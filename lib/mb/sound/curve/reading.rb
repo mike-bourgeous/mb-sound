@@ -6,7 +6,7 @@ module MB
       #
       # | Word | plain x | x with units | past the ends |
       # |---|---|---|---|
-      # | `tween(curve)` | bars | bars, note lengths, seconds | holds; with `loop:` goes round |
+      # | `tween(curve)` | bars | bars, note lengths, seconds | holds; with `loop:` goes round, by a length back to its first value |
       # | `curve.lfo` | seconds | the same | goes round |
       # | `curve.lfo(1.bar)` | a cycle, 0 to 1 | - | goes round |
       # | `pitch.wavetable(curve)` | a cycle, 0 to 1 | - | goes round |

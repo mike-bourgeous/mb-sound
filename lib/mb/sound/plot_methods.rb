@@ -397,7 +397,8 @@ module MB
       # then the entirety of the file, tone, or data will be plotted in slices of
       # +samples+ samples.
       #
-      # A Curve is drawn over its x.
+      # A Curve is drawn over its x, and a tween (all of it, or once around if
+      # it loops) over the bars or seconds it counts from where it starts.
       #
       # A track's name shows its sound as it reaches the mix, and the path of a
       # drawn curve or wave in it that curve as its knobs have it now.  In a tiled
@@ -411,6 +412,11 @@ module MB
       # +sample_rate+ (the tone's or node's rate, else 48 kHz).
       def plot(file_tone_data, samples: 960, offset: 0, all: false, graphical: false, spectrum: false, sample_rate: nil)
         return overlay(file_tone_data, samples: samples, graphical: graphical) if file_tone_data.is_a?(Curve)
+
+        if file_tone_data.is_a?(Sequence::Tween) && !spectrum && !all
+          xs, ys = overlay_arrays(file_tone_data.curve, samples)
+          return overlay([xs * file_tone_data.shown_scale, ys], title: file_tone_data.shown_title, graphical: graphical)
+        end
 
         return plot_track(file_tone_data, samples: samples, graphical: graphical, spectrum: spectrum, all: all) if file_tone_data.is_a?(Symbol) || file_tone_data.is_a?(Integer)
 

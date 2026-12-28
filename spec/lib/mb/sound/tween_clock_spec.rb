@@ -76,7 +76,7 @@ RSpec.describe 'Tweens that keep time' do
 
     {
       'tween([0.0, 0.8, 0.2, 0.5], [1.bar, 3.beats, 2.bars], curve: :linear)' => [[0, 0.0], [1, 0.8], [1.75, 0.2], [3.75, 0.5]],
-      'tween([0.0, 0.8], 1.5.bars, curve: [:linear], loop: true)' => (0..8).map { |i| [i * 1.5, i.even? ? 0.0 : 0.8] },
+      'tween([0.0, 0.8], 1.5.bars, curve: [:linear], loop: 3.bars)' => (0..8).map { |i| [i * 1.5, i.even? ? 0.0 : 0.8] },
       'seq(0.0, 0.8, 0.2, 0.6).n2.loop.tween(curve: :linear)' => (0..24).map { |i| [i * 0.5, [0.0, 0.8, 0.2, 0.6][i % 4]] },
       'tween([0.0, 0.8, 0.2], 2.bars, time: 1.bar, curve: :linear)' => [[0, 0.0], [1, 0.8], [2, 0.8], [3, 0.2]],
       'tween(0 => 0.1, 1 => 0.7, 14.beats => 0.3, curve: :linear)' => [[0, 0.1], [1, 0.7], [3.5, 0.3]],
@@ -134,7 +134,7 @@ RSpec.describe 'Tweens that keep time' do
         at = s.transport.position.to_f
         expect(s.process_buffer[0][0]).to be_within(2e-4).of(MB::M.clamp((at - from) * scale, 0, 0.8))
       }
-      [rise, 'tween([0.0, 0.8], 8.bars, curve: :linear, loop: true)'].each do |form|
+      [rise, 'tween([0.0, 0.8], 8.bars, curve: :linear, loop: 16.bars)'].each do |form|
         s = session
         run(s, "bg :song, 0.constant, on: :now; bus(:fx) { |b| b * 0 + #{form} }; bg :x, 0.001.constant, on: :now, fade: 0, to: :fx")
         60.times { s.process_buffer }
@@ -161,7 +161,7 @@ RSpec.describe 'Tweens that keep time' do
 
     # (it read from the buffer's start: 229 frames early; session fuzz 991055)
     woken = ->(form) { "bus(:fx) { |b| b * (#{form}) }; [[2.1025, 2.3], [4.5525, 5.2]].each { |a, b| at_bar(a) { bg :x, 1.constant, on: :now, fade: 0, to: :fx }; at_bar(b) { stop :x, on: :now, fade: 0 } }" }
-    looping = 'tween([0.0, 0.8], 8.bars, curve: :linear, loop: true)'
+    looping = 'tween([0.0, 0.8], 8.bars, curve: :linear, loop: 16.bars)'
     {
       'a bus chain that wakes' => woken.(rise),
       'a bus chain that wakes, looping' => woken.(looping),
@@ -284,7 +284,7 @@ RSpec.describe 'Tweens that keep time' do
         'tween([0.0, 0.8, 0.3], 2.seconds, curve: :linear)' => [[0, 0.0], [2, 0.8], [4, 0.3]],
         'tween(0 => 0.0, 1500.ms => 0.8, 4.seconds => 0.3, curve: :linear)' => [[0, 0.0], [1.5, 0.8], [4, 0.3]],
         'tween([0.0, 0.8], over: 4.seconds, curve: :linear)' => [[0, 0.0], [4, 0.8]],
-        'tween([0.0, 0.8], 1.25.seconds, curve: :linear, loop: true)' => (0..8).map { |i| [i * 1.25, i.even? ? 0.0 : 0.8] },
+        'tween([0.0, 0.8], 1.25.seconds, curve: :linear, loop: 2.5.seconds)' => (0..8).map { |i| [i * 1.25, i.even? ? 0.0 : 0.8] },
       }.each do |form, points|
         code = 'at_bar(1.3) { tempo 77 }; at_bar(1.6) { accel 200, over: 1 }'
         outs = [800, 367].map { |size|
@@ -298,7 +298,7 @@ RSpec.describe 'Tweens that keep time' do
 
     # (what is typed while each plays, at a buffer's edge)
     moves = [[60_000, nil], [30_000, 'tempo 60'], [20_000, 'seek 7'], [20_000, 'seek 1.3'], [20_000, 'pause'], [20_000, 'seek 2; unpause'], [30_000, 'bpm 170'], [30_000, 'seek 2; accel 190, over: 1'], [30_000, 'rewind']]
-    loop2 = 'tween([0.0, 0.8], 1.5.seconds, curve: :linear, loop: true)'
+    loop2 = 'tween([0.0, 0.8], 1.5.seconds, curve: :linear, loop: 3.seconds)'
     {
       'as it is' => ['bg :x, tween([0.0, 0.8, 0.3], 3.seconds, curve: :linear), on: :now, fade: 0', [[0, 0.0], [3, 0.8], [6, 0.3]]],
       'looping' => ["bg :x, #{loop2}, on: :now, fade: 0", (0..5).map { |i| [i * 1.5, i.even? ? 0.0 : 0.8] }],
@@ -326,7 +326,7 @@ RSpec.describe 'Tweens that keep time' do
         "#{form}.clocked(2/1r)" => [[[0, 0.0], [2, 0.8]], BARS],
         "#{form}.clocked(5.seconds)" => [[[0, 0.0], [5, 0.8]], SECONDS],
         "#{form}.clocked(:tide)" => [[[0, 0.0], [5, 0.8]], SECONDS],
-        "#{form.sub(')', ', loop: true)')}.clocked(4.seconds)" => [loop4, SECONDS],
+        "#{form.sub(')', ', loop: 8.bars)')}.clocked(4.seconds)" => [loop4, SECONDS],
         'seq(0.0, 0.8).n1.loop.clocked(4.seconds).tween(curve: :linear)' => [loop4, SECONDS],
         'seq(0.0, 0.8).n1.loop.tween(curve: :linear).clocked(4.seconds)' => [loop4, SECONDS],
         "#{form}, clock: 2/1r" => [[[0, 0.0], [2, 0.8]], BARS],
@@ -357,7 +357,7 @@ RSpec.describe 'Tweens that keep time' do
       run(s, 'seek 7')
       59.times { s.process_buffer }
       expect(s.process_buffer[0][-1]).to be_within(1e-4).of(0.2)
-      run(s, 'bg :y, tween([0.0, 0.8], 1.bar, curve: :linear, loop: true).clocked(4.seconds) - tween([0.0, 0.8], 1.bar, curve: :linear, loop: true).clocked(4.seconds), on: :now, fade: 0; stop :x, on: :now, fade: 0')
+      run(s, 'bg :y, tween([0.0, 0.8], 1.bar, curve: :linear, loop: 2.bars).clocked(4.seconds) - tween([0.0, 0.8], 1.bar, curve: :linear, loop: 2.bars).clocked(4.seconds), on: :now, fade: 0; stop :x, on: :now, fade: 0')
       expect(Array.new(200) { s.process_buffer[0].abs.max }.max).to eq(0)
     end
 
@@ -365,7 +365,7 @@ RSpec.describe 'Tweens that keep time' do
       s = session
       run(s, 'clock :tide, 20.seconds')
       dump = ->(node) { MB::Sound::Session.with_context(session: s) { io.dump(node, name: 'tw') } }
-      ['tween([0, 1], 8.bars).clocked(:tide)', 'tween([300.hz, 3000.hz], 8.bars, loop: true).clocked(5/4r)', 'tween([0, 1], 8.bars).clocked(19.7.seconds)', 'tween([0, 1], 8.bars).clocked(140.bpm)'].each do |code|
+      ['tween([0, 1], 8.bars).clocked(:tide)', 'tween([300.hz, 3000.hz], 8.bars, loop: 16.bars).clocked(5/4r)', 'tween([0, 1], 8.bars).clocked(19.7.seconds)', 'tween([0, 1], 8.bars).clocked(140.bpm)'].each do |code|
         t = MB::Sound.module_eval(code)
         expect(t.to_ruby).to eq(code)
         doc = dump.(110.hz.saw * t)

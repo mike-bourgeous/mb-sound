@@ -42,6 +42,36 @@ RSpec.describe('MB::Sound::Curve[x => value]', :aggregate_failures) do
     expect([c.(1), c.value(1.0, side: :left), c.(1.5)]).to eq([5, 1, 5.5])
   end
 
+  # (Length#before, tween-loop-1: his idea, 2026-12-27)
+  it 'takes a jump in lengths as two points, just before a place and there' do
+    ruby = ->(code) { MB::Sound.module_eval(code, __FILE__, __LINE__) }
+    two = ruby.('Curve[0 => 0, 4.bars => [0.3, :fast], 4.bars.before => 1, 8.bars => 0]')
+    one = ruby.('Curve[0 => 0, 4.bars => [1, 0.3, :fast], 8.bars => 0]')
+    expect(two.rows).to eq(one.rows)
+    expect(two.points).to eq(one.points)
+    x = Numo::DFloat.linspace(-1, 9, 1001)
+    expect(two.map(x)).to eq(one.map(x))
+    # (typed in any order, printed left to right, through .fit too)
+    expect(two.to_ruby).to eq('Curve[0 => 0, 4.bars.before => 1, 4.bars => [0.3, :fast], 8.bars => 0]')
+    expect(two.fit.to_ruby).to eq("#{two.to_ruby}.fit")
+    expect(ruby.(two.to_ruby)).to eq(two)
+    expect(two.fit.closed.map(x)).to eq(one.fit.closed.map(x))
+    expect([two.at(4.bars.before), two.at(4.bars), two.at(12.bars.before, round: true)]).to eq([1, 0.3, 1])
+    # (16 beats are the same place; alone it is a point)
+    expect(ruby.('Curve[0 => 0, 16.beats.before => 1, 4.bars => 0.3]').rows[1]).to eq([4.0, 1.0, 0.3])
+    expect(ruby.('Curve[0 => 0, 4.seconds.before => [1, :hold], 6.seconds => 0]').rows).to eq(ruby.('Curve[0 => 0, 4.seconds => [1, :hold], 6.seconds => 0]').rows)
+    {
+      'Curve[0 => 0, 4.bars.before => [1, 2], 4.bars => 0]' => /one value, .* 4\.bars => 2/,
+      'Curve[0 => 0, 4.bars.before => [1, :fast], 4.bars => 0]' => /give it to the point there: 4\.bars => \[0, :fast\]/,
+      'Curve[0 => 0, 4.bars.before => 1, 4.bars => [0.5, 0]]' => /Two values arrive at 4\.bars/,
+      'Curve[0 => 0, 1.second.before => 1, 1000.ms.before => 2.0, 1000.0.ms.before => 3]' => /Two values just before the same place/,
+      'Curve[0 => 0, 4.bars.before => 1, 2.seconds => 0]' => /one kind/,
+      '0.bars.before' => /over 0/,
+      '-1.bars.before' => /over 0/,
+      '0.5.hz.lfo.seconds.before' => /fixed length/,
+    }.each { |code, message| expect { ruby.(code) }.to raise_error(ArgumentError, message), code }
+  end
+
   it 'takes one shape for every stretch, or in a point one for the way from it' do
     all = curve[0 => 0, 2 => 1, 4 => 0, curve: :slow]
     expect([all.(1), all.(3)]).to eq([0.25, 0.75])
@@ -222,6 +252,18 @@ RSpec.describe('MB::Sound::Curve[x => value]', :aggregate_failures) do
       expect(input(-0.5, 0.5).aease(curve[-1 => 0, 1 => 1], symmetric: true, in: -1..1).sample(2).to_a).to eq([-0.5, 0.5])
       expect { 1.constant.lp4(1.constant.ease(curve[0 => 0.oct, 1 => 2.oct])) }.to raise_error(ArgumentError, /octaves/)
     end
+  end
+
+  it 'is what `plot` shows of a tween, once around, in bars or seconds' do
+    MB::Sound.bpm(120)
+    drawn = []
+    allow(MB::Sound).to receive(:plot_chart) { |chart, **| drawn << chart }
+    MB::Sound.module_eval('meter 3, 4; plot tween([200.hz, 4000.hz], 1.bar, loop: 1.5.bars); plot tween(0 => 0, 2.seconds => 1)')
+    expect(drawn.map(&:title)).to eq(['tween smoothstep (bars, over again at 1.5)', 'tween smoothstep (seconds)'])
+    expect(drawn[0].marks[0].x.max).to be_within(1e-6).of(1.5)
+    expect(drawn[1].marks[0].x.max).to be_within(1e-6).of(2)
+  ensure
+    MB::Sound.module_eval('meter 4, 4')
   end
 
   it 'plots over its own x' do
