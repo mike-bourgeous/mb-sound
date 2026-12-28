@@ -200,9 +200,10 @@ module MB
 
         # Starts a player's fade out at session frame +frame+, from its
         # level there, at the speed of a full fade over +bars+ (so a player
-        # still fading in fades out sooner).
+        # still fading in fades out sooner; but one that a rebuild took over
+        # from takes as long as the crossfade in, or there'd be a dip).
         def start_fade_out(p, frame, bars, rate)
-          p.ramp = Ramp.after(p.ramp, p.gain, 0.0, frame, fade_length(bars, rate), paced: true)
+          p.ramp = Ramp.after(p.ramp, p.gain, 0.0, frame, fade_length(bars, rate), paced: !p.handed)
           p.fading_out = true
         end
 
@@ -229,6 +230,13 @@ module MB
         # Returns per-frame gains for a player's fade (see #ramp_levels).
         def fade_ramp(p, frame, frames)
           ramp_levels(p, :gain, :ramp, frame, frames)
+        end
+
+        # Returns per-frame gains for a player's crossfade in (its +swap+).
+        def swap_ramp(p, frame, frames)
+          levels = p.swap.levels(frame, frames)
+          p.swap = nil if p.swap.done?(frame + frames)
+          levels
         end
       end
     end
