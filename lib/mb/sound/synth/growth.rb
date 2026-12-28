@@ -504,16 +504,14 @@ module MB
 
         # The plans, branches, and followers of voices +gone+.
         def let_go(gone)
-          Plan.changes_as(:branch) {
-            gone.each do |voice|
-              if (plan = voice.plan)
-                plan.uninstall
-                plan.batch = nil
-              end
-              rest_graph(voice).each { |n| n.destroy if n.is_a?(GraphNode::Tee::Branch) && n.reader && read_elsewhere?(voice, n) && !voice.outside?(n) }
-              voice.close_ports
+          gone.each do |voice|
+            if (plan = voice.plan)
+              plan.uninstall
+              plan.batch = nil
             end
-          }
+            rest_graph(voice).each { |n| n.destroy if n.is_a?(GraphNode::Tee::Branch) && n.reader && read_elsewhere?(voice, n) && !voice.outside?(n) }
+            voice.close_ports
+          end
           # (what follows a cable on a node that all voices read goes on with the others)
           shared = gone.flat_map { |v| v.followers.to_a }.select { |n| @voice_list.any? { |v| v.node_ids.key?(n.__id__) } }
           @voice_list[0].followers = [*@voice_list[0].followers, *shared].uniq(&:__id__) unless shared.empty?

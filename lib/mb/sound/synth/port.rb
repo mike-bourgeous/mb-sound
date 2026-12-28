@@ -372,9 +372,6 @@ module MB
           @boundary_cache = nil
         end
 
-        # True if a plan may hold its nodes already.
-        def planned? = true
-
         # Its nodes are played no more.
         def close_ports = @ports.each { |p| p.inlet.ports.delete(p) }
 
@@ -455,9 +452,7 @@ module MB
           crossings.each { |v, list|
             next if list.empty?
 
-            # (no plan has this voice yet: to those that play, what it reads has other
-            # readers, and nothing of theirs changed)
-            v.planned? ? cross(v, list, coming) : Plan.changes_as(:branch) { cross(v, list, coming) }
+            cross(v, list, coming)
             graphs[v] = with_ports(graphs[v], list) || GraphNode.graphs(v.outputs, itself: false).uniq
           }
           return [] if coming.nil?

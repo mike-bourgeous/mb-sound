@@ -297,6 +297,21 @@ module MB
           nil
         end
 
+        # Called by Plan.reader_moved: +branch+ doesn't read at +tee+ any more.
+        # +kind+: how a block of Plan.changes_as announces its changes, or nil.
+        def reader_moved(branch, tee, kind)
+          readers = @regions&.select { |r| r.reads_handle?(branch) } || EMPTY_LIST
+          return if readers.empty? && !@region_of&.key?(tee.sources[:input])
+
+          case kind
+          when :follow then input_followed(tee)
+          when :inputs
+            note_change(tee)
+            readers.each { |r| @held[r] = true }
+          else note_change(nil)
+          end
+        end
+
         # Called by Plan.changed with +structure: :branch+: Tee +node+ (or
         # the Tee's source +node+) gained a reader, a new branch.  Where no
         # region here computes +node+ (it is read at the boundary: a

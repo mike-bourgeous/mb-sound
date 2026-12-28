@@ -284,6 +284,21 @@ module MB
           nil
         end
 
+        # Called by a Tee when its reader +branch+ stops reading at +tee+: it is
+        # gone, or reads elsewhere from now on (a Port took its place).  That
+        # matters to a plan that reads this very branch, or computes what +tee+
+        # splits; to all others on +tee+ nothing changed, however many they are
+        # (`$l` with a voice of each track on it).  In a block of .changes_as
+        # that plan is told as the block says.  A new reader is another matter
+        # (+structure: :branch+).
+        def reader_moved(branch, tee)
+          GraphNode.structure_changed(branch, only: true)
+          list = watch[branch] or return
+          kind = Thread.current[:mb_sound_plan_change_kind]
+          list.keys.each { |inst| inst.reader_moved(branch, tee, kind) }
+          nil
+        end
+
         # Runs the block, announcing the structural changes it makes
         # (Plan.changed with +structure: true+) as +kind+ changes instead,
         # once per node after it, with +node+'s (if given).  For a change
@@ -300,8 +315,6 @@ module MB
         #   until the plans stop reading them (Tee.keeping_destroyed), so
         #   the programs keep running fused while the worker rebuilds
         #   (Installation#input_followed);
-        # - +:branch+: the block only destroyed branches no plan reads any
-        #   more (Installation#branch_added).
         # New readers of planned nodes announce themselves as before
         # (Tee#add_branch, +structure: :branch+), but in a +:follow+ block
         # they are the change's own, read only once the worker's rebuild

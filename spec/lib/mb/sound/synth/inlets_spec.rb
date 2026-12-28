@@ -105,34 +105,53 @@ RSpec.describe(MB::Sound::Synth::Inlets) do
     MB::Sound.rewind
   end
 
-  # Every track on `$l` had all its regions compiled again in the block after one
-  # of them was typed again: 79 ms with four, for a block of 5.
+  # What a line does to the plans of tracks that play on an LFO it reads or read.
+  # Every one of them had all its regions compiled again in one block, for each Port
+  # that took a reader's place there: 79 ms as a synth was typed again beside three
+  # others, 60 for a kit, in a block of 5.  (GraphNode::Tee tells of the reader that
+  # moved; only the plan that reads by it follows: Plan.reader_moved.)
+  #
+  # Those that do rebuild, by name: the LFO's own (it has a new reader, the block's
+  # `* $l`), and with a wire that no Port brings, the voices it is put on.
+  synth_line = ->(name) { "track(:#{name}, seq(C3, E3).n8.loop) { |c| c.synth(voices: 4) { |v| v.hz.saw.lp4(900) * $inlets_lfo * v.amp_env(0.01, 0.1, 0.6, 0.1) } }" }
+  kit_line = 'track(:k, grid(16, kick: "X...X...", hat: "xxxx").loop) { |c| kit(c, seed: 3) { voice(:kick) { |h| 60.hz.sine * h.env(0.2) * $inlets_lfo }; voice(:hat) { |h| h.noise * h.env(0.03) * $inlets_lfo } } }'
+  tr808_line = 'track(:d, grid(16, kick: "X...X...", closed_hat: "xxxx", open_hat: "...x").loop) { |c| tr808(c) * ($inlets_lfo * 0.3 + 0.6) }'
+  wire_line = 'wire :"x/lp4/cutoff", $inlets_lfo, 1.oct'
   {
-    'a count is turned' => ->(type) { MB::Sound.turn(:'x/voices', 7) },
-    'a line is typed again' => ->(type) { type.(:x) },
-    'a new track reads it' => ->(type) { type.(:z); MB::Sound.bg(:z, on: :now) },
-  }.each do |what, change|
-    it "rebuilds none of the plans that play as voices get their Ports to an LFO: #{what}" do
+    'a count is turned' => [[], ['turn :"x/voices", 7'], []],
+    'a synth is typed again' => [[], [synth_line.(:x)], [:lfo]],
+    'a kit is typed again' => [[], [kit_line], [:lfo]],
+    'an 808 is typed again' => [[], [tr808_line], [:lfo]],
+    'a new track reads it' => [[], [synth_line.(:z), 'bg :z, on: :now'], [:lfo]],
+    'it is wired to a knob' => [[], [wire_line], [:lfo]],
+    'its wire is taken off' => [[wire_line], ['unwire :"x/lp4/cutoff"'], []],
+    'a typed synth is undone' => [[synth_line.(:x)], ['undo'], []],
+    'a typed kit is undone' => [[kit_line], ['undo'], []],
+    'the velocity is wired' => [[], ['wire :"x/amp_env/release", :velocity, 0.1'], [:x]],
+  }.each do |what, (before, lines, rebuilt)|
+    it "rebuilds #{rebuilt.empty? ? 'no plan that plays' : "only the plans of #{rebuilt.join(', ')}"} as #{what}" do
       session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
-      lfo = 2.hz.lfo
-      type = ->(name) {
-        MB::Sound.track(name, MB::Sound.seq(MB::Sound::C3, MB::Sound::E3).n8.loop) { |c|
-          c.synth(voices: 4) { |v| v.hz.saw.lp4(900) * lfo * v.amp_env(0.01, 0.1, 0.6, 0.1) }
-        }
-      }
-      MB::Sound::Session.with_context(session: session) { %i[x y].each { |n| type.(n); MB::Sound.bg(n, on: :now) } }
-      100.times { session.process_buffer }
-      # (every plan of the synths that play; the LFO's own, held by whichever line
-      # was built first, rebuilds as a block's `* lfo` reads it)
-      synths = ObjectSpace.each_object(MB::Sound::Synth).select { |y| y.instance_variable_get(:@time_frames) > 0 && y.inlets.any? { |i| i.tee.original_source.equal?(lfo) } }
-      playing = synths.flat_map { |y| y.plans.compact }.reject { |p| p.equal?(lfo.instance_variable_get(:@plan_region)&.installation) }
-      expect(playing.length).to be >= 8
-      was = playing.map(&:rebuilds)
-      MB::Sound::Session.with_context(session: session) { change.(type) }
-      100.times { session.process_buffer }
-      expect(playing.map(&:rebuilds)).to eq(was)
+      type = ->(line) { MB::Sound::Session.with_context(session: session) { MB::Sound::Take.console_binding.eval(line) } }
+      type.('$inlets_lfo = 2.hz.lfo')
+      [synth_line.(:x), synth_line.(:y), kit_line, tr808_line].each(&type)
+      %w[x y k d].each { |n| type.("bg :#{n}, on: :now") }
+      400.times { session.process_buffer }
+      before.each(&type)
+      300.times { session.process_buffer }
+
+      playing = ObjectSpace.each_object(MB::Sound::Plan::Installation).select { |i| i.regions.any? { |r| r.planned_blocks > 100 } }
+      synths = session.player_graph(:x).flat_map(&:graph).grep(MB::Sound::Synth).uniq
+      name = ->(i) { i.equal?($inlets_lfo.instance_variable_get(:@plan_region)&.installation) ? :lfo : (synths.any? { |y| y.plans.any? { |p| p.equal?(i) } } ? :x : :other) }
+      expect(playing.count { |i| name.(i) == :x }).to be >= 4
+      expect(playing.count { |i| name.(i) == :other }).to be >= 4
+      was = playing.map { |i| [i, i.rebuilds, name.(i)] }
+      lines.each(&type)
+      300.times { session.process_buffer }
+      expect(was.select { |i, n, _| i.rebuilds != n }.map(&:last).uniq).to eq(rebuilt)
+      expect(session.players.keys).to include(:x, :y, :k, :d)
     ensure
       session&.close
+      $inlets_lfo = nil
       MB::Sound.rewind
     end
   end

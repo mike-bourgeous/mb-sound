@@ -352,14 +352,14 @@ module MB
           # Reads from +tee+ on from here, wherever that is, in place of its own:
           # the node it was made for goes on reading it.
           def move_to(tee)
-            @tee.leave(self)
+            was = @tee
+            was.leave(self)
             @ear = nil
             @owner = @tee = tee
             @sources = { tee: tee }
             @held_window = nil
             tee.adopt(self)
-            GraphNode.structure_changed(self)
-            Plan.changed(self)
+            Plan.reader_moved(self, was)
             self
           end
 
@@ -447,8 +447,7 @@ module MB
             @ear = ear
             @sources = {}.freeze # (the graph this branch is in ends here)
             @tee.let_go(self)
-            GraphNode.structure_changed(self)
-            Plan.changed(self)
+            Plan.reader_moved(self, @tee)
             self
           end
 
@@ -643,8 +642,7 @@ module MB
           list = old.index ? @branches : Tee.parking&.branches || []
           i = list.index { |b| b.equal?(old) }
           list[i] = new if i
-          Plan.changed(self) if old.index # (one that a build has parked reads nothing yet: #take_in says so)
-          branches_changed
+          branches_changed # (+old+ tells the plan that reads it, as it moves)
         end
 
         # For internal use by Branch#move_to: +b+ reads elsewhere.
@@ -897,8 +895,7 @@ module MB
         def remove_branch(b)
           @branches.delete(b)
           branches_changed
-          Plan.changed(self)
-          Plan.changed(@source)
+          Plan.reader_moved(b, self)
           @source.left_unread if @branches.empty? && @source.is_a?(Port)
         end
 
@@ -907,8 +904,6 @@ module MB
         def let_go(b)
           @branches.delete(b)
           branches_changed
-          Plan.changed(self)
-          Plan.changed(@source)
         end
 
         # Wraps upstream #at_rate to return self instead of upstream.

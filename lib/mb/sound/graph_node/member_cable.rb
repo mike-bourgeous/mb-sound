@@ -566,7 +566,7 @@ module MB
                 end
                 next false if kept.any? { |b| Plan.reading_installation(b) }
 
-                Plan.changes_as(:branch) { kept.each(&:destroy) }
+                kept.each(&:destroy)
                 true
               end
               @list.empty?

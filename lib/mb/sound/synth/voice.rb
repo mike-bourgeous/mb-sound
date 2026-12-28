@@ -34,8 +34,6 @@ module MB
         # in it, and its Plan::Installation (nil without one).
         attr_accessor :graph, :parts, :plan
 
-        def planned? = !@plan.nil?
-
         # Its Session::Container::Voice, if it holds anything (Synth#voice).
         attr_accessor :container
 
