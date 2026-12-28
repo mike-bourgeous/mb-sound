@@ -322,7 +322,7 @@ module MB::Sound
     fretless_bass: {
       about: 'A round fretless bass: a saw and a triangle through a four-pole that opens with the pluck and closes ' \
              'slowly (the mwah of a fretless), over a clean sine at the note that keeps the low end ' \
-             'steady; one mono voice that slides between overlapping notes, the mod wheel a slow finger vibrato',
+             'steady; one mono voice that slides between overlapping notes (hammer: fingers instead), the mod wheel a slow finger vibrato',
       tags: %i[bass mono round fretless warm],
       voices: 1,
       level: 0.3737, # (3 dB down since every note of a plain line plucks)
@@ -333,15 +333,31 @@ module MB::Sound
         glide: [0.06, 0.0..0.6, 'Slide between overlapping notes in seconds'],
         decay: [2.5, 0.05..10.0, 'Seconds a held note takes to settle to half'],
         release: [0.12, 0.01..2.0, 'Release in seconds'],
+        hammer: [0.0, 0.0..1.0, 'Joined notes: 0 slides to them, 1 puts a finger down on the way up and pulls it off on the way down'],
       },
       build: ->(v, k) {
-        f = v.hz.glide(k[:glide]).vibrato(4.6, depth: v.mod * 0.35)
+        # A joined note's finger (hammer: at 1; estimates by ear where no source
+        # is named).  Its pitch is there in 3 ms: a hammered or pulled note's
+        # jumps within 10 ms, with hardly a change in level, where a pluck
+        # stops the string for 20 to 50 (Reboursière et al., NIME 2012).
+        step = v.number - v.number.delay(1.samples, smooth: false)
+        held = v.gate.delay(1.samples, smooth: false)
+        down = step.aclip(0, 1) * held # an impulse where a finger comes down on a held string
+        off = (step * -1).aclip(0, 1) * held # ... and where one comes off
+        f = v.hz.glide(k[:glide] * (1 - k[:hammer]) + k[:hammer] * 0.003).vibrato(4.6, depth: v.mod * 0.35)
+        # down: a soft knock on the board, and a duller note until the next
+        knock = down.ping(140, decay: 0.09) * 0.25 + down.ping(720, decay: 0.02) * 0.12
+        dull = down.sample_hold(((v.trigger + step * step) * 1e6).aclip(0, 1)).smooth(5.ms)
+        # off: the finger plucks the lower note lightly, half as wide as a strike
+        pull = MB::Sound.adsr(0.002, 0.12, 0, 0.05, trigger: off)
         pluck = v.env(0.001, 0.08, 0, 0.05, gm: false).no_velocity
         mwah = v.env(0.02, 0.7, 0.1, k[:release], gm: false, curve: [-24, 24, 24]).no_velocity
         cut = mwah.around(pluck.around(played_cutoff(v, k[:cutoff], keys: 0.5, wheel: 0), 2.5.oct), k[:mwah] * 2.4, curve: :pitch)
+        cut = (pull * 1.25 - dull * 0.5).around(cut, k[:hammer], curve: :pitch)
         # (free: a note taking over a sounding one keeps the phase, no click)
         strings = (f.saw.free * 0.6 + f.triangle.free * 0.5).lp4(cut, resonance: k[:mwah] * 0.15)
-        (strings * (k[:mwah] * 0.25 + 1) + f.sine.free * k[:sub]) * v.env(0.004, k[:decay], 0.5, k[:release], gm: false)
+        body = strings * (k[:mwah] * 0.25 + 1) + f.sine.free * k[:sub] + knock * k[:hammer]
+        body * (pull * k[:hammer] * 0.3 + 1) * v.env(0.004, k[:decay], 0.5, k[:release], gm: false)
       },
     },
   }.freeze

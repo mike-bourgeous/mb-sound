@@ -107,6 +107,26 @@ RSpec.describe('bin/synths/jungle_voices.rb') do
 
   # (a cable whose amount has no unit moves its base by Hz, not octaves: it
   # turns without error and does nothing audible)
+  # (the maintainer, 2026-12-27: "Could the joined version be made to sound
+  # like hammer-on and lift-off on an actual fretless neck?")
+  it 'puts fingers down and pulls them off with hammer, on joined notes only' do
+    line = ->(share, up) { MB::Sound.seq(*(up ? [36, 43] : [43, 36]).map { |n| MB::Sound::Note.new(n) }).n4.legato(share) }
+    bass = ->(share, up, hammer) { render(:fretless_bass, 1.0, source: line.(share, up), hammer: hammer)[0] }
+    at = ->(x, from, to) { rms_db(x[(from * 48_000).round...(to * 48_000).round]) }
+
+    # struck notes have no finger
+    expect((bass.(0.99, true, 1) - bass.(0.99, true, 0)).abs.max).to be < 1e-6
+    [true, false].each do |up|
+      slid, fingered = [0, 1].map { |h| bass.(1, up, h) }
+      # the level goes on, where a struck note's jumps
+      expect(at.(fingered, 0.5, 0.54) - at.(fingered, 0.46, 0.5)).to be_between(-2, 2.5), up.to_s
+      # (its pitch is there in 10 ms: the cycles from then on are the new note's)
+      period = 48_000 / MB::Sound::Note.new(up ? 43 : 36).frequency
+      cycle = ->(x) { a, b = [24_480, (24_480 + period).round].map { |i| x[i...(i + period.round)] }; (a * b).sum / Math.sqrt((a**2).sum * (b**2).sum) }
+      expect(cycle.(fingered)).to be > cycle.(slid), up.to_s
+    end
+  end
+
   it 'moves as described: the mwah closes slowly, the pad opens while held, a roll keeps the pan sounding' do
     from = ->(data, a, b) { data.map { |c| seconds(c, a, b) } }
     # (the share over twelve times the note: how far the filter is open)
