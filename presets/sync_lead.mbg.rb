@@ -6,7 +6,7 @@ graph 17,
   saved: "2026-12-02T07:18:51Z",
   mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/library_voices.rb",
-  description: "Hard-sync lead: a saw restarted by the note's cycle, its own pitch swept down from above by an envelope that restarts on every note, through a gentle lowpass, with glide between overlapping notes and vibrato (hard sync)",
+  description: "Hard-sync lead: a saw restarted by the note's cycle, its own pitch swept down from above by an envelope that starts again on every note that isn't joined to the last, through a gentle lowpass, with glide between joined notes and vibrato (hard sync)",
   tags: [:sync, :saw, :lead],
   meta: { origin: "From bin/synths/library_voices.rb, library-voices-1, 2026-11-13." },
   options: { patch: :sync_lead }
@@ -18,5 +18,5 @@ param :cutoff, (200.0..18000.0).at(5000.0), description: "Lowpass cutoff in Hz"
 param :glide, (0.0..1.0).at(0.04), description: "Glide between legato notes in seconds"
 
 synth(midi, voices: 1) { |v|
-  v.hz.glide(glide).vibrato(5.2, depth: 0.15).saw.sync(nil, ratio: sync + sweep * v.env(0.0, sweep_decay, 0, 0.1, gm: false).no_velocity.legato(false)).lp4(cutoff, resonance: 0.1) * v.env(0.004, 0.3, 0.85, 0.12, gm: false).legato(false) * 0.55
+  v.hz.glide(glide).vibrato(5.2, depth: 0.15).saw.sync(nil, ratio: sync + sweep * v.env(0.0, sweep_decay, 0, 0.1, gm: false).no_velocity).lp4(cutoff, resonance: 0.1) * v.env(0.004, 0.3, 0.85, 0.12, gm: false) * 0.55
 }.filter(:highpass, cutoff: 20, quality: 0.7071).at(-1.1.db)

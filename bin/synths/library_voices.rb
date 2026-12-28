@@ -163,7 +163,7 @@ module MB::Sound
     sync_lead: {
       approach: 'hard sync',
       about: 'Hard-sync lead: a saw restarted by the note\'s cycle, its own pitch swept down from above by an ' \
-             'envelope that restarts on every note, through a gentle lowpass, with glide between overlapping notes and vibrato',
+             'envelope that starts again on every note that isn\'t joined to the last, through a gentle lowpass, with glide between joined notes and vibrato',
       tags: %i[sync saw lead],
       voices: 1,
       knobs: {
@@ -177,11 +177,9 @@ module MB::Sound
       dc_block: 20,
       build: ->(v, k) {
         f = v.hz.glide(k[:glide]).vibrato(5.2, depth: 0.15)
-        # (every note restarts the sweep and the amplitude envelope, legato
-        # or not; glide still slides between overlapping notes)
-        ratio = k[:sync] + k[:sweep] * v.env(0.0, k[:sweep_decay], 0, 0.1, gm: false).no_velocity.legato(false)
+        ratio = k[:sync] + k[:sweep] * v.env(0.0, k[:sweep_decay], 0, 0.1, gm: false).no_velocity
         saw = f.ramp.sync(ratio: ratio)
-        saw.lp4(k[:cutoff], resonance: 0.1) * v.env(0.004, 0.3, 0.85, 0.12, gm: false).legato(false)
+        saw.lp4(k[:cutoff], resonance: 0.1) * v.env(0.004, 0.3, 0.85, 0.12, gm: false)
       },
     },
 

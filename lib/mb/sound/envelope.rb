@@ -973,11 +973,10 @@ module MB
       # slid to (`~`; MIDI::Touching), in a mono voice.  With true it goes on
       # from where the envelope is, one gesture; with false it strikes, as a
       # note after a gap always does (#retrigger says from how far down).
-      # Unless it is said, it goes on, but for an envelope that decays to
-      # zero (a sustain of 0): that one strikes, or a joined line would die
-      # away, and goes on only through slides and notes that a hand plays
-      # so.  The same word as `v.hz.glide(t, legato:)` and a wave's.  Returns
-      # self.
+      # Unless it is said, it goes on, whatever its shape: a joined line on
+      # an envelope that decays to zero is one note, dying away.  A sound
+      # that wants otherwise says so here.  The same word as
+      # `v.hz.glide(t, legato:)` and a wave's.  Returns self.
       #
       # An envelope with a +gate:+ and +trigger:+ of its own (not made from
       # Notes) strikes at every trigger, or with true at none while the gate
@@ -985,7 +984,7 @@ module MB
       #
       # Example:
       #     v.amp_env(0.003, 0.4, 0.8, 0.05).legato(false)     # every note strikes, joined or not
-      #     v.amp_env(0.003, 0.4, 0, 0.05).legato              # joined notes are one, dying away
+      #     v.amp_env(0.003, 0.4, 0, 0.05).legato(false)       # a pluck that a joined line plucks too
       def legato(legato = true)
         self.legato = legato
         changed!

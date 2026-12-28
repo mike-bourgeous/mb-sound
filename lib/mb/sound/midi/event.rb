@@ -382,8 +382,8 @@ module MB
         end
 
         # True for a note-on that the note before slides to (Seq::Step#slide,
-        # `~C4`): legato, and meant as one gesture, so also an envelope that
-        # dies away goes on through it (Envelope#legato).
+        # `~C4`): legato like any other, and a clip made of what was played
+        # keeps the mark (Clip#echo, #strum).
         def slid? = !!slid
 
         # True for a legato note-on (see the class description).

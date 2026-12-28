@@ -119,12 +119,11 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
     expect(frequency(legato, 47, 0.53, 0.58)).to be_between(s::E1.frequency + 1, s::A1.frequency - 1) # (on the way)
   end
 
-  # (one long ring that dies away, 18 dB down, until it took the rule of an
-  # envelope without sustain; legato-1)
-  it 'strikes the notes of a joined line, which legato: true makes one ring' do
+  # (the plain rule: a sound that wants otherwise says so)
+  it 'rings on through a joined line, whose notes legato: false strikes' do
     clip = s.seq(s::E1, s::E1, s::E1, s::E1).n8.legato(1)
-    struck = samples(s.bass808(clip, **plain, glide: 0.1), 60)
-    long = samples(s.bass808(clip, **plain, glide: 0.1, legato: true), 60)
+    struck = samples(s.bass808(clip, **plain, glide: 0.1, legato: false), 60)
+    long = samples(s.bass808(clip, **plain, glide: 0.1), 60)
     expect(level(struck, 0.76, 0.85)).to be_within(1.5).of(level(struck, 0.01, 0.1))
     expect(level(long, 0.76, 0.85)).to be < level(long, 0.01, 0.1) - 6
   end

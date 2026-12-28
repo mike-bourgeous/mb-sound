@@ -240,10 +240,9 @@ module MB::Sound
         waves = wavetable_of(:sine, [1, 0.06, 0.3, 0, 0.12, 0, 0.05], [1, 0.12, 0.45, 0, 0.28, 0, 0.2, 0, 0.15, 0, 0.12, 0, 0.1], normalize: nil)
         synth(midi, voices: 1) { |v|
           f = v.hz.glide(k[:glide]).vibrato(5.6, depth: club_hand(v) * 0.6)
-          # (every note strikes, joined to the last or not)
-          drop = v.env(0.0, 0.05, 0, 0.01, gm: false).no_velocity.legato(false)
-          shape = (k[:tone] * v.env(0.001, 1.5, 0.6, 0.1, gm: false).sensitivity(0.4..1.2).legato(false)).aclip(0, 1)
-          amp = v.env(0.002, k[:decay], k[:hold], 0.06, gm: false).sensitivity(0.4..1).legato(false)
+          drop = v.env(0.0, 0.05, 0, 0.01, gm: false).no_velocity
+          shape = (k[:tone] * v.env(0.001, 1.5, 0.6, 0.1, gm: false).sensitivity(0.4..1.2)).aclip(0, 1)
+          amp = v.env(0.002, k[:decay], k[:hold], 0.06, gm: false).sensitivity(0.4..1)
           f.transpose(drop * k[:blip]).wavetable(waves, scan: shape).free * amp * 0.8
         }.ping_pong(3.n16, feedback: k[:echo] * 0.7, wet: k[:echo] * 0.8, spread: 0.7, low_cut: 300, high_cut: 4500)
       },

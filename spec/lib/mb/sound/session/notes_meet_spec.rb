@@ -52,14 +52,13 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
   }
 
   parts.each do |name, (part, anew)|
-    it "#{name} starts anew at a struck note, and #{name.include?('dies') ? 'at a joined one, not at a slide' : 'goes on through a legato one'}, unless it says otherwise" do
+    it "#{name} starts anew at a struck note, and goes on through a legato one, unless it says otherwise" do
       joins.each do |how, clip|
         at = ->(**o) { anew.(samples(clip.(MB::Sound)) { |v| part.(v, **o) }) }
-        unsaid = struck.include?(how) || (name.include?('dies') && how != :slide)
         # (a wave starts over only from silence: with 0.99 of a note a 5 ms
         # release still sounds)
         next expect(at.()).to eq(%i[rest short].include?(how)), "#{name}, #{how}" if name == 'a wave'
-        expect(at.()).to eq(unsaid), "#{name}, #{how}"
+        expect(at.()).to eq(struck.include?(how)), "#{name}, #{how}"
         expect(at.(legato: false)).to eq(true), "#{name}, #{how}, legato: false"
         expect(at.(legato: true)).to eq(struck.include?(how)), "#{name}, #{how}, legato: true"
       end
@@ -165,23 +164,18 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
   end
 
   # (it was -94 dB after nine seconds: "just has a 0 sustain level")
-  it 'keeps an acid line going, joined or not, from zero at every note, and a slid one falling as one note' do
-    [line, line.sub('.loop', '.legato(1).loop'), line.sub('.loop', '.legato(1.1).loop')].each do |l|
+  it 'keeps an acid line going, joined, slid, or not' do
+    [line, line.sub('.loop', '.legato(1).loop'), line.sub('.loop', '.legato(1.1).loop'), 'seq(~D2, ~D2, ~F2, ~A1).n8.loop'].each do |l|
       s = session
       run(s, "track :acid, #{l}, L.inst.acid; bg :acid")
       l = levels(s, 36)
       expect(l.min).to be > l.max - 4
     end
-
-    s = session
-    run(s, 'track :acid, seq(~D2, ~D2, ~F2, ~A1).n8.loop, L.inst.acid; bg :acid')
-    l = levels(s, 16)
-    expect(l.last).to be < l.first - 40
   end
 
   it "turns a part's own setting while it plays, from the next note, and a set keeps it" do
     s = session
-    run(s, "track(:x, #{line.sub('.loop', '.legato(1).loop')}) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.env(0.001, 0.05, 0, 0.01).legato } }; bg :x")
+    run(s, "track(:x, #{line.sub('.loop', '.legato(1).loop')}) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.env(0.001, 0.05, 0, 0.01) } }; bg :x")
     levels(s, 4)
     expect(levels(s, 2).max).to be < -100
     run(s, 'turn :"x/env/legato", false')
@@ -209,7 +203,7 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
     pages = MB::Sound::Session.with_context(session: s) { MB::Sound::Surface::SessionSide.new(s).pages(:x) }
     shown = pages.transform_values { |l| l.map { |c| c.bindings.compact.to_h { |b| [b.label, b.value] } } }
     expect(shown[:filter][0].keys).to eq(%w[cutoff resonance drive attack decay sustain release])
-    expect(shown[:filter][1]).to match('retrigger' => be_within(1e-6).of(0.5), 'legato' => 0)
+    expect(shown[:filter][1]).to match('retrigger' => be_within(1e-6).of(0.5), 'legato' => 1)
     expect(shown[:amp][0].keys).to eq(%w[attack decay sustain release])
     expect(shown[:amp][1]).to match('retrigger' => be_within(1e-6).of(0.75), 'legato' => 1)
     expect(shown[:source].reduce(:merge)).to include('saw retrigger' => 0, 'glide retrigger' => 1, 'legato' => 1)
@@ -250,27 +244,14 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
     end
   end
 
-  # (history fuzz, seed 1932: the sustain's cell still had the last code's 0
-  # when the new envelope was first asked, so it struck its joined notes)
-  it "goes by the new line's sustain when a pluck is typed again as a held sound" do
-    s = session
-    sound = ->(sustain) { "track(:x, #{line}) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.amp_env(0.001, 0.2, #{sustain}, 0.01) } }" }
-    run(s, "#{sound.(0.0)}; bg :x")
-    levels(s, 1)
-    expect(s.knob_named(:'x/amp_env/legato').latest_value).to eq(0)
-    run(s, sound.(0.6))
-    levels(s, 9) # (it lands on the next bar)
-    expect(s.knob_named(:'x/amp_env/legato')).to have_attributes(latest_value: 1, cell: have_attributes(written: 1))
-  end
-
   # (what a note does is a setting of the line, never carried from the old one)
   it 'goes by the new line when a playing one is typed again' do
     over = line.sub('.loop', '.legato(1.1).loop')
     env = 'env(0.001, 0.05, 0, 0.01)'
     code = ->(voice) { "track(:x, #{over}) { |c| c.synth(voices: 1) { |v| v.hz.saw#{voice} } }" }
     {
-      [" * v.#{env}.legato", " * v.fm_#{env}"] => true, [" * v.#{env}", " * v.fm_#{env}.legato"] => false,
-      [" * v.#{env}.legato", ".lp4(v.#{env} * 2000 + 200) * v.#{env}.legato"] => false,
+      [" * v.#{env}", " * v.fm_#{env}.legato(false)"] => true, [" * v.#{env}.legato(false)", " * v.fm_#{env}"] => false,
+      [" * v.#{env}", ".lp4(v.#{env}.legato(false) * 2000 + 200) * v.#{env}"] => false,
     }.each do |(old, new), strikes|
       s = session
       run(s, "#{code.(old)}; bg :x")
@@ -283,8 +264,7 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
   end
 
   # (what nobody says goes by a rule; its knob, back where it was made, is
-  # unsaid again.  An undone turn had left the line silent for good, and a
-  # typed line had kept the depth of an attack that was gone.)
+  # unsaid again.  A typed line had kept the depth of an attack that was gone.)
   it 'goes by its rule again once a turn is undone, or the line is typed again' do
     s = session
     run(s, "track(:x, #{line.sub('.loop', '.legato(1).loop')}) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.env(0.002, 0.05, 0, 0.01) } }; bg :x")
@@ -293,7 +273,7 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
     levels(s, 1)
     run(s, 'undo')
     levels(s, 2)
-    expect(levels(s, 4).min).to be > -40
+    expect(levels(s, 4).max).to be < -100
 
     env = -> { s.instance_variable_get(:@players).values.flat_map { |pl| pl.input.nodes.flat_map(&:graph) }.grep(MB::Sound::Notes::NoteEnvelope).last }
     run(s, 'turn :"x/env/retrigger", 0.8')
@@ -322,11 +302,8 @@ RSpec.describe('how notes meet, part by part', :aggregate_failures) do
 
   it 'keeps a slide through an echo or a strum' do
     clip = MB::Sound.seq(MB::Sound::A1, ~MB::Sound::A1, MB::Sound::C2, MB::Sound::A1).n8
-    { plain: clip, echo: clip.echo(1.n16, 1), strum: clip.strum(5.ms) }.each do |name, c|
-      x = samples(c, seconds: 1) { |v| v.env(0.001, 0.05, 0, 0.01, sensitivity: 1.0..1.0, gm: false) }
-      at = ->(i) { x[i * 12_000..i * 12_000 + 600].max }
-      expect([at.(1), at.(2), at.(3)]).to match([be > 0.8, be < 0.1, be > 0.8]), name.to_s
-    end
+    slid = ->(c) { c.events.select(&:slid).map(&:start) }
+    expect([clip, clip.echo(1.n16, 1), clip.strum(5.ms)].map(&slid)).to eq([[1/8r], [3/16r, 1/4r], [1/8r]])
   end
 
   it 'restarts an LFO at every note of a chord voice, whatever its envelopes do' do

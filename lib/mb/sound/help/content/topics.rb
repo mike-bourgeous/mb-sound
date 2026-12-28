@@ -348,9 +348,9 @@ module MB
         volume starts from zero), an LFO on the keys (`v.lfo(5)`) starts
         over at every one (`retrigger: false`: only from silence), and a
         glide jumps (`retrigger: 0`: it slides).  Each is a knob: `turn :"bass/env/retrigger", 1`.
-        An envelope that decays to zero (sustain 0) strikes at joined
-        notes too, or a line would die away: `.legato` on it lets it ring
-        through, and `~` always does.
+        So a joined line on an envelope that decays to zero (sustain 0) is
+        one note that dies away: give it some sustain, or `.legato(false)`
+        to strike every note.
 
         `tween(values, step)` moves through keyframes
         once, with `step` between each two (not the whole length), and

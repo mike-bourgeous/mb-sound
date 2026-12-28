@@ -1,7 +1,7 @@
 module MB
   module Sound
     # For a node whose settings go by a rule where nobody says them (an
-    # envelope's retrigger by its attack, its legato by its sustain).  Such a
+    # envelope's retrigger by its attack, a part's legato by its voice's).  Such a
     # setting's knob is made at what the rule comes to for the code's own
     # numbers; back at that value (undo, `revert`, a line typed again) the
     # setting is unsaid again, and the rule goes on.

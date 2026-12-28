@@ -21,7 +21,7 @@ param :width, (0.0..1.0).at(0.5), description: "Stereo width of the horns above 
 param :release, (0.02..2.0).at(0.18), description: "Release in seconds"
 
 synth(midi, voices: 1) { |v|
-  dip = v.env(0.0, 0.18, 0, 0.05, gm: false).legato.no_velocity
+  dip = v.env(0.0, 0.18, 0, 0.05, gm: false).no_velocity
   f = v.hz.glide(0.06).transpose(dip * bend * -1)
   amp = v.amp_env(0.008, 0.6, 0.85, release, gm: false)
   swell2 = v.env(swell, 1.4, 0.5, 0.2, gm: false)

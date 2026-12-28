@@ -64,7 +64,7 @@ module MB
         # samples it fades before it strikes (0: at once), or nil if the
         # envelope goes on.
         def note_on(event, at, joined)
-          if joined && @envelope.goes_on?(event)
+          if joined && @envelope.goes_on?
             # (the last note's end, on this very sample, was none: its gate
             # stayed up)
             @marks[@ends] = @marks[@kept] if @marks[@up] == at

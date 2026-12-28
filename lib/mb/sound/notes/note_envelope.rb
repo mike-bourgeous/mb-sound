@@ -82,12 +82,10 @@ module MB
           a && a > QUICK_ATTACK ? 1.0 - QUICK_ATTACK / a : 0.0
         end
 
-        # True if a legato note, +event+, goes on from the last (see #legato).
-        def goes_on?(event)
-          on = legato_said
-          return on unless on.nil?
-          !dies_away? || event.slid? || !!event.live || MIDI::Touching.live?(@notes.note_stream)
-        end
+        # True if it goes on through a legato note, whatever its shape: unless
+        # #legato says otherwise, or for one that doesn't say, the voice
+        # (Synth's +legato:+).
+        def goes_on? = @legato.nil? ? @notes.part_legato != false : @legato
 
         # The seconds from a strike to silence while the key stays down.
         def struck_seconds
@@ -275,14 +273,11 @@ module MB
 
         def from_zero? = @strikes.nil? && super
 
-        # What is said about legato notes: here, or by the voice.
-        def legato_said = @legato.nil? ? @notes.part_legato : @legato
-
         # True if a held note falls silent by itself.
-        def dies_away?(as_code: false)
+        def dies_away?
           return false if @loop_node || @hold_last
           level = @levels[@names[@release_node - 1]]
-          level = knob_value(GraphNode::Declared.knob_of(level), as_code) if level.respond_to?(:sample)
+          level = knob_value(GraphNode::Declared.knob_of(level)) if level.respond_to?(:sample)
           level == 0
         end
 
@@ -303,7 +298,7 @@ module MB
 
         # Knob +k+'s value now, or the one the code gave it (while a line
         # typed again is built, the number that is about to land).
-        def knob_value(k, as_code)
+        def knob_value(k, as_code = false)
           return nil unless k
           d = k.cell&.then { |c| c.next_written.nil? ? c.defined : c.next_written } if as_code
           d.is_a?(Numeric) ? d : k.latest_value
@@ -325,11 +320,7 @@ module MB
           strike_depth(as_code: true).to_f
         end
 
-        def shown_legato
-          return super if @strikes.nil?
-          on = legato_said
-          on.nil? ? !dies_away?(as_code: true) : on
-        end
+        def shown_legato = @strikes.nil? ? super : goes_on?
 
         # The time as the patch gave it, before GM2 scaling (see
         # Envelope::Preview).

@@ -55,10 +55,11 @@ RSpec.describe(MB::Sound::MIDI::Touching, :aggregate_failures) do
     end
   end
 
-  # What strikes with `legato` false, unsaid (a decay to 0), and true
+  # What strikes with `legato` false, unsaid, and true (a decay to 0: no
+  # shape is an exception)
   strikes = {
-    touch: [true, true, false], touch_on_first: [true, true, false], overlap: [true, true, false],
-    gap: [true, true, true], marked: [true, true, false],
+    touch: [true, false, false], touch_on_first: [true, false, false], overlap: [true, false, false],
+    gap: [true, true, true], marked: [true, false, false],
   }.freeze
   let(:strikes) { strikes }
 
@@ -102,8 +103,8 @@ RSpec.describe(MB::Sound::MIDI::Touching, :aggregate_failures) do
       expect(hit.(lane.(voices: 1))).to eq(strike), name.to_s
       # (the voice's own word, for the parts that say nothing)
       plain = ->(**o) { MB::Sound.synth(notes_for(*lines[name]), voices: 1, **o) { |v| v.env(0, 0.02, 0, 0.001, gm: false) } }
-      expect(hit.(plain.())).to eq(true), "#{name}, unsaid"
-      expect(hit.(plain.(legato: true))).to eq(strike), "#{name}, by the voice"
+      expect(hit.(plain.())).to eq(strike), "#{name}, unsaid"
+      expect(hit.(plain.(legato: false))).to eq(true), "#{name}, by the voice"
       expect(hit.(lane.(voices: 4))).to eq(true), "#{name}, chord"
     end
   end

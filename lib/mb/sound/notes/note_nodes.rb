@@ -432,18 +432,11 @@ module MB
       # starts with a rest chases its last note), and its note-off never
       # comes (sources drop those of notes they didn't start), so counting
       # it as held kept every later note from striking: silent 808s.
-      #
-      # With +slides+ (a ring that dies away by itself) joined notes give one
-      # too, all but slides and the notes of live keys, as an envelope that
-      # decays to zero strikes (Envelope#legato).
       class LegatoTrigger < Trigger
         include Joins
 
-        settings :@slides
-
-        def initialize(stream, notes: nil, sample_rate: 48000, slides: false)
+        def initialize(stream, notes: nil, sample_rate: 48000)
           super(stream, notes: notes, sample_rate: sample_rate)
-          @slides = slides
           @stack = NoteStack.new
           @ended_at = nil
           @node_type_name = 'Notes Legato Trigger'
@@ -475,7 +468,6 @@ module MB
           case event.type
           when :note_on
             legato = joined?(event)
-            legato &&= event.slid? || !!event.live || MIDI::Touching.live?(@stream) if @slides
             @stack.note_on(event)
             legato ? nil : event.velocity
           when :note_off
