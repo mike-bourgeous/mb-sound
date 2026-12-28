@@ -171,7 +171,13 @@ module MB
 
               nodes = (player ? player.timeline_nodes : start&.starts || []).grep(MIDI::ClipSource)
               next false if keyed && nodes.none?(&:port)
-              !nodes.empty? && nodes.all? { |n| player ? n.over_by?(time) : n.over_from_by?(start.time, time) }
+              !nodes.empty? && nodes.all? { |n|
+                # (a player that hasn't rendered yet has read nothing: its
+                # clip lies where the player starts)
+                if player && (player.heard? || n.clip.clocking) then n.over_by?(time)
+                else n.over_from_by?(player ? player.start : start.time, time)
+                end
+              }
             }
           }
         end
@@ -179,12 +185,13 @@ module MB
         # True from a jump of the timeline (a seek, its undo, a rewind) until the
         # clips of player +name+ have read where it went: until then they say
         # where they were (#clips_over_by?), so a launch made by the jump, or
-        # right after it, can't tell whether they are over.
+        # right after it, can't tell whether they are over.  Never for a player that
+        # hasn't rendered yet: it has read nowhere, but not because of a jump.
         def jump_unread?(name)
           @render_lock.synchronize {
             @mutex.synchronize {
               player = @players.values.select { |p| p.name == name && p.current? }.last
-              !player.nil? && player.timeline_nodes.any? { |n| n.is_a?(MIDI::ClipSource) && n.jump_unread? }
+              !player.nil? && player.heard? && player.timeline_nodes.any? { |n| n.is_a?(MIDI::ClipSource) && n.jump_unread? }
             }
           }
         end

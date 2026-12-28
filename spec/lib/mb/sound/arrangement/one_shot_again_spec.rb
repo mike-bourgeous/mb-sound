@@ -190,4 +190,16 @@ RSpec.describe(MB::Sound::Arrangement, :aggregate_failures) do
       expect(flow).to eq(alone), what
     end
   end
+
+  # (launches planned before the player's first buffer: it has read nowhere
+  # yet, which isn't a jump; repeats-1's review)
+  it 'plays every hit that `every` and `after` launch, from the first on' do
+    patch = 'track(:x) { |c| c.synth(voices: 1) { |v| v.hz.sine * v.amp_env(0.001, 0.05, 0, 0.05).no_velocity } }'
+    { 'every(1.beat) { bg :x, $c }' => [0.25, 0.5, 0.75, 1, 1.25, 1.5], 'every(2.beats) { bg :x, $c }' => [0.5, 1, 1.5] }.each do |line, hits|
+      expect_hits(perform({ 0 => [patch, '$c = seq(C3).n16', line] }, 2), hits, line)
+    end
+    typed = ['bg :x, $c, on: :now', 'after(in: 1.beat) { bg :x, on: :now }', 'after(in: 2.beats) { bg :x, on: :now }']
+    out = perform({ 0 => [patch, '$c = seq(C3).n16'], 0.5 => typed, 2 => typed }, 3)
+    expect_hits(out, [0.5, 0.75, 1, 2, 2.25, 2.5], 'after')
+  end
 end
