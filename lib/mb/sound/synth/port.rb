@@ -64,6 +64,13 @@ module MB
           return nil if count == 0
 
           at = @next_frame
+          if (data = @inlet.whole(at, count)) # (as nearly every read is)
+            @lead = 0
+            @in_step = true
+            @seen = @next_frame = at + count
+            return data
+          end
+
           here = @inlet.heard_at
           if at < here
             if !sized? then at = here + @lead
@@ -83,7 +90,7 @@ module MB
 
         # True if what reads it does at sizes of its own (a resampler, a buffer of
         # some length), so that it may have some of a block left.
-        def sized?
+        def sized? # (told of as it begins: #sizes_changed)
           list = outlet.branches
           list.length == 1 ? !list[0].sized_by.nil? : list.any?(&:sized_by)
         end
@@ -96,6 +103,19 @@ module MB
           @seen = @inlet.frame
           @inlet.over?(at) ? nil : self
         end
+
+        # #advance over a part of the block at hand, for a voice that may have slept
+        # through whole blocks before, its Ports left where they were (Inlet#rests?).
+        def skip(count)
+          @next_frame = @inlet.base + @lead if @next_frame < @inlet.base && !sized?
+          advance(count)
+        end
+
+        # For internal use by its outlet: what reads it reads at other sizes now.
+        def sizes_changed = (@inlet.read_in_parts if sized?)
+
+        # Is where the source is, at +frame+, nothing in the voice having heard it.
+        def pass_to(frame) = @next_frame = @seen = frame
 
         # For internal use by Tee#remove_branch: nothing in the voice reads it now.
         def left_unread
@@ -167,6 +187,8 @@ module MB
           @closed = false
           @lock = Mutex.new
           @behind = nil
+          @in_parts = false # (#read_in_parts)
+          @holds = @branch.owner_tee.sources[:input].respond_to?(:held_value) # (a knob, not a curve)
           @past = nil      # (kept while voices read other frames than the block's: #keep)
           @past_from = @past_length = 0
           @asked_apart = 0
@@ -177,8 +199,48 @@ module MB
 
         # Reads the source for the synth's next +count+ frames.
         def begin_block(count)
+          at = @frame
+          return begin_apart(count) if @past || @in_parts || @read != at
+
+          # (as nearly every block is: every voice is where the source is)
+          @base = @data_from = at
+          @read = @frame = at + count
+          data = @branch.sample(count)
+          data = rest_of(data, count) if data.nil? || data.length < count
+          if data && data.length == count
+            @held = @holds ? @branch.held_value : nil
+            @over_from = nil
+          else
+            @held = nil
+            @over_from = at + (data ? data.length : 0)
+          end
+          # (one reader alone has done with the block before it asks for more)
+          @data = data && @ports.length > 1 ? own(data) : data
+        end
+
+        # #begin_block and Port#advance over all of it, for a drum that sleeps through
+        # the block: the source is kept in step, and nothing of it is looked at.
+        def pass(count)
+          at = @frame
+          port = @ports[0]
+          if @ports.length != 1 || @past || @in_parts || @read != at || port.next_frame != at
+            begin_block(count)
+            return @ports.each { |p| p.advance(count) }
+          end
+
+          data = @branch.sample(count)
+          data = rest_of(data, count) if data.nil? || data.length < count
+          @over_from = data && data.length == count ? nil : at + (data ? data.length : 0)
+          @data = @held = nil
+          @base = @data_from = at
+          @read = @frame = at + count
+          port.pass_to(at + count)
+        end
+
+        # #begin_block where a voice has read ahead, or may be behind.
+        private def begin_apart(count)
           if @past.nil?
-            keep if behind?
+            keep if @in_parts && behind?
           elsif (@asked_apart -= 1) <= 0 && @read <= @frame && !behind? # (a `.with_buffer` may have read far ahead)
             @past = nil
           end
@@ -198,6 +260,20 @@ module MB
           @data = data
           append(data) unless @past.nil?
         end
+
+        # The block at hand, if frames +at+ and +count+ on are all of it, else nil.
+        def whole(at, count)
+          data = @data
+          data if at == @data_from && at == @base && data && data.length == count
+        end
+
+        # One reads at sizes of its own, so it may have some of a block left.
+        def read_in_parts = @in_parts = true
+
+        # True if a voice that sleeps through the block at hand may leave its Port
+        # where it is: it finds its place as it reads again, the source hasn't ended,
+        # and nobody asks how far behind it is.
+        def rests? = @over_from.nil? && @past.nil? && !@in_parts
 
         # True if frames +at+ and +count+ on are in the block at hand: a number held
         # for all of it is held for the part a voice reads that wakes in it.
@@ -253,18 +329,21 @@ module MB
         def read(count)
           @read += count
           buf = @branch.sample(count)
+          buf && buf.length == count ? buf : rest_of(buf, count)
+        end
+
+        # +buf+, which has less than +count+ frames, with what the source gives after
+        # it; nil if nothing.
+        def rest_of(buf, count)
           return nil if buf.nil? || buf.empty?
 
-          if buf.length < count
-            parts = [buf.dup]
-            n = buf.length
-            while n < count && (more = @branch.sample(count - n)) && !more.empty?
-              parts << more.dup
-              n += more.length
-            end
-            buf = parts.length == 1 ? parts[0] : parts[0].concatenate(*parts[1..])
+          parts = [buf.dup]
+          n = buf.length
+          while n < count && (more = @branch.sample(count - n)) && !more.empty?
+            parts << more.dup
+            n += more.length
           end
-          buf
+          parts.length == 1 ? parts[0] : parts[0].concatenate(*parts[1..])
         end
 
         # +buf+ where the source's next frames don't overwrite it: some voices may
@@ -582,7 +661,9 @@ module MB
         # are of what it takes the place of.
         def cross(voice, list, coming = nil, leads: nil)
           list.each do |branch, through, tee|
-            branch.move_to(open_port(voice, branch, tee, through, coming, leads).outlet)
+            port = open_port(voice, branch, tee, through, coming, leads)
+            branch.move_to(port.outlet)
+            port.sizes_changed
           end
         end
 
@@ -615,18 +696,19 @@ module MB
           }
         end
 
-        # The block's +count+ frames of every source.
-        def read_inlets(count)
+        # The block's +count+ frames of every source; +passed+: the one voice sleeps
+        # through them (Inlet#pass).
+        def read_inlets(count, passed: false)
           list = @inlets
+          @ports_rest = true
           i = 0
-          while i < list.length
-            inlet = list[i]
-            i += 1
-            if inlet.ports.empty? && inlet.close_idle
-              @inlets = (@inlets - [inlet]).freeze
-              next
+          while (inlet = list[i])
+            if inlet.ports.empty? && inlet.close_idle then @inlets = (@inlets - [inlet]).freeze
+            elsif passed then inlet.pass(count)
+            else inlet.begin_block(count)
             end
-            inlet.begin_block(count)
+            @ports_rest &&= inlet.rests?
+            i += 1
           end
         end
       end

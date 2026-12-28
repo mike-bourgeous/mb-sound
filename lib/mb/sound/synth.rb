@@ -377,6 +377,7 @@ module MB
         @rest_generation = nil
         @piece_offset = 0 # where #sample_lanes_piece is in the block
         @heard_at = 0     # (#heard_at)
+        @ports_rest = false
         @lanes_holding = nil # (#shared_node?)
         @seed = seed.nil? ? MB::Sound.next_seed : Integer(seed)
 
@@ -1545,6 +1546,10 @@ module MB
         r
       end
 
+      # True if +n+ moves on without a buffer (Notes nodes and knob readers, also
+      # inside fused plans).
+      def advances?(n) = n.is_a?(Notes::Node) || n.is_a?(GraphNode::Knob::ByFrame)
+
       # The offset in the block (from +o+, of +count+) where skipped
       # +voice+ wakes: the exact sample of its next event (at the offset Notes
       # nodes give it) or where its content jumps (Lane#wake_time), or nil if it
@@ -1581,11 +1586,22 @@ module MB
       # only a lane waking inside the block needs them advanced to its
       # wake (research-knobs-s1's idle gap: 4 cells on 10 sleeping lanes
       # made 40 reader advances, about 630 Ruby calls, every block).
-      def skip_span(voice, count, to_end: false)
-        boundary(voice, readers: !to_end).each do |n|
-          # Notes nodes and knob readers advance without a buffer (also
-          # inside fused plans)
-          if (n.is_a?(Notes::Node) || n.is_a?(Port) || n.is_a?(GraphNode::Knob::ByFrame) ? n.advance(count) : n.sample(count)).nil?
+      # +whole+: from the start of what it is asked for, too, so its Ports rest
+      # (Inlet#rests?).
+      def skip_span(voice, count, to_end: false, whole: false)
+        list = boundary(voice, readers: !to_end)
+        if whole && @ports_rest && (cache = voice.boundary_cache)
+          moved, read = cache[3] ||= list.reject { |n| n.is_a?(Port) }.partition { |n| advances?(n) }
+          i = 0
+          while (n = moved[i])
+            (voice.ended!; return :ended) if n.advance(count).nil?
+
+            i += 1
+          end
+          list = read
+        end
+        list.each do |n|
+          if (n.is_a?(Port) ? n.skip(count) : advances?(n) ? n.advance(count) : n.sample(count)).nil?
             voice.ended!
             return :ended
           end
@@ -2020,7 +2036,7 @@ module MB
             wake = wake_offset(voice, o, count)
             stop = wake || count
             if stop > o
-              return nil if skip_span(voice, stop - o, to_end: wake.nil?) == :ended
+              return nil if skip_span(voice, stop - o, to_end: wake.nil?, whole: wake.nil? && o == 0) == :ended
               voice.container&.skip(stop - o, !wake.nil?)
 
               if o == 0 && wake.nil?

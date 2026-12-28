@@ -58,6 +58,56 @@ RSpec.describe(MB::Sound::Synth::Inlets) do
     expect(reads.values).to all(eq(32_000))
   end
 
+  # Lines of synth/port.rb run in a block of 64 frames, for each Port, with what each
+  # of +nodes+ copies of a source's block; +nodes+: Synths or drums, playing.
+  def port_work(session, nodes, blocks: 200)
+    lines = 0
+    copies = 0
+    nodes.each { |x| x.inlets.each { |i| allow(i).to receive(:own).and_wrap_original { |m, b| (copies += 1) && m.call(b) } } }
+    trace = TracePoint.new(:line) { |t| lines += 1 if t.path.end_with?('sound/synth/port.rb') }
+    trace.enable(target_thread: Thread.current) { blocks.times { session.process_buffer } }
+    ports = nodes.sum { |x| x.inlets.sum { |i| i.ports.length } }
+    [lines / (blocks * ports).to_f, copies / blocks.to_f, ports]
+  end
+
+  # The 808 took 5 to 14% more of a core at 64 frames than before the Ports: each of
+  # its 16 drums read the kit's accent curve by a place of its own, copied it, and
+  # looked through it, asleep or not.
+  it 'does little for a drum or a voice that reads only what every one of its kind does' do
+    play = ->(line) {
+      MB::Sound.rewind
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 64)
+      MB::Sound::Session.with_context(session: s) { MB::Sound::Take.console_binding.eval(line) }
+      300.times { s.process_buffer }
+      [s, s.player_graph(:x).flat_map(&:graph).uniq(&:__id__)]
+    }
+    s, graph = play.("track(:x) { |k| tr808(k) }; bg :x, grid(16, kick: 'X...X...', snare: '..X.', ch: 'x.x.').loop, on: :now")
+    drums = graph.grep(MB::Sound::Drums::Kit).flat_map { |k| [*k.voices.values, *k.instance_variable_get(:@for_keys)] }.flat_map { |v| [v, *v.graph] }.uniq(&:__id__).grep(MB::Sound::Drums::Voice)
+    lines, copies, ports = port_work(s, drums)
+    s.close
+    expect(ports).to be >= 16
+    expect(lines).to be < 28 # (21; 39 before)
+    # (the metal bank that two parts of the cymbal read; no drum's accents)
+    expect(copies).to be <= 1
+
+    s, graph = play.('track(:x) { |c| c.synth(voices: 8) { |v| v.hz.saw.lp4(2000) * v.env(0.01, 0.2, 0.5, 0.4) } }; bg :x, seq(C3, E3, G3, B3).n16.loop, on: :now')
+    lines, _, ports = port_work(s, graph.grep(MB::Sound::Synth))
+    s.close
+    expect(ports).to be >= 8
+    expect(lines).to be < 15 # (11; 21 before)
+
+    # Voices that sleep leave their Ports where they are.
+    s, graph = play.('track(:x) { |c| c.synth(voices: 12) { |v| (v.hz.saw * v.env(0.001, 0.05, 0, 0.01, gm: false) * (v.mod + 1)).proc { |b| b } } }; bg :x, seq(C3, nil, nil, nil).n4.loop, on: :now')
+    synths = graph.grep(MB::Sound::Synth)
+    lines, _, ports = port_work(s, synths)
+    expect(synths[0].skipped_lanes.length).to be > 8
+    s.close
+    expect(ports).to be >= 12
+    expect(lines).to be < 4 # (2; 10 before)
+  ensure
+    MB::Sound.rewind
+  end
+
   # `$l` plays on while the lines that read it are typed again: each one's
   # voices were kept for as long as it did.
   it 'leaves nothing at a source that keeps a synth no longer used' do
@@ -249,6 +299,26 @@ RSpec.describe(MB::Sound::Synth::Inlets) do
     expect(ref.map(&:abs).max).to be > 0.05
     got = play.(128)
     expect(got.each_index.find { |i| (got[i] - ref[i]).abs > 1e-6 }).to be_nil
+  end
+
+  # A voice that sleeps leaves its Port where it is.  As it skips part of a block the
+  # Port comes to that block first; one that is told how far to go (a voice that rested:
+  # Synth#wake_lane) goes that far and no farther: it read an LFO 0.4 s ahead.
+  it 'moves a Port left behind to the block at hand only as its voice skips a part of it' do
+    lfo = 2.hz.lfo
+    s = MB::Sound.seq(MB::Sound::C3, MB::Sound::R).n8.loop.synth(voices: 2) { |v| (v.hz.sine * lfo * v.env(0.001, 0.05, 0, 0.01, gm: false)).proc { |b| b } }
+    40.times { s.sample(800) }
+    inlet = s.inlets.find { |i| i.tee.original_source.equal?(lfo) }
+    port = inlet.ports[0]
+    expect(inlet.base).to eq(39 * 800)
+    port.pass_to(800)
+    port.advance(5000)
+    expect(port.next_frame).to eq(5800)
+    port.pass_to(800)
+    port.skip(100)
+    expect(port.next_frame).to eq(39 * 800 + 100)
+    port.skip(50)
+    expect(port.next_frame).to eq(39 * 800 + 150)
   end
 
   # What one voice has read far ahead was dropped after 64 blocks, and the next

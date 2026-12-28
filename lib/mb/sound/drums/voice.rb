@@ -172,6 +172,7 @@ module MB
           @inlets = [].freeze
           @buses = {}
           @bus_lock = Mutex.new
+          @ports_rest = false
           @heard_at = 0
           @ports_open = false
           @name = name
@@ -239,9 +240,11 @@ module MB
           end
           @frame = start + count
 
-          read_inlets(count) unless @inlets.empty?
+          # (to the end of the block; what others read of it reads its Ports still)
+          asleep = @sleeping && @skippable && !@own.lent? && first_hit(bufs[0], 0).nil?
+          read_inlets(count, passed: asleep) unless @inlets.empty?
           if @skippable
-            buf = sample_skipping(count, bufs)
+            buf = sample_skipping(count, bufs, asleep)
             return nil if buf.nil?
           else
             buf = @graph.sample(count)
@@ -371,7 +374,7 @@ module MB
         # stretches give zeros, and the graph is read in pieces split where
         # the voice may fall asleep (a grid point after enough silent cells)
         # or wakes (a hit).  Returns nil if the graph ended.
-        def sample_skipping(count, bufs)
+        def sample_skipping(count, bufs, asleep)
           grid = MB::Sound::Synth::SKIP_GRID
           run = @sleep_run
           run.window = (SLEEP_TIME * @sample_rate / grid).ceil * grid # (whole silent cells)
@@ -381,7 +384,7 @@ module MB
 
           while o < count
             if @sleeping
-              hit = first_hit(bufs[0], o)
+              hit = asleep ? nil : first_hit(bufs[0], o)
               stop = hit || count
               if stop > o
                 # (knob readers keep their place in the Session's buffer:
@@ -389,7 +392,10 @@ module MB
                 # and not at all where the voice sleeps to the block's end:
                 # their next read starts at the knob's next span)
                 list = boundary
-                list = (@boundary_cache[2] ||= list.reject { |n| n.is_a?(GraphNode::Knob::Reader) && n.knob.session }) if hit.nil? && !list.empty?
+                # (nor the Ports, which the whole block has passed: Inlet#pass)
+                if hit.nil? && !list.empty?
+                  list = (@boundary_cache[asleep ? 4 : 2] ||= list.reject { |n| (n.is_a?(GraphNode::Knob::Reader) && n.knob.session) || (asleep && n.is_a?(Synth::Port)) })
+                end
                 list.each { |n| n.is_a?(GraphNode::Knob::Reader) || n.is_a?(Synth::Port) ? n.advance(stop - o) : n.sample(stop - o) }
                 unless @catch_ups.empty?
                   @slept += stop - o

@@ -889,6 +889,7 @@ module MB
         def sizes_changed
           @sizes_version = nil
           ChannelFrames.of(@source)&.sizes_differ
+          @source.sizes_changed if @source.is_a?(Synth::Port)
         end
 
         # For internal use by Branch#destroy.
