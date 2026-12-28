@@ -1750,8 +1750,9 @@ module MB
         # (MIDI::Channel).
         # Keywords for a `tween` call in a document older than format 17,
         # when tweens looped unless given `loop: false`: `loop: true` where
-        # it gave no `loop:` (so it plays as it did, and saves again with
-        # the flag).
+        # it gave no `loop:`.  (That starts over at the last value since
+        # tween-loop-1; the step back they had then is not brought back: old
+        # looping lists have no reader, the maintainer, 2026-12-27.)
         def old_tween_arguments(receiver, name, kwargs)
           return kwargs unless name == :tween && receiver.equal?(MB::Sound) && !kwargs.key?(:loop)
           kwargs.merge(loop: true)

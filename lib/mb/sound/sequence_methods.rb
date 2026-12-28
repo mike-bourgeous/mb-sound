@@ -376,8 +376,14 @@ module MB
       # session's tempo.  A tween plays once and holds its last value:
       # `tween([300.hz, 3000.hz], 2.bars)` rises over two bars and stays
       # open.  It starts at its first keyframe when it launches, wherever
-      # that is on the timeline.  +loop: true+ repeats it (back to the
-      # first value over the last step), for LFO-like sweeps.
+      # that is on the timeline.
+      #
+      # What is written is what plays, and +loop:+ says when it starts over
+      # (the maintainer's rule, 2026-12-27), the same for a list, times, and a
+      # drawn curve.  +loop: true+ is over again at the last value: a jump,
+      # unless that is the first one again.  A length (`loop: 8.bars`; a plain
+      # number is bars) is the loop's: what is left of it after the last value
+      # is the way back to the first, in the last value's shape.
       #
       # Values can also say when they come, as in `turn` (carols-answers-1):
       #
@@ -391,8 +397,11 @@ module MB
       #   or a length), in even steps.
       #
       # Before its first time a tween has its first value, after its last the
-      # last.  A looping one ends, and starts again, at its last time, on the
-      # value it began with.
+      # last.  With times, a value may have the shape of the way from it, as in
+      # a drawn curve (`8.bars => [3000.hz, :hold]`), and it jumps where one
+      # time has two values: `4.bars.before => 5000.hz, 4.bars => 200.hz`
+      # arrives at 5000 and goes on from 200 (Length#before), as
+      # `4.bars => [5000.hz, 200.hz]` does.
       #
       # In bars a tween follows the song, also when you seek; in seconds it runs
       # by the time played since it began (Sequence::Tween).  So `accel` speeds
@@ -406,23 +415,23 @@ module MB
       #
       # A curve drawn by its points is a tween by itself.  Its x count from the
       # start: bars where they are plain numbers, or the lengths or seconds it
-      # was drawn in.  With +loop:+ it goes round from 0 to its last x, a jump
-      # there if its ends differ; +over:+ stretches one that says +.fit+.
+      # was drawn in.  +over:+ stretches one that says +.fit+.
       #
-      #     tween([300.hz, 3000.hz], 8.bars, loop: true).clocked(:tide)
+      #     tween([300.hz, 3000.hz], 8.bars, loop: 16.bars).clocked(:tide)
       #     tween([300.hz, 3000.hz], 8.bars).clocked(20.seconds)  # there in 20 seconds
       #     tween(Curve[0 => 200.hz, 8 => 4000.hz, 12 => 500.hz, curve: :through])
       #     tween(Curve[0 => [200.hz, :fast], 1 => 4000.hz].fit, over: 8.bars)
       #     tween(0 => 300.hz, 8 => 3000.hz, 12 => 800.hz)       # bars from the start
       #     tween(bar(1) => 300.hz, bar(33) => 3000.hz, bar(65) => 500.hz)   # over the song
       #     tween([300.hz, 3000.hz], over: 8.bars)                # there in 8 bars
-      #     tween(0 => 0.2, 4 => 0.8, 6.bars => 0.2, loop: true)  # up for 4 bars, down for 2
+      #     tween(0 => 0.2, 4 => 0.8, loop: 6.bars)               # up for 4 bars, down for 2
+      #     tween(0 => 200.hz, 4.bars.before => 5000.hz, 4.bars => 200.hz, 8.bars => 900.hz)   # a jump in the middle
       #
       # +step+ is the time between two keyframes, not the length of the
       # whole tween: a length (e.g. `1.bar`, `2.beats`, `3.n16`; a plain
       # number counts bars) or an Array of lengths, one per value
-      # (cycling), so N values reach the last one after N - 1 steps (and
-      # take N steps per loop when looping).  Values are keyframes: each is
+      # (cycling), so N values reach the last one after N - 1 steps.
+      # Values are keyframes: each is
       # the output at the start of its step, and the step tweens to the
       # next value (arriving as the next step starts, or after +time+, a
       # length, and then holding); repeat a value to hold it.  +overshoot:+ and
@@ -459,16 +468,16 @@ module MB
       #     tween([0, 1, 0.3], 1.bar, curve: :bounce)    # a bouncing mix knob, then 0.3
       #     tween([0, 12, 12, 7], 2.beats, curve: :steps, cycles: 4)  # stepped automation, holding 12 for a step
       #     # looping: 300 -> 3000 Hz during bar 1, 3000 -> 800 during bar
-      #     # 2, back to 300 during bar 3 (three bars per loop: the length
-      #     # is per step)
-      #     bg :pad, 110.hz.saw.filter(:lowpass, cutoff: tween([300.hz, 3000.hz, 800.hz], 1.bar, curve: :elastic, loop: true), quality: 4) * 0.3
-      #     tween([200, 1000], 1.bar, loop: true, align: :launch)  # a loop from 200 wherever it launches
+      #     # 2, back to 300 during bar 3
+      #     bg :pad, 110.hz.saw.filter(:lowpass, cutoff: tween([300.hz, 3000.hz, 800.hz], 1.bar, curve: :elastic, loop: 3.bars), quality: 4) * 0.3
+      #     tween([200, 1000], 1.bar, loop: 2.bars, align: :launch)  # a loop from 200 wherever it launches
       #     # a curve per step: up fast, slowly down to 0.4, hold it for a
-      #     # bar, then jump to 0.8 and stay there (looping, the last
-      #     # step's :sharp would take it back to 0)
+      #     # bar, then jump to 0.8 and stay there (with loop: 2.5.bars, :sharp
+      #     # would take it back to 0 from there)
       #     tween([0, 1, 0.4, 0.8], [1.beat, 3.beats, 1.bar, 2.beats], curve: [:fast, :slow, :hold, :sharp])
       #     tween([100.hz, 5000.hz, 100.hz], 2.bars)   # up for 2 bars, down for 2, then holds 100 Hz
-      #     tween([100.hz, 5000.hz], 2.bars, loop: true)   # up and down in 4 bars, again and again
+      #     tween([100.hz, 5000.hz], 2.bars, loop: 4.bars)   # up and down in 4 bars, again and again
+      #     tween([100.hz, 5000.hz], 2.bars, loop: true)     # up in 2 bars, again and again: a ramp
       def tween(values = nil, step = nil, over: nil, curve: :smoothstep, time: nil, overshoot: nil, cycles: nil, log: nil, loop: false, align: :timeline, **keys)
         unknown = keys.keys.grep(Symbol)
         raise ArgumentError, "unknown keyword#{'s' if unknown.length > 1}: #{unknown.map(&:inspect).join(', ')} (tween takes over:, curve:, time:, overshoot:, cycles:, log:, loop:, align:, and times as in 0 => 300.hz)" unless unknown.empty?
@@ -488,12 +497,13 @@ module MB
         values = Array(values)
         raise ArgumentError, 'A tween needs at least one value' if values.empty?
         raise ArgumentError, 'Give a tween a step (between two values) or over: (all of them together), not both' unless step.nil? || over.nil?
-        unit = Sequence::TweenKeys.unit(over.nil? ? Array(step) : [over])
-        step = over.nil? ? step || 1.bar : Sequence::TweenKeys.step(over, values.length, unit, transport: transport, loop: loop)
+        raise ArgumentError, "A tween in a list has its shapes in curve: (tween([200.hz, 5000.hz], 1.bar, curve: [:hold])), or give each value its time: tween(0 => #{RubyValue.text(values.find { |v| v.is_a?(Array) }) || '[200.hz, :hold]'}, 1.bar => ...)" if values.any?(Array)
+        unit = Sequence::TweenKeys.unit([*(over.nil? ? Array(step) : [over]), *(loop unless loop == true || !loop || (step.nil? && over.nil?))])
+        step = over.nil? ? step || 1.bar : Sequence::TweenKeys.step(over, values.length, unit, transport: transport)
         gaps = over.nil? ? Sequence::TweenKeys.steps(step, values.length, unit, transport) : Array.new(values.length, step)
         at = 0r
         rows = values.each_with_index.map { |v, i| [at, v].tap { at += gaps[i] } }
-        Sequence::TweenKeys.tween(rows, unit: unit, ends: (at if loop), **shape)
+        Sequence::TweenKeys.tween(rows, unit: unit, ends: Sequence::TweenKeys.ends(loop, rows[-1][0], unit, transport), **shape)
       end
 
       # Loudness falls for #bounce_hits' +:decay+ option, as the velocity

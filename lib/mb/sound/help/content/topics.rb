@@ -341,18 +341,24 @@ module MB
         holds the last: `tween([300.hz, 3000.hz], 2.bars)` rises over two
         bars and stays open; `tween([100.hz, 5000.hz, 100.hz], 2.bars)`
         takes 4 bars to come back down.  It starts at its first keyframe
-        when it launches.  `loop: true` repeats it, back to the first value
-        over one more step: `tween([100.hz, 5000.hz], 2.bars, loop: true)`
-        is up and down every 4 bars.  `over:` is the whole length instead:
+        when it launches.  What you write is what plays, and `loop:` says
+        when it starts over: `loop: true` right after the last value (a
+        ramp that jumps back), or after a length, the time left being the
+        way back to the first: `tween([100.hz, 5000.hz], 2.bars, loop:
+        4.bars)` is up and down every 4 bars, `loop: 2.5.bars` is a quick
+        return.  `over:` is the time to the last value instead of a step:
         `tween([300.hz, 3000.hz], over: 8.bars)`.  Or give each value its
         time, as in `turn`: `tween(0 => 300.hz, 8 => 3000.hz, 12 =>
         800.hz)` in bars (or lengths) from the start, or the song's bar
-        numbers, `tween(bar(1) => 300.hz, bar(33) => 3000.hz)`.  In bars it
+        numbers, `tween(bar(1) => 300.hz, bar(33) => 3000.hz)`.  A value
+        may have the shape of the way from it, `8 => [3000.hz, :hold]`, and
+        `4.bars.before => 5000.hz, 4.bars => 200.hz` jumps at bar 4:
+        it arrives at 5000 and goes on from 200.  In bars it
         follows the song, also when you seek; in seconds (`tween([0, 1],
         10.seconds)`) it runs by the time played.  A curve
         drawn in bars is one too: `tween(Curve[0 => 200.hz, 8 => 4000.hz])`.
         `.clocked(x)` puts it on a clock instead, as it does a clip
-        (`help :clocks`): `tween([0, 1], 8.bars, loop: true).clocked(:tide)`.
+        (`help :clocks`): `tween([0, 1], 8.bars, loop: 16.bars).clocked(:tide)`.
         `curve:` may be a list, one per step, cycling like the steps
         (breakpoint automation, each segment with its own shape: `:hold
         :linear :fast :slow :smooth :sharp`), and so may a glide's `shape:`, one
@@ -376,7 +382,7 @@ module MB
         bg :try, seq(D2, D2, ~F2, A1).n8.loop.synth(voices: 1) { |v| v.hz.glide(60.ms, legato: true).saw.at(-10.db).lp4(900) * v.env(0.002, 0.3, 0, 0.02).legato }.until(2.bars)
       end
       example 'a sweep on its own clock: up and down every 1.7 seconds, whatever the tempo' do
-        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar, loop: true).clocked(1.7.seconds)).until(2.bars)
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar, loop: 2.bars).clocked(1.7.seconds)).until(2.bars)
       end
       example 'a filter that opens over a bar and stays open (a one-shot tween)' do
         bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar)).until(2.bars)
@@ -384,8 +390,14 @@ module MB
       example 'values at their own times: open for a bar, half shut by the next beat' do
         bg :try, 55.hz.saw.at(-16.db).lp4(tween(0 => 200.hz, 1 => 3000.hz, 5.beats => 700.hz)).until(2.bars)
       end
+      example 'a ramp, over again each bar: loop: true starts over at the last value' do
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar, loop: true)).until(2.bars)
+      end
+      example 'a jump in the middle: up to 4000 Hz, on from 300, and back by the end of the loop' do
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween(0 => 200.hz, 2.beats.before => 4000.hz, 2.beats => 300.hz, 3.beats => 1500.hz, loop: 1.bar)).until(2.bars)
+      end
       example 'a curve per step: up fast, hold and drop, then back along :sharp (looping)' do
-        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz, 600.hz], 2.beats, curve: [:fast, :hold, :sharp], loop: true)).until(2.bars)
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz, 600.hz], 2.beats, curve: [:fast, :hold, :sharp], loop: 6.beats)).until(2.bars)
       end
       example 'a glide shape per note: :fast, then :hold, in turn' do
         bg :try, seq(A2, E3, C3, G3).n4.loop.synth(voices: 1) { |v| v.hz.glide(150.ms, shape: [:fast, :hold]).saw.at(-18.db) * v.amp_env }.until(2.bars)
@@ -414,7 +426,8 @@ module MB
         point is for the way from it to the next: `0.2 => [1, :fast]`,
         `0.6 => [0.3, :hold]`.  Two values make a jump, `0.5 => [1, -1]`
         (it arrives at 1 and leaves from -1; `[1, -1, :hold]` with a
-        shape).  Values may be frequencies (even in pitch between points),
+        shape); in lengths also `4.bars.before => 1, 4.bars => -1`.
+        Values may be frequencies (even in pitch between points),
         levels (`-6.db`, even in dB), or octaves.
 
         `Curve.join(0.3)` is a joint as one number: 0 is held, 0.5 straight,
@@ -433,7 +446,8 @@ module MB
         What reads a curve says what its x are:
 
         `tween(way)` plays it once along the song: x are bars, or the
-        lengths or seconds you drew it in (`loop: true` goes round).
+        lengths or seconds you drew it in.  `loop: true` goes round,
+        `loop: 8.bars` too, back to its first value by then.
 
         `wob.lfo` goes round again and again: x are seconds, or lengths
         that follow the song (`Curve[0 => 200.hz, 1.beat => 3000.hz, 1.bar
@@ -525,7 +539,7 @@ module MB
         bg :try, noise.at(0.3).bandpass_series(110, count: 24, width: 20.cents, pan: per_harmonic(0.15.hz.lfo, phase: 0...1, rate: 1..2), normalize: true).at(-12.db).until(4.bars)
       end
       example 'a swept four-pole (one bar up, one bar down: the length is per step)' do
-        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 4000.hz], 1.bar, loop: true), resonance: 0.6).until(2.bars)
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 4000.hz], 1.bar, loop: 2.bars), resonance: 0.6).until(2.bars)
       end
       example 'a gentle 6 dB/octave treble shelf on a one-pole lowpass' do
         bg :try, 110.hz.saw.at(-16.db).lp1(2000).filter(:highshelf1p, cutoff: 4000, gain: 6.db).until(2.bars)

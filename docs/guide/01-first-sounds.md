@@ -74,12 +74,16 @@ there: a rise from 200 Hz up to 4 kHz over one bar, then held open:
 play A1.saw.lp4(tween([200.hz, 4000.hz], 1.bar), resonance: 0.6).at(-16.db).for(2.bars)
 ```
 
-With `loop: true` it comes back: up over one bar, down over the next, and
+With `loop:` it starts over.  Give it the length of the whole loop, and it
+uses the time left to come back: up over one bar, down over the next, and
 again for as long as it plays (here two bars):
 
 ```ruby
-play A1.saw.lp4(tween([200.hz, 4000.hz], 1.bar, loop: true), resonance: 0.6).at(-16.db).for(2.bars)
+play A1.saw.lp4(tween([200.hz, 4000.hz], 1.bar, loop: 2.bars), resonance: 0.6).at(-16.db).for(2.bars)
 ```
+
+`loop: true` starts over right at the last value, so it jumps back down and
+rises again every bar.
 
 ## Envelopes
 

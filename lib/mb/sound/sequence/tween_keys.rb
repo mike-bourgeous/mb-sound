@@ -8,8 +8,10 @@ module MB
       module TweenKeys
         module_function
 
-        # The Tween through +rows+ ([[time, value], ...], times exact in +unit+,
-        # earliest first; see Tween#unit), over by +ends+ if it loops.  +curve+
+        # The Tween through +rows+ ([[time, value], ...], or with what
+        # Curve::Points.parts gives for a value, times exact in +unit+, earliest
+        # first; see Tween#unit).  With +ends+ it starts over there: what is
+        # left after the last row is the way back to the first value.  +curve+
         # (one, or a list with one for each step), +overshoot+, +cycles+,
         # +log+, and +time+ (what a step takes, a length; it holds after it) are
         # MB::Sound#tween's, +whole+ what a clock's period spans (nil: from the
@@ -17,15 +19,19 @@ module MB
         def tween(rows, unit:, ends: nil, curve: :smoothstep, overshoot: nil, cycles: nil, log: nil, time: nil, whole: nil, align: :timeline, clock: nil, transport: nil, redraw: nil)
           raise ArgumentError, 'A tween needs at least one value' if rows.empty?
 
-          values, log = Clip.tween_values(rows.map(&:last), log)
+          points = rows.map { |t, from, to = from, shape = nil| [t, from, to, shape] }
+          values, log = Clip.tween_values(points.flat_map { |_, from, to, _| from.equal?(to) ? [from] : [from, to] }, log)
           values = values.map(&:hz) if log
-          rows = rows.map(&:first).zip(values)
-          rows += [[ends, rows[0][1]]] if ends
           shapes = Array(shapes(curve, overshoot, cycles))
           name = "tween #{shapes.join(', ')}"
-          rows = rows.each_with_index.map { |(t, v), i| [t, v, shapes[i % shapes.length]] }
-          rows = arrivals(rows, arrival(time, unit)) unless time.nil?
-          drawn = Curve[rows.to_h { |t, v, shape| [t, [v, shape]] }]
+          points = points.each_with_index.map { |(t, from, to, shape), i|
+            arrives = values.shift
+            [t, arrives, from.equal?(to) ? arrives : values.shift, shape.nil? ? shapes[i % shapes.length] : Curve::Points.shape(shape) || Curve.linear]
+          }
+          points << [ends, points[0][1], points[0][1], Curve.linear] if ends && ends > points[-1][0]
+          points = arrivals(points, arrival(time, unit)) unless time.nil?
+          drawn = Curve[points.to_h { |t, from, to, shape| [t, from == to ? [to, shape] : [from, to, shape]] }]
+          drawn = drawn.closed if ends && points[0][0] == 0
           node = Tween.new(
             curve: drawn, unit: unit, ends: ends, align: align, whole: whole || (ends || rows[-1][0]) - rows[0][0], pace: unit == :seconds ? Sequence.current_transport.whole_notes_per_second : 1r,
             redraw: redraw, name: name, transport: transport
@@ -52,11 +58,40 @@ module MB
           Duration.whole_notes(time.is_a?(Numeric) ? time.seconds : time)
         end
 
-        # +rows+ ([time, value, shape]) with each step there after +time+, and
-        # holding from then on (a step shorter than that takes all of itself).
-        def arrivals(rows, time)
-          held = rows.each_cons(2).filter_map { |(from, _, _), (to, v, _)| [from + time, v, Curve.linear] if from + time < to }
-          (rows + held).sort_by(&:first)
+        # +points+ ([time, the value arrived at, the value left from, shape])
+        # with each step there after +time+, and holding from then on (a step
+        # shorter than that takes all of itself).
+        def arrivals(points, time)
+          held = points.each_cons(2).filter_map { |(from, *), (to, v, *)| [from + time, v, v, Curve.linear] if from + time < to }
+          (points + held).sort_by(&:first)
+        end
+
+        # Where a tween with `loop:` +loop+ starts over, in +unit+, or nil for
+        # one that plays once: with true at +last+, the last thing it plays,
+        # else after the length given (bars, if a plain number).
+        def ends(loop, last, unit, transport)
+          case loop
+          when nil, false then return nil
+          when true
+            raise ArgumentError, 'This tween has one value, at its start, so there is nothing to loop; give it a second one, or a length (loop: 4.bars)' unless last > 0
+            return last
+          when Numeric then good = loop.real? && loop.to_f.finite? && loop > 0 && !loop.is_a?(Decibels)
+          when Length then good = loop.fixed? && loop.to_f > 0
+          end
+          raise ArgumentError, "A tween's loop: is true (over again at its last value) or the loop's length, over 0 (loop: 8.bars; got #{ArgTypes.describe_value(loop)})" unless good
+
+          length = unit == :seconds ? seconds(loop) : time(loop, transport)
+          return last if (length - last).abs < 1e-9 # (a drawn curve's x are Floats)
+          return length if length > last
+          played = said(last, unit, transport)
+          raise ArgumentError, "A tween's loop: #{RubyValue.text(loop) || loop} is shorter than what it plays, #{played}; write loop: true (over again at its end) or #{played} and more"
+        end
+
+        # +length+ in +unit+ as Ruby.
+        def said(length, unit, transport)
+          return RubyValue.text(length.denominator == 1 ? length.to_i.seconds : length.to_f.seconds) if unit == :seconds
+          bars = length / transport.bar_length
+          RubyValue.text(bars.denominator == 1 ? bars.to_i.bars : length.to_r.then { |l| Duration.new(l) })
         end
 
         # The tween of keyframes +keys+ ({ time => value }).
@@ -64,22 +99,17 @@ module MB
           placed = keys.each_key.map { |t| t.is_a?(LaunchPoint::Bar) }.uniq
           raise ArgumentError, "A tween's times are all bar numbers (bar(9) => 0.5) or all lengths from its start (0 => 0, 8.bars => 0.5), not both" if placed.length > 1
           placed = placed.first
-          raise ArgumentError, 'A tween between bar numbers plays once: loop: is for times from its start (0 => 0, 4.bars => 1, 8.bars => 0)' if placed && loop
+          raise ArgumentError, 'A tween between bar numbers plays once: loop: is for times from its start (0 => 0, 4.bars => 1, loop: 8.bars)' if placed && loop
 
-          unit = placed ? :bars : unit(keys.keys.reject { |t| zero?(t) })
+          unit = placed ? :bars : unit([*keys.keys.reject { |t| zero?(t) }, *(loop unless loop == true || !loop)])
           rows = rows(keys, unit, transport)
           raise ArgumentError, "Two of a tween's times are the same (#{keys.keys.map(&:inspect).join(', ')})" if rows.uniq(&:first).length < rows.length
-          if loop
-            first, last = [rows[0], rows[-1]].map { |_, v| v.is_a?(Pitch) ? v.frequency : v }
-            unless rows.length > 1 && first == last
-              raise ArgumentError, "A looping tween ends on the value it starts with, where the next time around begins: give #{RubyValue.text(rows[0][1]) || rows[0][1].inspect} a later time too"
-            end
-            ends = rows.pop[0]
-            # (its first value until its first time: the wait is a step of the loop)
-            if rows[0][0] > 0
-              rows.unshift([0r, rows[0][1]])
-              options[:curve] = [options[:curve][0], *Array.new(keys.length) { |i| options[:curve][i % options[:curve].length] }] if Curve.list?(options[:curve])
-            end
+          ends = ends(loop, rows[-1][0], unit, transport)
+          # (its first value until its first time: the wait is a step of the loop)
+          if ends && rows[0][0] > 0
+            count = rows.length
+            rows.unshift([0r, rows[0][2]])
+            options[:curve] = [options[:curve][0], *Array.new(count) { |i| options[:curve][i % options[:curve].length] }] if Curve.list?(options[:curve])
           end
 
           # (a beat in a bar is another part of it in another meter)
@@ -90,7 +120,8 @@ module MB
         # The tween that reads drawn curve +curve+ (Curve::Reading): its x are
         # bars, or the lengths or seconds they were drawn in, from the start; or
         # with Points#fit all of it takes +over+.  With +loop+ it goes round from
-        # 0 to its last x, a jump there if its ends differ.
+        # 0: to its last x, or to a length and back to its first value until then
+        # (Points#looped).
         def drawn(curve, transport:, loop: false, over: nil, align: :timeline, **options)
           given = options.compact.reject { |k, v| k == :curve && v == :smoothstep }
           raise ArgumentError, "A drawn curve has its values and shapes in it (got #{given.keys.map { |k| "#{k}:" }.join(', ')} too); give them to the curve: Curve[0 => [200.hz, :fast], 8 => 4000.hz]" unless given.empty?
@@ -106,31 +137,45 @@ module MB
           end
 
           name = "tween #{curve}"
-          unit = (over.nil? ? curve.x_unit == :seconds : unit([over]) == :seconds) ? :seconds : :whole_notes
+          in_seconds = over.nil? ? curve.x_unit == :seconds : unit([over]) == :seconds
+          # (beside a loop in bars, seconds are bars too, as in a list)
+          unit = in_seconds && [nil, false, true].none?(loop) && unit([loop]) == :whole_notes ? :whole_notes : (in_seconds ? :seconds : :whole_notes)
           bar = over.nil? && curve.x_unit.nil?
           curve = curve.stretched(step(over, 2, unit, transport: transport)) unless over.nil?
-          if loop
-            raise ArgumentError, "A looping tween goes from 0 to a last x after it (this curve's go from #{curve.domain.begin} to #{curve.domain.end})" if curve.domain.begin < 0 || curve.domain.end <= 0
-            curve = curve.round
-          end
           pace = if unit == :seconds then transport.whole_notes_per_second
                  else bar ? transport.bar_length : 1r
                  end
+          if loop
+            scale = in_seconds && over.nil? && unit == :whole_notes ? transport.whole_notes_per_second.to_r : 1
+            raise ArgumentError, "A looping tween goes from 0 to a last x after it (this curve's go from #{curve.domain.begin} to #{curve.domain.end})" if curve.domain.begin < 0 || (loop == true && curve.domain.end <= 0)
+            per = bar ? pace : 1
+            last = curve.domain.end.to_r * scale
+            ends = ends(loop, last * per, unit, transport) / per
+            curve = curve.looped(ends == last ? curve.domain.end * scale : ends, scale: scale)
+            ends = curve.domain.end.to_r
+          end
           Tween.new(
-            curve: curve, unit: unit, pace: pace, ends: (curve.domain.end.to_r if loop), align: align, whole: curve.domain.end.to_r - curve.domain.begin.to_r,
+            curve: curve, unit: unit, pace: pace, ends: ends, align: align, whole: curve.domain.end.to_r - curve.domain.begin.to_r,
             name: name, transport: transport
           )
         end
 
-        # +keys+ as rows of [time in +unit+, value], earliest first.
+        # +keys+ as rows of [time in +unit+, the value arrived at, the value left
+        # from, shape or nil], earliest first (Curve::Points.jumps, .parts).
         def rows(keys, unit, transport)
-          keys.map { |t, v| [unit == :bars ? transport.bar_at(t.whole_notes(transport)) : unit == :seconds ? (zero?(t) ? 0r : seconds(t)) : time(t, transport), v] }.sort_by(&:first)
+          times = keys.keys.map { |t|
+            t = t.length if t.is_a?(Length::Before)
+            unit == :bars ? transport.bar_at(t.whole_notes(transport)) : unit == :seconds ? (zero?(t) ? 0r : seconds(t)) : time(t, transport)
+          }
+          rows, times = Curve::Points.jumps(keys.to_a, times)
+          times.zip(rows).map { |t, (_, v)| [t, *Curve::Points.parts(v)] }.sort_by(&:first)
         end
 
         # What +lengths+ (steps, or times) count: :seconds if all of them are
         # seconds or samples, else :whole_notes.  (In a list of both, seconds
         # are whole notes at the tempo where the line ran: one ruler for all.)
         def unit(lengths)
+          lengths = lengths.map { |l| l.is_a?(Length::Before) ? l.length : l }
           !lengths.empty? && lengths.all? { |l| l.is_a?(Length::Seconds) || l.is_a?(Length::Samples) } ? :seconds : :whole_notes
         end
 
@@ -172,14 +217,12 @@ module MB
         end
 
         # The step between keyframes for +count+ of them that take +over+ (a
-        # number of bars or a length) together, there and back when looping, in
-        # +unit+.
-        def step(over, count, unit, transport:, loop: false)
-          gaps = loop ? count : count - 1
-          raise ArgumentError, "tween over: goes from one value to another; give it two or more (got #{count})" if gaps < 1
+        # number of bars or a length) together, in +unit+.
+        def step(over, count, unit, transport:)
+          raise ArgumentError, "tween over: goes from one value to another; give it two or more (got #{count})" if count < 2
           whole = unit == :seconds && !zero?(over) ? seconds(over) : time(over, transport) if over.is_a?(Length) || (over.is_a?(Numeric) && over.real? && over > 0)
           raise ArgumentError, "tween over: is a number of bars or a length over 0 (over: 8, over: 8.bars, over: 10.seconds; got #{over.inspect})" unless whole && whole > 0
-          whole / gaps
+          whole / (count - 1)
         end
       end
     end
