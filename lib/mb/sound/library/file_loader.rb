@@ -7,7 +7,7 @@ module MB
       # GraphIO::Loader's rules: values, recorded DSL calls, build blocks;
       # no eval, no flow control):
       #
-      #     library 2                                   # the format (optional)
+      #     library 12                                  # the format (optional)
       #     reverb :big_plate, room_size: 0.6, decay: 3.5, damping: 0.4, seed: 2,
       #       tags: %i[bright big], about: 'A big bright plate'
       #     chorus :slow_juno, rates: [0.3], min: 0.00166, max: 0.00535, tags: %i[gentle]
@@ -47,235 +47,11 @@ module MB
         # Generator verbs (Library::Generators): their settings.
         GENERATORS = { generator: %i[instrument], flow: %i[bars sections genre] }.freeze
 
-        # The format version of library file text +text+: its `library N`
-        # line, or the current Library::FORMAT without one.
-        def self.version_of(text)
-          text[/\A(?:\s*#[^\n]*\n|\s*\n)*\s*library\s+(\d+)/, 1]&.to_i || Library::FORMAT
-        end
-
-        # Library file text of format +version+ with its meaning kept in
-        # the current format: tweens without `loop:` gain `loop: true`
-        # before format 2 (tweens looped by default then), calls making
-        # sampler instruments without `ends:` gain `ends: :sample` before
-        # format 3 (see GraphIO::Loader#old_ends_arguments), SoundFont
-        # instruments without `dc:` gain `dc: :keep` before format 4 (see
-        # GraphIO::Loader#old_dc_arguments), driven lp4 and diode calls
-        # without `drive_mode:` gain `drive_mode: :input` before format 7
-        # (see GraphIO::Loader#old_drive_arguments), `reverb(:shimmer)` its
-        # settings before format 8 (GraphIO::Loader#old_shimmer_arguments), legato
-        # envelopes hold through touching notes before format 9
-        # (GraphIO::Loader#old_legato_arguments), reverbs and reverb presets
-        # the `level:` they had before format 10
-        # (GraphNode::Reverb::OldLevels), delays with `feedback:` and
-        # neither `dry:` nor `mix:` gain `dry: 0` before format 11
-        # (GraphIO::Loader#old_delay_arguments), and a
-        # `library N` line names the current format.  Text without changes to make
-        # comes back as it was.  +old_reverbs+: whether its reverbs are from
-        # before format 10, which a newer document's `graph` line can say.
-        def self.upgrade(text, version, old_reverbs: version < 10)
-          return text if version >= Library::FORMAT && !old_reverbs
-          inserts = []
-          with_done = []
-          stack = [Prism.parse(text).value]
-          until stack.empty?
-            n = stack.pop
-            next unless n
-            if n.is_a?(Prism::CallNode)
-              args = n.arguments&.arguments || []
-              kw = args.last.is_a?(Prism::KeywordHashNode) ? args.last : nil
-              if version < 2 && n.name == :tween && n.receiver.nil? && n.closing_loc && !keyword?(kw, 'loop')
-                inserts << (args.empty? ? [n.closing_loc.start_offset, 'loop: true'] : [n.arguments.location.end_offset, ', loop: true'])
-              end
-              if version < 3 && old_ends_call?(n, args, kw) && !keyword?(kw, 'ends')
-                inserts << if !args.empty?
-                             [n.arguments.location.end_offset, ', ends: :sample']
-                           elsif n.closing_loc
-                             [n.closing_loc.start_offset, 'ends: :sample']
-                           else
-                             [n.message_loc.end_offset, '(ends: :sample)']
-                           end
-              end
-              if version < 4 && old_dc_call?(n, args, kw) && !keyword?(kw, 'dc')
-                inserts << [n.arguments.location.end_offset, ', dc: :keep']
-              end
-              if version < 7 && OLD_DRIVE_CALLS.include?(n.name) && (keyword?(kw, 'drive') || keyword?(kw, 'self_oscillate')) && !keyword?(kw, 'drive_mode')
-                inserts << [n.arguments.location.end_offset, ', drive_mode: :input']
-              end
-              if version < 8 && n.name == :reverb && args[0].is_a?(Prism::SymbolNode) && args[0].unescaped == 'shimmer'
-                GraphNode::Reverb::OLD_SHIMMER.each do |k, v|
-                  inserts << [n.closing_loc ? n.closing_loc.start_offset : n.arguments.location.end_offset, ", #{k}: #{v.inspect}"] unless keyword?(kw, k.to_s)
-                end
-              end
-              inserts.concat(old_legato_calls(n, args, kw)) if version < 9
-              inserts.concat(old_reverb_calls(n, args, kw, with_done, text)) if old_reverbs
-              inserts.concat(old_delay_calls(n, kw)) if version < 11
-            end
-            stack.concat(n.compact_child_nodes)
-          end
-          # (right after the last argument, before a trailing comma or a
-          # comment; Prism counts bytes, not characters)
-          out = text.b
-          # (inserts at one place keep the order they were found in: ends:
-          # before dc:, as instruments print them)
-          # (and what belongs to a call goes right after it, before an option
-          # added to the call around it)
-          inserts.each_with_index.sort_by { |(at, _, _, inner), i| [-at, inner ? 1 : -i] }.each { |(at, s, cut), _| out[at, cut || 0] = s.b }
-          out.force_encoding(text.encoding)
-          # (never a file that no longer loads in place of one that did)
-          raise ArgumentError, "couldn't bring library format #{version} text to format #{Library::FORMAT}: #{Prism.parse(out).errors.first&.message}" if Prism.parse(out).failure?
-          out.sub(/^(\s*library\s+)\d+/) { "#{$1}#{Library::FORMAT}" }
-        end
-
-        # Whether +kw+ (a Prism::KeywordHashNode or nil) gives keyword
-        # +name+.
-        def self.keyword?(kw, name)
-          !!kw&.elements&.any? { |e| e.respond_to?(:key) && e.key.is_a?(Prism::SymbolNode) && e.key.unescaped == name }
-        end
-
-        # Whether Prism call +n+ makes a sampler instrument whose ends:
-        # format 3 changed (GraphIO::Loader#old_ends_arguments): sfz, sf2
-        # with more than a path, Sampler::Instrument.new and .layered.
-        def self.old_ends_call?(n, args, kw)
-          if n.receiver.nil?
-            n.name == :sfz || (%i[sf2 soundfont].include?(n.name) && (args.length > 1 || !kw.nil?))
-          else
-            %i[new layered].include?(n.name) && n.receiver.slice.delete_prefix('::').sub(/\AMB::Sound::/, '') == 'Sampler::Instrument'
-          end
-        end
-
-        # Whether Prism call +n+ makes a SoundFont instrument whose dc:
-        # format 4 changed (GraphIO::Loader#old_dc_arguments): sf2 with more
-        # than a path.
-        def self.old_dc_call?(n, args, kw)
-          n.receiver.nil? && %i[sf2 soundfont].include?(n.name) && (args.length > 1 || !kw.nil?)
-        end
-
-        # What keeps Prism call +n+'s envelopes legato by the rule before
-        # format 9 (GraphIO::Loader#old_legato_arguments): [the offset, the
-        # text to put there, how many bytes it takes the place of, whether it
-        # goes right after the call, before what else goes there] each.  (A
-        # clip's `legato` takes a number.)
-        def self.old_legato_calls(n, args, kw)
-          if n.name == :legato && n.receiver
-            return [n.closing_loc ? [n.closing_loc.start_offset, ':touching'] : [n.message_loc.end_offset, '(:touching)', 0, true]] if args.empty?
-            return args.length == 1 && args[0].is_a?(Prism::TrueNode) ? [in_place(args[0])] : []
-          end
-          if n.name == :acid_env
-            return [[n.location.end_offset, '.legato(:touching)', 0, true]] if n.closing_loc || args.empty?
-            open = n.message_loc.end_offset
-            return [[open, '(', n.arguments.location.start_offset - open], [n.location.end_offset, ').legato(:touching)', 0, true]]
-          end
-          return old_legato_settings(kw, nil) if n.name == :with
-          return [] unless GraphIO::Loader::ENV_CALLS.include?(n.name) && kw
-
-          kw.elements.filter_map { |e| in_place(e.value) if e.respond_to?(:key) && e.key.is_a?(Prism::SymbolNode) && e.key.unescaped == 'legato' && e.value.is_a?(Prism::TrueNode) }
-        end
-
-        # The same for a library sound's `with` settings (+hash+, at knob path
-        # +at+).
-        def self.old_legato_settings(hash, at)
-          return [] unless hash
-          hash.elements.flat_map { |e|
-            next [] unless e.respond_to?(:key) && e.key.respond_to?(:unescaped)
-            path = [at, e.key.unescaped].compact.join('/')
-            next old_legato_settings(e.value, path) if e.value.is_a?(Prism::HashNode)
-            e.value.is_a?(Prism::TrueNode) && GraphIO::Loader.old_legato_path?(path) ? [in_place(e.value)] : []
-          }
-        end
-
-        # What keeps Prism call +n+ at the level reverbs had before format 10,
-        # as .old_legato_calls gives it: the `level:` in numbers for a reverb or
-        # a library file's own reverb preset, in the `with` of a shipped one
-        # (`L.fx.hall`).  A comment on its line says so where the decay, the mix,
-        # or the room isn't a plain number.  +done+ holds the calls a `with` spoke for.
-        def self.old_reverb_calls(n, args, kw, done, text)
-          levels = GraphNode::Reverb::OldLevels
-          shipped = ->(c) {
-            c.is_a?(Prism::CallNode) && c.arguments.nil? && c.receiver && fx_head?(c.receiver) && GraphNode::Reverb::OLD_LEVELS_OF.include?(c.name)
-          }
-          given, unread = plain_settings(kw)
-          if n.name == :with && shipped.(n.receiver) && kw
-            done << n.receiver
-            preset = n.receiver.name
-          elsif shipped.(n)
-            return [] if done.any? { |c| c.equal?(n) }
-            return [[n.message_loc.end_offset, ".with(level: #{MB::Sound::RubyValue.text(levels.level(n.name, {}))})", 0, true]]
-          elsif n.name == :reverb && !(n.receiver && fx_head?(n))
-            line = n.receiver.nil? # (`reverb :mine, room_size: 0.6`, a preset's line)
-            preset = args[0].is_a?(Prism::SymbolNode) && !line ? args[0].unescaped.to_sym : nil
-            preset = GraphNode::Reverb.preset_of(preset, line ? { room_size: 0.5 } : given.merge(unread.to_h { |k| [k, 0] }))
-            return [] unless levels.shipped?(preset)
-            # (what a preset's line leaves out was the default's)
-            given = { wet: GraphNode::Reverb::OLD_LEVELS[nil][:wet], **given } if line && !unread.include?(:wet)
-          else
-            return []
-          end
-          # (one that can't be read is there: the preset's isn't)
-          given = { **unread.intersection(%i[wet level]).to_h { |k| [k, 1] }, **given }
-          level = MB::Sound::RubyValue.text(levels.level(preset, given))
-          edits = []
-          if unread.intersect?(%i[decay mix room_size damping])
-            at = text.byteindex("\n", n.location.end_offset) || text.bytesize
-            edits << [at, "#{' #' unless text.byteslice(n.location.end_offset...at).include?('#')} #{levels::MOVES}"]
-          end
-          if (e = kw&.elements&.find { |x| x.respond_to?(:key) && x.key.is_a?(Prism::SymbolNode) && x.key.unescaped == 'level' })
-            l = e.value.location
-            return edits << [l.start_offset, unread.include?(:level) ? "(#{e.value.slice}) * #{level}" : level, l.length]
-          end
-          return edits << [n.message_loc.end_offset, "(level: #{level})", 0, true] if args.empty? && !n.closing_loc
-          at = args.empty? ? n.closing_loc.start_offset : args.last.is_a?(Prism::BlockArgumentNode) ? nil : n.arguments.location.end_offset
-          at ? edits << [at, "#{', ' unless args.empty?}level: #{level}"] : edits
-        end
-
-        # The keywords +kw+ gives as plain numbers, Symbols, and true or false
-        # (a Hash), and the names of its others.
-        def self.plain_settings(kw)
-          unread = []
-          given = (kw&.elements || []).each_with_object({}) { |e, h|
-            next unless e.respond_to?(:key) && e.key.is_a?(Prism::SymbolNode)
-            name = e.key.unescaped.to_sym
-            next unless GraphNode::Reverb::OPTIONS.include?(name)
-            v = case (t = e.value.slice)
-                when /\A-?\d[\d_]*\z/ then t.delete('_').to_i
-                when /\A-?\d[\d_]*(\.\d+)?(e-?\d+)?\z/i then Float(t)
-                when /\A(-?\d+(\.\d+)?)\.db\z/ then $1.to_f.db
-                when /\A(\d+(\.\d+)?)\.(hz|seconds|ms)\z/ then $3 == 'ms' ? $1.to_f / 1000 : $1.to_f
-                when /\A:(\w+)\z/ then $1.to_sym
-                when 'true' then true
-                when 'false' then false
-                end
-            v.nil? ? unread << name : h[name] = v
-          }
-          [given, unread]
-        end
-
-        # True for `L.fx` and `L.fx.reverb`.
-        def self.fx_head?(n)
-          n = n.receiver if n.is_a?(Prism::CallNode) && n.name == :reverb && n.arguments.nil?
-          n.is_a?(Prism::CallNode) && n.name == :fx && n.receiver.is_a?(Prism::ConstantReadNode) && n.receiver.name == :L
-        end
-
-        # What keeps Prism call +n+ an echo without its dry sound, as before
-        # format 11 (GraphIO::Loader#old_delay_arguments), as
-        # .old_legato_calls gives it.
-        def self.old_delay_calls(n, kw)
-          return [] unless n.receiver && GraphNode::DelayMethods::ECHO_CALLS.include?(n.name) && kw
-          said = kw.elements.select { |e| e.respond_to?(:key) && e.key.is_a?(Prism::SymbolNode) }.to_h { |e| [e.key.unescaped, e.value] }
-          given = said.reject { |_, v| v.is_a?(Prism::NilNode) }
-          return [] if !given.key?('feedback') || given['feedback'].is_a?(Prism::FalseNode) || given.key?('dry') || given.key?('mix')
-          return [[said['dry'].location.start_offset, '0', said['dry'].location.length]] if said.key?('dry') # (`dry: nil`)
-          [[kw.location.end_offset, ', dry: 0']]
-        end
-
-        def self.in_place(node) = [node.location.start_offset, ':touching', node.location.length]
-        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_calls, :old_legato_settings, :old_reverb_calls, :plain_settings, :old_delay_calls, :in_place
-
-        # Library entry +entry+'s statement with its meaning in the current
-        # format: what anything but this loader reads of it (printing, copying),
-        # since `Entry#source` is the file's own text and doesn't say its format.
-        def self.current_source(entry)
-          path = entry.location.to_s.sub(/:\d+\z/, '')
-          upgrade(entry.source, File.file?(path) ? version_of(File.read(path)) : Library::FORMAT)
+        # Raises GraphIO::LoadError unless library file text +text+ of +path+ is
+        # of a format that loads.
+        def self.check_version(text, path)
+          version = text[/\A(?:\s*#[^\n]*\n|\s*\n)*\s*library\s+(\d+)/, 1]&.to_i or return
+          raise GraphIO::LoadError.new(GraphIO.too_old("is library format #{version}", path, reader: GraphIO::Step.reader(:library, version)), path: path) if version < GraphIO::Step.oldest(:library)
         end
 
         # The entries of the library file at +path+ on +shelf+ (an Array);
@@ -314,22 +90,7 @@ module MB
               version = v.is_a?(Prism::IntegerNode) ? v.value : nil
               raise error(st, "library needs a format version (library #{Library::FORMAT})") unless version
               raise error(st, "the file is library format #{version}, newer than this mb-sound reads (#{Library::FORMAT}); update mb-sound") if version > Library::FORMAT
-              # (format 1 tweens looped unless given loop: false)
-              @old_tween = version < 2
-              # (format 2 instruments kept voices until their samples ended)
-              @old_ends = version < 3
-              # (format 3 SoundFont instruments kept their samples' DC)
-              @old_dc = version < 4
-              # (format 6 moved the drive after the filter)
-              @old_drive = version < 7
-              # (format 7's :shimmer reverb shifted in its loops)
-              @old_shimmer = version < 8
-              # (format 8 legato envelopes held through touching notes)
-              @old_legato = version < 9
-              # (format 9 reverbs played at their networks' own levels)
-              @old_reverb = version < 10
-              # (format 10 delays with feedback: left the dry sound out)
-              @old_delay = version < 11
+              raise error(st, GraphIO.too_old("is library format #{version}", @path, reader: GraphIO::Step.reader(:library, version))) if version < GraphIO::Step.oldest(:library)
               next
             end
             if st.is_a?(Prism::LocalVariableWriteNode)
@@ -411,7 +172,6 @@ module MB
             owner = Library.families[node.name].owner
             keys = owner.preset_keys
             asked = kwargs.keys
-            kwargs = old_reverb_arguments(nil, node.name, kwargs) if @old_reverb
             if keys && !(bad = asked - keys).empty?
               raise error(node, "#{node.name} #{name.inspect}: unknown setting#{'s' if bad.length > 1} #{bad.map(&:inspect).join(', ')}#{GraphIO.suggest(bad[0], keys)}")
             end

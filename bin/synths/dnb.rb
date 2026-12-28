@@ -91,10 +91,10 @@ module MB::Sound
   # the low end stays mono).  Mono legato with a +glide+ in seconds.
   def self.dnb_reese_voice(midi, cutoff: 2400, detune: 0.32, spread: 0.5, lfo_depth: 0.8, lfo_bars: 2, drive: 2.2, resonance: 0.25, glide: 0.035, low_cut: 150, slope: 24)
     synth(midi, voices: 1) { |v|
-      pitch = v.hz.glide(glide, legato: true)
+      pitch = v.hz.glide(glide)
       saws = pitch.unison(6, detune: detune, spread: spread) { |p, _i| p.saw }
       lfo = 2 ** v.lfo(lfo_bars.bars, shape: :sine, depth: lfo_depth)
-      amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato(:touching)
+      amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false)
       reese = (saws.filter(:lowpass, cutoff: cutoff * lfo, resonance: resonance, slope: slope) * drive).softclip(0.35, 0.95) * amp
       if low_cut.nil? || (low_cut.is_a?(Numeric) && low_cut <= 0)
         reese
@@ -121,14 +121,14 @@ module MB::Sound
     h2, h3 = harmonics || [0, 0]
     unless h2 > 0 || h3 > 0
       return synth(midi, voices: 1) { |v|
-        pitch = v.hz.glide(glide, legato: true)
-        (pitch.sine * v.env(0.003, 0.3, 0.9, release, gm: false).legato(:touching)).filter(:lowpass, cutoff: cutoff, quality: 0.7)
+        pitch = v.hz.glide(glide)
+        (pitch.sine * v.env(0.003, 0.3, 0.9, release, gm: false)).filter(:lowpass, cutoff: cutoff, quality: 0.7)
       }
     end
 
     synth(midi, voices: 1) { |v|
-      pitch = v.hz.glide(glide, legato: true)
-      env = v.env(0.003, 0.3, 0.9, release, gm: false).legato(:touching)
+      pitch = v.hz.glide(glide)
+      env = v.env(0.003, 0.3, 0.9, release, gm: false)
       upper = sub_harmonics(pitch, h2, h3)
       ((pitch.sine * env).filter(:lowpass, cutoff: cutoff, quality: 0.7) + upper * env) * sub_harmonics_gain(h2, h3)
     }
@@ -187,7 +187,7 @@ module MB::Sound
   #          highpassed at 3 kHz
   def self.dnb_neuro_voice(midi, grit: 0.25, cutoff: 600, resonance: 0.55, squeeze: 0.7, highpass: 140, sync: DNB_NEURO_TOP[:sync], fold: 0, noise: DNB_NEURO_TOP[:noise], decay: 0.12)
     synth(midi, voices: 1) { |v|
-      pitch = v.hz.glide(0.02, legato: true)
+      pitch = v.hz.glide(0.02)
       src = pitch.unison(3, detune: 0.18) { |p, _i| p.saw } + pitch.transpose(12).square * 0.4
       lfo = v.lfo(1.n16, shape: :square, depth: 1.3)
       jump = 2 ** lfo
@@ -208,7 +208,7 @@ module MB::Sound
         talk += MB::Sound.noise.filter(:highpass, cutoff: 3000, quality: 0.7) * buzz * (noise * 0.3)
       end
       crushed = (talk * 3).softclip(0.3, 0.95).decimate(v.freq * 24, mix: grit)
-      crushed * env.legato(:touching)
+      crushed * env
     }.squeeze(:default, depth: squeeze, split: [250, 2500]).filter(:highpass, cutoff: highpass, quality: 0.7)
   end
 
@@ -219,7 +219,7 @@ module MB::Sound
       saws = v.hz.unison(3, detune: 0.12) { |p, _i| p.saw }
       (saws.lp4(cutoff, resonance: 0.1) * v.env(attack, 0.5, 0.8, release, gm: false) * 0.25)
     }.filter(:highpass, cutoff: 200, quality: 0.7)
-    hall ? pad.reverb(:hall, mix: hall, **GraphNode::Reverb::OldLevels.tuned(:hall), output_channels: 2) : pad # (hall: nil: dry, for a reverb bus)
+    hall ? pad.reverb(:hall, mix: hall, level: -18.6068.db, output_channels: 2) : pad # (hall: nil: dry, for a reverb bus)
   end
 
   # The liquid pluck: a soft square through a closing lowpass, a
@@ -233,17 +233,18 @@ module MB::Sound
       tone * v.env(0.002, decay, 0.0, 0.15, gm: false) * 0.5
     }
     pluck = pluck.delay(1.n8.dotted, feedback: feedback, wet: send, dry: 1) if send
-    plate ? pluck.reverb(:plate, mix: plate, **GraphNode::Reverb::OldLevels.tuned(:plate), output_channels: 2) : pluck
+    plate ? pluck.reverb(:plate, mix: plate, level: 5.09.db, output_channels: 2) : pluck
   end
 
   # The impact: a sine falling +drop+ octaves onto the note in 0.25 s,
   # softclipped, into a hall.  Stereo.  +level+ nil leaves out the final
   # gain (a track fader carrying it: track(..., level:)).
   def self.dnb_boom_voice(midi, drop: 2, level: 0.4, decay: 1.2)
-    boom = synth(midi, voices: 1) { |n|
+    # (legato: false: every note is an impact, joined to the last or not)
+    boom = synth(midi, voices: 1, legato: false) { |n|
       dive = n.env(0, 0.25, 0, 0.1, curve: :linear, gm: false)
       ((n.freq * (2 ** (dive * drop))).tone * n.env(0.001, decay, 0, 0.3, gm: false) * 1.4).softclip(0.5, 0.95)
-    }.reverb(:hall, mix: 0.2, highpass: 200, **GraphNode::Reverb::OldLevels.tuned(:hall, { highpass: 200 }), output_channels: 2)
+    }.reverb(:hall, mix: 0.2, highpass: 200, level: -20.6735.db, output_channels: 2)
     level ? boom * level : boom
   end
 
@@ -316,7 +317,7 @@ module MB::Sound
                wet = room == true ? DNB_DRUMS_ROOM : room
                splash = GraphNode::Mixer.new(sent, stop_early: false)
                  .reverb(:gated, room_size: room_size, gate: room_gate, threshold: room_threshold, decay: room_decay, dry: 0, wet: 1, output_channels: 2,
-                         **GraphNode::Reverb::OldLevels.tuned(:gated, { room_size: room_size, decay: room_decay, wet: 1 })) # (the level the rooms were tuned at)
+                         level: GraphNode::Reverb.own_level(:gated, room_size: room_size, decay: room_decay)) # (the level the rooms were tuned at)
                  .filter(:highpass, cutoff: 250, quality: 0.7)
                # (a sum ends when any of its inputs ends: each waits for the other, as when a MIDI file ends)
                mixed.and_then(silence(2)) + (splash * wet).and_then(silence(2))

@@ -18,9 +18,6 @@ module MB
         # parameter, nothing for a signal.  A note's pitch and timing
         # (TRANSPARENT) count as signals: a glide is :"lead/glide", not
         # :"lead/saw/frequency/glide".
-        #
-        # How sets before format 38 named nodes: OldNames, a frozen copy that
-        # nothing here changes.
         class Routes
           # Parameter inputs a route goes through without a word.
           TRANSPARENT = /\A(frequency|freq|number|offset_\d+|trigger|gate|choke|velocity|reset|timeline_\w+|count|knob|value)\z/
@@ -77,6 +74,7 @@ module MB
             when GraphNode::Strip, MB::Sound::Envelope, MB::Sound::Tone, MB::Sound::Notes::Glide then true
             when GraphNode::Mixer, GraphNode::Multiplier, GraphNode::BinaryOperation then false
             when GraphNode::MapNode then !n.derived?
+            when MB::Sound::Notes::StruckAccent then false # (its accent's are the settings)
             else n.respond_to?(:sources) && (Container.holder(n).is_a?(GraphNode::Declared) || !n.class.name.to_s.match?(PLUMBING))
             end
           end

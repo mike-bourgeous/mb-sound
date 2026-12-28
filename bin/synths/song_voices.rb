@@ -83,21 +83,20 @@ module MB::Sound
   CLEAN_REESE_SEED = 7
 
   # The clean Reese (see the header): six saws (detune 0.32, the unison's
-  # spread 0.5), one voice: a note played while another is held, or
-  # starting as the last one ends (+legato:+ :touching, library-tune-1; the
-  # maintainer: "Still need the legato on the descending notes"; its song
-  # played :overlap, where touching notes jumped to their pitch), glides
+  # spread 0.5), one voice: a legato note (one that touches or overlaps the
+  # last, or is slid to; the
+  # maintainer: "Still need the legato on the descending notes") glides
   # from it over +glide+ seconds (35 ms in its song) without restarting the
   # envelope; a 2-pole lowpass (Q 0.71) at +cutoff+ Hz times 2 ** (+sweep+
   # times the mod wheel, 0..1; the wheel starts in the middle until CC 1
   # moves it); a highpass at 34.3 Hz; width 0.1 (nearly mono).  Dry: its
   # song played it through #bass_echo_bus.
-  def self.clean_reese(midi, cutoff: 83.0, sweep: 5.554, glide: 0.035, legato: :touching, seed: CLEAN_REESE_SEED)
+  def self.clean_reese(midi, cutoff: 83.0, sweep: 5.554, glide: 0.035, seed: CLEAN_REESE_SEED)
     # (one Notes for the voice and the wheel, so a saved document reads the
     # wheel from any MIDI source it is given)
     notes = Notes.new(midi)
-    syn = synth(notes, voices: 1, seed: seed, legato: legato) { |v|
-      (v.hz.glide(glide, legato: true).unison(6, detune: 0.32, spread: 0.5) { |p, _i| p.saw }) * v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato(:touching)
+    syn = synth(notes, voices: 1, seed: seed) { |v|
+      (v.hz.glide(glide).unison(6, detune: 0.32, spread: 0.5) { |p, _i| p.saw }) * v.env(0.004, 0.25, 0.85, 0.06, gm: false)
     }
     wheel = notes.cc(1, default: 64, name: 'Reese cutoff')
     cut = cutoff * 2 ** (sweep * wheel)
@@ -174,14 +173,17 @@ module MB::Sound
 
   # A pulse bass: a pulse wave (pwm 0.3) highpassed at 60 Hz through lp4
   # (+reso+) at +cutoff+ Hz plus a short filter envelope of +fenv+ Hz, a
-  # quick attack and a dotted-eighth decay to 0.1, mono (the notes as one
-  # line, not a synth's voices).
+  # quick attack and a dotted-eighth decay to 0.1, mono; every note
+  # strikes, joined to the last or not (legato: false, one knob for both
+  # envelopes: `synth/legato`).
   def self.pulse_bass(midi, cutoff: 160.0, fenv: 1400.0, reso: 0.3)
-    n = song_voice_notes(midi)
-    osc = n.hz.square.pwm(0.3).filter(:highpass, cutoff: 60, quality: 0.7)
-    env = n.amp_env(0.002, 1.n8.dotted, 0.1, 0.04)
-    filter_env = n.filter_env(0.002, 0.12, 0.0, 0.05)
-    osc.lp4(filter_env * fenv + cutoff, resonance: reso) * env * 0.5
+    synth(midi, voices: 1, legato: false) { |v|
+      # (its wave starts over at a struck note, and not at a joined one)
+      osc = v.hz.square.pwm(0.3).retrigger.legato.filter(:highpass, cutoff: 60, quality: 0.7)
+      env = v.amp_env(0.002, 1.n8.dotted, 0.1, 0.04)
+      filter_env = v.filter_env(0.002, 0.12, 0.0, 0.05)
+      osc.lp4(filter_env * fenv + cutoff, resonance: reso) * env * 0.5
+    }
   end
 
   # A membrane thud: each note's trigger strikes a membrane resonator

@@ -468,8 +468,9 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
         # (surface-friction-2: a :rebuild literal without its knob yet binds
         # on its first touch, *; phases last on their page; live knobs M5:
         # what turns on its pages' columns, then the fixed)
-        source: ['mix*', 'detune*', 'glide', 'spread*', 'saw phase*', 'count#', 'layout#', 'normalize#', 'detune_mode#', 'unison phase#'],
-        amp: %w[attack decay sustain release gm#], # (cells, live without a bind: every track's inner numbers are, live knobs M3b)
+        # (legato-1: what each part does where notes meet, on the page after)
+        source: ['mix*', 'detune*', 'glide', 'spread*', 'saw phase*', *(['saw'] + (2..6).map { |i| "saw#{i}" }).map { |w| "#{w} retrigger" }, 'glide retrigger', 'legato', 'count#', 'layout#', 'normalize#', 'detune_mode#', 'unison phase#'],
+        amp: %w[attack decay sustain release retrigger legato gm#], # (cells, live without a bind: every track's inner numbers are, live knobs M3b)
         # (live-params-2: filter types and in-place switches are plumbing,
         # no longer entries)
         filter: %w[cutoff quality sweep], # (the sound's own cutoff, after the amp)
@@ -478,7 +479,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       spread = side.sections(:pad)[:source][3]
       expect(spread.bind).to eq('bind :pad, unison: :spread')
       expect(side.binding_position(spread)).to be_within(1e-6).of(spread.default.position(0.5).to_f) # (its entry's Param)
-      expect(side.sections(:pad)[:source][5].fixed).to start_with('count of unison is a count')
+      expect(side.sections(:pad)[:source].find { |b| b.label == 'count' }.fixed).to start_with('count of unison is a count')
 
       now = [100.0]
       model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { now[0] })

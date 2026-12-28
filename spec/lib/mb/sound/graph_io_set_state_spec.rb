@@ -176,16 +176,6 @@ RSpec.describe('set documents: what plays', :aggregate_failures) do
       expect(status.to_s).to end_with('nothing to start: bg :wah starts track :wah; go :drop launches a scene; or build a flow (flow do ... end)')
     end
 
-    it 'loads an older set stopped, naming what starts it' do
-      s = session
-      run(s, WAH)
-      run(s, 'bg :wah', buffers: 8)
-      text = io.dump(s.arrangement, name: 'old').sub(/graph \d+,/, 'graph 33,').sub(/^playing .*\n/, '')
-      s2, doc = load(text)
-      expect(s2.players).to be_empty
-      expect(io.loaded_set_line(doc)).to eq('Loaded set old: tracks wah; stopped: bg :wah starts track :wah')
-    end
-
     it 'saves no playing line while a flow plays (the flow is saved, and play starts it)' do
       s = session
       run(s, WAH + "scene :a, wah: :on\nflow { a 4 }\n", buffers: 8)

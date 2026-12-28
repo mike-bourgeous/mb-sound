@@ -134,7 +134,7 @@ module MB::Sound
     ambient_rainstick: 5.7,
     ambient_rin: -2.2,
     anthem_lead: 2.9,
-    bleep: -0.6,
+    bleep: -2.6, # (2 dB down since every note of a plain line strikes)
     bowed_glass: -2.9,
     braam: -3.2,
     brass_section: -2.0,

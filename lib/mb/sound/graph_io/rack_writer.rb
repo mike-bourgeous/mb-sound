@@ -9,7 +9,7 @@ module MB
       # as the recorder prints it, built once on stand-ins for the ports
       # (Rack#build_on_stand_ins).
       #
-      #     graph 4, name: "dub", kind: :effect, rack: :arack, saved: ...
+      #     graph 54, name: "dub", kind: :effect, rack: :arack, saved: ...
       #     inputs sig: :audio, side: :audio
       #     outputs :audio
       #     knob :space, 0.3

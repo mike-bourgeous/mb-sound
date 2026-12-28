@@ -112,7 +112,7 @@ module MB
         def delay(time = nil, seconds: nil, smooth: nil, smoothing: nil, max_delay: 1.0, feedback: false, dry: nil, wet: 1, mix: nil, interpolation: MB::Sound::DelayLine::DEFAULT_INTERPOLATION, ring_out: true, &insert)
           time = DelayMethods.seconds_keyword(time, seconds)
           DelayMethods.check_plain_time(time)
-          dry = DelayMethods.echo_dry if DelayMethods.echo?(feedback: feedback, dry: dry, mix: mix)
+          dry = 1 if DelayMethods.echo?(feedback: feedback, dry: dry, mix: mix)
           options = {
             smooth: DelayMethods.smooth_keyword(smooth, smoothing, true), max_delay: max_delay, feedback: feedback,
             dry: dry, wet: wet, mix: mix, interpolation: interpolation, ring_out: ring_out

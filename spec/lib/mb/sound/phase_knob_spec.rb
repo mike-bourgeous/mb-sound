@@ -90,7 +90,7 @@ RSpec.describe('knobs over phases', :aggregate_failures) do
 
   # (the number such a set has is the one that was heard, as cycles)
   it 'load from a set saved before: the number heard where it is in the range, and a refusal naming the knob where it isn\'t' do
-    load = ->(at) { session.tap { |s| MB::Sound::GraphIO.load("graph 37, kind: :set\nknob :k, (0.cycles..1.cycles).at(#{at}.cycles)\n", session: s) } }
+    load = ->(at) { session.tap { |s| MB::Sound::GraphIO.load("graph 54, kind: :set\nknob :k, (0.cycles..1.cycles).at(#{at}.cycles)\n", session: s) } }
     expect(load.(0.6283185307179586).knob_named(:k).latest_value).to be_within(1e-12).of(0.6283185307179586)
     expect { load.(6.283185307179586) }.to raise_error(MB::Sound::GraphIO::LoadError, /:2: knob k: .*outside 0\.cycles\.\.1\.cycles/)
   end

@@ -68,7 +68,6 @@ Nothing plays from a Sample's metadata: the loop, tempo, root, and key a voice u
 - **Set documents**: `meta` lines at the end for the set and its names, clips' and nodes' notes where they print, and a `meta:` on the graph line.
 - **Library files**: entry lines take `meta: { ... }` (`Entry#meta`, never searched: `tags:`/`about:` stay the index); entries of graph documents carry the document's metadata.
 - **Takes**: `take.note('...')` / `take.with_meta(...)`, saved as the replay's `meta:` (`Replay#meta`; replays never read it).
-- `GraphIO::FORMATS` 11 (`:metadata`): documents write `graph 11`; inline comments become notes only in format 11 documents (older documents' comments stay comments).
 
 ### Inline comments (`GraphIO::Comments`)
 

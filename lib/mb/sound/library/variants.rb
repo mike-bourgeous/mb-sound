@@ -62,20 +62,15 @@ module MB
         # top of the preset's: `fx :pad, L.fx.hall.with(decay: 3)`.  Its knobs
         # on a track start where they say.
         def effect_with(entry, settings)
-          own = GraphNode::Reverb::OldLevels::OWN
-          bad = settings.keys - GraphNode::Reverb::OPTIONS - (settings[:makeup].equal?(own) ? [:makeup] : [])
+          bad = settings.keys - GraphNode::Reverb::OPTIONS
           raise ArgumentError, "#{entry.head_path} has no setting #{bad[0].inspect}#{Library.suggest(bad[0], GraphNode::Reverb::OPTIONS)}" unless bad.empty?
           settings.each { |k, v|
-            next if v.equal?(own) || MB::Sound::RubyValue.text(v)
+            next if MB::Sound::RubyValue.text(v)
             raise ArgumentError, "#{entry.head_path}.with(#{k}: ...) takes a plain value (3, -6.db, 250.ms; got #{v.inspect}); a signal goes in a block: fx :track, ->(s) { s.reverb(#{entry.name.inspect}, #{k}: ...) }"
           }
           given = entry.given.merge(settings)
           base = entry.given.empty? ? entry.settings : Library.index.lookup(:reverb, entry.name, note: false)&.settings || entry.settings
-          if given[:makeup].equal?(own) && !base.key?(:makeup) && entry.shelf&.shipped?
-            base = GraphNode::Reverb.old_levels(entry.name, base)
-          elsif given.key?(:mix) && ![base, given].any? { |s| s[:makeup].equal?(own) }
-            base = base.except(:wet, :dry) # (a mix takes the place of the preset's balance)
-          end
+          base = base.except(:wet, :dry) if given.key?(:mix) # (a mix takes the place of the preset's balance)
           entry.copy(given: Library.deep_freeze(given), settings: base.merge(given))
         end
 
@@ -200,7 +195,9 @@ module MB
           panel, inner = split(entry)
           unless panel.empty?
             free = panel.reject { |k, _| kwargs.key?(k) }
-            held = MB::Sound::Arrangement::TrackKnobs.current || MB::Sound::Arrangement::TrackKnobs.saving? ? MB::Sound::Arrangement::TrackKnobs.entry_knobs(entry, free.keys) : {}
+            # (a choice, read when it is built, is no knob: `with(legato: false)`)
+            turned = free.reject { |_, v| v == true || v == false || v.is_a?(Symbol) }.keys
+            held = MB::Sound::Arrangement::TrackKnobs.current || MB::Sound::Arrangement::TrackKnobs.saving? ? MB::Sound::Arrangement::TrackKnobs.entry_knobs(entry, turned) : {}
             kwargs = free.merge(held).merge(kwargs)
           end
           unless inner.empty?
@@ -257,8 +254,7 @@ module MB
         # the entry's own (the set prints the entry as before).
         #
         # What the track holds is printed, and of what its line gave only the
-        # rest (.unheld): a name of an old set stands for the number it is now,
-        # and one that names nothing any more isn't written again.
+        # rest (.unheld): a name from before format 44 stands for the number it is now.
         def text(entry, session, name)
           c = session.container?(name) or return nil
           base = entry.copy(given: {})
@@ -289,8 +285,8 @@ module MB
               # :"env/attack", since every track's inner numbers are cells
               # and values never go unsaved: live knobs M3b, his K16; a new
               # instrument's value landing at its launch isn't an edit)
-              # (nor is a drive mode the track gave its filters, on a set from
-              # before format 46: said here, the next load keeps it)
+              # (nor is the drive mode of a sound in its former tuning: said
+              # here, the next load keeps it; Library::Former)
               implied = e.nodes.any? { |n, p| p == :drive_mode && n.is_a?(GraphNode::FourPole) && n.implied_drive_mode }
               next if same?(cell.defined, b) && !implied && !Variants.edited?(k, session)
               # (a tempo length's cell holds whole notes; a plain number

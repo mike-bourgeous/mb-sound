@@ -137,7 +137,7 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       seconds = k.spec
       run(s, 'house_bass', blocks: 2)
       expect(heard(s, 'env/decay')).to equal(k)
-      expect([k.spec, k.value]).to eq([seconds, 3.5])
+      expect([k.spec, k.value]).to eq([seconds, 0.671])
       n = knob(s, 'env/decay')
       expect([n.spec.param.type, n.latest_value]).to eq([:duration, 0.1875])
       # (typed: heard when it lands; by a hand: heard now)
@@ -149,7 +149,7 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       expect(heard(s, 'env/decay')).to equal(n)
       expect(n.value).to eq(0.125)
       run(s, 'undo', 'undo', 'undo')
-      expect([knob(s, 'env/decay'), k.value]).to eq([k, 3.5])
+      expect([knob(s, 'env/decay'), k.value]).to eq([k, 0.671])
     end
 
     it 'and the same while an undo of it waits' do
@@ -162,7 +162,7 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       expect([n.spec.param.type, n.value]).to eq([:duration, 0.1875])
       36.times { s.process_buffer }
       expect(heard(s, 'env/decay')).to equal(k)
-      expect([k.spec.param.type, k.value]).to eq([:seconds, 3.5])
+      expect([k.spec.param.type, k.value]).to eq([:seconds, 0.671])
     end
 
     it 'comes back by one undo as the hands left it, and the next takes their turns back, the last first' do
@@ -259,7 +259,7 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       36.times { s.process_buffer }
       expect([knob(s, 'env/decay').spec.param.type, knob(s, 'cutoff').latest_value]).to eq([:duration, 200.0])
       run(s, 'undo')
-      expect([knob(s, 'env/decay').spec.param.type, knob(s, 'env/decay').latest_value]).to eq([:seconds, 3.5])
+      expect([knob(s, 'env/decay').spec.param.type, knob(s, 'env/decay').latest_value]).to eq([:seconds, 0.671])
       run(s, 'turn :"x/env/decay", 0.5')
       expect(knob(s, 'env/decay').latest_value).to eq(0.5)
     end
@@ -375,7 +375,7 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
     it 'waits for a stop on its way: the sound still heard keeps its numbers' do
       s = playing('acid')
       run(s, 'stop :x, at: :bar', 'house_bass', blocks: 2)
-      expect([heard(s, 'env/decay').value, heard(s, 'env/decay').spec.param.type]).to eq([3.5, :seconds])
+      expect([heard(s, 'env/decay').value, heard(s, 'env/decay').spec.param.type]).to eq([0.671, :seconds])
       36.times { s.process_buffer }
       expect([knob(s, 'env/decay').latest_value, knob(s, 'env/decay').spec.param.type]).to eq([0.1875, :duration])
       # (or for its next start, where that comes first)

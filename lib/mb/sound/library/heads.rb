@@ -170,16 +170,6 @@ module MB
           to ? " (renamed: it is #{to} now)" : ''
         end
 
-        # [receiver, word] standing for word +name+ of +query+ when RENAMED
-        # moved it ([L.gen.beat, :techno] for L.gen's :techno_beat), or nil
-        # (documents before format 14 load through it: GraphIO::Loader).
-        def renamed_word(query, name)
-          to = RENAMED.dig(query.kind, name.to_sym) or return nil
-          return nil unless query.chosen.empty? && query.path.end_with?(".#{HEADS.key(query.kind)}")
-          *mid, word = to.split('.').drop(2).map(&:to_sym)
-          [mid.reduce(query) { |q, w| q.word(w) }, word]
-        end
-
         # Defines the words of +query+ as its singleton methods.  Given
         # arguments, a word naming an entry calls it: `L.gen.beat.techno(seed:
         # 3)` is `L.gen.beat.techno.(seed: 3)`, `L.fx.hall(sig)` is

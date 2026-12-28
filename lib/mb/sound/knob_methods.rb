@@ -544,7 +544,7 @@ module MB
         return nil unless name.is_a?(Symbol) && value.nil? && !keys.empty? && keys.keys.all?(Symbol)
         session = Session.current
         own = session.knobs.keys.select { |k| Session::Name.under?(k, name) }
-        return nil if own.empty? # (Session#turn says which keywords it takes)
+        return nil if own.empty? && keys.each_key.none? { |p| session.track_strip_knob?(session.track_knob_name(name, p)) } # (Session#turn says which keywords it takes)
         keys.to_h { |p, v|
           kname = session.track_knob_name(name, p)
           unless session.knobs[kname] || session.track_strip_knob?(kname)

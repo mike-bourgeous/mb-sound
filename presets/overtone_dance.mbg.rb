@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 44,
+graph 54,
   name: "overtone_dance",
   kind: :synth,
   saved: "2026-12-24T11:03:22Z",

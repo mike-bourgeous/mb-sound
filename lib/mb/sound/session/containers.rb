@@ -66,7 +66,7 @@ module MB
           def to_s = "#{path}: #{reason} (#{line} puts it back)"
         end
 
-        # One line of an old set that names nothing now: no line puts it back.
+        # A set's line that names nothing in the sound: no line puts it back.
         Lost = Data.define(:path, :was, :now, :reason, :line) do
           def to_s = "#{path}: #{reason}"
         end
@@ -146,7 +146,6 @@ module MB
           @entries = {}
           @aliases = {}
           @offs = {} # (settings that can't turn as their builder's call was written: BuilderSection#off)
-          @old_lanes = [] # (this build's voices' keys by an old set's rule: #legacy_paths!)
           @lock = Mutex.new
           # (weak: a container never keeps a build alive; research-knobs-s1
           # found every build's synth kept, 430 KB a lane each)
@@ -161,17 +160,11 @@ module MB
           @comparing = nil
           @cables = []
           @same_sound = false
-          @drive_mode = nil # (see #drive_mode)
-          @reverb_makeup = session.respond_to?(:reverb_makeup) && session.reverb_makeup == false ? false : nil # (see #reverb_makeup)
-          @echo_dry = session.respond_to?(:echo_dry) ? session.echo_dry : nil # (see #echo_dry)
           @saved = Set.new
           @read_names = Set.new # (knobs of the track's that its code reads itself: #list_unplaced!)
           # (all of them set here, nil until used, so every container has one
           # shape)
-          @saved_written = @mismatches = @gone_keys = @gone_numbers = @uneven_said = nil
-          @twins = @lined = nil # (#twin_of)
-          @legacy = @legacy_map = @legacy_build = @legacy_overrides_done = @legacy_translated = nil
-          @old_withs = false # (#old_withs!)
+          @saved_written = @mismatches = @uneven_said = nil
           @kit = nil
           @copies = nil # (#note_copies)
           @new_copies = nil # (the build's under way)
@@ -268,16 +261,11 @@ module MB
         private :copy_cable
 
         # Takes what a set document's lines say of the track's inner numbers
-        # (#saved!, #legacy!), noted before its track line made this sound, and
+        # (#saved!), noted before its track line made this sound, and
         # the knobs its lines gave the sound of an earlier track line of it.
         def take_lines(from)
           @lines = from.table.select { |n, _| Arrangement::TrackKnobs.owned?(n) && @session.loose_knob(n).nil? }
-          from.instance_exec { @lock.synchronize { [@saved, @saved_written, @legacy, @old_withs].tap { @saved = Set.new; @saved_written = @legacy = nil; @old_withs = false } } }.then { |saved, written, legacy, old_withs|
-            @saved = saved
-            @saved_written = written
-            legacy!(legacy) if legacy
-            @old_withs = old_withs
-          }
+          @saved, @saved_written = from.instance_exec { @lock.synchronize { [@saved, @saved_written].tap { @saved = Set.new; @saved_written = nil } } }
         end
         private :take_lines
 
@@ -305,38 +293,6 @@ module MB
         # line was saved against, the `turn` that puts the value back).
         def mismatches
           @lock.synchronize { (@mismatches || []).dup }
-        end
-
-        # Where the drive of this track's lp4 and diode filters that don't
-        # say sits (Filter::FourPole.default_drive_mode): nil (the
-        # default) or :input, on a track of a set saved before format 46,
-        # so a library sound whose drive that set turned plays as it did.
-        # Each definition of the track sets it (Arrangement#track), and undo
-        # brings it back with the sound (#sound_state).
-        def drive_mode = @lock.synchronize { @drive_mode }
-        def drive_mode=(mode)
-          mode = MB::Sound::Filter::FourPole.drive_mode_value(mode) unless mode.nil?
-          @lock.synchronize { @drive_mode = mode }
-        end
-
-        # False on what a take from before set format 50 defined
-        # (Session#reverb_makeup), nil otherwise: its reverbs that don't say
-        # keep their networks' own level in every later build, and print so
-        # (GraphNode::Reverb.default_makeup).  A track defined again sets it
-        # (Arrangement#track).
-        def reverb_makeup = @lock.synchronize { @reverb_makeup }
-        def reverb_makeup=(on)
-          @lock.synchronize { @reverb_makeup = on }
-        end
-
-        # 0 on what a take from before set format 51 defined
-        # (Session#echo_dry), else nil: its delays with `feedback:` that don't
-        # say play their echoes alone in every later build, and print so
-        # (GraphNode::DelayMethods.echo_dry).  A track defined again sets it
-        # (Arrangement#track).
-        def echo_dry = @lock.synchronize { @echo_dry }
-        def echo_dry=(level)
-          @lock.synchronize { @echo_dry = level }
         end
 
         # True inside #same_sound.
@@ -457,7 +413,7 @@ module MB
               c = k&.cell or next
               cells[k] ||= [c, c.written, c.defined, c.next_written, c.base, k.spec, k.spec.choices? ? k.latest_value : nil, c.kind] if c.container.equal?(self)
             end
-            { copies: @copies, seen: @last_seen, voiced: @last_voiced, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells, noted: noted, drive_mode: @drive_mode, reverb_makeup: @reverb_makeup, echo_dry: @echo_dry, owned: noted.keys.map { |k| [k, k.cell] } }
+            { copies: @copies, seen: @last_seen, voiced: @last_voiced, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells, noted: noted, owned: noted.keys.map { |k| [k, k.cell] } }
           }
         end
 
@@ -467,9 +423,6 @@ module MB
         def restore_sound(state, specs: true)
           @lock.synchronize {
             @last_seen = state[:seen]
-            @drive_mode = state[:drive_mode]
-            @reverb_makeup = state[:reverb_makeup]
-            @echo_dry = state[:echo_dry]
             @copies = state[:copies]
             @new_copies = nil
             @last_voiced = state[:voiced]
@@ -529,10 +482,6 @@ module MB
             @made = {}
             @held_lines = {}
             @candidates = []
-            @old_lanes = []
-            @old_names = nil # (#note_old_withs)
-            @legacy_build = {}
-            @legacy_overrides_done = nil
           }
         end
 
@@ -575,28 +524,20 @@ module MB
             @held_lines = {}
           }
           routed = missed.filter_map { |p, o|
-            next if legacy? && gone?(p) # (an old set's name, whole: not the end of another's)
             ends = late.keys.select { |c| ends?(c, p) || ends?(old_path(c), p) }
             next if ends.empty?
-            firsts = own_paths(ends)
-            if firsts.length > 1
-              raise Knobs::AmbiguousPath, "#{@name}: with(...) names #{Container.nested_text(p)}, the end of #{firsts.map { |e| Container.nested_text(e) }.join(' and of ')}: " \
+                        if ends.length > 1
+              raise Knobs::AmbiguousPath, "#{@name}: with(...) names #{Container.nested_text(p)}, the end of #{ends.map { |e| Container.nested_text(e) }.join(' and of ')}: " \
                                           'give more of its route'
             end
             [p, ends, o[:value], o]
           }
           missed = missed.except(*routed.map(&:first))
-          # (an old set's: the track plays without them, and says so)
-          old = @lock.synchronize { @old_names }
-          nowhere = legacy? ? missed : missed.select { |path, _| old&.include?(path) }
-          missed = missed.except(*nowhere.keys)
           if missed.empty?
             @lock.synchronize {
               placed.each { |o| o[:given].each { |g| @with_places[g] = o[:at] } }
               routed.each { |_, routes, _, o| o[:given].each { |g| @with_places[g] = routes } }
-              nowhere.each_value { |o| o[:given].each { |g| @with_places[g] = [] } }
             }
-            nowhere.each { |path, o| not_placed!(Name.join(@name, path), o[:value].is_a?(Numeric) ? GraphNode::Knob.number(o[:value]) : o[:value].inspect, o[:value]) }
             routed.each { |_, routes, v| routes.each { |route| late[route].each { |place| place.call(v) } } }
             held.each_value(&:call)
             return
@@ -644,9 +585,8 @@ module MB
         end
 
         # The paths that `with` path +path+ (as it was given) turned out to be
-        # when the sound was built: none where it is from an old set and names
-        # nothing any more (#not_placed!), nil where no build has had it yet (a
-        # drum the clip doesn't play).
+        # when the sound was built: nil where no build has had it yet (a drum the
+        # clip doesn't play).
         def with_places(path)
           @lock.synchronize { @with_places[Container.normal(path).to_s]&.dup }
         end
@@ -818,10 +758,6 @@ module MB
           lanes.rename(words)
           keys = keys.map { |n, k| [n, words.name(k)] }
           renamed!(words)
-          # (every synth's old names before any takes a line by its new one)
-          lanes.keys.each { |s, list| legacy_paths!(list, lanes.orders(s)[0], whole: lanes.whole(s)) if lanes.first?(s) }
-          legacy_paths!(keys, chain, after: true)
-          note_old_withs(mine.map { |s| lanes.whole(s) }, chain, [*lanes.keys.values.flatten(1), *keys].map(&:first))
           adopt_lanes(lanes)
           unless chain.empty?
             note_copies(keys, chain, lanes.synths.empty? ? routes : nil) if @inner
@@ -843,10 +779,7 @@ module MB
         # at its place (`lp4` after the voice's `lp4` is `lp4[1]`), so a
         # track's chain after its synth (`synth { ... }.lp4(3000)`) has
         # cells of its own: before, both read the voice's.
-        #
-        # +apart+ numbers the channel copies of one call apart, as format 37
-        # did here by accident (#legacy_paths!).
-        def past_lanes(keys, taken, apart: false)
+        def past_lanes(keys, taken)
           return keys if taken.empty?
           used = taken.to_set
           # (the names the chain's own nodes keep: of `synth { ...lp4 }.lp4(600)
@@ -855,14 +788,14 @@ module MB
           kept = Set.new
           done = {}.compare_by_identity
           keys.map { |n, k|
-            if !apart && (twin = Container.channel_twin(n, done))
+            if (twin = Container.channel_twin(n, done))
               next [n, done[twin]]
             end
             # (a name the code gave stays; a label a library's words gave, `aclip
             # 40..110`, is none: a filter's clip after the synth had the knobs
             # of the one inside its voices)
             unless used.include?(k) && Container.anchor_name(n, NO_TOPS).nil?
-              kept << k unless apart
+              kept << k
               next [n, done[n] = k]
             end
             place, leaf = Name.cut(k)
@@ -1251,6 +1184,7 @@ module MB
           when GraphNode::MapNode then 'around'
           when GraphNode::PitchShifter then 'pitch_shift'
           when MB::Sound::Envelope then 'env'
+          when Notes::KeyedLfo then 'tone' # (as any LFO's oscillator)
           # (an anonymous class, a spec's or a script's own node: no name to
           # make a word of; every track's sums have wires named so since
           # live knobs M3b)
@@ -1571,18 +1505,10 @@ module MB
         # is the ending of, at a segment (Session::Lookup#path_ending).
         def ending_paths(rest)
           found = route_paths.select { |p| p != rest && ends?(p, rest) }
-          return own_paths(found) unless found.empty?
+          return found unless found.empty?
           # (an alias's ending is the ending of the path it names)
           aliases.select { |a, _| a.to_s != rest && ends?(a.to_s, rest) }.map { |_, p| p.to_s }.uniq
         end
-
-        # +paths+ without those an old set named by another's line, when it
-        # is among them (#twin_of): there one name stood for both.
-        def own_paths(paths)
-          return paths unless @twins
-          @lock.synchronize { paths.reject { |p| (t = twin_of(p)) && paths.include?(t) } }
-        end
-        private :own_paths
 
         # True if +rest+ is a path of this container itself (see
         # #ending_paths).
@@ -1635,16 +1561,12 @@ module MB
           nil
         end
 
-        # Lists a line of an old set for +path+ (at +shown+, its value as
+        # Lists a set's line for +path+ (at +shown+, its value as
         # typed) that names nothing in the sound now (#mismatches), saying so
-        # once at the console; nothing for one that says what the sound plays
-        # there anyway (an 808's envelopes, whose sustain is 0: Linux's check of
-        # trunk's sets, 2026-12-24).
+        # once at the console.
         def not_placed!(path, shown, was = nil, whose: "the set's ", why: "was for a number inside this sound that has no path of its own any more (knobs #{@name.inspect}, :all lists what turns)")
           d = Lost.new(path: path, was: was, now: nil, line: nil, reason: "#{whose}#{shown} #{why}: not applied")
           return unless @lock.synchronize {
-            plays = @gone_numbers&.[](Container.normal(Name.below(path, @name)))
-            next false if plays && was.is_a?(Numeric) && same?(plays, was)
             next false if @mismatches&.any? { |m| m.path == d.path && m.reason == d.reason } # (each build looks again)
             (@mismatches ||= []) << d
           }
@@ -1661,7 +1583,7 @@ module MB
         # voices not played yet, which it builds as they come.
         def list_unplaced!
           names, wrote, read = @lock.synchronize { [@saved.to_a, @saved_written&.keys.to_a, @read_names.dup] }
-          names = names.select { |n| wrote.include?(n) || (legacy_rule == :calls && !Name.amount?(n)) }
+          names = names.select { |n| wrote.include?(n) }
           return if names.empty?
 
           track = @session.arrangement.tracks[@name]
@@ -2478,7 +2400,7 @@ module MB
         def cell(path, param, written, kind, base: nil)
           path = Container.normal(path)
           kname = Name.join(@name, path)
-          k = usable(kname, @session.knob_named(kname)) || twin_line(path, kname) || old_word_line(path, kname)
+          k = usable(kname, @session.knob_named(kname))
           if k
             c = k.cell
             return k if !base.nil? && c&.container.equal?(self) && rewrite!(k, path, param, written, base)
@@ -2539,7 +2461,6 @@ module MB
           k.start_at(written)
           k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
           @lock.synchronize { @made[path] = :new if @made }
-          start_as_twin(k, path, param)
           k
         end
 
@@ -2635,7 +2556,7 @@ module MB
           key = Container.normal(path).to_s
           was = old_path(key)
           @lock.synchronize {
-            unless (o = @overrides[key] || ((t = twin_of(key)) && @overrides[t]) || (was != key && @overrides[was]))
+            unless (o = @overrides[key] || (was != key && @overrides[was]))
               (@late[key] ||= []) << late if late && (ending_of?(key) || (was != key && ending_of?(was)))
               return nil
             end

@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 37,
+graph 54,
   name: "hoover",
   kind: :synth,
   saved: "2026-12-24T05:59:45Z",
@@ -21,8 +21,8 @@ param :attack, (0.001..2.0).at(0.012), description: "Attack in seconds"
 param :release, (0.01..4.0).at(0.25), description: "Release in seconds"
 
 synth(Notes.new(midi), voices: 1) { |v|
-  sig = v.hz.glide(glide, legato: true).transpose(v.env(0, fall, 0, 0.05, gm: false, curve: :linear).no_velocity * dive)
+  sig = v.hz.glide(glide).transpose(v.env(0, fall, 0, 0.05, gm: false, curve: :linear).no_velocity * dive)
   sig2 = v.mod.around(3.7.hz, 1.5.oct)
   sig3 = swirl * 0.42
-  (((sig.square.pwm(sig2.tone.sine.lfo * sig3 + 0.5).free(true) + sig.transpose(-11.93).square.pwm((sig2 * 0.77).tone.sine.lfo.with_phase(0.35) * sig3 + 0.5).free(true)) * 0.8 + sig.transpose(0.11).saw.free(true) * 0.7 + sig.transpose(-24.05).square.free(true) * 0.35) * 0.35).lp4((v.env(0, fall * 0.53, 0, 0.05, gm: false, curve: :linear).no_velocity * dark * -2.5).around(v.aftertouch.around((v.velocity - 0.75).around(v.keytrack.around(cutoff, 0.3.oct), 2.0.oct), 1.5.oct), 1.oct), resonance: 0.12) * v.env(attack, 0.4, 0.85, release, gm: false).legato
+  (((sig.square.pwm(sig2.tone.sine.lfo * sig3 + 0.5).free(true) + sig.transpose(-11.93).square.pwm((sig2 * 0.77).tone.sine.lfo.with_phase(0.35) * sig3 + 0.5).free(true)) * 0.8 + sig.transpose(0.11).saw.free(true) * 0.7 + sig.transpose(-24.05).square.free(true) * 0.35) * 0.35).lp4((v.env(0, fall * 0.53, 0, 0.05, gm: false, curve: :linear).no_velocity * dark * -2.5).around(v.aftertouch.around((v.velocity - 0.75).around(v.keytrack.around(cutoff, 0.3.oct), 2.0.oct), 1.5.oct), 1.oct), resonance: 0.12) * v.env(attack, 0.4, 0.85, release, gm: false)
 }.filter(:highpass, cutoff: 90, quality: 0.7071).chorus(:juno2) * 0.5254

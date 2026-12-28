@@ -617,7 +617,7 @@ RSpec.describe(MB::Sound::Sampler, :aggregate_failures) do
   describe 'Sample#instrument releases at note-off' do
     let(:noise) { MB::Sound::Sample[Numo::SFloat.new(48000).rand(-0.5, 0.5)] }
     # (a quarter note at 120 BPM: the note-off at 24000)
-    let(:clip) { MB::Sound.seq(MB::Sound::C4).n4 }
+    let(:clip) { MB::Sound.seq(MB::Sound::C4).n4.legato(1) }
     let(:off) { 24000 }
 
     # +syn+'s first second, zero padded after it ends.
@@ -660,7 +660,7 @@ RSpec.describe(MB::Sound::Sampler, :aggregate_failures) do
       expect(second_of(noise.sampler(clip))).to eq(one)
     end
 
-    it 'prints as written, and loads documents older than format :sample_release as one-shots' do
+    it 'prints as written, and loads so' do
       dir = File.dirname(tmp_path('x'))
       MB::Sound.write(File.join(dir, 'take.flac'), [Numo::SFloat.new(48000).rand(-0.5, 0.5)])
       rec = MB::Sound::Sample[File.join(dir, 'take.flac')]
@@ -670,19 +670,15 @@ RSpec.describe(MB::Sound::Sampler, :aggregate_failures) do
       expect(text.(rec.instrument(one_shot: true).sampler(clip))).to start_with('Sample["take.flac"].instrument(one_shot: true).sampler(')
       expect(text.(rec.reverse.instrument(release: 0.3, gain: 0.5).sampler(clip))).to start_with('Sample["take.flac"].reverse.instrument(release: 0.3, gain: 0.5).sampler(')
 
-      first = io::FORMATS.key(:sample_release)
-      doc = "graph %d, name: \"s\"\nSample[\"take.flac\"].instrument.sampler(seq(C4).n4)\n"
-      load = ->(version) {
-        path = File.join(dir, "v#{version}.mbg.rb")
-        File.write(path, format(doc, version))
+      load = ->(settings) {
+        path = File.join(dir, 's.mbg.rb')
+        File.write(path, "graph #{io::FORMAT}, name: \"s\"\nSample[\"take.flac\"].instrument#{settings}.sampler(seq(C4).n4)\n")
         io.load(path)
       }
-      old = load.(first - 1)
-      now = load.(first)
-      expect(second_of(old)[off + 2400...36000].abs.max).to be > 0.4
+      once, now = load.('(one_shot: true)'), load.('')
+      expect(second_of(once)[off + 2400...36000].abs.max).to be > 0.4
       expect(second_of(now)[off + 2400..].abs.max).to eq(0)
-      expect(io.dump(old).gsub("#{dir}/", '')).to include('Sample["take.flac"].instrument(one_shot: true).sampler(')
-      expect(io.dump(now)).to match(/^graph #{io::FORMAT},/)
+      expect(io.dump(once).gsub("#{dir}/", '')).to include('Sample["take.flac"].instrument(one_shot: true).sampler(')
     end
   end
 end

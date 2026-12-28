@@ -7,10 +7,10 @@ module MB
     # kick's resonator (Drums::TR808::Build.kick_body: its pitch starts
     # +punch+ above the note and falls onto it over +sweep+) at the note's
     # pitch, so it lands in tune; the ring falls 60 dB over +decay+ while
-    # the note is held and over +release+ after it.  Mono: a note that
-    # starts while another is held (a slide, `~A1`, or any overlap) glides
-    # there over +glide+ without a new strike (+retrigger: :legato+, the
-    # default; :always strikes every note, gliding still).  The kick's
+    # the note is held and over +release+ after it.  Mono: a legato note
+    # (one that touches or overlaps the last, or is slid to, `~A1`) glides
+    # there over +glide+ without a new strike; with +legato: false+, as
+    # :trap_808 and :dirty_808 have it, it is struck too, gliding still.  The kick's
     # click (+click+, brighter and taller with +tone+), then a drive stage
     # (the kick's soft clipper, driven up to +30 dB by +drive+) for the
     # harmonics that carry an 808 on small speakers.
@@ -32,12 +32,7 @@ module MB
       extend Presettable
 
       # The settings a voice reads (all Params, below).
-      VOICE_KEYS = %i[decay release glide punch sweep settle settle_time settle_curve drive drive_track shaper cutoff tone click keytrack retrigger].freeze
-
-      # Retrigger modes: :legato (notes overlapping a held one glide on
-      # without a strike) or :always (every note strikes; overlaps still
-      # glide).
-      RETRIGGERS = %i[legato always].freeze
+      VOICE_KEYS = %i[decay release glide punch sweep settle settle_time settle_curve drive drive_track shaper cutoff tone click keytrack legato].freeze
 
       # Drive stages (+shaper+): :soft (the 808 kick's soft clipper: odd
       # harmonics, flattening as it's driven), :triode (Chebyshev
@@ -68,7 +63,7 @@ module MB
       param :tone, 0.5, range: 0.0..1.0, role: :tone, description: 'Brightness of the click (its lowpass, 400 Hz to 6.4 kHz), as the 808 kick\'s tone'
       param :click, 0.5, range: 0.0..4.0, role: :level, description: 'Level of the click on each strike (1: the 808 kick\'s; 0 none)'
       param :keytrack, 0.0, range: -12.0..12.0, unit: 'dB', role: :level, description: 'dB per octave each strike gets above E2 (and loses below it): -3 evens out a line spanning octaves, whose high notes sound louder than its low ones'
-      param :retrigger, :legato, range: RETRIGGERS, role: :shape, tier: :swap, description: 'Which notes strike: :legato (a note that starts while another is held glides there without a strike) or :always (read when built)'
+      param :legato, true, range: [true, false], role: :shape, tier: :swap, description: 'A note that is joined to the last (it touches or overlaps it, or is slid to) glides there without a strike; false: it strikes too, gliding still (read when built)'
       param :level, 0.543, range: 0.0..4.0, role: :level, description: 'Output gain (the presets: the library\'s instrument level, about -12 LUFS on a bass phrase before the master)'
 
       # Seconds a ring takes to fall 60 dB once the other ring is struck.
@@ -100,16 +95,17 @@ module MB
       CUTOFF_QUALITY = Math.sqrt(0.5)
 
       # Settings a track turns into knobs (Arrangement::TrackKnobs): the
-      # ones the voice reads as signals.  retrigger and shaper are
+      # ones the voice reads as signals.  legato and shaper are
       # build-time and level is the track's fader.
       KNOB_PARAMS = %i[decay release glide punch sweep settle settle_time settle_curve drive drive_track cutoff tone click keytrack].freeze
 
-      preset :trap_808, about: 'A trap 808: a long ring that falls onto each note, slides gliding between notes, some fuzz under a gentle lowpass',
-        tags: %i[808 bass sub trap hip_hop long]
+      preset :trap_808, about: 'A trap 808: a long ring that falls onto each note, joined notes gliding and struck, some fuzz under a gentle lowpass',
+        tags: %i[808 bass sub trap hip_hop long],
+        legato: false
 
       preset :dirty_808, about: 'A distorted 808: driven hard into a fuzz under a gentle lowpass, a bigger punch and a brighter click, for small speakers',
         tags: %i[808 bass distorted dirty drill trap],
-        decay: 2.5, punch: 0.8, sweep: 0.05, drive: 0.9, shaper: :fuzz, cutoff: 1800.0, tone: 0.7, click: 1.0, glide: 0.1, level: 0.448
+        decay: 2.5, punch: 0.8, sweep: 0.05, drive: 0.9, shaper: :fuzz, cutoff: 1800.0, tone: 0.7, click: 1.0, glide: 0.1, legato: false, level: 0.448
 
       # (:jungle_808 and :clean_808 open the lowpass at 20 kHz, not 0: a track
       # makes the setting a knob, and a knob at 0 is a filter at 0 Hz)
@@ -141,19 +137,16 @@ module MB
       end
 
       # One melodic 808 voice on +notes+ (a Notes: a Synth lane), with
-      # settings +s+ (a Hash of VOICE_KEYS: numbers or nodes; retrigger a
-      # Symbol).
+      # settings +s+ (a Hash of VOICE_KEYS: numbers or nodes; legato
+      # true or false).
       def voice(notes, s)
         s = preset_params.transform_values(&:default).merge(s)
-        retrigger = s[:retrigger].to_sym
-        raise ArgumentError, "Unknown bass808 retrigger #{retrigger.inspect} (#{RETRIGGERS.map(&:inspect).join(', ')})" unless RETRIGGERS.include?(retrigger)
-
         s[:punch] = punch_share(s[:punch])
-        t = notes.trigger(legato: retrigger == :legato)
+        t = notes.trigger(legato: s[:legato])
         cells = GraphNode::BuilderSection.new(self, :bass808, t)
         s = live_settings(cells, s)
         t = keytracked(t, notes, s[:keytrack], cells) if amount?(s[:keytrack])
-        freq = notes.hz.glide(s[:glide], legato: true).freq
+        freq = notes.hz.glide(s[:glide]).freq
         freq = settled(freq, t, s[:settle], s[:settle_time], s[:settle_curve], cells) if amount?(s[:settle])
         held = s[:release] + notes.gate * cells.derive(s[:decay], s[:release]) { |d, r| d - r }
 

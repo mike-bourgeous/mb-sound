@@ -291,9 +291,9 @@ module MB
         opts[:highpass] = Float(s[:tail_cut]) if amount?(s[:tail_cut])
         out = if type == :room_size
           opts = { room_size: s[:room], seed: TAIL_SEED, **opts }
-          out.reverb(**opts, **GraphNode::Reverb::OldLevels.tuned(nil, opts))
+          out.reverb(**opts, level: GraphNode::Reverb.own_level(nil, **opts))
         else
-          out.reverb(type, extra_time: [Float(s[:tail_length]) * 1.2 + 0.5, 60].min, **opts, **GraphNode::Reverb::OldLevels.tuned(type, { **opts, level: 1 }))
+          out.reverb(type, extra_time: [Float(s[:tail_length]) * 1.2 + 0.5, 60].min, **opts, level: GraphNode::Reverb.own_level(type, **opts))
         end
         s[:width].is_a?(Numeric) && s[:width] == 1 ? out : out.width(s[:width])
       end

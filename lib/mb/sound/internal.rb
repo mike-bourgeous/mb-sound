@@ -606,6 +606,8 @@ module MB
       # nothing and written over (fit-keep-1).
       def readable!(path, instead: 'mend it, rename it, or save under another name', error: ArgumentError, &reader)
         why = unreadable(path, &reader) or return
+        # (one of an older format says the command itself: GraphIO.too_old)
+        instead = instead.sub(/\Amend it/, 'convert it') if why.include?('bin/convert_saved.rb')
         raise error, "#{path} can't be read, so nothing was written: #{why}; #{instead}"
       end
 

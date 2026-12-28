@@ -110,6 +110,72 @@ module MB
             base + (p <= 1 ? p * amount * 2 : amount * 2 + (p - 1) * (2 - amount * 2)) * grid
           end
 
+          # Clip event +e+ moved to +start+ by a warp of time (the block:
+          # position => position): its end and a tied note's last step
+          # follow, so notes written end to end stay so.
+          def swung(e, start)
+            stop = yield(e.end_time)
+            last = e.last && MB::M.max(stop - yield(e.end_time - e.last), 0r)
+            e.with(start: start, length: MB::M.max(stop - start, 0r), last: last)
+          end
+
+          # #keep_gaps (and Clip.rejoined, so that `.legato(1)` still joins the
+          # line) of notes that wrap around a loop of +length+ (nil:
+          # that don't move before 0).
+          def moved_notes(events, moved, length)
+            moved = moved.map { |e| e.start < 0 ? e.with(start: 0r) : e } unless length
+            moved = keep_gaps(events, Clip.rejoined(events, moved, length) { moved }, length)
+            length && length > 0 ? moved.map { |e| e.start.between?(0, length) && e.start != length ? e : e.with(start: e.start % length) } : moved
+          end
+
+          # The gap a note keeps before the next one where moving them would
+          # have closed it, at most (whole notes: 2 ms at 120 BPM); a shorter
+          # one is kept as it was.
+          KEPT_GAP = 1/1024r
+
+          # +moved+ (+events+ with other starts, one for one, by a humanize, a
+          # quantize, or a groove) with each note as it met the next one: a
+          # note that ended before the next began still does, and one that
+          # reached it still does, by where the notes end, never by where they
+          # start (the maintainer, 2026-12-27: `humanize` and `quantize` "keep
+          # the gap that was written").  A gap is all that says "struck", over
+          # MIDI too, and a few ms of movement closed or opened it.  +length+
+          # is the loop's (nil: no loop), and +after+ the next cycle's events,
+          # moved.
+          def keep_gaps(events, moved, length, after = moved)
+            return moved if events.empty?
+
+            order = events.each_index.sort_by { |i| [events[i].start, i] }
+            order = [*order.map { |i| [events[i].start, moved[i].start] }, *(order.map { |i| [events[i].start + length, after[i].start + length] } if length)]
+            from = order.map(&:first)
+            to = order.map(&:last)
+            # (the first of the notes from each on: they can pass each other)
+            first = to.dup
+            (first.length - 2).downto(0) { |j| first[j] = first[j + 1] if first[j + 1] < first[j] }
+            furthest = from.zip(to).map { |a, b| (b - a).abs }.max
+
+            events.each_with_index.map { |e, i|
+              m = moved[i]
+              heard = e.start + e.sounds
+              next m if heard <= e.start
+
+              stop = m.start + m.sounds
+              j = from.bsearch_index { |s| s >= heard } || from.length
+              reach = from[j] == heard ? to[j] : nil # (it ends where that one starts)
+              k = j - 1
+              while k >= 0 && from[k] > e.start && heard - from[k] <= furthest * 2
+                reach = to[k] if reach.nil? || to[k] > reach # (that one starts while it sounds)
+                k -= 1
+              end
+              stop = reach if reach && reach > stop
+              if j < from.length && from[j] > heard
+                gap = MB::M.min(from[j] - heard, KEPT_GAP)
+                stop = first[j] - gap if first[j] - stop < gap / 2
+              end
+              stop > m.start && stop != m.start + m.sounds ? m.sounding(stop - m.start) : m
+            }
+          end
+
           # The position #swing_warp moved to +position+ (whole notes): its
           # inverse, so a swung note's place on the straight grid
           # (Clip#to_grid reads played notes against the grid this way).

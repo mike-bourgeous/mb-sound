@@ -111,6 +111,11 @@ module MB
             @offsets = steps && Array(steps).map { |s| Steps.new(s, scale: @scale) }
             raise ArgumentError, 'Arp steps: needs at least one offset' if @offsets && @offsets.empty?
             setup_seed(seed)
+            source = parent.source if parent.is_a?(Stream)
+            while source.is_a?(Transform)
+              source.exact_times! if source.is_a?(NoteMap)
+              source = source.parent.is_a?(Stream) ? source.parent.source : nil
+            end
 
             @held = []      # [event] for keys down, in the order pressed
             @latched = []   # [event] still playing after release (latch)

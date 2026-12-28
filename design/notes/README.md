@@ -12,7 +12,7 @@ One note per subsystem: what it is for, its current design with reasons and meas
 
 ### [Graph I/O (recipes and Ruby export)](graph_io.md)
 
-Every graph remembers the DSL calls that built it (`GraphNode::Recipe`, `lib/mb/sound/graph_node/recipe.rb`), so `node.to_ruby` prints it back as Ruby, and graph documents (`.mbg.rb`, `lib/mb/sound/graph_io.rb` + `graph_io/`: `save`, `preset`, `GraphIO.load`/`.dump`) save graphs, clips, bundles with assets, racks, and whole sets.  Documents load by walking the Prism tree through `GraphIO::Registry`, never eval; file reads go through `GraphIO::FileGuard`.  Plain values print through one printer, `MB::Sound::RubyValue`; each saved-text change adds a version to `GraphIO::FORMATS`.  Recorded calls are today's basis; the long-term direction is library nodes that declare their own parameters, recorded builders above them, and a declarative, diffable saved form.
+Every graph remembers the DSL calls that built it (`GraphNode::Recipe`, `lib/mb/sound/graph_node/recipe.rb`), so `node.to_ruby` prints it back as Ruby, and graph documents (`.mbg.rb`, `lib/mb/sound/graph_io.rb` + `graph_io/`: `save`, `preset`, `GraphIO.load`/`.dump`) save graphs, clips, bundles with assets, racks, and whole sets.  Documents load by walking the Prism tree through `GraphIO::Registry`, never eval; file reads go through `GraphIO::FileGuard`.  Plain values print through one printer, `MB::Sound::RubyValue`; one form is read, and `bin/convert_saved.rb` brings older files to it.  Recorded calls are today's basis; the long-term direction is library nodes that declare their own parameters, recorded builders above them, and a declarative, diffable saved form.
 
 ### [The library: entries, index, shelves, heads](library.md)
 

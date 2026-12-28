@@ -238,7 +238,7 @@ RSpec.describe(MB::Sound::Synth) do
     it 'with :add, sets the lane envelopes to add their peaks, so re-strikes never drop' do
       seen = []
       described_class.new(source, voices: 1, retrigger: :add) { |v| (seen << v.amp_env).last }
-      expect(seen.map(&:retrigger)).to all(eq(:add))
+      expect(seen.map(&:retrigger_mode)).to all(eq(:add))
 
       l0, l1, l2 = ringing(0.1, :add)
       before = l1[(0.5 * 48000).round - 1]
@@ -285,7 +285,7 @@ RSpec.describe(MB::Sound::Synth) do
         end
       end
 
-      it 'with :reuse (:restart envelopes), still resets a ringing lane struck again' do
+      it 'with :reuse, still resets a ringing lane struck again' do
         tone, env = ringing_tone(:reuse)
         expect(env[restrike - 1]).to be > 0.5
         later = (restrike + 40)...(restrike + 4800)
@@ -355,7 +355,7 @@ RSpec.describe(MB::Sound::Synth) do
         expect(s.retrigger).to eq(:string)
         expect(s.allocator.retrigger).to eq(:per_key)
         expect(s.allocator.steal).to eq(MB::Sound::MIDI::Allocator::DEFAULT_STEAL)
-        expect(seen.map(&:retrigger)).to all(eq(:add))
+        expect(seen.map(&:retrigger_mode)).to all(eq(:add))
 
         # Every voice busy: the same as :add
         expect(ringing(0.5, :string).map(&:to_a)).to eq(ringing(0.5, :add).map(&:to_a))

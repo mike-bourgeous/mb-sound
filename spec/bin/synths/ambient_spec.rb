@@ -229,4 +229,39 @@ RSpec.describe('bin/synths/ambient.rb') do
     expect(status).to be_success, out
     expect(MB::Sound.read(out_file)[0].abs.max).to be > 0.01
   end
+
+  # (old-forms-1: a snapshot saved in a set holds each number of the sound, and
+  # the reverbs' `level` was 1 when the first of them were; with the level the
+  # reverbs were tuned at in that number, recalling one took them down 5-11 dB)
+  it 'recalls a snapshot from before the reverbs said their level as loud as it was' do
+    %w[bowl gong harp koto rin].each do |name|
+      text = <<~TEXT
+        graph #{MB::Sound::GraphIO::FORMAT}, name: "s", kind: :set
+
+        bpm 120
+        key :c, :major
+        x = seq(C3, E3, key: :c).n4.loop
+        track :x, x, :ambient_#{name}
+        snap :bright, "x/reverb/wet" => 1, "x/reverb/dry" => 0, "x/reverb/level" => 1
+        playing :x
+      TEXT
+      plain, recalled = [false, true].map { |recall|
+        MB::Sound.rewind
+        s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800, channels: 2)
+        begin
+          MB::Sound.with_seed(1) {
+            MB::Sound::Session.with_context(session: s) {
+              MB::Sound::GraphIO.load(text, session: s)
+              MB::Sound.bg(:x)
+              MB::Sound.recall(:bright, at: :now) if recall
+            }
+            Array.new(90) { s.process_buffer[0].dup }.reduce { |a, b| a.concatenate(b) }
+          }
+        ensure
+          s.close
+        end
+      }
+      expect(rms_db(recalled)).to be_within(0.1).of(rms_db(plain)), name
+    end
+  end
 end

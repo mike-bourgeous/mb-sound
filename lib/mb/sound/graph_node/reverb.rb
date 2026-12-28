@@ -123,10 +123,6 @@ module MB
         # How +:shimmer:+ makes its octaves (see #initialize).
         SHIMMER_MODES = %i[grains spectral].freeze
 
-        # The :shimmer preset's sound until 2026-12-24, which documents saved
-        # before then keep (GraphIO::FORMATS :spectral_shimmer).
-        OLD_SHIMMER = { shimmer: 0.5, shimmer_mode: :grains }.freeze
-
         # When the :spectral shimmer's first and second shifts reach the
         # reverb, in seconds after the input (the shifter's latency
         # included), and the shifter's window: the timing the maintainer
@@ -153,21 +149,6 @@ module MB
           seed: 0,
         }.freeze
 
-        # What the presets and the room-size form (nil) had for +:wet:+ and
-        # +:level:+ until 2026-12-25, when each network played at its own
-        # level, as sets, library files, and takes from before then still do
-        # (Reverb.old_levels, OldLevels; GraphIO::FORMATS :even_reverbs).  OLD_LEVELS_OF names the presets
-        # there were.
-        OLD_LEVELS = Hash.new({ wet: -6.db }.freeze).update(
-          room: { wet: -10.db, lines: [8, 4] },
-          hall: { wet: -20.db, lines: [8, 4] },
-          stadium: { wet: -6.db, lines: [4, 3] },
-          space: { wet: -4.5.db, lines: [16, 4] },
-          default: { wet: 1, lines: [8, 4] },
-        ).freeze
-
-        OLD_LEVELS_OF = %i[room hall stadium space plate shimmer grit lofi gated drone spin rise fall default].freeze
-
         # Diffusion delay range (seconds) of the room-size layout at
         # room_size 1 (scaled by 0.3 + 0.7 * room_size).
         ROOM_DIFFUSION_RANGE = 0.001..0.015
@@ -181,7 +162,7 @@ module MB
         # for stereo in and out (old: every input on each of its lines at
         # gain 1, Hadamard matrices of +/-1, wet scaled by 1 / (stages *
         # n**2), or 1 / n without stages; new: see the class comment).
-        # The classic presets had it as their +:level:+ (OLD_LEVELS).
+        # What was tuned with those presets has it still (room_smash's room).
         def self.classic_level(n, stages)
           old = stages == 0 ? 1.0 / n : 1.0 / (stages * n * n)
           Math.sqrt(n / 2.0) * n**(stages / 2.0) * old / Math.sqrt(2)
@@ -207,44 +188,22 @@ module MB
         # it (Arrangement::TrackKnobs::INSERT_MIX; reverb-mix-1).
         MIX_LAW = :linear
 
-        # +params+ (a shipped preset's settings, or the room-size form's where
-        # +preset+ is nil) with the levels they had before the make-up gain.
-        def self.old_levels(preset, params)
-          old = OLD_LEVELS[preset]
-          params.except(:level).merge(wet: old[:wet], makeup: OldLevels::OWN, **(old[:lines] ? { level: classic_level(*old[:lines]) } : {}))
-        end
-
-        # Whether a reverb whose call and preset don't say (OldLevels) gets
-        # the make-up gain: true, but false inside .with_makeup(false) (an
-        # older document loading), while a take from before it replays
-        # (Session#reverb_makeup), and in what that take defined
-        # (Session::Container#reverb_makeup).
-        def self.default_makeup
-          given = Thread.current[:mb_sound_reverb_makeup]
-          return given unless given.nil?
-          return true unless defined?(MB::Sound::Session)
-          return false if MB::Sound::Session::Container.current&.reverb_makeup == false
-          !old_session?
-        end
-
-        # True while a take from before the make-up gain replays in the
-        # running Session.
-        def self.old_session?
-          session = MB::Sound::Session.context&.session
-          session.respond_to?(:reverb_makeup) && session.reverb_makeup == false
-        end
-
-        # Gives reverbs made in the block that don't say the make-up gain
-        # (+on+ true) or their networks' own level (false).  Returns the block's value.
-        def self.with_makeup(on, &) = MB::Sound::Internal.with_local(:mb_sound_reverb_makeup, on, &)
-
-        # +entry+, or a shipped reverb preset's as it was before the make-up
-        # gain where .default_makeup is false (OldLevels; alone or with methods, a Library::Composed).
-        def self.entry_as_of(entry)
-          return entry if default_makeup
-          return entry.with(entry: entry_as_of(entry.entry)) if entry.is_a?(MB::Sound::Library::Composed)
-          return entry unless entry.is_a?(MB::Sound::Library::Entry) && entry.family == :reverb && entry.kind == :effect && entry.shelf&.shipped? && OLD_LEVELS_OF.include?(entry.name)
-          entry.settings.key?(:makeup) ? entry : entry.with(makeup: OldLevels::OWN)
+        # The +level:+ at which a reverb of preset +preset+ (nil: the room form)
+        # with +settings+ (#reverb's) plays at +level+ times its network's own
+        # level, without the make-up gain, as Decibels: for a sound of the
+        # library that was tuned so (Boom, RoomSmash, Drums::DnbKick).
+        def self.own_level(preset, level: 1, **settings)
+          fixed = settings.except(:wet, :dry, :mix, :extra_time, :duck, :gate, :predelay, :output_channels).filter_map { |k, v|
+            v = GraphNode.build_setting(v) if v.respond_to?(:sample)
+            [k, v] unless v.respond_to?(:sample)
+          }.to_h
+          fixed = { room_size: ROOM_DEFAULTS[:room_size], **fixed } if preset.nil?
+          gain = Recipe.quietly {
+            MB::Sound::Internal.with_local(:mb_sound_container, nil) {
+              reverb(preset, input: Constant.new(0, sample_rate: 48_000), output_channels: 2, extra_time: 0, **fixed).outputs[0].sources[:reverb].makeup
+            }
+          }
+          MB::Sound::Decibels.new((20 * Math.log10([level.to_f / gain, 1e-9].max)).round(4))
         end
 
         # [dry, wet] linear levels a preset's +settings+ play (a Hash as
@@ -327,9 +286,9 @@ module MB
         # extra_time value for roughly how long it takes for the reverb to ring
         # out).  Used plainly (`reverb(:hall)`) each plays the dry sound and a
         # reverb as loud (+dry: 1+, +wet: 1+; the maintainer's pick on :hall,
-        # :plate, and :shimmer, 2026-12-26).  Until then each had a balance of
-        # its own (OLD_LEVELS).  Presets with a +:level:+ have what the gain can't work out, measured
-        # (saturation, a gate, shifts: design/notes/reverbs.md, Levels).
+        # :plate, and :shimmer, 2026-12-26).  Presets with a +:level:+ have
+        # what the make-up gain can't work out, measured (saturation, a gate,
+        # shifts: design/notes/reverbs.md, Levels).
         # The classic presets (:room, :hall, :stadium, :space,
         # :default) keep their 2026-01 structure; since 2026-10-10 (user's
         # pick by ear), :hall has
@@ -691,7 +650,6 @@ module MB
 
           options[:modulation] = options.delete(:mod) if options.key?(:mod)
           options[:diffusion_modulation] = options.delete(:diffusion_mod) if options.key?(:diffusion_mod)
-          own = options.delete(:makeup) if [OldLevels::OWN, OldLevels::EVEN].any? { |o| o.equal?(options[:makeup]) }
           unknown = options.keys - OPTIONS
           raise ArgumentError, "Unknown reverb options: #{unknown.join(', ')}" unless unknown.empty?
 
@@ -703,20 +661,12 @@ module MB
             params = entry.settings
             shipped = entry.shelf&.shipped?
           else
-            params = { room_size: ROOM_DEFAULTS[:room_size], wet: ROOM_DEFAULTS[:wet] }
             shipped = true
+            params = { room_size: ROOM_DEFAULTS[:room_size], wet: ROOM_DEFAULTS[:wet] }
           end
-          # (a library file's own preset says it in its file: Library::FORMAT 10)
-          own = params[:makeup] if own.nil? || !shipped
-          makeup = own ? !own.equal?(OldLevels::OWN) : !shipped || default_makeup
-          if !makeup
-            params = old_levels(preset, params) if shipped && !params.key?(:makeup)
-            params = { wet: OLD_LEVELS[nil][:wet] }.merge(params) if params.key?(:room_size) # (an older library preset that gives none)
-          elsif options.key?(:mix)
-            # (the preset's own balance is for plain use)
-            params = params.merge(wet: 1, dry: 1)
-          end
-          params = params.except(:makeup).merge(options)
+          # (the preset's own balance is for plain use)
+          params = params.merge(wet: 1, dry: 1) if options.key?(:mix)
+          params = params.merge(options)
           # (the grains' own setting asks for them)
           params[:shimmer_mode] = :grains if options.key?(:shimmer_window) && !options.key?(:shimmer_mode)
           params.delete(:feedback_gain) if options.key?(:decay) && !options.key?(:feedback_gain)
@@ -747,7 +697,7 @@ module MB
 
           cells = EffectSection.new(ReverbSettings, :reverb, input.is_a?(Array) ? input[0] : input)
           inputs.each { |i| cells.beside(i) } if input.is_a?(Array)
-          params[:makeup] = makeup_settings(params) if makeup
+          params[:makeup] = makeup_settings(params)
           params = live_settings(cells, params) if cells.live?
 
           node = MB::Sound::GraphNode::Reverb.new(
@@ -758,7 +708,7 @@ module MB
           )
             .tap { |n| n.named((preset || :reverb).to_s) }
           node.dry_unsaid = (options.keys & %i[mix wet dry]).empty? && !params.key?(:mix) && !(!shipped && params.key?(:dry)) &&
-                            !old_session? && !(defined?(MB::Sound::Arrangement::TrackKnobs) && MB::Sound::Arrangement::TrackKnobs.loading?)
+                            !(defined?(MB::Sound::Arrangement::TrackKnobs) && MB::Sound::Arrangement::TrackKnobs.loading?)
           if cells.live?
             live_decay(cells, node, params[:decay])
             (Makeup::TURNS - [:decay]).each { |n| node.follow_makeup(n, cells.derive(params[n]) { |s| s }) if params[n].is_a?(GraphNode) }
@@ -2222,5 +2172,4 @@ end
 
 require_relative 'reverb/network'
 require_relative 'reverb/makeup'
-require_relative 'reverb/old_levels'
 require_relative 'reverb/ruby_kernel'

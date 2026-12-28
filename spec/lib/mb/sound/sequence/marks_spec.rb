@@ -61,9 +61,9 @@ RSpec.describe('Note marks, Rest, Tie, and Seq#acid') do
 
     it 'survives Seq#legato and Clip#legato' do
       s = MB::Sound.seq(~a1, c2, a1).n16
-      expect(s.legato(0.5).events.map(&:length)).to eq([1/16r * 51/50r, 1/32r, 1/32r])
+      expect(s.legato(0.5).events.map(&:sounds)).to eq([1/16r * 51/50r, 1/32r, 1/32r])
       clip = s | MB::Sound.seq(c2).n16
-      expect(clip.legato(0.5).events.map(&:length)).to eq([1/16r * 51/50r, 1/32r, 1/32r, 1/32r])
+      expect(clip.legato(0.5).events.map(&:sounds)).to eq([1/16r * 51/50r, 1/32r, 1/32r, 1/32r])
     end
 
     it 'keeps a mono gate high and the pitch gliding across a slide' do
@@ -150,7 +150,7 @@ RSpec.describe('Note marks, Rest, Tie, and Seq#acid') do
 
     it 'applies legato to the last tied step only' do
       e = MB::Sound.seq(a1, MB::Sound::Tie, c2).n16.legato(0.5).events
-      expect(e[0].length).to eq(1/16r + 1/32r)
+      expect(e[0].sounds).to eq(1/16r + 1/32r)
     end
 
     it 'rests at the start and after a rest' do
@@ -187,15 +187,15 @@ RSpec.describe('Note marks, Rest, Tie, and Seq#acid') do
     it 'sets 303 gates, accents, and slides' do
       e = line.acid.events
       expect(e.map(&:velocity)).to eq([0.6, 1.0, 0.6, 0.6, 0.6, 1.0])
-      expect(e.map(&:length)).to eq([1/32r, 1/32r, 1/16r * 51/50r, 1/32r, 1/32r, 1/16r + 1/32r])
+      expect(e.map(&:sounds)).to eq([1/32r, 1/32r, 1/16r * 51/50r, 1/32r, 1/32r, 1/16r + 1/32r])
       expect(e.map(&:value)).to eq([33, 33, 45, 33, 36, 33])
     end
 
     it 'takes other levels and gates' do
       e = line.acid(accent: 0.9, normal: 0.5, gate: 0.25, slide: 1.1).events
       expect(e.map(&:velocity).uniq).to eq([0.5, 0.9])
-      expect(e[0].length).to eq(1/64r)
-      expect(e[2].length).to eq(1/16r * 11/10r)
+      expect(e[0].sounds).to eq(1/64r)
+      expect(e[2].sounds).to eq(1/16r * 11/10r)
     end
 
     it 'converts nested Seqs' do

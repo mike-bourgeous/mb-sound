@@ -20,9 +20,12 @@ module MB
       class Rhythm
         include Enumerable
 
-        # One hit: start and length (whole notes), velocity (0..1), and the
-        # accent and slide marks.
-        Hit = Data.define(:start, :length, :velocity, :accented, :slid)
+        # One hit: start and length (whole notes), velocity (0..1), the
+        # accent and slide marks, and the share of its length it sounds for
+        # (Event's +legato+; nil for all of it).
+        Hit = Data.define(:start, :length, :velocity, :accented, :slid, :legato) do
+          def initialize(legato: nil, **) = super
+        end
 
         # Marks a #rhythm row's Hash may give.
         MARKS = %i[accented slid].freeze
@@ -35,8 +38,11 @@ module MB
         def self.from_clip(clip)
           raise ArgumentError, "A rhythm comes from a clip (got #{clip.class})" unless clip.is_a?(Clip)
           hits = clip.events_for(0).select { |e| e.start >= 0 }.group_by(&:start).sort_by(&:first).map { |start, evs|
-            Hit.new(start: start, length: evs.map(&:length).max, velocity: evs.map(&:velocity).max,
-                    accented: evs.any?(&:accented), slid: evs.any?(&:slid))
+            long = evs.max_by(&:length)
+            # (a tied note's share is of its whole length here)
+            legato = long.last && !long.slid && long.length > 0 ? long.sounds / long.length : long.legato
+            Hit.new(start: start, length: long.length, velocity: evs.map(&:velocity).max,
+                    accented: evs.any?(&:accented), slid: evs.any?(&:slid), legato: legato || nil)
           }
           new(hits, length: clip.length, loop: clip.looping?)
         end
@@ -90,7 +96,8 @@ module MB
             p = prev if p == :tie
             prev = p
             Array(p).map { |n|
-              Event.new(start: h.start, length: h.length, value: n, velocity: velocity || h.velocity, accented: h.accented || nil, slid: h.slid || nil)
+              Event.new(start: h.start, length: h.length, value: n, velocity: velocity || h.velocity, accented: h.accented || nil, slid: h.slid || nil,
+                        legato: h.slid ? nil : h.legato)
             }
           }
           clip = Clip.new(events, length: @length, loop: @loop)
@@ -162,6 +169,7 @@ module MB
           lit = ->(x) { RubyValue.to_ruby(x, gains: true) }
           rows = @hits.map { |h|
             marks = MARKS.select { |m| h.public_send(m) }.to_h { |m| [m, true] }
+            marks[:legato] = h.legato if h.legato
             "[#{[h.start, h.length, h.velocity].map(&lit).join(', ')}#{", #{lit.(marks)}" unless marks.empty?}]"
           }
           kw = ["length: #{lit.(@length)}"]

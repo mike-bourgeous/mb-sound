@@ -118,19 +118,4 @@ RSpec.describe('dB-valued arguments', :aggregate_failures) do
       expect(a).to eq(b)
     end
   end
-
-  describe 'graph documents before format 3' do
-    it 'load drum accents, reverb ducks, chorus hiss, and custom vowel levels as dB, warning once' do
-      old = <<~DOC
-        graph 2, name: "old"
-        inputs :input
-        mix = input.reverb(:room, duck: 12).chorus(:juno1, hiss: -60, seed: 3).formant([[500, 0, 50], [1500, -6, 80], [2500, -12, 100], [3500, -20, 120], [4500, -30, 150]])
-        mix + tr808(grid(16, kick: 'X.x.').loop, accent: 8, snare: { accent: 3 }, more_cowbell: 4)
-      DOC
-      g = nil
-      expect { g = MB::Sound::GraphIO.load(old, inputs: { input: 220.hz.saw }) }.to output(/\A[^\n]*format 2 document: bare dB values[^\n]*\n\z/).to_stderr
-      code = g.to_ruby
-      expect(code).to include('duck: -12.db', 'hiss: -60.db', '[500, 0.db, 50], [1500, -6.db, 80]', 'accent: 8.db', 'snare: { accent: 3.db }', 'more_cowbell: 4.db')
-    end
-  end
 end

@@ -238,7 +238,7 @@ RSpec.describe('GraphNode inspection protocol') do
 
   describe 'MIDI::Stream#spy' do
     it 'yields each event once, with nil stamps outside a Session' do
-      st = MB::Sound.seq(c4, e4).n8.loop.stream
+      st = MB::Sound.seq(c4, e4).n8.legato(1).loop.stream
       seen = []
       st.spy { |e, at| seen << [e.type, e.time, at] }
       r1 = st.reader
@@ -252,7 +252,7 @@ RSpec.describe('GraphNode inspection protocol') do
     it 'stamps events with the Session frame and position they land on' do
       sess = MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 2, sample_rate: 48000, sleep: false))
       seen = []
-      clip = MB::Sound.seq(c4, e4).n8.loop
+      clip = MB::Sound.seq(c4, e4).n8.legato(1).loop
       syn = clip.stream.spy { |e, at| seen << [e.type, at.frame, at.to_s] }.synth { |v| v.hz.saw * v.amp_env }
       sess.add(syn, name: :x)
       40.times { sess.process_buffer }

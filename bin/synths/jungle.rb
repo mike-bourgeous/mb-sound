@@ -116,7 +116,7 @@ module MB::Sound
         snare: { tune: 205, decay: 0.16, tone: 0.7, snappy: 0.75, level: 1.0 },
         closed_hat: { decay: 0.045, tone: 0.75, level: 0.3 },
         open_hat: { decay: 0.25, tone: 0.7, level: 0.3 }, accent: 8.db, velocity_curve: :grid, seed: seed
-      ).reverb(:room, mix: 0.18, **GraphNode::Reverb::OldLevels.tuned(:room)).softclip(0.5, 0.95)
+      ).reverb(:room, mix: 0.18, level: -15.0959.db).softclip(0.5, 0.95)
     }
   end
 
@@ -182,8 +182,8 @@ module MB::Sound
   # (patches-2, 2026-10-13); the same for the Reese and the flute.
   def self.jungle_sub_voice(midi, level: 0.3, glide: 0.05, release: 0.12)
     sub = synth(midi, voices: 1) { |v|
-      p = v.hz.glide(glide, legato: true)
-      (p.sine.free + p.transpose(12).sine.free * 0.15) * v.env(0.006, 0.2, 0.85, release, gm: false).legato(:touching)
+      p = v.hz.glide(glide)
+      (p.sine.free + p.transpose(12).sine.free * 0.15) * v.env(0.006, 0.2, 0.85, release, gm: false)
     }
     level ? sub * level : sub
   end
@@ -192,11 +192,11 @@ module MB::Sound
   # lowpass breathing between +low+ and +high+ Hz on a 2-bar LFO.
   def self.jungle_reese_voice(midi, level: 0.32, detune: 16.cents, low: 260, high: 700, glide: 0.06, release: 0.15)
     reese = synth(midi, voices: 1) { |v|
-      p = v.hz.glide(glide, legato: true)
+      p = v.hz.glide(glide)
       saws = p.unison(2, detune: detune, phase: 0.0) { |c, _i| c.saw.free }
       breath = 1.bar.hz.transpose(-12).lfo.at(low..high)
       body = saws.lp4(breath, resonance: 0.2)
-      (body * 0.9 + p.sine.free * 0.6) * v.env(0.02, 0.3, 0.9, release, gm: false).legato(:touching)
+      (body * 0.9 + p.sine.free * 0.6) * v.env(0.02, 0.3, 0.9, release, gm: false)
     }.softclip(0.5, 0.95)
     level ? reese * level : reese
   end
@@ -214,7 +214,7 @@ module MB::Sound
   def self.jungle_keys_voice(midi, level: 0.15, bark: 0.22, tremolo: 4.6, hall: 0.22, piano: :tine, decay: 4.5)
     if piano == :tine
       tine = tine_piano_voice(midi, bark: bark / 0.22, tremolo: 0.22, rate: tremolo, decay: decay)
-      return level ? tine.reverb(:hall, mix: hall, **GraphNode::Reverb::OldLevels.tuned(:hall)) * (level * JUNGLE_KEYS_TINE_TRIM) : tine.reverb(:hall, mix: hall, **GraphNode::Reverb::OldLevels.tuned(:hall))
+      return level ? tine.reverb(:hall, mix: hall, level: -18.6068.db) * (level * JUNGLE_KEYS_TINE_TRIM) : tine.reverb(:hall, mix: hall, level: -18.6068.db)
     end
     raise ArgumentError, "Unknown jungle keys piano #{piano.inspect} (:tine or :fm)" unless piano == :fm
 
@@ -225,7 +225,7 @@ module MB::Sound
       (p.sine.pm(p.sine, index * bark) + tine) * v.env(0.002, 1.6, 0.35, 0.35, gm: false)
     }
     trem = tremolo.hz.lfo
-    out = stereo(keys * (trem * 0.22 + 0.78), keys * (trem * -0.22 + 0.78)).reverb(:hall, mix: hall, **GraphNode::Reverb::OldLevels.tuned(:hall))
+    out = stereo(keys * (trem * 0.22 + 0.78), keys * (trem * -0.22 + 0.78)).reverb(:hall, mix: hall, level: -18.6068.db)
     level ? out * level : out
   end
 
@@ -236,7 +236,7 @@ module MB::Sound
       saws = v.hz.unison(5, detune: detune) { |c, _i| c.saw }
       saws.filter(:lowpass, cutoff: cutoff, quality: 0.6) * v.env(attack, 1.0, 0.8, release, gm: false)
     }
-    out = pad.filter(:highpass, cutoff: 180, quality: 0.7).chorus(:juno12).reverb(:hall, mix: hall, **GraphNode::Reverb::OldLevels.tuned(:hall))
+    out = pad.filter(:highpass, cutoff: 180, quality: 0.7).chorus(:juno12).reverb(:hall, mix: hall, level: -18.6068.db)
     level ? out * level : out
   end
 
@@ -245,11 +245,11 @@ module MB::Sound
   # node; +feedback+) and a hall.
   def self.jungle_flute_voice(midi, send: 0.3, level: 0.17, feedback: 0.35, breath: 0.05, glide: 0.04, attack: 0.04)
     lead = synth(midi, voices: 1) { |v|
-      p = v.hz.glide(glide, legato: true).vibrato(5.2, depth: 15.cents, delay: 0.25)
+      p = v.hz.glide(glide).vibrato(5.2, depth: 15.cents, delay: 0.25)
       air = noise.filter(:bandpass, cutoff: 2600, quality: 1.2) * breath
       (p.triangle.free * 0.6 + p.sine.free * 0.5 + air) * v.env(attack, 0.3, 0.8, 0.25, gm: false)
     }
-    (level ? lead * level : lead).delay(1.n8.dotted, feedback: feedback, wet: send, dry: 1).reverb(:hall, mix: 0.25, **GraphNode::Reverb::OldLevels.tuned(:hall))
+    (level ? lead * level : lead).delay(1.n8.dotted, feedback: feedback, wet: send, dry: 1).reverb(:hall, mix: 0.25, level: -18.6068.db)
   end
 
   # The tine piano's trim in .jungle_keys_voice: +15.1 dB since patches-5

@@ -37,7 +37,6 @@ require_relative 'session/chain_sounds'
 require_relative 'session/routes'
 require_relative 'session/voice_lanes'
 require_relative 'session/shared_lane'
-require_relative 'session/old_names'
 require_relative 'session/player_words'
 require_relative 'session/old_paths'
 require_relative 'session/copies'
@@ -601,10 +600,6 @@ module MB
         @exact_lanes = nil
         @input_lock = nil
         @ring = nil
-        @drive_mode = nil
-        @old_strikes = false
-        @reverb_makeup = true
-        @echo_dry = nil
         @old_points = false
         @old_blocks = false
         @stems = nil
@@ -989,6 +984,7 @@ module MB
         Plan.install(nodes) # fused plans (see MB::Sound::Plan), after the input's branches
         say_idle_oversampling(found, name) if Container::Run.enabled
         timeline_nodes = Notes::Arrivals.with(found.grep(Sequence::TimelineNode).uniq, found)
+        timeline_nodes.each { |n| n.legato_of(self, name) if n.is_a?(MIDI::ClipSource) } if name # (its :"bass/legato")
         found.each { |n| n.timeline_list = timeline_nodes if n.is_a?(Synth) } # (voices may join: Synth::Growth)
         # The graph's Synths (see #align_grids), first-buffer setups (e.g.
         # drum voices' skipping), and node set (see Strip#graph_node_set),
@@ -1646,29 +1642,6 @@ module MB
         @ring = mode.nil? ? nil : GraphNode::Mixer.ring_value(mode)
       end
 
-      # Where the drive of an lp4 or diode filter that doesn't say
-      # (+drive_mode:+) sits in graphs built for this Session: nil (the
-      # default, Filter::FourPole::DEFAULT_DRIVE_MODE) or a mode, :input
-      # while a take from before 2026-12-23 replays (Take::Replay).
-      attr_reader :drive_mode
-
-      def drive_mode=(mode)
-        @drive_mode = mode.nil? ? nil : Filter::FourPole.drive_mode_value(mode)
-      end
-
-      # True while a take from before set format 49 replays: touching notes
-      # don't strike (MIDI::Touching.old?, Library::Former.holds?).
-      attr_accessor :old_strikes
-
-      # False while a take from before set format 50 replays: reverbs that
-      # don't say play at their networks' own level
-      # (GraphNode::Reverb.default_makeup).
-      attr_accessor :reverb_makeup
-
-      # 0 while a take from before set format 51 replays: a delay with
-      # `feedback:` that doesn't say plays its echoes alone
-      # (GraphNode::DelayMethods.echo_dry).  Else nil.
-      attr_accessor :echo_dry
 
       # True while a take from before 2026-12-26 replays: a position given
       # with +at:+ still moves to the command's own alignment
@@ -2870,7 +2843,7 @@ module MB
             p.swap = Fades::Ramp.new(0.0, 1.0, base + offset, fade_length(p.swap_in, rate))
             p.swap_in = nil
           end
-          align_grids(p, base + offset)
+          align_grids(p.input, base + offset)
           catch_up_kept(p, base + offset) # a graph kept since it stopped
           catch_up_started(p, offset) # a graph that waited to start
         end
@@ -3225,15 +3198,15 @@ module MB
         end
       end
 
-      # Aligns the grids of the Synths in player +p+'s graph with the
-      # Session's frames (see Synth#align_grid), +frame+ being the player's
-      # first frame.
-      def align_grids(p, frame)
+      # Aligns the grids of the Synths in +graph+ (a player's input, or a
+      # bus's or the master's chain) with the Session's frames (see
+      # Synth#align_grid), +frame+ being its first.
+      def align_grids(graph, frame)
         synths =
-          if p.input.respond_to?(:synths)
-            p.input.synths
+          if graph.respond_to?(:synths)
+            graph.synths
           else
-            nodes = p.input.respond_to?(:nodes) ? p.input.nodes : []
+            nodes = graph.respond_to?(:nodes) ? graph.nodes : []
             GraphNode.graphs(nodes).uniq.grep(Synth)
           end
         synths.each do |n|

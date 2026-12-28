@@ -631,28 +631,22 @@ RSpec.describe(MB::Sound::Sampler::SF2, :aggregate_failures) do
       dir = File.dirname(tmp_path('x'))
       FileUtils.cp(sine_font({ sample_modes: 1 }), File.join(dir, 'sine.sf2'))
       doc = <<~DOC
-        graph 20, name: "s"
+        graph 54, name: "s"
         inputs :midi
-        synth(midi, voices: 1) { |v| sf2("sine.sf2", preset: 0, transpose: -12).play(v) }
+        synth(midi, voices: 1) { |v| sf2("sine.sf2", preset: 0, dc: :keep, transpose: -12).play(v) }
       DOC
       File.write(File.join(dir, 't.mbg.rb'), doc)
       g = io.load(File.join(dir, 't.mbg.rb'), inputs: { midi: m.seq(m::A4.n1).notes })
       out = Numo::SFloat.hstack(Array.new(60) { g.sample(800).dup })
       expect(freq(out[2000..])).to be_within(0.5).of(441 / 2.0)
       text = io.dump(g, inputs: { midi: m.seq(m::A4.n1).notes })
-      # (a format 20 document's SoundFont instrument keeps its DC: format
-      # :sf2_dc, sampler_dc_spec.rb)
       expect(text).to include('sf2("sine.sf2", preset: 0, dc: :keep, transpose: -12)')
-      # (format 20 names the keyword, so an older mb-sound says the document is newer)
-      expect(io::FORMATS.key(:sf2_transpose)).to eq(20)
       expect(text).to match(/^graph #{io::FORMAT},/)
-      expect(io::FORMAT).to be >= 20
       File.write(File.join(dir, 'back.mbg.rb'), text)
       back = io.load(File.join(dir, 'back.mbg.rb'), inputs: { midi: m.seq(m::A4.n1).notes })
       expect(io.dump(back, inputs: { midi: m.seq(m::A4.n1).notes })).to include('sf2("sine.sf2", preset: 0, dc: :keep, transpose: -12)')
-      # a document of format 19 without it loads as before
-      File.write(File.join(dir, 'old.mbg.rb'), doc.sub('graph 20,', 'graph 19,').sub(', transpose: -12', ''))
-      old = io.load(File.join(dir, 'old.mbg.rb'), inputs: { midi: m.seq(m::A4.n1).notes })
+      File.write(File.join(dir, 'plain.mbg.rb'), doc.sub(', transpose: -12', ''))
+      old = io.load(File.join(dir, 'plain.mbg.rb'), inputs: { midi: m.seq(m::A4.n1).notes })
       out = Numo::SFloat.hstack(Array.new(60) { old.sample(800).dup })
       expect(freq(out[2000..])).to be_within(0.5).of(441)
 
@@ -707,7 +701,7 @@ RSpec.describe(MB::Sound::Sampler::SF2, :aggregate_failures) do
       FileUtils.mkdir_p(File.join(dir, 'fonts'))
       FileUtils.cp(sine_font({ sample_modes: 1 }), File.join(dir, 'fonts', 'sine.sf2'))
       doc = <<~DOC
-        graph 2, name: "s"
+        graph 54, name: "s"
         inputs :midi
         synth(midi, voices: 1) { |v| sf2("fonts/sine.sf2", preset: 0).play(v) }
       DOC

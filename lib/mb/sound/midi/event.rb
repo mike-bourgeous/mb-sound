@@ -95,7 +95,7 @@ module MB
       #     Event.parse("\x90\x3c\x40")          # note_on C4 (60), velocity 64/127
       #     Event.note_on(60, 0.5, channel: 9)   # normalized velocity
       #     Event.bend(-1.0).bend_semitones      # => -2.0
-      class Event < Data.define(:type, :channel, :note, :value, :velocity, :raw, :bytes, :time, :bend_range, :legato, :pitch, :flam, :length_hint, :reverse, :param, :live)
+      class Event < Data.define(:type, :channel, :note, :value, :velocity, :raw, :bytes, :time, :bend_range, :legato, :pitch, :flam, :length_hint, :reverse, :param, :live, :slid)
         # The pitch bend range in semitones when nothing else sets it.
         DEFAULT_BEND_RANGE = 2
 
@@ -125,16 +125,17 @@ module MB
         SYSTEM_DATA_BYTES = { 0xf1 => 1, 0xf2 => 2, 0xf3 => 1, 0xf6 => 0 }.freeze
 
         # (+live+: true for what a track's keys play beside its clip,
-        # Session::Hands::Port)
+        # Session::Hands::Port; +slid+: true for a note-on that a clip's slide
+        # leads to, `~C4`: see #slid?)
         def initialize(type:, time: 0r, channel: nil, note: nil, value: nil, velocity: nil, raw: nil, bytes: nil, bend_range: nil, legato: false, pitch: nil, flam: nil, length_hint: nil,
-                       reverse: nil, param: nil, live: nil)
+                       reverse: nil, param: nil, live: nil, slid: nil)
           bytes = bytes.pack('C*') if bytes.is_a?(Array)
           bytes = bytes.b.freeze if bytes && !(bytes.frozen? && bytes.encoding == Encoding::BINARY)
           super(
             type: type, channel: channel, note: note, value: value, velocity: velocity, raw: raw, bytes: bytes,
             time: time.to_r, bend_range: bend_range, legato: !!legato, pitch: pitch&.to_f,
             flam: flam == true ? true : flam&.to_f, length_hint: length_hint, reverse: reverse ? true : nil,
-            param: param, live: live
+            param: param, live: live, slid: slid ? true : nil
           )
         end
 
@@ -298,12 +299,12 @@ module MB
         # rounded to a MIDI value); the raw velocity is at least 1, since 0
         # would mean note-off.  See the class description for +:legato+,
         # +:pitch+, and +:reverse+.
-        def self.note_on(note, velocity = 1.0, channel: 0, time: 0r, legato: false, pitch: nil, flam: nil, length_hint: nil, reverse: nil)
+        def self.note_on(note, velocity = 1.0, channel: 0, time: 0r, legato: false, pitch: nil, flam: nil, length_hint: nil, reverse: nil, slid: nil)
           raw = MB::M.max(raw7(velocity), 1)
           bytes = note_on_bytes(channel, note, raw, pitch: pitch, reverse: reverse)
           new(
             type: :note_on, channel: channel, note: note, value: velocity.to_f, velocity: velocity.to_f,
-            raw: raw, bytes: bytes, time: time, legato: legato, pitch: pitch, flam: flam, length_hint: length_hint, reverse: reverse
+            raw: raw, bytes: bytes, time: time, legato: legato, pitch: pitch, flam: flam, length_hint: length_hint, reverse: reverse, slid: slid
           )
         end
 
@@ -379,6 +380,11 @@ module MB
         def note_off?
           type == :note_off
         end
+
+        # True for a note-on that the note before slides to (Seq::Step#slide,
+        # `~C4`): legato like any other, and a clip made of what was played
+        # keeps the mark (Clip#echo, #strum).
+        def slid? = !!slid
 
         # True for a legato note-on (see the class description).
         def legato?

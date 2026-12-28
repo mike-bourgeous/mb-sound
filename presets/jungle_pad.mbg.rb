@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 17,
+graph 54,
   name: "jungle_pad",
   kind: :synth,
   saved: "2026-12-02T07:17:07Z",
@@ -19,4 +19,4 @@ param :release, (0.001..10.0).at(1.8), description: "Release in seconds (sub 0.1
     c.saw
   }
   saws.filter(:lowpass, cutoff: cutoff, quality: 0.6) * v.env(attack, 1.0, 0.8, release, gm: false)
-}.filter(:highpass, cutoff: 180, quality: 0.7).chorus(:juno12).reverb(:hall, mix: 0.35) * 0.085).at(9.6.db)
+}.filter(:highpass, cutoff: 180, quality: 0.7).chorus(:juno12).reverb(:hall, mix: 0.35, level: -18.6068.db) * 0.085).at(9.6.db)

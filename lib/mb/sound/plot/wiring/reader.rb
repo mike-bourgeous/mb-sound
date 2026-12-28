@@ -192,8 +192,11 @@ module MB
               out << bufs.map { |b| b && b.length > 0 ? real_part(b).abs.max.to_f : 0.0 }
               onset ||= @done if out.last.max > SOUNDING
               @done += BLOCK
-              if onset.nil? # (nothing heard yet: only the last block is kept)
-                chunks.each { |n, lists| lists.each { |l| l.select! { |start, *| start >= @done - BLOCK } } unless keep.key?(n) }
+              if onset.nil?
+                # (nothing heard yet: only the last block is kept, or the last
+                # one of a node that stopped, a voice whose note is over: its
+                # box has a flat line, not none)
+                chunks.each { |n, lists| lists.each { |l| l.select! { |start, *| start >= MB::M.min(@done - BLOCK, l.last[0]) } unless l.empty? } unless keep.key?(n) }
                 out = out.last(1)
               end
             end

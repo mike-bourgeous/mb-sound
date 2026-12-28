@@ -82,7 +82,10 @@ RSpec.describe('Clip and Kit transform parity', :aggregate_failures) do
     12.times do
       kit = random_kit(rng)
       transforms.reject { |*, seeded| seeded }.each do |label, code, _|
-        expect(rows(apply(kit, code).to_clip)).to eq(rows(apply(kit.to_clip, code))), "#{label} of #{kit}"
+        # (a quantize ends a note by where the next one of its line went, and
+        # the stack is one line of all the rows: Feel.keep_gaps)
+        by_row, stacked = [apply(kit, code).to_clip, apply(kit.to_clip, code)].map { |c| label == 'quantize' ? c.note_length(1.n16) : c }
+        expect(rows(by_row)).to eq(rows(stacked)), "#{label} of #{kit}"
       end
     end
   end
@@ -146,7 +149,7 @@ RSpec.describe('Clip and Kit transform parity', :aggregate_failures) do
     {
       'readers, playback plumbing, and lineage' => %i[
         align control control_chase control_edges control_horizon controls controls? derivation edge_horizon edges pregenerate event_at event_index events
-        events_for launch_aligned? length lineage looping? param_nodes performed? plays? rederive repeated_loop seed sounding_at source steer_lead steer_units steered? stream
+        events_for launch_aligned? length lineage looping? made_through param_nodes performed? played_through plays? rederive repeated_loop seed sounding_at source steer_lead steer_units steered? stream
         value value_at values values_known? variations with_controls without_controls fit_controls split_controls controls_clip rhythm
       ],
       'signal nodes of one note stream (a kit plays through a drum machine: tr808(kit), kit.to_clip.gate)' => %i[

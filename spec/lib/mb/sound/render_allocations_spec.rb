@@ -171,7 +171,7 @@ RSpec.describe('render-path allocations') do
           (v.amp_env * base.sine.pm(e * mod + v.bend) * 0.1).filter(:lowpass, cutoff: 2000 + 1000 * mod, quality: 2)
         })
       end
-      expect_budget(objects: 150, bytes: 11_000, warm: 400, buffers: 300) # (before: 172.5, 10.1 kB; alloc-2: 138.5, 9.2 kB; dropouts-2: 126.5, 8.6 kB; MIDI events' Rationals lead)
+      expect_budget(objects: 150, bytes: 11_300, warm: 400, buffers: 300) # (at 11.0 kB since MIDI::Standing, how notes meet takes 75 bytes; before: 172.5, 10.1 kB; alloc-2: 138.5, 9.2 kB; dropouts-2: 126.5, 8.6 kB; MIDI events' Rationals lead)
     end
 
     it 'a MIDI out track on 16ths (clip notes to a destination, the level as CC 7; offline, so nothing reaches a port)' do

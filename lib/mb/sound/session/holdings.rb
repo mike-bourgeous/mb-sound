@@ -98,7 +98,7 @@ module MB
 
           k = @session.knob_named(name)
           nm = Name[name]
-          !(k&.sound || k&.cell || nm.send? || nm.level? || nm.auto? || nm.pan? || nm.key?)
+          !(k&.sound || k&.cell || nm.send? || nm.strip?)
         end
 
         # --- the song -------------------------------------------------------
@@ -130,6 +130,19 @@ module MB
         # Session has the voice once it has played.
         def unbuilt?(k) = k.sound&.kit? && k.cell&.literal? && !Library::Variants.edited?(k, @session) && k.cc.nil? && k.cables.empty?
 
+        # True for a knob at rest of a setting that nobody said, at the number
+        # its rule came to (Unsaid): nothing the set must bring back.  One
+        # whose attack was turned comes back with another number there, and
+        # plays the same.
+        def by_rule?(k)
+          return false unless k.cell&.literal? && k.cables.empty? && k.cc.nil? && k.cell.container.respond_to?(:entry)
+          return false if k.follow_source || k.mode == :ramp || @session.queued_turn_value(k) || k.queued_state != [:hold, k.latest_value]
+          (k.cell.container.entry(k.cell.path)&.nodes || []).any? { |n, name|
+            at = n.unsaid_at(name) if name && n.is_a?(Unsaid)
+            !at.nil? && (at == true ? 1.0 : at || 0.0) == k.latest_value
+          }
+        end
+
         def knob(k)
           spec = @session.sound_spec(k) || k.spec
           how, v = k.queued_state
@@ -150,6 +163,7 @@ module MB
             h['value'] = spec.choices? && v.is_a?(Numeric) ? plain(spec.choice(v)) : plain(v)
           end
           h['controller'] = plain(k.cc.to_s) if k.cc
+          h['by rule'] = true if by_rule?(k)
           h['definition'] = plain(code_value(k)) if k.cell&.literal? && !k.sound&.kit? # (whose voices build as they play)
           h
         end

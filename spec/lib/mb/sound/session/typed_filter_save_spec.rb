@@ -178,96 +178,18 @@ RSpec.describe('settings saved and printed where their call takes them', :aggreg
     expect { MB::Sound.module_eval { 220.hz.saw.filter(MB::Sound::Filter::FourPole.new(cutoff: 900)).cutoff(500) } }.to raise_error(/lp4's argument 1/)
   end
 
-  describe 'a set saved before the fix' do
-    def set_text(call, header = '')
-      voice = call.match?(/\bv\./) ? "c.synth(voices: 2) { |v| #{call} }" : "c.hz.saw.#{call} * c.amp_env(0.005, 0.2)"
-      "graph 37, name: \"s\", kind: :set\n#{header}\nbpm 120\nline = seq(C3, E3, key: :c).n8.loop\ntrack(:lead) { |c| #{voice} }\nscene :a, lead: line\n"
-    end
-
-    def sound(call, header = '')
+  it "leaves a drum hit's env as written, whose first argument is its decay" do
+    hits = [0.0005, 0.05].map { |a|
       s = session
-      io.load(set_text(call, header), session: s)
-      run(s, 'go :a, at: :now')
+      text = "graph 54, name: \"s\", kind: :set\n\nbpm 120\ntrack :lead, kit(grid(16, hat: 'x...x...x...x...').loop) { voice(:hat) { |h| h.metal * h.env(0.2, attack: #{a}) } }\n"
+      io.load(text, session: s)
+      run(s, 'bg :lead')
       Numo::SFloat.hstack(Array.new(20) { s.process_buffer[0].dup })
-    end
-
-    plain = 'filter(:lowpass, cutoff: 900'
-    {
-      'filter(900.0, cutoff: 900)' => "#{plain})", 'filter(900.0, cutoff: 900.hz)' => "#{plain})", 'filter(900.0, cutoff: 900, resonance: 0.7)' => "#{plain}, resonance: 0.7)",
-      'filter(900.0, cutoff: 700, quality: 3, resonance: 0.4)' => "#{plain}, resonance: 0.4)", 'filter(900.0, resonance: 0.3)' => "#{plain}, resonance: 0.3)",
-    }.each do |call, plays|
-      it "loads #{call} as a plain lowpass, saying once that its type was lost" do
-        was = sound(plays)
-        out = nil
-        expect { out = sound(call) }.to output(/\A[^\n]*:5: warning: filter\(900[^\n]*lost this filter's type[^\n]*:lp4[^\n]*plain lowpass at 900[^\n]*\n\z/).to_stderr
-        expect(out).to eq(was)
-      end
-    end
-
-    it 'says it of each filter on a line, and of the values turned on them' do
-      expect { sound('filter(900.0, cutoff: 900).filter(200.0, cutoff: 200)') }.to output(/\A[^\n]*lowpass at 900[^\n]*\n[^\n]*lowpass at 200[^\n]*\n\z/).to_stderr
-      knob = "knob :\"lead/filter/cutoff\", (20.hz..20000.hz).at(1080.hz), written: 900.0\n"
-      expect { sound('filter(900.0, cutoff: 900)', knob) }.to output(%r{without the values turned on it \(of :"lead/filter/cutoff"\)}).to_stderr
-    end
-
-    it 'says a drive that filter takes no word for is lost' do
-      expect { sound('filter(900.0, cutoff: 900, drive: 2.0)') }.to output(/its drive, 2\.0/).to_stderr
-      ['filter(900.0, cutoff: 900, slope: 24, drive: 2.0)', 'filter(:hp4, cutoff: 0.5.hz.lfo.at(420..2220), drive: 0.3)'].each do |call|
-        was = sound(call.sub('900.0', ':lowpass').sub(/, drive: [\d.]+/, ''))
-        out = nil
-        expect { out = sound(call) }.to output(/without the drive it was set to/).to_stderr
-        expect(out).to eq(was), call
-      end
-    end
-
-    it 'loads one channel of a stereo filter as the first, saying the channel was lost' do
-      { 'v.hz.saw.stereo.lp4(900)[900] * v.amp_env' => 'v.hz.saw.stereo.lp4(900)[0] * v.amp_env',
-        'v.hz.saw.lp4(stereo(3.hz.lfo, 5.hz.lfo).around(900, 1.oct)[900, 1.0.oct]) * v.amp_env' => 'v.hz.saw.lp4(3.hz.lfo.around(900, 1.oct)) * v.amp_env' }.each do |old, plays|
-        was = sound(plays)
-        out = nil
-        expect { out = sound(old) }.to output(/over which channel this was/).to_stderr
-        expect(out).to eq(was), old
-      end
-    end
-
-    it 'says a setting it finds no place for is lost' do
-      { 'v.hz.saw.then(720.0) { |sig| sig.lp4(900) } * v.amp_env' => /not 720/,
-        'v.hz.saw.then(900.0, resonance: 0.3) { |sig| sig.lp4(900) } * v.amp_env' => /resonance: 0\.3/,
-        'v.hz.saw * v.acid_env(0.003, nil, 0.3, 0.02, decay: 0.3)' => /acid_env takes no sustain.*0\.3/ }.each { |old, said| expect { sound(old) }.to output(said).to_stderr }
-    end
-
-    it "leaves a drum hit's env as written, whose first argument is its decay" do
-      hits = [0.0005, 0.05].map { |a|
-        s = session
-        text = "graph 37, name: \"s\", kind: :set\n\nbpm 120\ntrack :lead, kit(grid(16, hat: 'x...x...x...x...').loop) { voice(:hat) { |h| h.metal * h.env(0.2, attack: #{a}) } }\n"
-        io.load(text, session: s)
-        run(s, 'bg :lead')
-        Numo::SFloat.hstack(Array.new(20) { s.process_buffer[0].dup })
-      }
-      expect(hits[0].abs.max).to be > 0.01
-      expect((hits[0] - hits[1]).abs.max).to be > 0.01
-    end
-
-    # (all of it is still in the text)
-    {
-      'filter(900.0, cutoff: 900, slope: 24)' => "#{plain}, slope: 24)",
-      'lp4(900, quality: 3, resonance: 0.4)' => 'lp4(900, resonance: 0.4)',
-      'v.hz.saw * v.amp_env(0.005, 0.2, nil, 0.5, release: 0.4)' => 'v.hz.saw * v.amp_env(release: 0.5)',
-      'v.hz.saw * v.acid_env(0.003, nil, 0.0, 0.02, decay: 0.3)' => 'v.hz.saw * v.acid_env(decay: 0.3)',
-      'v.hz.saw * v.env(nil, 0.125, -6.db, attack: 10.ms, decay: 1.n8, sustain: -6.db)' => 'v.hz.saw * v.env(10.ms, 1.n8, -6.db)',
-      'v.hz.saw(scan: 0.6).wavetable(:basic_norm, scan: 0.4) * v.amp_env' => 'v.hz.wavetable(:basic_norm, scan: 0.6) * v.amp_env',
-      'v.hz.saw.then(900.0) { |sig| sig.lp4(900) } * v.amp_env' => 'v.hz.saw.lp4(900) * v.amp_env',
-    }.each do |old, meant|
-      it "loads #{old} as #{meant}, without a word" do
-        was = sound(meant)
-        out = nil
-        expect { out = sound(old) }.not_to output.to_stderr
-        expect(out).to eq(was)
-      end
-    end
+    }
+    expect(hits[0].abs.max).to be > 0.01
+    expect((hits[0] - hits[1]).abs.max).to be > 0.01
   end
 
-  # (a take holds the lines as typed, so it never had the fault)
   it 'records and replays a patch with a filter by type' do
     s = session
     take = MB::Sound::Take.new(session: s)

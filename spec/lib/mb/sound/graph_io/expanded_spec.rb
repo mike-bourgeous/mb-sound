@@ -86,7 +86,7 @@ RSpec.describe MB::Sound::GraphIO::SetWriter::Expanded do
   it 'prints the clip, the line, the param lines at their turned values, and the synth, which goes on as it was in one undo step' do
     diffs = pasted(chord, 'track :pad, chords, L.inst.acid, fx: L.fx.hall, level: -10.db', turns: { cutoff: 900, 'filter/cutoff': 80, 'fx/decay': 5 }) { |s, code|
       expect(code).to match(/\Achords = seq\(.*\n# L\.inst\.acid: .*\ntrack :pad, chords, fx: :hall, level: -10\.0\.db do \|source\|\n  cutoff = param :cutoff, \(40\.0\.\.4000\.0\)\.at\(900\.0\)/)
-      expect(code).to include('synth(source, voices: 1)', 'filter(:highpass, cutoff: 80', '# only slides')
+      expect(code).to include('synth(source, voices: 1)', 'filter(:highpass, cutoff: 80', '# slides (~A2)')
       expect(code).to end_with("end\n# (:pad keeps these when this goes over it; anywhere else, type them too)\n# turn :\"pad/fx/decay\", 5\n")
       expect(entry_of(s)).to be_nil
       paste('undo')
@@ -231,7 +231,7 @@ RSpec.describe MB::Sound::GraphIO::SetWriter::Expanded do
           role = MB::Sound::Library::Bench.role_of(e)
           clip = role == :drums || e.name.to_s.match?(/kit|breaks/) ? "#{MB::Sound::Library::Source.clip(e)}.loop.named(:chords)" : chord.delete_prefix('chords = ')
           line = "track :pad, chords, #{e.head_path}"
-          diffs = pasted("chords = #{clip}", line, again: ("chords = #{clip}\n#{line}" if self.class.starts_over?(e)), turns: v ? { MB::Sound::Session::Name.param(:pad, name).to_s.delete_prefix('pad/') => v } : {}, buffers: 150, except: (%r{/reverb/level\z} if self.class.old_reverb?(e)))
+          diffs = pasted("chords = #{clip}", line, again: ("chords = #{clip}\n#{line}" if self.class.starts_over?(e)), turns: v ? { MB::Sound::Session::Name.param(:pad, name).to_s.delete_prefix('pad/') => v } : {}, buffers: 150, except: (self.class.old_reverb?(e) ? %r{/(reverb/level|retrigger)\z} : %r{/retrigger\z})) # (an envelope's goes by its attack, and the code printed has the turned one)
           @sessions.each(&:close).clear
           next if diffs.uniq == same
           loud = diffs.each_with_index.select { |d, _| d > self.class.floor_of(e) }

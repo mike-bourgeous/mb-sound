@@ -54,7 +54,7 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
 
   bass = ['track(:x) { |c| c.synth(voices: 1) { |v| v.number * v.gate } }', 'bg :x, seq(C2, E2, G2, B1).n8.loop, on: :now'].freeze
   # (each voice whose gate is open adds 1)
-  voices = ->(n) { ["track(:x) { |c| c.synth(voices: #{n}) { |v| v.gate } }", 'bg :x, seq(C4, E4).n1.loop, on: :now'] }
+  voices = ->(n) { ["track(:x) { |c| c.synth(voices: #{n}) { |v| v.gate } }", 'bg :x, seq(C4, E4).n1.legato(1).loop, on: :now'] }
 
   # (second-line-1: his `track :lead, seq(R).loop, :init` over an armed track.
   # The check built it for the line's clip, the rebuild for the silent one, and
@@ -255,7 +255,7 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
       s.midi_in.input = keyboard([60, 0.5, 0.75], [62, 2.6, 2.7], [64, 3.6, 3.7])
       lines = {
         0 => ['track(:x) { |c| c.synth(voices: 4) { |v| v.number * v.gate } }', 'bg :z, 0.constant, on: :now', 'arm :x'],
-        1.9 => ['bg :x, seq(C3, R).n2.loop.named(:riff)'],
+        1.9 => ['bg :x, seq(C3, R).n2.legato(1).loop.named(:riff)'],
         3.2 => ['stop :x'],
       }
       out = nil
@@ -453,8 +453,8 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
     end
 
     let(:sound) { 'track(:x) { |c| c.synth(voices: 4) { |v| v.number * v.gate } }' }
-    let(:loop) { 'bg :x, seq(C2).n1.loop, on: :now' }
-    let(:once) { 'bg :x, seq(C2, D2).n2, on: :now' }
+    let(:loop) { 'bg :x, seq(C2).n1.legato(1).loop, on: :now' }
+    let(:once) { 'bg :x, seq(C2, D2).n2.legato(1), on: :now' }
 
     def heard(lines, *notes, seconds: 6)
       s = new_session
@@ -478,7 +478,7 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
 
     it 'keeps the synth for the keys when a one-shot stops where it ends' do
       expect(heard({ 0 => [sound, 'arm :x', once], 1 => ['stop :x, on: :bar'] }, [60, 5, 5.5])).to eq([[36, 1000], [38, 1000], [0, 3000], [60, 500], [0, 500]])
-      lines = { 0 => [sound, 'arm :x', 'scene :a, x: seq(C2, D2).n2', 'scene :b, x: :off', 'go :a, on: :now'], 1 => ['go :b, on: :bar'] }
+      lines = { 0 => [sound, 'arm :x', 'scene :a, x: seq(C2, D2).n2.legato(1)', 'scene :b, x: :off', 'go :a, on: :now'], 1 => ['go :b, on: :bar'] }
       expect(heard(lines, [60, 5, 5.5])).to eq([[36, 1000], [38, 1000], [0, 3000], [60, 500], [0, 500]])
     end
 
@@ -544,7 +544,7 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
 
   # (the second copy's keys fell silent here until the next note)
   it 'plays a held key on through a new instrument, over a clip or alone, and through undoing it' do
-    { 'bg :x, seq(C2).n1.loop, on: :now' => 36, nil => 0 }.each do |bg, clip|
+    { 'bg :x, seq(C2).n1.legato(1).loop, on: :now' => 36, nil => 0 }.each do |bg, clip|
       s = new_session
       s.midi_in.input = keyboard([60, 0.5, 5], [64, 4.2, 4.6])
       sound = 'track(:x) { |c| c.synth(voices: 4) { |v| v.number * v.gate * %d } }'

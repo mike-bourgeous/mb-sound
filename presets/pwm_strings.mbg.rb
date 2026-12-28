@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 17,
+graph 54,
   name: "pwm_strings",
   kind: :synth,
   saved: "2026-12-02T07:18:52Z",

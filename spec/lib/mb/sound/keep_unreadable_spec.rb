@@ -13,6 +13,9 @@ RSpec.describe('Saving over a file that can\'t be read', :aggregate_failures) do
     'a typo' => [->(t) { "#{t}\n(((" }, /line \d+: syntax error: /],
     'half of it' => [->(t) { t[0, t.rindex(/[(\[]/) + 1] }, /line \d+: syntax error: /],
     'a newer format' => [->(t) { t.sub(/^(graph|library) (\d+)/) { "#{$1} #{$2.to_i + 1}" } }, /line \d+: .*newer than this mb-sound reads/],
+    # (old-forms-1: each read as nothing there, or as nothing to keep)
+    'an older format' => [->(t) { t.sub(/^(graph|library) (\d+)/) { "#{$1} #{$1 == 'graph' ? 17 : 9}" } },
+                          %r{line \d+: this is (graph format 17|library format 9), older .* bin/convert_saved\.rb --to DIR \S+ writes it in today's; convert it, }],
   }.freeze
   JSON_BREAKS = {
     'a typo' => [->(t) { t.sub(':', ' ') }, /\S/],

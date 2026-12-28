@@ -345,9 +345,8 @@ RSpec.describe(MB::Sound::Sequence::Keyed, :aggregate_failures) do
         .to match(/\Aevents\(.*key: \[:f, :major\]\n\)/m)
     end
 
-    it 'loads documents in their keys whatever the session key, and seqs without key: in the key where read, old documents too' do
+    it 'loads documents in their keys whatever the session key, and seqs without key: in the key where read' do
       io = MB::Sound::GraphIO
-      expect(io::FORMATS.key(:clip_keys)).to eq(29)
       clip_of = ->(graph) { graph.graph.filter_map { |n| n.instance_variable_get(:@clip) }.grep(MB::Sound::Sequence::Clip).first }
       [riff, riff.key(:f), riff.key(:f, :major), riff.key(nil), MB::Sound.seq(0, 7, key: :e)].each do |c|
         doc = io.dump(c.number * 0.001)
@@ -358,18 +357,14 @@ RSpec.describe(MB::Sound::Sequence::Keyed, :aggregate_failures) do
       end
       body = "seq(F3, A3).n8.number * 0.001\n"
       # (the maintainer, 2026-12-14: "Use consistent behavior, no special
-      # cases": a document reads a seq as the console does; 28 is
-      # kit-tune-1's format)
-      [21, 27, 28, io::FORMAT].each do |v|
-        expect(clip_of.(io.load("graph #{v}\n#{body}")).key).to eq(WK.of(:c)), "format #{v}"
-        MB::Sound::Sequence.current_transport.key_change(key_of(:d))
-        expect(clip_of.(io.load("graph #{v}\n#{body}")).key).to eq(WK.of(:d)), "format #{v} in D"
-        MB::Sound::Sequence.current_transport.reset_key
-      end
+      # cases": a document reads a seq as the console does)
+      expect(clip_of.(io.load("graph #{io::FORMAT}\n#{body}")).key).to eq(WK.of(:c))
+      MB::Sound::Sequence.current_transport.key_change(key_of(:d))
+      expect(clip_of.(io.load("graph #{io::FORMAT}\n#{body}")).key).to eq(WK.of(:d))
+      MB::Sound::Sequence.current_transport.reset_key
     end
-    it 'saves the key a set starts in, C major too, and loads it back (format 30)' do
+    it 'saves the key a set starts in, C major too, and loads it back' do
       io = MB::Sound::GraphIO
-      expect(io::FORMATS.key(:set_keys)).to eq(30)
       texts = [[:a, :minor], nil].map do |k|
         s = MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
         begin

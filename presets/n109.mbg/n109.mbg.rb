@@ -1,6 +1,6 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 46,
+graph 54,
   name: "n109",
   kind: :set,
   saved: "2026-12-24T08:26:21Z",
@@ -82,10 +82,10 @@ master { |mix|
   (mix.mono_below(120) * 12.db).softclip(0.6, 0.94).limit(ceiling: -0.5.db)
 }
 bus(:hall) { |sig|
-  sig.filter(:highpass, cutoff: 400).reverb(:hall, mix: 1)
+  sig.filter(:highpass, cutoff: 400).reverb(:hall, mix: 1, level: -18.6068.db)
 }
 bus(:plate) { |sig|
-  sig.filter(:highpass, cutoff: 600).reverb(:plate, mix: 1)
+  sig.filter(:highpass, cutoff: 600).reverb(:plate, mix: 1, level: 5.09.db)
 }
 bus(:dub) { |sig|
   sig.ping_pong(3.n16, feedback: 0.5).filter(:lowpass, cutoff: 2400).filter(:highpass, cutoff: 400)
@@ -229,7 +229,7 @@ track(:ride, level: -7.8.db) { |c|
 track(:sub, level: 1.1.db) { |c|
   lfo = 4.bars.hz.lfo.at(0.1..1.0)
   synth(c, voices: 1) { |v|
-    f = v.hz.glide(60.ms)
+    f = v.hz.glide(60.ms, retrigger: 0)
     grunt = v.env(0.004, 0.22, 0.3, 0.05)
     f.fm(f.transpose(19.019550008653873).at(90) * grunt + f.transpose(24).at(150) * lfo * grunt) * v.amp_env(knob(:"sub/attack"), 0.1, 1.0, 0.1)
   }.filter(:lowpass, cutoff: knob(:"sub/cutoff")).at(-3.1.db).duck(:drums, only: :kick, amount: -9.db, release: 1.n32)
@@ -237,7 +237,7 @@ track(:sub, level: 1.1.db) { |c|
 track(:sub_swell, level: -5.9.db) { |c|
   lfo = 4.bars.hz.lfo.at(0.1..1.0)
   synth(c, voices: 1) { |v|
-    f = v.hz.glide(60.ms)
+    f = v.hz.glide(60.ms, retrigger: 0)
     grunt = v.env(0.004, 0.22, 0.3, 0.05)
     f.fm(f.transpose(19.019550008653873).at(90) * grunt + f.transpose(24).at(150) * lfo * grunt) * v.amp_env(1.2.constant.named("attack"), 0.1, 1.0, 0.1)
   }.filter(:lowpass, cutoff: knob(:"sub_swell/cutoff")).at(-3.1.db)
@@ -279,7 +279,7 @@ track(:bell, send: { hall: -5.db, dub: -7.db }, level: -15.0.db) { |c|
 }
 track(:reese, send: { hall: -14.db }, level: -7.8.db) { |c|
   (synth(c, voices: 1) { |v|
-    f = v.hz.glide(60.ms)
+    f = v.hz.glide(60.ms, retrigger: 0)
     (f.transpose(-0.09).saw + f.transpose(0.09).saw + f.transpose(12.04).saw * 0.3) * v.amp_env(0.06, 0.2, 0.9, 0.2)
   } * knob(:"reese/drive")).softclip(0.25, 0.8).lp4(knob(:"reese/cutoff"), resonance: 0.18).filter(:highpass, cutoff: 120).filter(:highpass, cutoff: 120).filter(:notch, cutoff: 3.bars.hz.lfo.at(500..1400), quality: 1.6).at(0.8.db).duck(:drums, amount: -4.db, release: 1.n16)
 }

@@ -167,6 +167,7 @@ RSpec.describe(MB::Sound::GraphNode::FrozenView) do
       'graph_node/port.rb#resting' => 'compares generations too (FrozenView.generation)',
       'graph_node/recipe.rb#note' => 'recipe bookkeeping, not buffers',
       'midi/clip_source.rb#read_on' => 'compares clips and tempo Rationals, not buffers',
+      'midi/clip_source/legato.rb#legato_knob' => 'compares knobs, not buffers',
       'plan/installation.rb#watch' => 'compares graph nodes, not buffers',
       'plan/loop.rb#same_value?' => 'compares generations too (FrozenView.generation)',
       'session/racks.rb#used' => 'compares racks, not buffers',

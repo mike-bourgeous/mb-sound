@@ -6,7 +6,7 @@
 #
 # So this fixes the names of nodes that user code writes.  If a change moves
 # one, sets already saved lose that line: keep the name, or give the change a
-# format step of its own (GraphIO::FORMATS, Container::OldNames).
+# step of its own (GraphIO::Step).
 RSpec.describe MB::Sound::Session::Container::Routes, :aggregate_failures do
   env = -> { MB::Sound.env(0.01, 0.1, 0.4, 0.1) }
   sig = -> { 110.hz.saw }

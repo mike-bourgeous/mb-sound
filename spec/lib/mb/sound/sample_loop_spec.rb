@@ -935,7 +935,7 @@ RSpec.describe('loop files and the slice stretch', :aggregate_failures) do
     let(:arp) {
       notes = %i[A3 C4 E4 A4 G4 E4 C4 D4 A3 C4 E4 B4 A4 E4 D4 C4].map { |n| MB::Sound.const_get(n) }
       MB::Sound.bounce(2.bars, bpm: 100) {
-        MB::Sound.seq(*notes).n8.loop.synth(voices: 4) { |v|
+        MB::Sound.seq(*notes).n8.legato(1).loop.synth(voices: 4) { |v|
           v.hz.saw.lp4(v.env(0.002, 0.25, 0.2, 0.2, gm: false) * 2500 + 400, resonance: 0.3) * v.env(0.003, 0.3, 0.5, 0.25, gm: false) * 0.4
         }
       }

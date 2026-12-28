@@ -7,7 +7,7 @@ RSpec.describe(MB::Sound::Session::Tails) do
   let(:set) { session.arrangement }
 
   # One whole-bar note per bar
-  let(:c3) { MB::Sound.seq(MB::Sound::C3).n1.loop }
+  let(:c3) { MB::Sound.seq(MB::Sound::C3).n1.legato(1).loop }
 
   after { session.close }
 

@@ -90,25 +90,4 @@ RSpec.describe MB::Sound::Session::Lookup, :aggregate_failures do
     expect { run(s) { turn :pad, gain: 0.5 } }.to raise_error(ArgumentError, /:pad has no knob gain \(did you mean level:\?\)/)
     expect { run(s) { section :q, 4, pad: { cutof: 0.5 } } }.to raise_error(ArgumentError, /:pad has no knob cutof/)
   end
-
-  # (names of format 42: Container::PlayerWords)
-  it 'reads an old name with a short setting, and in another track after its set is loaded twice' do
-    s = session
-    text = <<~RUBY
-      graph 42, kind: :set
-      knob :"x/sample_wrapper/quality", (0.1..50.0).at(4.0), written: 0.7071067811865476
-      bpm 120
-      track :b, 110.hz.saw * knob(:"x/sample_wrapper/quality") * 0.01
-      track :x, seq(C3).n4.loop, L.inst.dnb_reese
-    RUBY
-    2.times { run(s) { MB::Sound::GraphIO.load(text, session: s) } }
-    run(s) { bg :b, on: :now }
-    8.times { s.process_buffer }
-    peak = -> { s.process_buffer[0].abs.max }
-    before = peak.()
-    run(s) { turn :'x/filter/quality', 20, smooth: 0 }
-    4.times { s.process_buffer }
-    expect(peak.()).to be > before * 2
-    expect { expect(s.look_up(:'x/sample_wrapper/q', to: :turn).knob.name).to eq(:'x/filter/quality') }.to output(/ is :"x/).to_stderr
-  end
 end

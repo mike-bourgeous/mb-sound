@@ -5,7 +5,7 @@ module MB
   module Sound
     module GraphIO
       # A graph document's header and the objects a load bound: the format
-      # version and metadata (`graph 2, name: ..., saved: ...`), the inputs
+      # version and metadata (`graph 54, name: ..., saved: ...`), the inputs
       # (`inputs :midi`), and the knobs (`param :drive, 1.0, range: ...`).
       # GraphIO.document_of(graph) returns the Document of a loaded graph,
       # and GraphIO.dump reuses it when the graph is saved again.
@@ -99,7 +99,6 @@ module MB
         # The `graph` line's interpreters: what reads each structural key.
         HEADER_INTERPRETERS = [
           HeaderKeys.new('GraphIO::Loader', %i[name kind rack slot options], 'the document says how to build it'),
-          HeaderKeys.new('GraphNode::Reverb::OldLevels', %i[reverbs], 'its reverbs are from before format 50'),
           HeaderKeys.new('the fit tools (FitPatch, HandTune, Take::Reader)', %i[from tuned], 'the tool that wrote the document'),
           HeaderKeys.new('Library::Index', %i[description tags], "the library's index words"),
           MB::Sound::Facts::Consumer.new('GraphIO::Document#meta', %w[graph.meta]),
@@ -251,7 +250,7 @@ module MB
           @header[:kind]
         end
 
-        # True for a rack document (`graph 4, ..., rack: :arack`): loading it
+        # True for a rack document (`graph 54, ..., rack: :arack`): loading it
         # gives a Rack (applied when its inputs are given), and its knob
         # lines are the rack's knobs.
         def rack?
@@ -377,7 +376,7 @@ module MB
 
           lines = body.lines(chomp: true)
           lines.shift while lines.first&.start_with?('# inputs:')
-          used = writer.knobs_used
+          used = writer.knobs_used | names_read(body, plain.keys + graph_knobs.keys)
           knob_params = plain.select { |k, _| used.include?(k.to_s) }
           knob_params = with_constant_units(knob_params)
           baked = plain.reject { |k, _| used.include?(k.to_s) }.transform_values { |s| s[:value] }
@@ -410,6 +409,20 @@ module MB
             header << "asset #{e.name.inspect}#{", sha256: #{e.sha256.inspect}" if e.sha256}"
           end
           (header + [''] + lines).join("\n") + "\n"
+        end
+
+        # Those of +names+ (Symbols) that code +body+ reads, as Strings: a param
+        # or knob that only a block printed as its text reads (a loaded kit's voice)
+        # is one that the writer printed nowhere.
+        def names_read(body, names)
+          return [] if names.empty? || names.none? { |n| body.include?(n.to_s) }
+          found = []
+          stack = [Prism.parse(body).value]
+          while (n = stack.pop)
+            found << n.name.to_s if n.is_a?(Prism::CallNode) && n.receiver.nil? && n.arguments.nil? && names.include?(n.name)
+            stack.concat(n.compact_child_nodes)
+          end
+          found.uniq
         end
 
         # The GraphNode::Knobs in the graph by name, and problems (two
