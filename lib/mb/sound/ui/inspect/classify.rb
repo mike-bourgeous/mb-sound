@@ -70,7 +70,7 @@ module MB
             # (a voice's own ramp, steps, and key-up: `integral(reset: v.trigger)`, `.round`, `(v.gate * -1).derivative`; library-pack-1)
             'GraphNode::Integral' => 'arithmetic', 'GraphNode::Derivative' => 'arithmetic', 'GraphNode::MathFunction' => 'arithmetic',
             'GraphNode::Silence' => 'sequencing', 'GraphNode::NodeSequence' => 'sequencing',
-            'GraphNode::Ports::Port' => 'ports', 'Notes::EnvelopeInputs' => 'note plumbing', 'Notes::EnvelopeInputs::Port' => 'note plumbing',
+            'GraphNode::Port' => 'ports', 'Synth::Port' => 'ports', 'GraphNode::Ports::Port' => 'ports', 'Notes::EnvelopeInputs' => 'note plumbing', 'Notes::EnvelopeInputs::Port' => 'note plumbing',
             'Notes::Frequency' => 'note plumbing', 'Notes::Number' => 'note plumbing', 'Notes::Trigger' => 'note plumbing',
             'Notes::KeyTrigger' => 'note plumbing', 'Notes::NoteEnvelope::GmTime' => 'note plumbing', 'Notes::Choke' => 'note plumbing',
             'Notes::FadeIn' => 'note plumbing', 'Notes::Gate' => 'note plumbing', 'Notes::PitchMark' => 'note plumbing',

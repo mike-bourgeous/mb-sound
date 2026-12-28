@@ -127,7 +127,7 @@ RSpec.describe(MB::Sound::Synth::Growth) do
     play(s, 40, { 10 => 'wire :"x/lp4/cutoff", :velocity, 1.oct' })
     cable = s.knob_named(:'x/lp4/cutoff').cables[0]
     tees = synth(s).voice_list[0].graph.grep(MB::Sound::GraphNode::Tee::Branch).map(&:owner_tee).uniq
-    size = -> { [synth(s).voice_list.length, (cable.lanes.length if cable.respond_to?(:lanes)), tees.sum { |t| t.branches.length }] }
+    size = -> { [synth(s).voice_list.length, (cable.lanes.length if cable.respond_to?(:lanes)), tees.sum { |t| t.branches.length }, synth(s).inlets.map { |i| i.ports.length }] }
     before = size.()
     4.times do
       play(s, 30, { 0 => turn.(9) })

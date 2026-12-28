@@ -252,8 +252,9 @@ module MB
             voice.roots = nil
             voice.building { prepare_skipping(voice.outputs, voice.notes) } if @skip_idle
           end
-          makers = place_ports(list, coming: [])
-          list.each { |voice| read_graph(voice) }
+          graphs = list.to_h { |voice| [voice, lane_graph(voice.outputs)] }.compare_by_identity
+          makers = place_ports(list, graphs, coming: [])
+          list.each { |voice| read_graph(voice, graphs[voice]) }
           # (branches read by another of the new ones: until they are all in)
           peers = list.dup
           unread = unread_beside(peers)
@@ -426,7 +427,8 @@ module MB
           makers = makers.select { |v| @voice_list.include?(v) }
           return if makers.empty?
 
-          place_ports(@voice_list)
+          graphs = @voice_list.to_h { |voice| [voice, rest_graph(voice)] }.compare_by_identity
+          place_ports(@voice_list, graphs)
           shared = shared_ids(@voice_list)
           makers.each do |voice|
             read_graph(voice)

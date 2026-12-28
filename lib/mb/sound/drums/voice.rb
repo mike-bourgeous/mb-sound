@@ -120,7 +120,7 @@ module MB
           # (its graph has no Notes of its own: the hits come through Taps)
           def notes = nil
 
-          def initialize = owns_from(GraphNode::Tee.building)
+          def initialize = owns_from(GraphNode::Tee.being_built)
         end
 
         include Synth::Inlets
@@ -177,7 +177,7 @@ module MB
           @name = name
           @bufs = []
           @machine = machine
-          @inputs = inputs.map { |src, tap, kind| [src.get_sampler, tap, kind] }
+          @inputs = own.building { inputs.map { |src, tap, kind| [src.get_sampler, tap, kind] } }
           @notes = Array(notes).freeze
           @knobs = knobs.dup.freeze
           @knob_params = params.dup.freeze
@@ -260,7 +260,7 @@ module MB
           return if @ports_open
 
           @ports_open = true
-          place_ports(@voice_list)
+          place_ports(@voice_list, { @own => @graph.graph(include_tees: true) }.compare_by_identity)
         end
 
         # True while the voice skips its graph (see the class description).

@@ -150,10 +150,12 @@ module MB
         # The number the source held for the whole of the block at hand, or nil.
         attr_reader :held
 
-        def initialize(tee, synth)
+        # Reads +tee+ for +synth+, in the place of +reader+, a branch of it that a
+        # voice was built with (nil: a new one).
+        def initialize(tee, synth, reader = nil)
           @synth = synth
           @tee = tee
-          @branch = tee.add_branch
+          @branch = reader ? tee.replace(reader) : tee.add_branch
           @branch.inlet = self
           @frame = @base = @read = @data_from = 0
           @data = @held = nil
@@ -428,83 +430,121 @@ module MB
 
         # Gives each of +voices+ (all there are, or new ones that join later: with
         # +coming+, an Array for the inlets they need) a Port to everything its nodes
-        # read that isn't its own.  Returns the voices that play and made something
-        # that a new one reads too: that is the synth's from then on
-        # (Growth#resettle).
-        def place_ports(voices, coming: nil)
+        # read that isn't its own.  +graphs+ has each one's nodes, those that read
+        # before what they read ({ voice => Array }), and gets them as they are then.
+        # Returns the voices that play and made something that a new one reads too:
+        # that is the synth's from then on (Growth#resettle).
+        def place_ports(voices, graphs, coming: nil)
           @inlets.each(&:changed_behind)
-          # (Tees that more than one voice reads, and those of what is behind them)
           shared = shared_tees
-          behind = {}.compare_by_identity
-          crossings = nil
+          @upstream_of = {}.compare_by_identity
+          owners = {}.compare_by_identity # (Tee => the voice whose own it is)
+          several = {}.compare_by_identity # (Tee => true if another voice has it too)
+          crossings = voices.to_h { |v| [v, crossings_in([*v.outputs, *graphs[v]], v, shared, owners, several)] }.compare_by_identity
           loop do
-            readers = {}.compare_by_identity
-            crossings = voices.map { |v| crossings_of(v, v.outputs, shared, readers) }
-            again = readers.select { |tee, vs| !shared[tee] && (vs.length > 1 || behind[tee]) && vs.each_key.any? { |v| v.own?(tee) } }
+            behind = shared.keys.map { |tee| upstream_of(tee) }
+            again = owners.select { |tee, _| !shared[tee] && (several[tee] || behind.any? { |up| up.key?(tee) }) }
             break if again.empty?
 
-            again.each_key { |tee|
-              shared[tee] = true
-              tee.graph(include_tees: true).each { |n| behind[n] = true }
-            }
+            again.each_key { |tee| shared[tee] = true }
+            again.values.uniq(&:__id__).each { |v| crossings[v] = crossings_in([*v.outputs, *graphs[v]], v, shared, owners, several) }
           end
-          voices.zip(crossings) { |v, list| cross(v, list, coming) }
+          crossings.each { |v, list|
+            next if list.empty?
+
+            cross(v, list, coming)
+            graphs[v] = with_ports(graphs[v], list) || GraphNode.graphs(v.outputs, itself: false).uniq
+          }
           return [] if coming.nil?
 
           makers = coming.filter_map { |i| i.tee.owner }
           @voice_list.select { |v| makers.any? { |o| v.made?(o) } }
+        ensure
+          @upstream_of = nil
         end
 
         # { Tee => true } of the sources that have an Inlet.
         def shared_tees = @inlets.to_h { |i| [i.tee, true] }.compare_by_identity
 
+        # { node => true } of what +tee+ is made from.
+        def upstream_of(tee)
+          known = @upstream_of&.[](tee) and return known
+          up = {}.compare_by_identity
+          tee.graph(include_tees: true).each { |n| up[n] = true }
+          @upstream_of[tee] = up if @upstream_of
+          up
+        end
+
         # [Tee branch, whether +voice+'s Notes nodes read it, the Tee to read] for
-        # each place where the nodes above +roots+ read something outside it: a source
-        # that wasn't made as it was built, or one of +shared+.  Notes in +readers+ which voices
-        # reach which Tee.  Nodes +known+ (by id) were looked at before.
-        def crossings_of(voice, roots, shared, readers = nil, known: nil)
+        # each place where +nodes+, of +voice+'s graph, read something outside it: a
+        # source that wasn't made as it was built, or one of +shared+.  Notes whose own
+        # each other one is in +owners+, and in +several+ those of another voice's.
+        def crossings_in(nodes, voice, shared, owners = nil, several = nil)
           found = []
+          through = nil
+          nodes.each do |n|
+            # (what a Glide's time reads is read by it while the voice sleeps)
+            if n.is_a?(Notes::Node) && n.notes.equal?(voice.notes) && !n.sources.empty?
+              n.graph(include_tees: true).each { |u| (through ||= {}.compare_by_identity)[u] = true }
+            end
+            next unless n.is_a?(GraphNode::Tee::Branch) && n.ear.nil?
+
+            tee = n.owner_tee
+            source = tee.sources[:input]
+            # (an `.oversample` in the voice reads by a port of its own, and what that
+            # reads is outside)
+            next if source.is_a?(GraphNode::Port) && (source.is_a?(Port) || !tee.way_out?)
+
+            bus = bus_of(tee)
+            own = bus.nil? && !shared[tee] && voice.own?(tee)
+            unless own
+              found << [n, false, bus || tee]
+              several[tee] = true if several
+              next
+            end
+            next if owners.nil?
+
+            several[tee] = true if owners[tee] && !owners[tee].equal?(voice)
+            owners[tee] ||= voice
+          end
+          return found if found.empty?
+
+          # (a source outside has readers of its own)
+          behind = found.map { |b, _, _| b.owner_tee }.uniq(&:__id__).map { |tee| upstream_of(tee) }
+          found.reject! { |b, _, _| behind.any? { |up| up.key?(b) } }
+          found.each { |c| c[1] = true if through.key?(c[0]) } if through
+          found
+        end
+
+        # The nodes that +roots+ and what they read add to those +known+ (by id).
+        def new_nodes(roots, known)
           seen = {}.compare_by_identity
           stack = roots.dup
-          later = [] # (what a Glide's time reads is read by it while the voice sleeps)
-          through = false
-          loop do
-            node = stack.pop
-            if node.nil?
-              break if through || later.empty?
+          while (n = stack.pop)
+            next if seen[n] || known.key?(n.__id__)
 
-              through = true
-              stack = later
-              next
-            end
-            next if seen[node] || known&.key?(node.__id__)
-
-            seen[node] = true
-            if node.is_a?(GraphNode::Tee::Branch)
-              tee = node.owner_tee
-              source = tee.sources[:input]
-              next if node.ear || source.is_a?(Port)
-
-              # (an `.oversample` in the voice reads by a port of its own: what that
-              # reads is outside)
-              next stack << source if source.is_a?(GraphNode::Port) && !tee.way_out?
-
-              (readers[tee] ||= {}.compare_by_identity)[voice] = true if readers
-              if (bus = bus_of(tee))
-                found << [node, through, bus]
-              elsif shared[tee] || !voice.own?(tee)
-                found << [node, through, tee]
-              else
-                stack << tee
-              end
-              next
-            end
-            next unless node.respond_to?(:sources) && node.sources.respond_to?(:each_value)
-
-            to = node.is_a?(Notes::Node) && node.notes.equal?(voice.notes) ? later : stack
-            node.sources.each_value { |s| s.is_a?(Array) ? to.concat(s.select { |x| x.respond_to?(:sources) }) : (to << s if s.respond_to?(:sources)) }
+            seen[n] = true
+            upstream(n) { |s| stack << s }
           end
-          found
+          seen.keys
+        end
+
+        # +nodes+ with the Ports that +list+ (#crossings_in) got: each after what reads
+        # it, and the synth's place at the source before that; nil where that doesn't
+        # say all (a bus that another voice's node hears).
+        def with_ports(nodes, list)
+          ports = list.to_h { |b, _, _| [b, [b.owner_tee, b.owner_tee.sources[:input]]] }.compare_by_identity
+          places = {}.compare_by_identity
+          ports.each_value { |_, port| (places[port.inlet.tee] ||= {}.compare_by_identity)[port.branch] = true }
+          had = {}.compare_by_identity
+          nodes.each { |n| had[n] = true }
+          out = []
+          nodes.each { |n|
+            out.concat(places.delete(n).keys.reject { |b| had[b] }) if places[n]
+            out << n
+            out.concat(ports[n]) if ports[n]
+          }
+          out if places.empty? && ports.each_key.all? { |b| had[b] }
         end
 
         # The Tee by which the synth hears the bus or track that +tee+ is of
@@ -538,7 +578,7 @@ module MB
           found
         end
 
-        # Has +voice+ read +list+ (#crossings_of) through Ports; +leads+ (#leads_of)
+        # Has +voice+ read +list+ (#crossings_in) through Ports; +leads+ (#leads_of)
         # are of what it takes the place of.
         def cross(voice, list, coming = nil, leads: nil)
           list.each do |branch, through, tee|
@@ -551,7 +591,7 @@ module MB
           inlet = nil if inlet && coming && !inlet.claim
           inlet ||= coming&.find { |i| i.tee.equal?(tee) }&.tap(&:claim)
           if inlet.nil?
-            inlet = GraphNode::Tee.building(@outer) { Inlet.new(tee, self) }
+            inlet = GraphNode::Tee.building(@outer) { Inlet.new(tee, self, (branch if branch.owner_tee.equal?(tee))) }
             if coming then coming << inlet.tap(&:claim)
             else @inlets = [*@inlets, inlet].freeze
             end

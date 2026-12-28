@@ -127,7 +127,8 @@ module ReadAheadSweep
   # GraphNode classes with their own #read_ahead.
   def read_ahead_classes
     ObjectSpace.each_object(Class).select { |c|
-      (c < MB::Sound::GraphNode) && c.method_defined?(:read_ahead) && c.instance_method(:read_ahead).owner == c
+      # (a voice's Port reads nothing ahead)
+      (c < MB::Sound::GraphNode) && c != MB::Sound::Synth::Port && c.method_defined?(:read_ahead) && c.instance_method(:read_ahead).owner == c
     }
   end
 end

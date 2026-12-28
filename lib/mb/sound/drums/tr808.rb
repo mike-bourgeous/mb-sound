@@ -179,6 +179,7 @@ module MB
             inputs << [trigger_source.(choke), choke_tap]
             extra[:choke] = choke_tap
           end
+          metal = metal.call if metal.is_a?(Proc)
           extra[:metal] = metal if metal && [:closed_hat, :open_hat, :cymbal].include?(key)
 
           {
@@ -299,7 +300,9 @@ module MB
 
             knobs = settings.fetch(v, {})
             opts = { accent: accent, velocity_curve: velocity_curve, skip_idle: skip_idle, pitched: pitched, reversed: reversed, accents: accents }.merge(knobs)
-            opts[:metal] = metal_for.(v) if [:closed_hat, :open_hat, :cymbal].include?(v)
+            # (made as the first of them is, for that voice: it rests with a hat that
+            # has it alone)
+            opts[:metal] = -> { metal_for.(v) } if [:closed_hat, :open_hat, :cymbal].include?(v)
             opts[:choke] = choke_sources.(sources[:closed_hat]) if v == :open_hat && sources[:closed_hat]
             voices[v] = MB::Sound.with_seed(seed + 1 + idx) { voice(v, sources[v], **opts) }
           end

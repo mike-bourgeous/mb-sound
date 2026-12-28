@@ -94,13 +94,10 @@ module MB
         class << self
           # Runs the block, which builds +container+ (a Synth::Voice): the nodes
           # made in it, on this thread, are that one's (#owner).
-          #
-          # Without a block, the one that is being built on this thread, or nil.
-          def building(*container, &block)
-            return Thread.current[:mb_sound_building] if block.nil?
+          def building(container, &) = Internal.with_local(:mb_sound_building, container, &)
 
-            Internal.with_local(:mb_sound_building, container[0], &block)
-          end
+          # The one that is being built on this thread, or nil.
+          def being_built = Thread.current[:mb_sound_building]
 
           # The container that was being built as +node+ was made, or nil.
           def maker_of(node) = node.instance_variable_get(:@made_in)
@@ -322,7 +319,7 @@ module MB
             @ear = nil
             @port = nil
             @inlet = @reads_for = nil
-            @made_by = Tee.building
+            @made_by = Tee.being_built
             @own_copy = nil
             @held_window = nil
             @replay_held = nil
@@ -584,11 +581,10 @@ module MB
         # A Port to the source for its readers +branches+, at +rate+: the first
         # one's place becomes the port's.  One that is there already is shared.
         def port(branches, rate, mode: Resample::EDGE_MODE, container: nil)
-          by = Tee.building # (a voice shares none with another)
+          by = Tee.being_built # (a voice shares none with another)
           port = @branches.find { |b| b.port && b.port.sample_rate == rate.to_f && b.port.container.equal?(container) && b.port.made_in.equal?(by) && !branches.include?(b) }&.port
           if port.nil?
-            mine = Branch.new(self, nil, IdleReader.new)
-            swap(branches[0], mine)
+            mine = replace(branches[0])
             @ported = true
             port = Port.new(mine, rate, mode: mode)
             port.container = container
@@ -600,6 +596,23 @@ module MB
           tee.container = container
           branches.each { |b| b.move_to(tee) }
           port
+        end
+
+        # For internal use: a branch in the place of +old+, which reads elsewhere
+        # from now on.
+        def replace(old)
+          Branch.new(self, nil, IdleReader.new).tap { |b|
+            swap(old, b)
+            lend
+          }
+        end
+
+        # Tells the voice that the source is of (if any) that it is read outside it,
+        # unless that voice, or one in it, is being built.
+        private def lend
+          o = owner or return
+          by = Tee.being_built
+          o.lend unless by && o.made?(by)
         end
 
         # For internal use: +branch+, made on the way out of the source, reads that
@@ -733,10 +746,7 @@ module MB
           if (made = Thread.current[:mb_sound_tee_new_branches])
             made[branch] = true
           end
-          if (o = owner)
-            by = Tee.building
-            o.lend unless by && o.made?(by)
-          end
+          lend
           # (a new reader: plans that only read this Tee at their boundary
           # needn't rebuild; see Plan::Installation#branch_added)
           Plan.changed(self, structure: :branch)

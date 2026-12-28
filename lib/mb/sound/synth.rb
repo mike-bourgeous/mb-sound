@@ -402,7 +402,7 @@ module MB
 
         @adds = add
         @exact_lanes = !!exact_lanes
-        @outer = GraphNode::Tee.building # (the voice of another synth it is made in)
+        @outer = GraphNode::Tee.being_built # (the voice of another synth it is made in)
         @inlets = [].freeze # (#place_ports)
         @buses = {}         # (#bus_of)
         @bus_lock = Mutex.new
@@ -473,15 +473,17 @@ module MB
             walks[voice.index] = [g, changes] if g
           end
         }
-        placed = @voice_list.to_h { |voice| [voice, voice.ports] }
-        place_ports(@voice_list)
+        graphs = @voice_list.to_h { |voice|
+          w = walks[voice.index]
+          [voice, w && w[1] == changes ? w[0] : lane_graph(voice.outputs)]
+        }.compare_by_identity
+        place_ports(@voice_list, graphs)
         # (those made for the lanes' cells since the lanes were built are the
         # container's: #built_branches)
         built_branches(made)
 
         @voice_list.each do |voice|
-          w = walks[voice.index]
-          read_graph(voice, w && w[1] == changes && placed[voice].equal?(voice.ports) ? w[0] : nil)
+          read_graph(voice, graphs[voice])
         end
         @voice_list.each { |voice| voice.building { attach_parts(voice) } }
         @voice_list.each { |voice| voice.building { voice.plan = install_plan(voice) } }
@@ -616,7 +618,7 @@ module MB
         @rewire_lock.synchronize {
           # (a voice that comes is prepared by another thread, but for its last step)
           if @voice_list.include?(voice)
-            come = crossings_of(voice, after, shared_tees, known: voice.node_ids)
+            come = crossings_in(new_nodes(after, voice.node_ids), voice, shared_tees)
             # (what a Glide's time reads, the Glide reads while the voice sleeps)
             come.each { |c| c[1] = true } if voice.through&.key?(node.__id__) || (node.is_a?(Notes::Node) && node.notes.equal?(voice.notes))
             cross(voice, come, leads: leads)
@@ -1206,9 +1208,9 @@ module MB
         voice.slept = slept
       end
 
-      # What +voice+ still reads while skipped: its own Notes nodes, its
-      # branches of Tees that others read (see #boundary), and its knob
-      # readers.  (Voice#through: by id, what its own Notes nodes read.)
+      # What +voice+ may still read or move on while skipped, but for its Ports:
+      # its own Notes nodes, its Tee branches (see #boundary), and its knob
+      # readers.  (Voice#through: by id, what those or its Ports read.)
       # +all+ are the voices it is one of.
       def find_boundary(voice, all)
         return [[], [], []] unless voice.skippable_base
@@ -1216,11 +1218,9 @@ module MB
         # Nodes read by other boundary nodes (e.g. a Glide's time input)
         # are read through them
         # Channel-wide nodes (`v.cc(7)`, `v.bend`) belong to no lane's
-        # Notes; one read only by this lane, with no Tee, is this lane's
-        # to keep in step (tracker-1: a one-voice synth's CC 7 lane fell
-        # behind the timeline while its lane slept, so a clip's volume
-        # lane never reached the next note).  The sources of a cable wired
-        # before the synth was built are followed instead (#follow_lane).
+        # Notes, and are read through a Port; one read with no Tee is this
+        # lane's to keep in step.  The sources of a cable wired before the synth
+        # was built are followed instead (#follow_lane).
         g = voice.graph
         own = g.select { |n| n.is_a?(Notes::Node) && lane_reads?(voice, n, all) }
         own.sort_by!.with_index { |n, i| [n.notes.nil? ? 1 : 0, i] } # (a lane's own node first: the clock below)
@@ -1391,15 +1391,15 @@ module MB
         n.sources.each_value { |s| yield s if s.respond_to?(:sample) || s.is_a?(GraphNode::Tee) }
       end
 
-      # The nodes skipped +voice+ still reads (see #setup_idle_skipping):
-      # its own Notes nodes, its knob readers, and its branches of Tees
-      # read elsewhere, by another lane or by a graph outside the synth
-      # (whose branch may be made after the synth), so their Tees stay in
-      # step.  Branches made while building the lanes but read by no lane
-      # (e.g. a `band * 0.5` left unused in the voice block) don't count:
-      # reading for them would run the lane's nodes while it sleeps,
-      # changing its sound.  Cached until one of these Tees gains or loses
-      # a branch (GraphNode::BranchWatch).
+      # What skipped +voice+ still reads or moves on (see #setup_idle_skipping):
+      # its own Notes nodes, its knob readers, its Ports (a number each), and its
+      # branches of what it made and others read too (Reads#lend: `$e =
+      # v.amp_env` in the voice block, read by another track), which it plays on
+      # for them.  Branches made while building the lanes but read by no lane
+      # (e.g. a `band * 0.5` left unused in the voice block) don't count: reading
+      # for them would run the lane's nodes while it sleeps, changing its sound.
+      # Cached until one of these Tees gains or loses a branch
+      # (GraphNode::BranchWatch).
       def boundary(voice, readers: true)
         own, tee_branches, knobs = voice.boundary
         return own if voice.ports.empty? && tee_branches.empty? && knobs.empty?
@@ -1427,7 +1427,7 @@ module MB
         list
       end
 
-      # True if others than +voice+ read the Tee of its branch +n+.
+      # True if others than +voice+ read what it made and reads by its branch +n+.
       def read_elsewhere?(voice, n)
         return true if n.ear # (it keeps its place in the block as it is read)
         return false unless voice.lent?

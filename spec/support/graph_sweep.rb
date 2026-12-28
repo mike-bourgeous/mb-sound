@@ -1249,7 +1249,6 @@ module GraphSweep
     'MB::Sound::Notes::Newest' => "a cable of the notes' on a setting after the voices, made only by `wire` (knobs-gaps-1; pure Ruby); notes_newest_spec and wire_shared_spec run it",
     'MB::Sound::GraphNode::Knob::AmountReader' => "a member cable's per-lane reader of its amount knob (live knobs M4), made only by `wire` with a per-note source; member_cables_spec runs it, bit for bit with a written cable",
     'MB::Sound::Envelope::PreviewGate' => "the envelope preview copy's one-note gate (a display render); envelope_view_spec runs it",
-    'MB::Sound::GraphNode::Port' => "what `.oversample` reads from outside it, made as it first plays ('resample and oversample' here runs one; a graph is listed without it); port_spec and port_fuzz_spec",
     'MB::Sound::DeviceInput' => 'sound card input; device_input_spec runs it',
     'MB::Sound::Mastering::Targeting::Tap' => "records a render's first pass at a preset's trim; mastering_spec's targeted renders run it",
     'MB::Sound::Mastering::Targeting::Tap::Output' => 'an output of Mastering::Targeting::Tap (see there)',
