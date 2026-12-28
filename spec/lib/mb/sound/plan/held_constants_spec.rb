@@ -92,7 +92,7 @@ RSpec.describe('Plan: held Constants read as their numbers', :aggregate_failures
   describe 'a Constant every lane of a Synth shares (a boundary input)' do
     # A 4-voice synth on a Session track, its cutoff and resonance +kind+:
     # :number (written in the voice), :shared (one Constant read by every
-    # lane through a Tee: SharedInputs), or :per_lane (a Constant made in
+    # lane through its Port), or :per_lane (a Constant made in
     # the voice).  Returns the left channel and the listing of a lane.
     def render(kind)
       MB::Sound.rewind
@@ -119,7 +119,7 @@ RSpec.describe('Plan: held Constants read as their numbers', :aggregate_failures
       literal, = render(:number)
       expect(literal.abs.max).to be > 0.01
       shared, listing = render(:shared)
-      expect(listing).to match(/input \d+.*: GraphNode::Constant.* held/)
+      expect(listing).to match(/input \d+.*: Synth::Port.* held/)
       expect(shared).to eq(literal)
       expect(render(:per_lane).first).to eq(literal)
       expect(MB::Sound::Kernels.with(fast_plan: :ruby) { render(:shared).first }).to eq(literal)

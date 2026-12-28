@@ -14,7 +14,7 @@ module MB
         # What #compile makes, and what goes with it.
         COMPILED = %i[
           @members @member_set @holder @program @settings_seen @non_tee @described @boundaries @consumers @ringing @input_ops @replay_views
-          @param_ops @folds @extras @frame_list @inputs @params @param_states @param_todo @ended @read @want @direct @via_shared
+          @param_ops @folds @extras @frame_list @inputs @params @param_states @param_todo @ended @read @want @direct
           @feeders @feed_inputs @started @kernel_stateful @pads
         ].freeze
 

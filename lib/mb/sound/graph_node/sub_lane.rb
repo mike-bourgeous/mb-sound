@@ -22,8 +22,7 @@ module MB
       # the lane read, its Notes nodes and knob readers (advanced without
       # rendering), and its Notes envelopes' bookkeeping
       # (Notes::NoteEnvelope#advance).  Wakes that start mid-buffer render
-      # the rest of the buffer, with the Synth's shared controller buffers
-      # windowed there (Plan::SharedInputs#window).  So the output is the
+      # the rest of the buffer.  So the output is the
       # same at any buffer size, and, for sub-lanes whose state is all
       # envelopes, sampler voices, and filters (Instrument layers), the
       # same as rendering it every buffer, except that filter states flush
@@ -457,7 +456,7 @@ module MB
               wake = wake_offset(o, count)
               stop = wake || count
               if stop > o
-                skip_span(a, o, stop - o, o != 0 || stop != count)
+                skip_span(a, o, stop - o)
                 if o == 0 && wake.nil?
                   whole = :zeros
                 else
@@ -528,13 +527,13 @@ module MB
         end
 
         # The inputs' buffers for +n+ samples from offset +o+ of the lane's
-        # piece (windowed shared inputs if +window+), or nil if one ended.
+        # piece (+window+: only a part of it), or nil if one ended.
         # Short last buffers are padded with zeros.
         def sample_inputs(o, n, window)
           got = (@got ||= [])
           got.clear
           @inputs.each do |inp|
-            buf = window ? @synth.sub_lane_window(o, n) { inp.sample(n) } : inp.sample(n)
+            buf = window ? @synth.sub_lane_window(o) { inp.sample(n) } : inp.sample(n)
             return nil if buf.nil?
             if buf.length < n
               padded = buf.class.zeros(n)
@@ -547,24 +546,11 @@ module MB
         end
 
         # Keeps nodes outside in step for +count+ samples from offset +o+ of
-        # the lane's piece while asleep (with the shared controller buffers
-        # windowed there if +window+: what these branches read may be a plan
-        # region gathering them).
-        def skip_span(a, o, count, window)
-          shared = @synth.shared_inputs
-          shared = nil unless shared&.active?
+        # the lane's piece while asleep.
+        def skip_span(a, o, count)
           branches = a[:branches]
-          unless branches.empty?
-            if window
-              @synth.sub_lane_window(o, count) { read_branches(branches, shared, count) }
-            else
-              read_branches(branches, shared, count)
-            end
-          end
-          a[:advance].each do |n|
-            next if shared&.shared_node?(n)
-            n.advance(count)
-          end
+          @synth.sub_lane_window(o) { branches.each { |b| b.sample(count) } } unless branches.empty?
+          a[:advance].each { |n| n.advance(count) }
           @followers&.each { |n| n.advance(count) }
           # (idle envelopes catch up at the wake: their stream time only
           # answers questions about sounding envelopes; see #catch_up)
@@ -576,15 +562,6 @@ module MB
           end
           advance_clock(count)
           @skipped_samples += count
-        end
-
-        # Reads (and drops) +count+ samples of each of +branches+, except
-        # those Plan::SharedInputs hands out.
-        def read_branches(branches, shared, count)
-          branches.each do |b|
-            next if shared && (b.is_a?(Tee::Branch) ? shared.shared_tee?(b.owner_tee) : shared.shared_node?(b))
-            b.sample(count)
-          end
         end
 
         # Moves the paused Notes envelopes' bookkeeping over the samples

@@ -3087,7 +3087,7 @@
         "FastUI::GVLYield.priority"
       ]
     },
-    "spec/lib/mb/sound/plan/shared_inputs_spec.rb": {
+    "spec/lib/mb/sound/synth/inlets_spec.rb": {
       "fast_arithmetic": [
         "FastArithmetic.circular_read",
         "FastArithmetic.circular_write",

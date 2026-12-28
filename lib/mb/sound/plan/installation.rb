@@ -19,19 +19,9 @@ module MB
       class Installation
         attr_reader :roots, :regions, :engine, :check
 
-        # The Plan::SharedInputs handing this installation's regions the
-        # buffers of inputs shared with other installations (a Synth's
-        # lanes), or nil.
-        attr_accessor :shared
-
-        # Counts builds (and region changes that affect shared inputs), so
-        # SharedInputs can tell when to recompute.
+        # Counts builds (and regions that stopped planning), so that lane groups can
+        # tell when to regroup.
         attr_reader :generation
-
-        # Counts Tee branches added at this installation's boundary (see
-        # #branch_added): only which inputs SharedInputs may share changed,
-        # so it recomputes sharing without a rebuild or a regroup.
-        attr_reader :branch_generation
 
         # How many times the installation rebuilt after it was first built
         # (for stats and specs; see #rebuild).
@@ -83,9 +73,7 @@ module MB
           @watched = {}.compare_by_identity
           @stale = false
           @generation = 0
-          @branch_generation = 0
           @rebuilds = 0
-          @shared = nil
           @retired = {}.compare_by_identity
 
           # The layout (see #find_layout)
@@ -122,10 +110,6 @@ module MB
           @below = nil
           @outside = nil
           @waiting = nil
-          @rebuffers = false
-          @open_tees = nil
-          @other_outputs = nil
-          @branches_read = nil
           @lane = false
           # Nodes a build elsewhere found unsupported (see #commit)
           @found = nil
@@ -162,21 +146,6 @@ module MB
         def root_order(root)
           @bits[root]
         end
-
-        # The Tees this layout reads with a branch it doesn't: a reader in
-        # another lane, or outside (SharedInputs#drop_read_outside).
-        def open_tees
-          return EMPTY_LIST unless @open_tees
-
-          @open_tees.filter_map { |t| t.is_a?(GraphNode::Tee) ? t : t.instance_variable_get(:@internal_tee) }.uniq(&:__id__)
-        end
-
-        # The Tee branches this layout reads, by Tee (a Hash).
-        def branches_read
-          @branches_read || EMPTY_READS
-        end
-        EMPTY_READS = {}.compare_by_identity.freeze
-        private_constant :EMPTY_READS
 
         # The nodes this layout reads that other installations' regions may
         # compute, now or after a rebuild of theirs (inputs all voices of a
@@ -215,9 +184,8 @@ module MB
         # less those the installation's +unread+ predicate leaves out (a
         # Synth's branches made while building its lanes and read by no lane,
         # e.g. a `band * 0.5` left unused in the voice block; see
-        # Synth#unread_branch?).  Regions, fusing, direct sources, and
-        # SharedInputs treat those as absent, so an unused node changes
-        # nothing (a fused node's Tee isn't sampled, so they stay empty; a
+        # Synth#unread_branch?).  Regions, fusing, and direct sources treat those
+        # as absent, so an unused node changes nothing (a fused node's Tee isn't sampled, so they stay empty; a
         # read from one goes through Region#foreign_read).
         def live_branches(tee)
           return tee.branches unless @unread
@@ -332,12 +300,9 @@ module MB
         # the Tee's source +node+) gained a reader, a new branch.  Where no
         # region here computes +node+ (it is read at the boundary: a
         # channel-wide controller every lane reads, Notes#pressure), no
-        # program changes; only the inputs SharedInputs may share do (the
-        # new branch isn't a planned input of these lanes, so the source
-        # stops being sampled once for them until a rebuild plans its
-        # reader), and a region that read the source itself, skipping the
-        # Tee, reads its branch again (Region#refresh_direct): this bumps
-        # #branch_generation and nothing rebuilds.
+        # program changes, and nothing rebuilds; a region that read the source
+        # itself, skipping the Tee, reads its branch again
+        # (Region#refresh_direct).
         # Before (knobs-fixes-3, his second hardware test, cause D): a
         # second aftertouch cable on a knob made a new Notes#aftertouch
         # whose branches of the channel pressure Tee rebuilt and compiled
@@ -364,10 +329,6 @@ module MB
         def branch_added(node)
           r = @region_of&.[](node)
           if r.nil? || Plan.following? || (@transient && @roots.any? { |o| o.equal?(node) })
-            @branch_generation += 1
-            # (a node's first branch comes before its Tee is kept in it)
-            tee = node.is_a?(GraphNode::Tee) ? node : node.instance_variable_get(:@internal_tee) || node
-            (@open_tees ||= []) << tee unless @open_tees&.any? { |t| t.equal?(tee) }
             # (a region reading the source itself, the Tee skipped, reads
             # its branch again: Region#refresh_direct)
             @regions&.each { |reg| reg.refresh_direct(node) }
@@ -468,8 +429,6 @@ module MB
           # A rebuild running elsewhere is superseded
           @job&.cancel
           @job = nil
-          # Readers of shared inputs may change in the middle of a block
-          @shared&.guard!
           build
           @lane_groups&.refresh if regroup
         end
@@ -493,32 +452,23 @@ module MB
           end
 
           @rebuilds += 1
-          @shared&.guard!
           commit(layout, job.since, @regions)
           @lane_groups&.refresh
           true
         end
 
-        # Marks a change that affects which inputs may be shared (a region
-        # stopped planning; see SharedInputs).
+        # Marks a region that stopped planning (see #generation).
         def touch
           @generation += 1
         end
 
         # True if the planned graphs contain resamplers (nodes reading their
-        # inputs at another count than they are read), so inputs aren't
-        # shared with other installations (see SharedInputs).
+        # inputs at another count than they are read): see LaneGroups.
         def resamples?
           return true if @seen.nil?
 
           @resamples = @seen.each_key.any? { |n| n.is_a?(GraphNode::Resample) || (n.is_a?(GraphNode::Tee::Branch) && n.resampled?) } if @resamples.nil?
           @resamples
-        end
-
-        # True if the planned graphs hold a BufferAdapter (#with_buffer), which
-        # reads its input at its own size (see SharedInputs).
-        def rebuffers?
-          @rebuffers
         end
 
         # Removes every hook; the graph runs unfused from the next block.
@@ -839,15 +789,6 @@ module MB
             @below = src.layout_part(:@below)
             @outside = src.layout_part(:@outside)
             @waiting = src.layout_part(:@waiting)
-            @rebuffers = src.layout_part(:@rebuffers)
-            # (and those that gained a reader while the build ran)
-            @other_outputs = src.layout_part(:@other_outputs)
-            @branches_read = src.layout_part(:@branches_read)
-            open = @open_tees&.select { |t|
-              n = t.is_a?(GraphNode::Tee) ? t.sources[:input] : t
-              @seen.key?(t) || @seen.key?(n) || @other_outputs&.any? { |o| o.equal?(n) }
-            }
-            @open_tees = [*src.layout_part(:@open_tees), *open].uniq(&:__id__)
             # Nodes the build found unsupported
             src.layout_part(:@found)&.each do |n|
               next if @excluded.key?(n)
@@ -943,25 +884,16 @@ module MB
           bits = @bits = {}.compare_by_identity
           below = @below = {}.compare_by_identity
           @outside = nil
-          @open_tees = nil
-          @other_outputs = nil
-          @branches_read = nil
           @regions.each { |r| bits[r.root] = -1 }
           masks = {}.compare_by_identity
           sequences = false
-          @rebuffers = false
           steps = 0
           i = 0
           @order.reverse_each do |n|
             @slicer.call if @slicer && (steps += 1) % 32 == 0
             sequences ||= n.is_a?(GraphNode::NodeSequence)
-            @rebuffers ||= n.is_a?(GraphNode::BufferAdapter)
             mask = masks[n] || 0
             own = bits.key?(n)
-            if @lane
-              note_open_tee(n)
-              ((@branches_read ||= {}.compare_by_identity)[n.owner_tee] ||= []) << n if n.is_a?(GraphNode::Tee::Branch)
-            end
             if own || (@lane && n.is_a?(Describing) && !@region_of.key?(n))
               (@outside ||= []) << n unless own
               bits[n] = i
@@ -975,25 +907,6 @@ module MB
           end
 
           @waiting = sequences ? waiting_nodes : nil
-        end
-
-        # Adds +node+, or the Tee kept in it, to #open_tees if a branch of it
-        # isn't read here.
-        def note_open_tee(node)
-          if node.is_a?(GraphNode::MultiOutput) && !node.is_a?(GraphNode::Tee)
-            # (an output only others read isn't in this layout: #watch)
-            node.outputs.each { |o|
-              next if @seen.key?(o)
-
-              (@other_outputs ||= []) << o
-              note_open_tee(o)
-            }
-          end
-
-          tee = node.is_a?(GraphNode::Tee) ? node : node.instance_variable_get(:@internal_tee)
-          return if tee.nil? || tee.branches.all? { |b| @seen.key?(b) }
-
-          (@open_tees ||= []) << tee unless @open_tees&.any? { |t| t.equal?(tee) }
         end
 
         # The nodes only the later parts of a NodeSequence read, as a Hash.

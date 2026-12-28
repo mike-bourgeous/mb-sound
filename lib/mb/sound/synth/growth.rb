@@ -410,7 +410,6 @@ module MB
           if @planned
             all = plans.freeze
             all.each { |p| p&.batch = self }
-            @shared_inputs = all.any? ? Plan::SharedInputs.new(all) : nil
             if @lane_groups
               @lane_groups.groups.each(&:dissolve)
               @lane_groups = Plan::LaneGroups.new(all)
@@ -509,7 +508,7 @@ module MB
             gone.each do |voice|
               if (plan = voice.plan)
                 plan.uninstall
-                plan.shared = plan.batch = nil # (what it shared with the others leads to every voice since)
+                plan.batch = nil
               end
               rest_graph(voice).each { |n| n.destroy if n.is_a?(GraphNode::Tee::Branch) && n.reader && read_elsewhere?(voice, n) && !voice.outside?(n) }
               voice.close_ports

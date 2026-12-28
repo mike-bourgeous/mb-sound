@@ -644,7 +644,7 @@
     "spec/lib/mb/sound/plan/rebuild_spec.rb",
     "spec/lib/mb/sound/plan/resampled_source_spec.rb",
     "spec/lib/mb/sound/plan/resonator_op_spec.rb",
-    "spec/lib/mb/sound/plan/shared_inputs_spec.rb",
+    "spec/lib/mb/sound/synth/inlets_spec.rb",
     "spec/lib/mb/sound/plan/snapshot_spec.rb",
     "spec/lib/mb/sound/plan/stream_restart_spec.rb",
     "spec/lib/mb/sound/plan/tone_op_spec.rb",
@@ -1500,7 +1500,7 @@
     "spec/lib/mb/sound/plan/lofi_ops_spec.rb",
     "spec/lib/mb/sound/plan/mirror_tolerance_spec.rb",
     "spec/lib/mb/sound/plan/resonator_op_spec.rb",
-    "spec/lib/mb/sound/plan/shared_inputs_spec.rb",
+    "spec/lib/mb/sound/synth/inlets_spec.rb",
     "spec/lib/mb/sound/plan/snapshot_spec.rb",
     "spec/lib/mb/sound/plan/tone_op_spec.rb",
     "spec/lib/mb/sound/plan/unison_ops_spec.rb",
@@ -2853,8 +2853,9 @@
     "lib/mb/sound/plan/scale_match.rb": [
       "spec/bin/synths/pluck_spec.rb"
     ],
-    "lib/mb/sound/plan/shared_inputs.rb": [
+    "lib/mb/sound/synth/port.rb": [
       "spec/bin/synths/init_voice_spec.rb",
+      "spec/lib/mb/sound/session/voice_port_fuzz_spec.rb",
       "spec/lib/mb/sound/plan/numbered_blocks_spec.rb"
     ],
     "lib/mb/sound/playable.rb": [

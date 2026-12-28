@@ -428,7 +428,7 @@ RSpec.describe(MB::Sound::Plan::LaneGroup) do
     # lane 1's, so lane 0 stayed ungrouped and slept while idle (its noise
     # paused); with the unread nodes every lane's band region grouped and
     # ran every buffer (max difference 0.81 at a peak of 0.54), and the
-    # unread `mod * 2` stopped the controller's sharing.  Plans now treat
+    # unread `mod * 2` stopped the controller's sharing among them.  Plans now treat
     # those branches as absent (Installation#live_branches).  (Since
     # omnibus12 fusable lanes are never skipped, so grouping no longer
     # changes skipping either: both lanes group, spied or not.)
@@ -463,7 +463,7 @@ RSpec.describe(MB::Sound::Plan::LaneGroup) do
         }
         [
           SpecBuffers.join(out), SpecBuffers.join(taps), s.skippable_lanes, skipped,
-          groups, s.shared_inputs.sources.length,
+          groups,
         ]
       }
 
@@ -473,7 +473,6 @@ RSpec.describe(MB::Sound::Plan::LaneGroup) do
       expect(a[2]).to eq([])
       expect(a[3].flatten).to be_empty
       expect(a[4]).to eq([3]) # (two voices and a spare)
-      expect(a[5]).to eq(1)
       expect(b[2..]).to eq(a[2..])
       expect(b[0]).to eq(a[0])
       expect(b[1]).to eq(a[1])

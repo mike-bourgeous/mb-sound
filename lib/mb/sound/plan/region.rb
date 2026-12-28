@@ -110,7 +110,6 @@ module MB
           @holder = nil # (whose list the program has the steps of: held_steps.rb)
           @other = nil
           @by_steps = @on_steps = false # (which program the holder asks for, and which is in)
-          @via_shared = nil
           @out_class = nil
           @out = nil
           @out_alt = nil
@@ -242,7 +241,6 @@ module MB
           @read = Array.new(@input_ops.length) { [] }
           @want = @input_ops.map { |op| op.dst.complex? ? Numo::SComplex : Numo::SFloat }
           @direct = @input_ops.map { |op| direct_source(op) }
-          @via_shared = Array.new(@input_ops.length, false)
           @out_class = output.complex? ? Numo::SComplex : Numo::SFloat
           @out = nil
           @out_views.clear
@@ -676,7 +674,6 @@ module MB
         # Stops planning this region (its nodes run unfused from now on).
         def disable(why)
           @disabled = why
-          @installation.shared&.guard!
           @installation.touch
         end
 
@@ -760,7 +757,7 @@ module MB
         def direct_source(op)
           tees = op.handles.map { |h| h.is_a?(GraphNode::Tee::Branch) ? h.owner_tee : nil }.uniq
           return nil unless tees.length == 1 && tees[0]
-          return nil if op.handles.any?(&:ported?) # (a port stands between)
+          return nil if op.handles.any?(&:resampled?) # (a resampler stands between)
 
           tee = tees[0]
           src = tee.sources[:input]
@@ -858,8 +855,6 @@ module MB
           inputs = @inputs
           ops = @input_ops
           params = @params
-          shared = @installation.shared
-          shared = nil unless shared&.active?
 
           i = 0
           while i < ops.length
@@ -873,20 +868,12 @@ module MB
             end
 
             handles = op.handles
-            if shared && shared.fetch(op.source)
-              # Read once for every installation sharing it (a Synth's
-              # lanes; see SharedInputs)
-              buf = shared.read(op.source, op.handles, count)
-              read << buf
-              @via_shared[i] = true
-            elsif (direct = @direct[i])
+            if (direct = @direct[i])
               # Every branch of the source's Tee is ours: read the source
               # itself (the Tee is skipped like a fused node's)
               buf = direct.sample(count)
               read << buf
-              @via_shared[i] = false
             else
-              @via_shared[i] = false
               buf = handles[0].sample(count)
               read << buf
               j = 1
@@ -901,11 +888,7 @@ module MB
             # the buffer, as Held.exact_value reads it unplanned; a Tee
             # branch gives nil unless it read in lockstep)
             if op.held?
-              held = if @via_shared[i]
-                       @installation.shared.held(op.source)
-                     else
-                       (@direct[i] ? op.source : handles[0]).held_value
-                     end
+              held = (@direct[i] ? op.source : handles[0]).held_value
               params[op.held_index] = buf && buf.length >= count ? held : nil
             end
 
@@ -1110,7 +1093,7 @@ module MB
             read = @read[i]
             next if read.empty?
 
-            if @direct[i] || @via_shared[i]
+            if @direct[i]
               # One read of the source for every branch, shared read-only
               # as the Tee would share it
               buf = read[0]
@@ -1129,23 +1112,14 @@ module MB
               op.handles.each { |h| h.replay_held = held if h.respond_to?(:replay_held=) }
             end
           end
-          run_unfused(count, replaying: true)
+          run_unfused(count)
         ensure
           @input_ops&.each { |op| op.handles.each { |h| h.replay = nil; h.replay_held = nil if h.respond_to?(:replay_held=) } }
         end
 
         # Runs the region's nodes themselves for this block (see
-        # #replay_unfused; without +replaying+, inputs shared with other
-        # installations are put on every branch first, see
-        # SharedInputs#guard!).
-        def run_unfused(count, replaying: false)
-          unless replaying
-            # (shared inputs this block hasn't sampled yet: their branches)
-            if (shared = @installation.shared)&.active?
-              @input_ops&.each { |op| shared.fetch(op.source) }
-              shared.guard!
-            end
-          end
+        # #replay_unfused).
+        def run_unfused(count)
           @unfused_blocks += 1
           @unfused = true
           @members.each { |m| m.instance_variable_set(:@plan_bypass, true) unless @check_kept && kept_inside?(m) }

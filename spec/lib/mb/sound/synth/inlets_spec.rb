@@ -1,12 +1,22 @@
-# Synth lanes' shared controllers read once per block and handed to every
-# lane's fused regions (MB::Sound::Plan::SharedInputs).
-RSpec.describe(MB::Sound::Plan::SharedInputs) do
+# What a synth's voices share, controllers and sounds from outside, read once a
+# block for all of them (MB::Sound::Synth::Inlet): with plans as without.
+# (Against the same read once after the voices: voice_port_fuzz_spec.)
+RSpec.describe(MB::Sound::Synth::Inlets) do
   around do |ex|
     old = MB::Sound::Plan.precision
     MB::Sound::Plan.precision = :exact
     ex.run
   ensure
     MB::Sound::Plan.precision = old
+  end
+
+  # The block without plans.
+  def unplanned
+    old = MB::Sound::Plan.enabled
+    MB::Sound::Plan.enabled = false
+    yield
+  ensure
+    MB::Sound::Plan.enabled = old
   end
 
   # A synth whose lanes read the mod wheel and bend in several places;
@@ -22,8 +32,7 @@ RSpec.describe(MB::Sound::Plan::SharedInputs) do
     }
   end
 
-  def render(synth, sizes, unshared: false, &each_block)
-    synth.instance_variable_set(:@shared_inputs, nil) if unshared
+  def render(synth, sizes, &each_block)
     out = []
     sizes.each_with_index do |n, i|
       each_block&.call(synth, i)
@@ -37,17 +46,21 @@ RSpec.describe(MB::Sound::Plan::SharedInputs) do
 
   let(:sizes) { [128, 1, 37, 512, 800, 128, 64] * 6 }
 
-  it 'shares the controllers and bend read by several lanes' do
-    s = make_synth
-    s.sample(128)
-    labels = s.shared_inputs.sources.map { |x| MB::Sound::Plan.class_label(x) }
-    expect(labels).to include('Notes::Control', 'Notes::Bend')
-    expect(s.shared_inputs.blocks).to eq(1)
+  it 'reads what the voices share once a block, whichever of them sleep' do
+    # (the block keeps the voices out of lane groups, which never sleep)
+    s = make_synth('spec/test_data/c_major.mid') { |_, out| out.proc { |b| b } }
+    sources = s.inlets.map { |i| i.tee.sources[:input] }
+    expect(sources.map { |x| MB::Sound::Plan.class_label(x) }).to include('Notes::Control', 'Notes::Bend')
+    reads = Hash.new(0)
+    sources.each { |src| allow(src).to receive(:sample).and_wrap_original { |m, n| (reads[src] += n) && m.call(n) } }
+    40.times { s.sample(800) }
+    expect(s.skipped_lanes).not_to be_empty
+    expect(reads.values).to all(eq(32_000))
   end
 
-  it 'gives the same samples as reading every Tee branch, at any block sizes' do
+  it 'gives the same samples as unplanned, at any block sizes' do
     a = render(make_synth, sizes)
-    b = render(make_synth, sizes, unshared: true)
+    b = unplanned { render(make_synth, sizes) }
     expect(a.length).to be > 10000
     expect(a).to eq(b)
   end
@@ -56,7 +69,7 @@ RSpec.describe(MB::Sound::Plan::SharedInputs) do
     %w[spec/test_data/c_major.mid spec/test_data/dense_modulated.mid].each do |f|
       [true, false].each do |skip|
         a = render(make_synth(f, skip_idle: skip), sizes)
-        b = render(make_synth(f, skip_idle: skip), sizes, unshared: true)
+        b = unplanned { render(make_synth(f, skip_idle: skip), sizes) }
         expect(a).to eq(b)
       end
     end
@@ -77,8 +90,8 @@ RSpec.describe(MB::Sound::Plan::SharedInputs) do
     }
     s = make.call
     s.sample(128)
-    expect(s.shared_inputs.sources.grep(MB::Sound::Notes::Node).select { |n| n.notes }).to be_empty
-    expect(render(make.call, [128] * 300)).to eq(render(make.call, [128] * 300, unshared: true))
+    expect(s.inlets.map { |i| i.tee.sources[:input] }.grep(MB::Sound::Notes::Node).select(&:notes)).to be_empty
+    expect(render(make.call, [128] * 300)).to eq(unplanned { render(make.call, [128] * 300) })
   end
 
   it 'gives the same samples in check mode' do
@@ -86,42 +99,28 @@ RSpec.describe(MB::Sound::Plan::SharedInputs) do
     MB::Sound::Plan.check = :raise
     a = render(make_synth, sizes.first(12))
     MB::Sound::Plan.check = old
-    b = render(make_synth, sizes.first(12), unshared: true)
-    expect(a).to eq(b)
-  end
-
-  it 'leaves out a controller read by a node outside every region' do
-    s = make_synth { |v, out| out * v.cc(1, range: 1.0..2.0).proc { |x| x } }
-    s.sample(64)
-    shared = s.shared_inputs.sources
-    expect(shared.map { |x| MB::Sound::Plan.class_label(x) }).to include('Notes::Bend')
-    mod = s.notes[0].cc(1, range: 1.0..2.0)
-    expect(shared.select { |x| x.equal?(mod) }).to be_empty
-    expect(shared.length).to be >= 2
-
-    a = render(make_synth { |v, out| out * v.cc(1, range: 1.0..2.0).proc { |x| x } }, sizes.first(20))
-    b = render(make_synth { |v, out| out * v.cc(1, range: 1.0..2.0).proc { |x| x } }, sizes.first(20), unshared: true)
+    b = unplanned { render(make_synth, sizes.first(12)) }
     expect(a).to eq(b)
   end
 
   it 'stays exact when a region stops planning in the middle of a block' do
     stop = ->(s, i) { s.plans[2].regions.last.disable('spec') if i == 5 }
     a = render(make_synth, sizes.first(20), &stop)
-    b = render(make_synth, sizes.first(20), unshared: true, &stop)
+    b = unplanned { render(make_synth, sizes.first(20)) }
     expect(a).to eq(b)
   end
 
   it 'stays exact when a lane rebuilds its plans in the middle of a block' do
     rebuild = ->(s, i) { s.plans[1].stale! if i == 4 || i == 9 }
     a = render(make_synth, sizes.first(20), &rebuild)
-    b = render(make_synth, sizes.first(20), unshared: true, &rebuild)
+    b = unplanned { render(make_synth, sizes.first(20)) }
     expect(a).to eq(b)
   end
 
   it "hands a lane read in a window its part of a guarded block (protos-1: a whole block's replay for a 600-sample piece)" do
     # A shared Constant (a preset param) read in every lane, a boundary
     # (decimate) before the filter, and the stream's end running regions
-    # unfused (SharedInputs#guard!) while other lanes read pieces
+    # unfused while other lanes read pieces
     make = -> {
       MB::Sound.seed(0)
       c = 150.constant.named('cutoff')
@@ -133,7 +132,7 @@ RSpec.describe(MB::Sound::Plan::SharedInputs) do
     blocks = [800] * 107 + [600] + [800] * 10
     a = render(make.call, blocks)
     expect(a.length).to be > 48000
-    expect(render(make.call, blocks, unshared: true)).to eq(a)
+    expect(unplanned { render(make.call, blocks) }).to eq(a)
   end
 
   # shared-input-end-1: the shared input ends inside a block, so each lane's
@@ -167,7 +166,7 @@ RSpec.describe(MB::Sound::Plan::SharedInputs) do
       [[0.301, 800], [0.31, 333], [0.3, 800]].each do |seconds, size|
         ref, = play.(false, seconds, size)
         got, synth = play.(true, seconds, size)
-        expect(synth.shared_inputs.blocks).to be > 0
+        expect(synth.inlets).not_to be_empty
         expect(ref.last).to eq([nil, nil])
         expect(got).to eq(ref), "#{seconds} s, blocks of #{size}"
       end
@@ -175,62 +174,6 @@ RSpec.describe(MB::Sound::Plan::SharedInputs) do
       MB::Sound::Plan.enabled = old
       MB::Sound.rewind
     end
-  end
-
-  it 'shows a window the part of a short buffer in it, and nil past its end' do
-    s = make_synth
-    s.sample(128)
-    shared = s.shared_inputs
-    src = shared.sources.first
-    allow(src).to receive(:sample).and_return(Numo::SFloat[1, 2, 3, 4, 5], nil)
-    shared.begin_block(12)
-    branches = shared.instance_variable_get(:@branches)[0]
-    parts = [[0, 4], [4, 4], [8, 4]].map { |offset, count|
-      shared.window(offset, count) { Array.new(2) { shared.read(src, branches.first(1))&.to_a } }
-    }
-    expect(parts).to eq([[[1, 2, 3, 4], [1, 2, 3, 4]], [[5], nil], [nil, nil]])
-
-    # (a reader leaving the plans later in the block gets the rest too:
-    # nothing for the branch that read it, the buffer for another)
-    shared.guard!
-    expect(branches[0].sample(12)).to be_nil
-    expect(branches[1].sample(12).to_a).to eq([1, 2, 3, 4, 5])
-  ensure
-    shared&.end_block
-  end
-
-  # shared-input-end-1's review: each lane reads its own part of a block, and
-  # readers that leave the plans (#guard!) read replays, in any order.
-  it 'gives every lane its part after a guard, whatever windows came before' do
-    s = make_synth
-    s.sample(128)
-    shared = s.shared_inputs
-    src = shared.sources.first
-    branches = shared.instance_variable_get(:@branches)[0]
-    allow(src).to receive(:sample).and_return(Numo::SFloat[1, 2, 3, 4, 5], nil)
-    shared.begin_block(12)
-    shared.guard!
-    # A lane unfused in its first window, planned in its second
-    expect(shared.window(0, 3) { branches[0].sample(3).to_a }).to eq([1, 2, 3])
-    expect(shared.window(3, 6) { Array.new(2) { shared.read(src, branches.first(1))&.to_a } }).to eq([[4, 5], nil])
-    # A window past the end leaves the lanes after it theirs
-    expect(shared.window(6, 6) { branches[0].sample(6) }).to be_nil
-    expect(branches[1].sample(12).to_a).to eq([1, 2, 3, 4, 5])
-    expect([4, 5].map { |offset| shared.over?(src, offset) }).to eq([false, true])
-  ensure
-    shared&.end_block
-  end
-
-  it 'fills the block from a source that gives a short buffer and goes on' do
-    s = make_synth
-    s.sample(128)
-    shared = s.shared_inputs
-    src = shared.sources.first
-    allow(src).to receive(:sample).and_return(Numo::SFloat[1, 2], Numo::SFloat[3], Numo::SFloat[4, 5])
-    shared.begin_block(5)
-    expect(shared.buffers[src].to_a).to eq([1, 2, 3, 4, 5])
-  ensure
-    shared&.end_block
   end
 
   # Voices ending in a Ruby block may sleep and wake inside a block, which
@@ -333,35 +276,5 @@ RSpec.describe(MB::Sound::Plan::SharedInputs) do
       MB::Sound::Plan.enabled = old
       MB::Sound.rewind
     end
-  end
-
-  it 'guarded while its sources are being sampled, gives each branch this block, never the last one or an end' do
-    s = make_synth
-    s.sample(128)
-    shared = s.shared_inputs
-    branches = shared.instance_variable_get(:@branches)
-    expect(shared.sources.length).to be >= 2
-    seen = []
-    shared.sources.each_with_index do |src, i|
-      allow(src).to receive(:sample) do |n|
-        shared.guard! if i == 0
-        seen << branches.map { |list| list[0].replay&.to_a&.first }
-        Numo::SFloat.new(n).fill(i + 10)
-      end
-    end
-    shared.begin_block(4)
-    n = shared.sources.length
-    expect(seen).to eq(Array.new(n) { |i| Array.new(n) { |j| j < i ? j + 10 : nil } })
-    expect(branches.map { |list| list[0].sample(4).to_a }).to eq(Array.new(n) { |i| [i + 10] * 4 })
-  ensure
-    shared&.end_block
-  end
-
-  it 'is off with plans off' do
-    old = MB::Sound::Plan.enabled
-    MB::Sound::Plan.enabled = false
-    expect(make_synth.shared_inputs).to be_nil
-  ensure
-    MB::Sound::Plan.enabled = old
   end
 end

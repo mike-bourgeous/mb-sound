@@ -296,35 +296,14 @@ RSpec.describe('Lane groups with numbered blocks', :aggregate_failures) do
     }
   end
 
-  # Regrouping runs in a block that plays.  Looking for outside readers once
-  # asked every lane about every branch for every lane: 52 ms at 32 voices.
-  it 'finds the inputs read outside with work that grows as the voices do' do
-    calls = [4, 16].map { |voices|
-      MB::Sound.rewind
-      s = notes(:C3, :E3, :G3).loop.synth(voices: voices) { |v|
-        k = (1..6).map { |n| v.cc(n, range: 0.2..1.0) }
-        (v.hz.saw * k[0] + v.hz.square * k[1]).lp4(k[2] * 2000) * env.(v, 0.1) * k[3] * k[4] * k[5]
-      }
-      2.times { s.sample(256) }
-      shared = s.shared_inputs
-      expect(shared.sources.length).to be > 5
-      candidates = shared.sources.to_h { |n| [n, []] }.compare_by_identity
-      n = 0
-      trace = TracePoint.new(:call, :c_call) { n += 1 }
-      trace.enable(target_thread: Thread.current) { shared.send(:drop_read_outside, candidates, s.plans.compact) }
-      expect(candidates.length).to eq(shared.sources.length) # (nothing outside reads them)
-      n
-    }
-    expect(calls[1]).to be < calls[0] * 5, "#{calls[0]} calls at 4 voices, #{calls[1]} at 16"
-  end
-
   it 'ends its block when a shared input raises, and plays on' do
     s = notes(:C3, :E3).loop.synth(voices: 2) { |v| v.hz.saw.lp4(900) * env.(v, 0.1) }
     s.sample(128)
-    allow(s.shared_inputs).to receive(:begin_block).and_raise('the spec')
+    bend = s.inlets.map { |i| i.tee.sources[:input] }.grep(MB::Sound::Notes::Bend)[0]
+    allow(bend).to receive(:sample).and_raise('the spec')
     expect { s.sample(128) }.to raise_error('the spec')
     expect(s.lane_groups.groups.map { |g| g.block.open? }).to all(eq(false))
-    allow(s.shared_inputs).to receive(:begin_block).and_call_original
+    allow(bend).to receive(:sample).and_call_original
     expect(s.sample(128).length).to eq(128)
   end
 

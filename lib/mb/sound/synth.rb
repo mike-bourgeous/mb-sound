@@ -228,10 +228,6 @@ module MB
       # are prepared.
       def plans = @planned ? @voice_list.map(&:plan) : nil
 
-      # The Plan::SharedInputs handing shared controllers to the lanes'
-      # regions (nil with plans off).
-      attr_reader :shared_inputs
-
       # The Plan::LaneGroups running the lanes' identical regions together
       # (nil with plans or lane groups off; see Plan.lanes).
       attr_reader :lane_groups
@@ -361,7 +357,6 @@ module MB
         @piece_serial = 0
         @voice_block = block
         @prepared = @planned = false # (#prepare_lanes)
-        @shared_inputs = nil
 
         @retrigger = retrigger
         retrigger = RETRIGGER_PRESETS.fetch(retrigger, retrigger)
@@ -493,11 +488,6 @@ module MB
         lane_plans = plans.freeze
         lane_plans.each { |p| p&.batch = self }
 
-        # Channel-wide controllers read by several lanes' regions are
-        # sampled once per buffer and handed to every region (see
-        # Plan::SharedInputs)
-        @shared_inputs = lane_plans.any? ? Plan::SharedInputs.new(lane_plans) : nil
-
         # Lanes whose regions have the same shape may run them together,
         # every lane every buffer (see Plan::LaneGroup and
         # #setup_idle_skipping)
@@ -551,7 +541,7 @@ module MB
         @planned = false
         @voice_list.each { |voice| voice.plan&.uninstall }
         @voice_list.each(&:release)
-        @lane_groups = @shared_inputs = nil
+        @lane_groups = nil
         @lanes_holding = nil # (found from the lanes' graphs)
         true
       end
@@ -944,16 +934,12 @@ module MB
         @piece
       end
 
-      # Used by GraphNode::SubLane: calls the block with the shared
-      # controller buffers showing +count+ samples from +offset+ of the
-      # current lane piece (see Plan::SharedInputs#window).
-      def sub_lane_window(offset, count, &block)
-        shared = @shared_inputs
+      # Used by GraphNode::SubLane: calls the block, which reads the current lane
+      # piece from +offset+ on (Inlets#heard_at).
+      def sub_lane_window(offset)
         was = @heard_at
         @heard_at = was + offset
-        return yield unless shared&.active?
-
-        shared.window(offset, count, &block)
+        yield
       ensure
         @heard_at = was
       end
@@ -1590,21 +1576,8 @@ module MB
       # only a lane waking inside the block needs them advanced to its
       # wake (research-knobs-s1's idle gap: 4 cells on 10 sleeping lanes
       # made 40 reader advances, about 630 Ruby calls, every block).
-      # +offset+ is where the span starts in the block: a shared controller
-      # may have ended before it.
-      def skip_span(voice, count, offset: 0, to_end: false)
-        shared = @shared_inputs
+      def skip_span(voice, count, to_end: false)
         boundary(voice, readers: !to_end).each do |n|
-          # Shared controllers were read for every lane (Plan::SharedInputs)
-          if shared && n.is_a?(GraphNode::Tee::Branch) && shared.shared_tee?(n.owner_tee)
-            if shared.over?(n.owner_tee.sources[:input], offset)
-              voice.ended!
-              return :ended
-            end
-            next
-          end
-          next if shared&.shared_node?(n)
-
           # Notes nodes and knob readers advance without a buffer (also
           # inside fused plans)
           if (n.is_a?(Notes::Node) || n.is_a?(Port) || n.is_a?(GraphNode::Knob::ByFrame) ? n.advance(count) : n.sample(count)).nil?
@@ -1793,13 +1766,11 @@ module MB
       def sample_lanes_piece(count)
         any = false
         data = (@lane_data ||= Array.new(@voice_list.length))
-        shared = @shared_inputs
         groups = @lane_groups
         @heard_at = @piece_offset
         wake_lanes(count) if @resting
         begin
           update_skippable if groups&.begin_block(count)
-          shared&.begin_block(count)
           # (before any lane: a lane group computes them all at the first)
           @voice_list.each { |voice| voice.container&.run(count) unless voice.skippable || voice.done } if @holding
           idx = 0
@@ -1809,7 +1780,6 @@ module MB
             idx += 1
           end
         ensure
-          shared&.end_block
           groups&.end_block
         end
         @skip_position += count
@@ -2045,7 +2015,7 @@ module MB
             wake = wake_offset(voice, o, count)
             stop = wake || count
             if stop > o
-              return nil if skip_span(voice, stop - o, offset: o, to_end: wake.nil?) == :ended
+              return nil if skip_span(voice, stop - o, to_end: wake.nil?) == :ended
               voice.container&.skip(stop - o, !wake.nil?)
 
               if o == 0 && wake.nil?
@@ -2073,7 +2043,7 @@ module MB
           ended = false
           with_piece(voice, pos + o, piece) {
             outs.each do |out|
-              buf = window ? sample_window(out, o, piece) : out.sample(count)
+              buf = out.sample(piece)
               if buf.nil?
                 ended = true
                 break
@@ -2135,16 +2105,6 @@ module MB
         outs.length == 1 && @channels == 1 ? bufs[0] : bufs
       ensure
         @heard_at = @piece_offset
-      end
-
-      # Samples lane output +out+ for +count+ samples from offset +offset+
-      # of the current block (shared controller buffers are handed over
-      # from there; see Plan::SharedInputs#window).
-      def sample_window(out, offset, count)
-        shared = @shared_inputs
-        return out.sample(count) unless shared&.active?
-
-        shared.window(offset, count) { out.sample(count) }
       end
 
       # The reused per-channel buffers of +voice+ for blocks read in
