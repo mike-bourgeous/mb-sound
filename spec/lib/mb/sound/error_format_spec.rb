@@ -324,6 +324,12 @@ RSpec.describe(MB::Sound::ErrorFormat) do
       expect(described_class.summary(e)).to include('L.kit.tr909.tune(-6)')
     end
 
+    # (tween-loop-1)
+    it 'says what goes just before a place in time, and that nothing goes after one' do
+      expect(described_class.summary((4.before rescue $!))).to include('did you mean 4.bars.before (').and include('4.bars.before => 5000.hz, 4.bars => 200.hz')
+      expect(described_class.summary((8.bars.after rescue $!))).to include('did you mean 8.bars (a point already means from there on')
+    end
+
     # (carols-fixes-1)
     it 'says how a note gets its velocity' do
       e = (MB::Sound::C4.vel(0.3) rescue $!)

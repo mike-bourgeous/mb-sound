@@ -35,6 +35,9 @@ module MB
       #     Curve[C2 => -1, C4 => 0, C6 => 0.5]       # notes, Hz, or octaves from C4: a key (v.keytrack, v.freq)
       #     Curve[-60.db => -60.db, 0.db => -12.db]   # dB: a level (compand, shape_db)
       #
+      # In lengths a jump may also be written as two points, just before a place
+      # and there (Length#before): `4.bars.before => 1, 4.bars => -1`.
+      #
       # (0 needs no unit where time or octaves start there.)  Notes and Hz are
       # even in pitch.  Plain x are what the place reads: bars in a tween,
       # seconds in an LFO, a cycle in a wavetable, the signal's own numbers in
@@ -111,6 +114,7 @@ module MB
           # (what is made once it is asked for)
           @progress = @fitted = @closed = @cycle = @round = @extents = @ends = @slopes = @value_tables = @integral_tables = @text = nil
           @x_unit, xs = from ? from.numbers[0..1] : Points.places(points.map(&:first))
+          points, xs, @typed = Points.jumps(points, xs) unless from
           @fit = fit
           @is_closed = closed || wraps
           @wraps = wraps
@@ -124,6 +128,7 @@ module MB
           split = from ? from.numbers[2] : read.map { |_, _, v| Points.split(v) }
           @numbers = [@x_unit, read.map(&:first).freeze, split.freeze].freeze
           @points = read.map { |_, x, v| [x, v.is_a?(Array) ? v.map { |e| Joiner.named(e) }.freeze : v].freeze }.freeze
+          @typed = from ? from.typed : (@typed || @points)
           values = read.zip(split).map { |(x, _, _), (from, to, _)| [x, from, to] }
           units = values.flat_map { |_, a, b| [a[0], b[0]] }.uniq
           if units.length > 1
@@ -211,12 +216,50 @@ module MB
         # the values as .reading has them.
         def self.split(v)
           return [reading(v)] * 2 << nil unless v.is_a?(Array)
+          from, to, shape = parts(v)
+          [reading(from), reading(to), shape]
+        end
+
+        # The same as typed.
+        def self.parts(v)
+          return [v, v, nil] unless v.is_a?(Array)
           shaped = v.length == 3 || (v.length == 2 && shape?(v[1]))
           values = shaped ? v[0...-1] : v
           unless values.length == 2 || (shaped && values.length == 1)
             raise ArgumentError, "A point is a value, a value with the shape of the way from it (0.2 => [1, :fast]), or a jump of two values, [arriving, leaving] or [arriving, leaving, shape] (got #{v.inspect})"
           end
-          [reading(values[0]), reading(values[-1]), (v[-1] if shaped)]
+          [values[0], values[-1], (v[-1] if shaped)]
+        end
+
+        # +points+ ([x, value] rows, their x the numbers +xs+) with each
+        # `4.bars.before => 5000.hz` (Length#before) and the point it is before
+        # as one, that arrives at the first value and leaves from the second.
+        # Without a point there it is one itself: it arrives, and goes on from
+        # there.  Returns the rows, their numbers, and the rows as typed, left to
+        # right (nil if none says `before`).
+        def self.jumps(points, xs)
+          return [points, xs, nil] if points.none? { |x, _| x.is_a?(Length::Before) }
+
+          rows = points.map(&:to_a).zip(xs)
+          before, there = rows.partition { |(x, _), _| x.is_a?(Length::Before) }
+          if (twice = before.group_by(&:last).each_value.find { |same| same.length > 1 })
+            raise ArgumentError, "Two values just before the same place (#{twice.map { |(x, _), _| said(x) }.join(', ')}); give it one"
+          end
+          before.each do |(x, v), n|
+            at = said(x.length)
+            to, leaves, shape = parts(v)
+            raise ArgumentError, "Just before a place there is one value, the one it arrives at (#{said(x)} => #{said(to)}); the one it goes on from is at the place: #{at} => #{said(leaves)}" unless to == leaves
+            i = there.index { |_, m| m == n }
+            next there << [[x.length, v], n] if i.nil?
+
+            from, leaves, own = parts(there[i][0][1])
+            raise ArgumentError, "The shape just before #{at} has no way to go; give it to the point there: #{at} => [#{said(leaves)}, #{said(shape)}]" unless shape.nil?
+            raise ArgumentError, "Two values arrive at #{at} (#{said(x)} => #{said(to)}, and #{at} => #{said(there[i][0][1])}); keep one" unless from == leaves
+            there[i] = [[there[i][0][0], [to, leaves, *own]], n]
+          end
+          typed = rows.each_with_index.sort_by { |((x, _), n), i| [n, x.is_a?(Length::Before) ? 0 : 1, i] }
+          typed = typed.map { |((x, v), _), _| [x, v.is_a?(Array) ? v.map { |e| Joiner.named(e) }.freeze : v].freeze }.freeze
+          [there.map(&:first), there.map(&:last), typed]
         end
 
         # True for what can only be a shape beside a value.
@@ -263,6 +306,7 @@ module MB
         # The kind of x value +x+ (nil for a plain number) and its Float.
         def self.place(x)
           n = GraphNode.build_setting(x)
+          n = n.length if n.is_a?(Length::Before)
           kind, at = case n
                      when Sequence::Duration then [:bars, n.whole_notes.to_f]
                      when Length::Seconds, Length::Samples then [:seconds, n.to_seconds(sample_rate: 48000).to_f]
@@ -438,8 +482,8 @@ module MB
               Points.new(drawn, curve: @written_curve, wraps: true)
             else
               first = @rows[0][1]
-              drawn.unshift([0.0, typed(first)]) if @domain.begin > 0
-              drawn << [1.0, typed(first)] if @domain.end < 1
+              drawn.unshift([0.0, in_unit(first)]) if @domain.begin > 0
+              drawn << [1.0, in_unit(first)] if @domain.end < 1
               Points.new(drawn, curve: @written_curve, closed: true)
             end
           end
@@ -460,6 +504,19 @@ module MB
         def round
           return closed if @domain.begin == 0
           @round ||= Points.new([[0.0, first_value], *redrawn { |x| x }], curve: @written_curve, closed: true)
+        end
+
+        # This curve for what goes round and round over 0 to +length+, its x
+        # times +scale+: from its last point it goes back to its first by the
+        # last one's shape (none, a jump, if it ends there), and before its first
+        # it has that one's value.
+        def looped(length, scale: 1)
+          drawn = redrawn { |x| x * scale }
+          first = drawn[0][0] > 0
+          back = fixed_end(first)
+          drawn.unshift([0.0, back]) if first
+          drawn << [length, back] if length > drawn[-1][0]
+          Points.new(drawn, curve: @written_curve, closed: true)
         end
 
         # #round over 0 to 1.
@@ -652,7 +709,7 @@ module MB
         # writer's, where a graph document's param is its name).
         def to_ruby(&nested)
           nested ||= ->(v) { RubyValue.to_ruby(v.is_a?(GraphNode) && !v.is_a?(MB::Sound::Pitch) ? GraphNode.build_setting(v) : v, &nested) }
-          pairs = @points.map { |x, v| "#{nested.call(x)} => #{nested.call(v)}" }
+          pairs = @typed.map { |x, v| "#{nested.call(x)} => #{nested.call(v)}" }
           pairs << "curve: #{nested.call(@written_curve)}" unless @written_curve.nil?
           "Curve[#{pairs.join(', ')}]#{'.fit' if @fit}"
         rescue RubyValue::Unprintable
@@ -679,7 +736,7 @@ module MB
         end
 
         # Number +n+ of #rows as a point's value in #unit.
-        def typed(n)
+        def in_unit(n)
           case @unit
           when :hz then n.hz
           when :db then (20 * Math.log10(n)).db
@@ -689,14 +746,21 @@ module MB
         end
 
         # The value its first point leaves from.
-        def first_value
-          v = redrawn { |x| x }[0][1]
-          return v unless v.is_a?(Array)
-          Points.shape?(v[-1]) || v.length == 3 ? v[-2] : v[-1]
+        def first_value = fixed_end(true)
+
+        # The value its first point leaves from, or with +leaves+ false the one
+        # it arrives at.
+        def fixed_end(leaves)
+          v = Points.parts(redrawn { |x| x }[0][1])
+          leaves ? v[1] : v[0]
         end
 
         # Its x and values as .places and .split read them.
         protected def numbers = @numbers
+
+        # Its points as #to_ruby writes them: #points, but for a jump typed as
+        # two (Length#before).
+        protected def typed = @typed
 
         # x value +x+ (`2.bars`, `C3`) as a number of what #x_unit counts.
         def place_of(x)

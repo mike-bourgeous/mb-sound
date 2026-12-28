@@ -51,8 +51,8 @@ module MB
           'MB::Sound::Pitch' => %i[period period_samples],
           'MB::Sound::Tone' => %i[period period_samples],
           # (hz, lfo: tempo-synced pitches and LFOs, `1.bar.hz`)
-          'MB::Sound::Sequence::Duration' => %i[dotted dd double_dotted triplet d t hz lfo] + ARITHMETIC.to_a,
-          'MB::Sound::Length::Quantity' => ARITHMETIC.to_a,
+          'MB::Sound::Sequence::Duration' => %i[dotted dd double_dotted triplet d t hz lfo before] + ARITHMETIC.to_a,
+          'MB::Sound::Length::Quantity' => %i[before] + ARITHMETIC.to_a,
           # (lfo_bars.bars.hz, .lfo: tempo pitches and LFOs following a node)
           'MB::Sound::Sequence::NodeDuration' => %i[hz lfo],
           'MB::Sound::Interval' => ARITHMETIC.to_a,
