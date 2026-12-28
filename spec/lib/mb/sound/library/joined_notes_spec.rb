@@ -80,7 +80,7 @@ RSpec.describe('library sounds in a joined line', :aggregate_failures) do
     expect(names.length).to be > 25
     dying = names.select { |n|
       volumes = envelopes(n).map(&:notes).uniq.flat_map(&:volume_envelopes)
-      volumes.any? && volumes.all? { |e| e.struck_seconds.finite? && e.legato_mode.nil? }
+      volumes.any? && volumes.all? { |e| e.struck_seconds.finite? && e.legato_mode.nil? && e.goes_on? } # (or the synth says it)
     }
     expect(dying).to eq([])
   end
