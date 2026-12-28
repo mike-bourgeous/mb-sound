@@ -24,9 +24,7 @@ module MB
       # MB::Sound.live_error, live mode reads it as 0 dB).  See
       # Decibels.gain_of and .db_of.  A linear level
       # above 1 (louder than full scale, e.g. `threshold: 6`, +15.6 dB)
-      # warns once per call site.  Until 2026-10-14 bare numbers at 0 and
-      # below meant dB here; graph documents older than format 3 load with
-      # that meaning (see .from_old_document).  Knee widths, compand's
+      # warns once per call site.  Knee widths, compand's
       # +over+ and +step+, and compand blocks are plain dB numbers (widths
       # and positions on the dB axis, not levels).
       # Times are seconds, Lengths (5.ms), Durations (1.n8, following the
@@ -114,58 +112,6 @@ module MB
           when true then AUTO_MAKEUP_REFERENCE
           else level_db(value, 'auto_makeup')
           end
-        end
-
-        # The methods taking levels and their level keywords.
-        LEVEL_METHODS = %i[
-          compress compressor expand expander noise_gate duck sidechain_duck limit limiter brickwall
-        ].freeze
-        LEVEL_KEYWORDS = %i[threshold upward_threshold ceiling amount range].freeze
-
-        # Keywords holding dB gains, by method (compand's points too).
-        GAIN_KEYWORDS = {
-          compress: %i[makeup max_gain], compressor: %i[makeup max_gain],
-          expand: %i[makeup], expander: %i[makeup], noise_gate: %i[makeup],
-          compand: %i[makeup min_gain max_gain], compander: %i[makeup min_gain max_gain],
-          squeeze: %i[gain max_gain],
-        }.freeze
-
-        # Arguments for dynamics method +name+ from a graph document older
-        # than format 3 (see GraphIO::FORMAT), which wrote dB levels as bare
-        # numbers at 0 and below and dB gains and compander points as bare
-        # numbers: returns [args, kwargs, changed], those numbers turned
-        # into the Decibels they meant (an unlimited -Float::INFINITY or
-        # Float::INFINITY +min_gain+/+max_gain+ is left out, the default).
-        def self.from_old_document(name, args, kwargs)
-          changed = false
-          old_db = ->(v) { changed = true; Decibels.new(v) }
-          bare = ->(v) { v.is_a?(Numeric) && !v.is_a?(Decibels) && v.real? }
-          kwargs = kwargs.dup
-          if LEVEL_METHODS.include?(name)
-            LEVEL_KEYWORDS.each do |k|
-              kwargs[k] = old_db.(kwargs[k]) if bare.(kwargs[k]) && kwargs[k] <= 0
-            end
-          end
-          GAIN_KEYWORDS.fetch(name, []).each do |k|
-            next unless bare.(kwargs[k])
-            if kwargs[k].infinite? && %i[min_gain max_gain].include?(k)
-              kwargs.delete(k)
-              changed = true
-            else
-              kwargs[k] = old_db.(kwargs[k])
-            end
-          end
-          if name == :compand || name == :compander
-            point = ->(p) { p.is_a?(Array) && (2..3).cover?(p.length) ? [*p[0, 2].map { |v| bare.(v) ? old_db.(v) : v }, *p[2..]] : p }
-            args = args.dup
-            if args[0].is_a?(Hash)
-              args[0] = args[0].to_h { |a, b| point.([a, b]) }
-            elsif args[0].is_a?(Array)
-              args[0] = args[0].map(&point)
-            end
-            kwargs = kwargs.to_h { |k, v| k.is_a?(Symbol) ? [k, v] : point.([k, v]) }
-          end
-          [args, kwargs, changed]
         end
 
         # Live threshold and ratio (delays-2, 2026-10-31): a node threshold
@@ -523,6 +469,44 @@ module MB
           DynamicsSettings.turning(Dynamics::TransientShaper.new(outputs, **values, link: link), cells, values)
         end
         alias transient_shaper transients
+
+        # This sound's level (envelope follower).
+        #
+        # How loud the sound is at each moment, as a signal that moves
+        # anything.  See Dynamics::EnvelopeFollower.
+        #
+        # The level is linear, 0 in silence and about 1 for a full-scale sine,
+        # so `noise * keys.envelope` is noise as loud as the keys.  It rises
+        # over +attack+ (default 5 ms) and falls over +release+ (100 ms);
+        # both follow knobs, LFOs, and the tempo (`release: 1.n8`).  Where
+        # `env` and `adsr` make an envelope from a note, this makes one from
+        # a sound.
+        #
+        # +detector+ says what is measured: :peak (default), the waveform's
+        # peaks; :rms, its power over +rms+ (10 ms; a sine reads 0.71),
+        # nearer to loudness, and the steadiest on low notes with a fast
+        # +release+; or :hilbert, the magnitude of the analytic signal
+        # (#hilbert_iir), which holds still on a sine but follows the beats
+        # of a rich sound's harmonics, and may go above 1 (a full-scale
+        # saw reads up to 1.7).
+        #
+        # Stereo gives one level for both sides, the louder's (+link+);
+        # `link: false` gives each side its own.  `db: true` gives the level
+        # in dB, -200 in silence.  No latency.
+        #
+        # Examples (bin/sound.rb):
+        #     play keys + noise.hp1(3000) * keys.envelope(release: 0.3) * 0.2   # hiss that breathes with the keys
+        #     play pad.lp4(300 + drums.envelope(release: 0.2) * 4000)           # each hit opens the filter
+        #     play noise * bass.envelope(detector: :rms, release: 20.ms)        # fast, with less buzz from the bass's own cycles
+        def envelope(attack: 0.005, release: 0.1, detector: :peak, rms: 0.01, link: true, db: false)
+          cells = EffectSection.new(DynamicsSettings::Follower, :envelope, self)
+          node = Dynamics::EnvelopeFollower.new(
+            outputs, attack: cells.live_time(:attack, attack), release: cells.live_time(:release, release), rms: cells.live_time(:rms, rms),
+            detector: detector, link: link, db: db
+          )
+          cells.hand(:detector, detector) { |d| node.detector = d }
+          cells.built(node.channel_count == 1 ? node.outputs[0] : node)
+        end
 
         # Splits this signal into Linkwitz-Riley bands for the block to process.
         # The bands split at +frequencies+ (Hz numbers or Pitches, increasing)

@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 46,
+graph 54,
   name: "digibrass",
   kind: :synth,
   saved: "2026-12-24T08:24:48Z",

@@ -1146,6 +1146,7 @@ module MB
           case section
           when :pan then @side.pan_knob(t)
           when :key then @side.key_knob(t)
+          when :legato then @side.legato_knob(t)
           when :send_a then @side.send_knob(t, 0)
           when :send_b then @side.send_knob(t, 1)
           when :macro_a then @side.macro_knob(t, 0)

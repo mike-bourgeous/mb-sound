@@ -335,7 +335,7 @@ module MB
               # (in Clip#edges' order: ends, notes of no length, starts)
               whole = e.length == 0
               edges << [[TempoMap.seconds_for(on, @wnps), whole ? 1 : 2, edges.length], [:on, e.value, 0]]
-              edges << [[TempoMap.seconds_for(on + e.length, @wnps), whole ? 1 : 0, edges.length], [:off, e.value, 0]]
+              edges << [[TempoMap.seconds_for(on + e.sounds, @wnps), whole ? 1 : 0, edges.length], [:off, e.value, 0]]
             end
             edges = edges.sort_by(&:first).map { |(time, *), edge| [time, *edge] }
             out = @transform.count_cycle(counters[0], edges, ends: TempoMap.seconds_for(ends_at, @wnps), read: Clip::BAKE_READ, start: start - shift, wnps: @wnps)

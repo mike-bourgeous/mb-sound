@@ -73,7 +73,7 @@ RSpec.describe('inner knob identity (K40)', :aggregate_failures) do
       end
     end
 
-    it 'loads a line without written: (a set before format 37) unchecked' do
+    it 'loads a line without written: unchecked' do
       text = saved_text.gsub(/, written: [\d.e+-]+$/, '').sub('lp4(300)', 'lp4(400)')
       k40_load(text) do |s|
         expect(s.container?(:a).mismatches).to eq([])
@@ -83,7 +83,7 @@ RSpec.describe('inner knob identity (K40)', :aggregate_failures) do
 
     it 'refuses written: on a graph document\'s knob line' do
       expect {
-        MB::Sound::GraphIO.parse("graph 37, kind: :graph\nknob :cut, (20.hz..20000.hz).at(800.hz), written: 300.0\n\n0.constant\n")
+        MB::Sound::GraphIO.parse("graph 54, kind: :graph\nknob :cut, (20.hz..20000.hz).at(800.hz), written: 300.0\n\n0.constant\n")
       }.to raise_error(MB::Sound::GraphIO::LoadError, /unknown knob option written/)
     end
   end
@@ -157,8 +157,8 @@ RSpec.describe('inner knob identity (K40)', :aggregate_failures) do
       expect(a).to include('filter/cutoff/env/attack' => 0.01, 'filter/cutoff/env.amount' => 2.0, 'amp_env/release' => 0.25)
       # (the oscillator is `tone.saw` there, so its wire into the filter
       # is named by its call, `filter/input/tone.level`; and no note restarts it, so
-      # it has no start phase)
-      same = a.keys - ['filter/input/saw.level', 'filter/saw/phase']
+      # it has no start phase, nor what it does at one)
+      same = a.keys - ['filter/input/saw.level', 'filter/saw/phase', 'filter/saw/retrigger', 'filter/saw/legato']
       expect(b.slice(*same)).to eq(a.slice(*same))
       expect(b).to include('filter/input/tone.level' => 1.0)
       expect(b).to include('filter/env/attack' => 0.5)
@@ -189,50 +189,16 @@ RSpec.describe('inner knob identity (K40)', :aggregate_failures) do
     ensure
       s&.close
     end
-
-    it 'loads a set saved before format 37 by the old rule, each cell taking its route\'s path' do
-      s = k40_session
-      k40_run(s) { track(:a, K40_RIFF, &K40_VIBRATO); bg :a }
-      MB::Sound::Session.with_context(session: s) { s.turn(:"a/filter/cutoff/env/attack", 0.05) }
-      k40_run(s)
-      text = MB::Sound::GraphIO.dump(s.arrangement, name: 'k40_old')
-      s.close
-      # (as format 36 wrote it: the filter's envelope was the second env
-      # the code called, `env[1]`; no written:)
-      old = text.sub(/^graph \d+,/, 'graph 36,').gsub(/, written: [\d.e+-]+$/, '').gsub('a/filter/cutoff/env/attack', 'a/env[1]/attack')
-      expect(old).to include('knob :"a/env[1]/attack"')
-      k40_load(old) do |l|
-        expect(l.knobs[:"a/filter/cutoff/env/attack"].value).to eq(0.05)
-        expect(l.knobs[:"a/filter/env/attack"].value).to eq(0.5)
-        expect(l.knobs.key?(:"a/env[1]/attack")).to eq(false)
-        again = MB::Sound::GraphIO.dump(l.arrangement, name: 'k40_old')
-        expect(again).to include('knob :"a/filter/cutoff/env/attack"')
-        expect(again).to match(/^graph #{MB::Sound::GraphIO::FORMAT},/)
-      end
-    ensure
-      s&.close
-    end
   end
 
   describe 'K18: the init voice\'s oscillator levels' do
-    it 'gives each oscillator its own level, and loads a set before format 37 with the old mix knob as the two levels' do
+    it 'gives each oscillator its own level' do
       s = k40_session
       k40_run(s) { track :lead, K40_RIFF, :init; bg :lead }
       expect(s.knobs[:"lead/level1"].value).to eq(0.5)
       expect(s.knobs[:"lead/level2"].value).to eq(0.5)
       expect(s.knobs.key?(:"lead/mix")).to eq(false)
       expect(k40_cells(s, :lead)).to include('filter/input/osc1.level' => 1.0, 'filter/input/osc2.level' => 1.0)
-      text = MB::Sound::GraphIO.dump(s.arrangement, name: 'k18')
-      s.close
-      old = text.sub(/^graph \d+,/, 'graph 36,')
-                .gsub(/^knob :"lead\/level[12]".*\n/, '')
-                .sub("\n\n", "\nknob :\"lead/mix\", (0.0..1.0).at(0.8), description: \"OSC1 0 .. OSC2 1\"\n\n")
-      expect(old).to include('knob :"lead/mix"')
-      k40_load(old) do |l|
-        expect(l.knobs[:"lead/level1"].value).to be_within(1e-12).of(0.2)
-        expect(l.knobs[:"lead/level2"].value).to be_within(1e-12).of(0.8)
-        expect(l.knobs.key?(:"lead/mix")).to eq(false)
-      end
     ensure
       s&.close
     end

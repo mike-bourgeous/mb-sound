@@ -171,26 +171,26 @@ RSpec.describe 'Buffer size invariance' do
     lp = ->(n) { n.filter(:lowpass, cutoff: 800, quality: 8) }
     {
       'a saw times an envelope into a resonant lowpass' => [27_200, -> {
-        n = MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8.notes
+        n = MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8.legato(1).notes
         lp.(n.hz.saw * n.amp_env(0.01, 0.1, 0.5, 0.05))
       }],
       'two envelopes (amp and filter) of one Notes' => [39_200, -> {
-        n = MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8.notes
+        n = MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8.legato(1).notes
         (n.hz.saw * n.amp_env(0.01, 0.1, 0.5, 0.3)).filter(:lowpass, cutoff: 200 + 2000 * n.filter_env(0.01, 0.05, 0.2, 0.02), quality: 8)
       }],
       # (no one-sample buffers here: the next case is this one with lowpass
       # filters added in the lanes, and runs them; each [1] run of these
       # costs about 5 s)
       'a Synth into a resonant lowpass' => [39_200, -> {
-        lp.(MB::Sound.seq(MB::Sound::C4, MB::Sound::E4, MB::Sound::G4).n8.synth(voices: 4) { |v| v.hz.saw * v.amp_env(0.01, 0.1, 0.5, 0.05) })
+        lp.(MB::Sound.seq(MB::Sound::C4, MB::Sound::E4, MB::Sound::G4).n8.legato(1).synth(voices: 4) { |v| v.hz.saw * v.amp_env(0.01, 0.1, 0.5, 0.05) })
       }, false],
       'a Synth with resonant filters in its lanes' => [44_800, -> {
-        lp.(MB::Sound.seq(MB::Sound::C3, MB::Sound::E4, MB::Sound::G4).n8.synth(voices: 4) { |v|
+        lp.(MB::Sound.seq(MB::Sound::C3, MB::Sound::E4, MB::Sound::G4).n8.legato(1).synth(voices: 4) { |v|
           (v.hz.saw * v.amp_env(0.01, 0.1, 0.5, 0.05)).filter(:lowpass, cutoff: 300, quality: 20)
         })
       }],
       'a Synth with a 1 s tail' => [75_200, -> {
-        lp.(MB::Sound::Synth.new(MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8, voices: 2, tail: 1) { |v| v.hz.saw * v.amp_env(0.01, 0.1, 0.5, 0.05) })
+        lp.(MB::Sound::Synth.new(MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8.legato(1), voices: 2, tail: 1) { |v| v.hz.saw * v.amp_env(0.01, 0.1, 0.5, 0.05) })
       }],
     }.each do |what, (length, make, one_sample)|
       it "ends #{what} on the same sample at any buffer size" do

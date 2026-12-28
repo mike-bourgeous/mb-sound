@@ -319,7 +319,7 @@ module MB
           raise ArgumentError, "Period must be positive (got #{period.inspect})" if period && period <= 0
 
           time = time.to_r
-          seq = @session.typed_seq if seq.nil? && owner == :user # (false: known to be nobody's)
+          seq = @session.typed_seq(block) if seq.nil? && owner == :user # (false: known to be nobody's)
           entry = @mutex.synchronize {
             @next_id += 1
             @entries[@next_id] = Entry.new(
@@ -729,7 +729,7 @@ module MB
               # then are late (see Changes#check_late)
               Session.with_context_fields(deadline: deadline && [@session, entry.description]) do
                 Session.with_context(session: @session, time: time, batch: batch, source: :schedule) do
-                  Session.with_context_fields(typed: entry.typed) { entry.block.call }
+                  Session.with_context_fields(typed: entry.typed, repeats: !entry.period.nil?) { entry.block.call }
                 end
               end
             end
@@ -754,7 +754,7 @@ module MB
             # The block's commands are one undo step (see Session#undo)
             GCQuiet.during do
               Session.with_context(session: @session, time: time, source: :schedule) do
-                Session.with_context_fields(typed: entry.typed) { @session.command(entry.description) { batch.each(&:call) } }
+                Session.with_context_fields(typed: entry.typed, repeats: !entry.period.nil?) { @session.command(entry.description) { batch.each(&:call) } }
               end
             end
           end

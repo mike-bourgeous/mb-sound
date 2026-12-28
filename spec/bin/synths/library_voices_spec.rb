@@ -82,13 +82,14 @@ RSpec.describe('bin/synths/library_voices.rb') do
     expect(now).to be < 0.7 * round2 # (a held A3: 848 Hz; round 2's 1 / n levels, rolloff 1: 1448)
   end
 
-  it 'restarts sync_lead\'s sweep on every note, legato or not (Bench round 2: "only one attack")' do
-    # (each note's start is brighter than its end: crossings of zero per second)
+  it 'restarts sync_lead\'s sweep on every note after a gap (Bench round 2: "only one attack"), and goes on through joined ones' do
+    # (a note's start is brighter than its end: crossings of zero per second)
     zc = ->(x) { (x[1..] * x[0...-1]).lt(0).count_true / (x.length / 48000.0) }
-    notes = [[69, 0, 0.26], [72, 0.25, 0.51], [76, 0.5, 0.76], [74, 0.75, 1.0]]
-    data = MB::Sound.with_seed(0) { render_patch(MB::Sound.library_voice(patch_notes(*notes), :sync_lead), 1.0)[0] }
-    notes.each do |_, on, _|
-      expect(zc.(seconds(data, on + 0.005, on + 0.03))).to be > 1.3 * zc.(seconds(data, on + 0.17, on + 0.24)), "note at #{on}"
+    { 0.24 => true, 0.26 => false }.each do |length, struck|
+      notes = [69, 72, 76, 74].each_with_index.map { |n, i| [n, i * 0.25, i * 0.25 + length] }
+      data = MB::Sound.with_seed(0) { render_patch(MB::Sound.library_voice(patch_notes(*notes), :sync_lead), 1.0)[0] }
+      falls = notes.map { |_, on, _| zc.(seconds(data, on + 0.005, on + 0.03)) > 1.3 * zc.(seconds(data, on + 0.17, on + 0.23)) }
+      expect(falls).to eq([true, struck, struck, struck]), "notes of #{length} s"
     end
   end
 

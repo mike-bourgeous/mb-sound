@@ -250,7 +250,8 @@ module MB
           p.keep = false
           ring.holds&.each(&:release_tail)
           ring.sources.each { |s| s.end_ring_out(time: start, replay: input.nil?) }
-          if p.fading_out || p.ramp
+          # (one an undo brings back in its fade-in goes on along it)
+          if p.fading_out || (p.ramp && (input.nil? || p.ramp.to < 1))
             p.ramp = Fades::Ramp.after(p.ramp, p.gain, 1.0, @landing_frame || @frame, fade_length(nil, output.sample_rate.to_f))
             p.fading_out = false
           end

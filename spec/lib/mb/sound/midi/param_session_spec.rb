@@ -222,7 +222,6 @@ RSpec.describe('MIDI parameters in a Session', :aggregate_failures) do
     end
 
     it 'take the parameter spellings, refuse others with the forms, and print and load them in documents' do
-      expect(MB::Sound::GraphIO.since?(MB::Sound::GraphIO::FORMAT, :midi_params)).to eq(true)
       k = session.knob(:a, 0.5, cc: { rpn: 0 })
       expect(k.cc.to_ruby).to eq('{ rpn: 0 }')
       expect(MB::Sound::MIDI::ParamNumber.of({ nrpn: [1, 23] })).to eq(MB::Sound::MIDI::ParamNumber.of({ nrpn: 151 }))

@@ -5,15 +5,13 @@ module MB
         # A graph document (`presets/x.mbg.rb`, or one of yours) as the
         # inside of a track's block or an fx: documents are Ruby already, so
         # its text prints as written, comments too, with the header's
-        # `param` lines as variables.  An older document's calls say what they
-        # meant then (`.legato` was `.legato(:touching)`), since the printed
-        # line has no format to say so.
+        # `param` lines as variables.
         module DocumentText
           module_function
 
           def parts(entry)
             path = Source.document_path(entry)
-            text = current(File.read(path))
+            text = File.read(path)
             result = Prism.parse(text)
             header, body = result.value.statements.body.partition { |s| s.is_a?(Prism::CallNode) && s.receiver.nil? && GraphIO::Document::HEADER.include?(s.name) }
             raise ArgumentError, "#{entry.head_path} has no graph to write out (#{path})" if body.empty?
@@ -36,25 +34,10 @@ module MB
             )
           end
 
-          # The document format that made each change that FileLoader.upgrade
-          # makes from a library format on ({ change => library format }).
-          CHANGES = { tween_one_shot: 2, voice_ends: 3, sf2_dc: 4, drive_after_filter: 7, spectral_shimmer: 8, touching_strikes: 9, even_reverbs: 10, echoes_keep_dry: 11 }.freeze
-
-          # Document text +text+ with what later formats changed written out.
-          def current(text)
-            format = text[/^\s*graph[\s(]\s*(\d+)/, 1]&.to_i or return text
-            _, first = CHANGES.find { |change, _| !GraphIO.since?(format, change) }
-            # (a newer one whose `graph` line says its reverbs are older ones)
-            old = text[/^(?:\s*graph\b.*,|) *reverbs: (\d+)$/, 1]&.to_i
-            version = first ? first - 1 : Library::FORMAT
-            FileLoader.upgrade(text, version, old_reverbs: version < CHANGES[:even_reverbs] || (!old.nil? && !GraphIO.since?(old, :even_reverbs)))
-          end
-
           # A library file's `instrument :x do |midi| ... end` or `chain :x
-          # do |sig| ... end`: the block's inside, as written (in the current
-          # format's words).
+          # do |sig| ... end`: the block's inside, as written.
           def statement(entry)
-            source = FileLoader.current_source(entry)
+            source = entry.source
             call = Prism.parse(source).value.statements.body.last
             block = call.block if call.is_a?(Prism::CallNode)
             raise ArgumentError, "#{entry.head_path} has no block to write out (#{entry.location})" unless block.is_a?(Prism::BlockNode) && block.body

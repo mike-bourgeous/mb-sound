@@ -164,7 +164,7 @@ module MB
               map.() { |e| e.with(start: place(e.start + d, length, loop)) }
             when :lengthen
               d = offset(value, name)
-              map.() { |e| e.with(length: MB::M.max(e.length + d, MIN_LENGTH)) }
+              map.() { |e| e.sized(MB::M.max(e.length + d, MIN_LENGTH)) }
             when :transpose
               raise ArgumentError, "transpose: takes semitones (an Integer; got #{value.inspect})" unless value.is_a?(Integer)
               map.() { |e| one(e, length, loop).transpose(value).events.first }
@@ -183,7 +183,15 @@ module MB
             when :slide
               flag!(name, value)
               starts = events.map(&:start)
-              map.() { |e| value ? e.with(slid: true, length: MB::M.max(e.length, slide_length(e, starts, length, loop))) : e.with(slid: nil) }
+              map.() { |e|
+                if value
+                  e.with(slid: true, length: MB::M.max(e.length, slide_length(e, starts, length, loop)), legato: nil, last: nil)
+                elsif e.slid
+                  e.with(slid: nil, length: e.length / Seq::SLIDE_LEGATO, legato: Clip::LEGATO)
+                else
+                  e
+                end
+              }
             when :flam
               flam = value == false || value.nil? ? nil : Clip.check_flam(value)
               map.() { |e| e.with(flam: flam) }
@@ -284,7 +292,9 @@ module MB
             start, len, value, *rest = row
             start = Clip.offset_of(start) if start.is_a?(Duration) || start.is_a?(MB::Sound::Length)
             len = Duration.whole_notes(len) if len.is_a?(Duration) || len.is_a?(MB::Sound::Length)
-            Event.from_row([start, len, value, *rest], velocity: Clip::DEFAULT_VELOCITY)
+            e = Event.from_row([start, len, value, *rest], velocity: Clip::DEFAULT_VELOCITY)
+            # (written, as a seq's: Clip#legato)
+            rest.last.is_a?(Hash) && (rest.last.key?(:legato) || rest.last[:slid]) ? e : e.with(legato: Clip::LEGATO)
           end
         end
 

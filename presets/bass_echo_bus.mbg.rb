@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 25,
+graph 54,
   name: "bass_echo_bus",
   kind: :effect,
   saved: "2026-12-13T03:23:56Z",

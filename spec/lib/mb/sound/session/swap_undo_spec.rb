@@ -2,7 +2,7 @@
 # whole: each knob's value, and beside it its kind (seconds or a tempo
 # length), range, and the numbers the code wrote.  acid and house_bass both
 # have an amp envelope decay at :"lead/env/decay", acid's in seconds,
-# house_bass's a tempo length; after acid, house_bass, `undo`, acid's 3.5 s
+# house_bass's a tempo length; after acid, house_bass, `undo`, acid's 0.671 s
 # was a tempo length, `turn :"lead/env/decay", 2.0` was refused, and `ruby
 # :lead` printed the bass's 0.1875 as acid's own.
 RSpec.describe('undo of an instrument swap', :aggregate_failures) do
@@ -76,9 +76,9 @@ RSpec.describe('undo of an instrument swap', :aggregate_failures) do
     s = session
     run(s, 'acid', 'bg :lead', 'turn :"lead/env/decay", 2.0', 'house_bass', 'undo')
     k = s.knob_named(:"lead/env/decay")
-    expect([k.latest_value, k.spec.param.type, k.cell.written, k.cell.defined]).to eq([2.0, :seconds, 3.5, 3.5])
+    expect([k.latest_value, k.spec.param.type, k.cell.written, k.cell.defined]).to eq([2.0, :seconds, 0.671, 0.671])
     run(s, 'undo')
-    expect([k.latest_value, k.edited?]).to eq([3.5, false])
+    expect([k.latest_value, k.edited?]).to eq([0.671, false])
   end
 
   # (the numbers a redefined block changed were turned after its undo step
@@ -167,7 +167,7 @@ RSpec.describe('undo of an instrument swap', :aggregate_failures) do
       run(s, 'acid', 'bg :lead')
       quick(s, 'ladder_lead', 'ladder_lead')
       heard = -> { s.heard_view { s.knob_named(:"lead/env/decay") }.value }
-      expect(heard.()).to eq(3.5)
+      expect(heard.()).to eq(0.671)
       130.times { s.process_buffer }
       expect(heard.()).to eq(0.4)
     end

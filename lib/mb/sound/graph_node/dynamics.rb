@@ -172,6 +172,39 @@ module MB
 
           private
 
+          # +n+ samples of Length::Source +s+ for a kernel, in samples: a knob
+          # or Constant that held one number for the whole buffer is that
+          # number, a time in samples snapped, as the number written in its
+          # place, and as plans read it (GraphNode::Held).
+          def time_signal(s, n)
+            held_time(s, fit(s.samples(n, @sample_rate) || 0, n), n)
+          end
+
+          # Time +data+ read from Length::Source +s+, or the number its node
+          # held for the whole buffer in samples (see #time_signal).
+          def held_time(s, data, n)
+            return data unless s.node? && data.is_a?(Numo::NArray) && data.length >= n && (h = Held.exact_value(s.node))
+
+            Length.snap(s.unit == :seconds ? h * @sample_rate : h.to_f)
+          end
+
+          # +v+ as a kernel signal of +n+ samples: numbers and nil pass, long
+          # buffers are cut, short ones padded with zeros.
+          def fit(v, n)
+            return v unless v.is_a?(Numo::NArray)
+            return nil if v.empty?
+            return v if v.length == n
+            return v[0...n] if v.length > n
+            out = v.class.zeros(n)
+            out[0...v.length] = v
+            out
+          end
+
+          # How many buffers a frame has.
+          def frame_channels
+            @inputs.length
+          end
+
           # The next frame (see #next_frame; GraphNode::Dynamics computes it
           # through its plan region while one plans it, see #plan_frame).
           def frame_for(count)
@@ -209,7 +242,7 @@ module MB
               data.map! { |d| d.nil? || d.empty? ? nil : (d.length > n ? d[0...n] : d) }
             end
 
-            outs = Framed.next_buffers(self, @inputs.length, n)
+            outs = Framed.next_buffers(self, frame_channels, n)
             process(outs, data, n)
             outs
           end
@@ -644,21 +677,10 @@ module MB
 
           times = (@times_list ||= [])
           times.clear
-          # (a knob or Constant that held one number for the whole buffer:
-          # that number, a time in samples snapped, as the number written in
-          # its place, and as plans read it; GraphNode::Held)
-          @times.each_value { |s| times << held_time(s, fit(s.samples(n, @sample_rate) || 0, n), n) }
+          @times.each_value { |s| times << time_signal(s, n) }
           @controls.each_value { |c| times << (c.respond_to?(:sample) ? held_control(c, hold_control(c, n), n) : c) }
           @params ||= kernel_params
           Kernels.compand(outs, data, sides, @transfer.table, @params, times, @state, @delay)
-        end
-
-        # Time +data+ read from Length::Source +s+, or the number its node
-        # held for the whole buffer in samples (see #process).
-        def held_time(s, data, n)
-          return data unless s.node? && data.is_a?(Numo::NArray) && data.length >= n && (h = Held.exact_value(s.node))
-
-          Length.snap(s.unit == :seconds ? h * @sample_rate : h.to_f)
         end
 
         # Control +data+ read from +c+, or the number +c+ held for the whole
@@ -694,18 +716,6 @@ module MB
           else
             raise ArgumentError, "#{name} must be a number or a graph node (got #{value.inspect})"
           end
-        end
-
-        # +v+ as a kernel signal of +n+ samples: numbers and nil pass, long
-        # buffers are cut, short ones padded with zeros.
-        def fit(v, n)
-          return v unless v.is_a?(Numo::NArray)
-          return nil if v.empty?
-          return v if v.length == n
-          return v[0...n] if v.length > n
-          out = v.class.zeros(n)
-          out[0...v.length] = v
-          out
         end
 
         public
@@ -875,3 +885,4 @@ require_relative 'dynamics/transfer'
 require_relative 'dynamics/limiter'
 require_relative 'dynamics/crossover'
 require_relative 'dynamics/transient_shaper'
+require_relative 'dynamics/envelope_follower'

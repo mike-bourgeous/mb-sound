@@ -181,6 +181,7 @@ module MB
         @copy_failed = {} # (BuildCopies: a copy's player name => the build revision its rebuild failed at)
         @copy_players = {} # (BuildCopies: player names a copy was noted for => true)
         @patch_checked = nil # (PatchCheck: patch => clips checked)
+        @slurs_said = {} # (SlurHint: the tracks that said it)
         @failed_tracks = {} # track name => why its last definition failed (see #track, #scene)
         @last_patch_error = nil # (PatchCheck#report_patch_error)
         @demo_document = nil
@@ -207,6 +208,12 @@ module MB
         @start_tracks = nil # (#start_tracks: a loaded set's `playing` line)
         @captures = nil # (Recording: name => clip)
         @capture_names = nil # (Recording#capture_into: names queued captures took)
+        @built = nil # (#start_track: track name => the graph built last)
+        @last_form = nil # (#build_form)
+        @design_previews = nil # (Recording: name => [clip, text])
+        @bind_refusal = nil # (LiteralBinding)
+        @probe = nil # (PatchCheck)
+        @insert_spec_cache = @player_documents = @written_values = @preset_values = nil # (TrackKnobs)
       end
 
       # Calls +block+ with each Form #play_form is about to start, before
@@ -499,7 +506,7 @@ module MB
         own = @session.knobs.keys.select { |kn|
           next false unless kn.is_a?(Symbol) && Session::Name.under?(kn, name)
           nm = Session::Name[kn]
-          !(nm.owner == name && (nm.level? || nm.auto? || nm.key? || nm.pan?))
+          !(nm.owner == name && nm.strip?)
         }
         return [[], []] if own.empty?
         read = knobs_used_outside(name)
@@ -638,8 +645,6 @@ module MB
           return MB::Sound.live_error(ArgumentError.new("track #{name.inspect} wasn't changed: #{voice.to_ruby} matches several ports (listed above); give one of the names shown")) if voice.lookup == :ambiguous
           warn "track #{name.inspect} plays nothing: #{voice.to_ruby} #{voice.lookup == :not_found ? 'found no port (above)' : "didn't open its port (above)"}; give the track line again once the port is there (midi_ports :out lists them)" unless NoDevices.unsaid?
         end
-        # (an older set's or take's line: the tuning the sound had then)
-        entry = Library::Former.entry(entry) if entry
         patch = InstrumentPatch.patch(entry) if entry
         # (a sampler instrument plays the track's clips: InstrumentPatch.voice?)
         patch = InstrumentPatch.voice_patch(voice) if voice
@@ -682,11 +687,6 @@ module MB
         # (else the sound changes in place: its routes and numbers before, for
         # undo; #sound_change)
         state = was_sound.sound_state if was_sound && !sound
-        # (its lp4s' drive sits where this code was written for; undone with
-        # the sound)
-        drive_was = if sound then sound.drive_mode = Filter::FourPole.given_drive_mode
-                    elsif patch || entry then take_drive_mode(name, had)
-                    end
         # (the document loading now: its lines for the knobs there already)
         @session.land_lines(name) if TrackKnobs.loading? && !sound
         # (not playing, its knobs turn at once, in the line's command below, so
@@ -742,12 +742,12 @@ module MB
             }
           }
         rescue PatchCheck::PatchError => e
-          forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
+          forget_failed_build(name, knobs_before, had, aside: sound)
           note_failed_track(name, e)
           raise
         end
         unless ok
-          forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
+          forget_failed_build(name, knobs_before, had, aside: sound)
           return note_failed_track(name, @last_patch_error)
         end
         @mutex.synchronize { @failed_tracks.delete(name) }
@@ -760,10 +760,11 @@ module MB
         # (its own names only: a knob another thread made meanwhile, a learn
         # or the next scene's, isn't the swap's)
         fresh = had&.patch? && patch ? (@session.knobs.keys - knobs_before).select { |kn| kn.is_a?(Symbol) && Session::Name.under?(kn.name, name) } : []
+        seen = checked_build&.graph || @checked_graph
         @checked_graph = nil
         begin
           unless @session.names.claim(name, :track)
-            forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
+            forget_failed_build(name, knobs_before, had, aside: sound)
             return nil
           end
           if trigger || @session.trigger_track?(name)
@@ -778,7 +779,7 @@ module MB
         rescue StandardError
           # (refused after its build, `to:` a bus that isn't there: nothing changes)
           @session.take_back_trigger(name, routed) if routed
-          forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
+          forget_failed_build(name, knobs_before, had, aside: sound)
           raise
         end
 
@@ -855,6 +856,7 @@ module MB
         ready(tr)
         # (its `bg` takes the build the check made)
         keep_build(name, for_play) if for_play && !@session.playing_after_queue?(name)
+        slur_hint(name, tr.clip, seen) if tr.patch?
         name
       ensure
         @session.stop_ahead(specs) if specs
@@ -1478,40 +1480,18 @@ module MB
       # M1b, bug 6: `knobs :x` listed the init voice's panel after "nothing
       # was changed"): the knobs named under +name+ that weren't there
       # before (+knobs_before+, names), and the track's container when the
-      # track didn't exist (+had+ nil); the one it had gets back
-      # +drive_was+ (#take_drive_mode).  A new sound (+aside+) leaves with its
+      # track didn't exist (+had+ nil).  A new sound (+aside+) leaves with its
       # own knobs: nobody else has seen it.
-      def forget_failed_build(name, knobs_before, had, drive_was = nil, aside: nil)
+      def forget_failed_build(name, knobs_before, had, aside: nil)
         fresh = @session.knobs.keys.select { |n| Session::Name.under?(n, name) } - knobs_before
         @session.forget_knobs(fresh) unless fresh.empty?
         return if aside
         # (a build refused once it was over, its insert's or its width's
         # error, has changed the container already)
         return @session.forget_container(name) if had.nil?
-        c = @session.container?(name) or return
-        c.abandon_build
-        c.drive_mode, c.reverb_makeup, c.echo_dry = drive_was if drive_was
+        @session.container?(name)&.abandon_build
       end
       private :forget_failed_build
-
-      # Gives track +name+'s container the drive mode its new patch's
-      # filters have without a `drive_mode:` (Session::Container#drive_mode:
-      # :input while a set from before format 46 loads, else nil), which its
-      # later builds keep, and likewise its reverbs' level and the dry level
-      # of its echoes (Session::Container#reverb_makeup, #echo_dry); returns
-      # the ones it had (+had+: the track before, or nil).
-      def take_drive_mode(name, had)
-        mode = Filter::FourPole.given_drive_mode
-        return nil if had.nil? && mode.nil?
-        c = @session.container_track(name)
-        was = [c.drive_mode, c.reverb_makeup, c.echo_dry]
-        return was if c.same_sound? # (a save playing what it saved)
-        c.drive_mode = mode
-        c.reverb_makeup = @session.reverb_makeup == false ? false : nil
-        c.echo_dry = @session.echo_dry
-        was
-      end
-      private :take_drive_mode
 
       def note_failed_track(name, error)
         return nil if error.nil?
@@ -1620,22 +1600,24 @@ module MB
         @session.command("bg #{name.inspect}") {
           before = undo_state
           time = start_time ? start_time.to_r : resolve(tr.q || @quant, tr, point)
-          result = if rings_out?(name) && (value == :on || value == true || tr.clocked_clip(value).equal?(tr.clocked_clip(tr.clip)))
-                     # (its one-shot again, over what still rings of it)
-                     start_track(tr, tr.clocked_clip(tr.clip), time, fade.nil? ? tr.fade : fade, spill: :release)
-                   else
-                     set_track(tr, value, time, fade: fade)
-                   end
-          @session.note_undo_extra(self, before, undo_state)
+          result = set_track(tr, value, time, fade: fade)
+          @session.note_undo_extra(self, before, undo_state) if result # (nothing changed: no step)
         }
         result && @session.journal[result.seq]
       end
 
       # True if track +name+ is over but for its echo or release: it plays a
-      # one-shot that has ended, and no keys.
-      def rings_out?(name)
+      # one-shot that has ended, and no keys.  A launch of its clip at +time+
+      # plays it again (`bg`, a scene, a flow's section), over what still rings
+      # of it, unless a launch that waits plays there.  It has ended where the
+      # launch is asked for (Session#now: a flow's section asks for its start,
+      # a line typed while the notes play changes nothing).  Never where a jump
+      # lands: what rings goes along and may play its clip again by itself
+      # (Session#jump_unread?).
+      def rings_out?(name, time)
         tr = tracks[name]
-        !tr.nil? && tr.patch? && !tr.clip.nil? && clip_playing?(name) && !@session.keys_on?(name) && !@session.last_queued(name)&.starts && @session.clips_over_by?(name, @session.now)
+        !tr.nil? && tr.patch? && !tr.clip.nil? && clip_playing?(name) && !@session.keys_on?(name) && !@session.jump_unread?(name) &&
+          @session.clips_over_by?(name, @session.now) && @session.clips_over_by?(name, time)
       end
 
       # True if track +tr+, one without a patch, plays clips: what plays as it
@@ -2587,16 +2569,16 @@ module MB
           last_change(tr.name)
 
         when :on, true
-          return wake(tr, tr.clocked_clip(tr.clip), musical, fade) if tr.clip && resting?(tr.name)
-          return nil if playing
+          return wake(tr, tr.clocked_clip(tr.clip), musical, fade) if tr.clip && resting?(tr.name, @session.now)
+          return play_again(tr, musical, fade) if playing
           start_track(tr, tr.clocked_clip(tr.clip), musical, fade)
 
         else
           check_clip(tr, value)
           value = tr.clocked_clip(value)
-          return wake(tr, value, musical, fade) if resting?(tr.name)
+          return wake(tr, value, musical, fade) if resting?(tr.name, @session.now)
           if playing && tr.clip.equal?(value)
-            nil
+            play_again(tr, musical, fade)
           elsif playing && tr.patch? && (tr.clip.nil? || new_rows?(tr.clip, value) || !swappable?(tr, value))
             start_track(tr, value, musical, fade)
           elsif playing && tr.patch?
@@ -2617,6 +2599,16 @@ module MB
             start_track(tr, value, musical, fade)
           end
         end
+      end
+
+      # Launches track +tr+'s clip, which it plays, at +musical+: a loop, or a
+      # one-shot that still plays, goes on as it is (nil); a one-shot that is over
+      # plays again, and its echo or release rings on under it (#rings_out?; not
+      # asked for the launch's #early time: a first pass that nothing could lead
+      # ends on the bar).
+      def play_again(tr, musical, fade)
+        return nil if changed_nothing? || !rings_out?(tr.name, musical)
+        start_track(tr, tr.clocked_clip(tr.clip), musical, fade, spill: :release)
       end
 
       # +time+ for a change to track +tr+: #ahead earlier (see #track).

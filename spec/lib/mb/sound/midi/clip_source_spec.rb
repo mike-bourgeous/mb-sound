@@ -48,7 +48,7 @@ RSpec.describe(MB::Sound::MIDI::ClipSource) do
   end
 
   it 'follows tempo changes like ClipNode did' do
-    clip = MB::Sound.seq(MB::Sound::C4, MB::Sound::E4.n16, MB::Sound::G4).n8.loop
+    clip = MB::Sound.seq(MB::Sound::C4, MB::Sound::E4.n16, MB::Sound::G4).n8.legato(1).loop
     tempo = ->(b) { transport.bpm = { 20 => 97, 50 => 143.5, 90 => 61 }.fetch(b, transport.bpm) }
     ref = ClipNodeReference[:source_tempo]
     st, sg = render(clip, buffer: 800, buffers: 150, tempo: tempo)
@@ -57,7 +57,7 @@ RSpec.describe(MB::Sound::MIDI::ClipSource) do
   end
 
   it 'plays a non-looping clip to its end' do
-    clip = MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8
+    clip = MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8.legato(1)
     _, sg = render(clip, buffer: 800, buffers: 30)
     expect(sg.to_a).to eq(ClipNodeReference[:source_end_gate])
 
@@ -72,14 +72,14 @@ RSpec.describe(MB::Sound::MIDI::ClipSource) do
   end
 
   it 'never ends a looping clip' do
-    src = MB::Sound::MIDI::ClipSource.new(MB::Sound::C4.n8.loop, transport: transport)
+    src = MB::Sound::MIDI::ClipSource.new(MB::Sound::C4.n8.legato(1).loop, transport: transport)
     src.read(0, 100)
     expect(src.ended?).to eq(false)
     expect(src.music_end).to eq(nil)
   end
 
   it 'makes note events with the clip values, velocities, and channel' do
-    clip = MB::Sound.seq(MB::Sound::C4, MB::Sound::A4.n4, 440.hz).n8.vel(0.3)
+    clip = MB::Sound.seq(MB::Sound::C4, MB::Sound::A4.n4, 440.hz).n8.legato(1).vel(0.3)
     src = MB::Sound::MIDI::ClipSource.new(clip, channel: 5, transport: transport)
     events = src.read(0, 2)
     expect(events.map(&:type)).to eq([:note_on, :note_off, :note_on, :note_off, :note_on, :note_off])
@@ -92,13 +92,13 @@ RSpec.describe(MB::Sound::MIDI::ClipSource) do
   end
 
   it 'sorts note-offs before note-ons at the same time' do
-    src = MB::Sound::MIDI::ClipSource.new(MB::Sound::C4.n8.loop, transport: transport)
+    src = MB::Sound::MIDI::ClipSource.new(MB::Sound::C4.n8.legato(1).loop, transport: transport)
     expect(src.read(0, 1/2r).map(&:type)).to eq([:note_on, :note_off, :note_on])
   end
 
   describe 'timeline' do
     it 'plays looping clips in phase with the timeline' do
-      src = MB::Sound::MIDI::ClipSource.new(MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8.loop, transport: transport)
+      src = MB::Sound::MIDI::ClipSource.new(MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8.legato(1).loop, transport: transport)
       src.start_at(1/8r, origin: 0)
       events = src.read(0, 1/4r)
       # The C4 that would end at 0 never started, so its note-off is left out
@@ -106,7 +106,7 @@ RSpec.describe(MB::Sound::MIDI::ClipSource) do
     end
 
     it 'plays non-looping clips from their start at the launch point' do
-      src = MB::Sound::MIDI::ClipSource.new(MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8, transport: transport)
+      src = MB::Sound::MIDI::ClipSource.new(MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8.legato(1), transport: transport)
       src.read(0, 1)
       gen = src.generation
       src.start_at(3, origin: 3)
@@ -165,7 +165,7 @@ RSpec.describe(MB::Sound::MIDI::ClipSource) do
   end
 
   describe 'launch-aligned loops' do
-    let(:clip) { MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8 }
+    let(:clip) { MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8.legato(1) }
     let(:launch_loop) { clip.loop(align: :launch) }
 
     def notes(src, from, to)
@@ -203,7 +203,7 @@ RSpec.describe(MB::Sound::MIDI::ClipSource) do
     end
 
     it 'start at their beginning on a swap, keeping that anchor through seeks until a new launch' do
-      src = MB::Sound::MIDI::ClipSource.new(MB::Sound::D4.n4.loop, transport: transport)
+      src = MB::Sound::MIDI::ClipSource.new(MB::Sound::D4.n4.legato(1).loop, transport: transport)
       src.start_at(0)
       src.swap_clip(launch_loop, time: 3/8r)
       # The swap at 3/8 whole note (0.75 s) starts the C4
@@ -221,7 +221,7 @@ RSpec.describe(MB::Sound::MIDI::ClipSource) do
   end
 
   describe '#seek and #restart' do
-    let(:src) { MB::Sound::MIDI::ClipSource.new(MB::Sound.seq(MB::Sound::C4, MB::Sound::E4, MB::Sound::G4).n8, transport: transport) }
+    let(:src) { MB::Sound::MIDI::ClipSource.new(MB::Sound.seq(MB::Sound::C4, MB::Sound::E4, MB::Sound::G4).n8.legato(1), transport: transport) }
 
     it 'restarts the clip at the current stream time' do
       a = src.read(0, 1)
@@ -241,8 +241,8 @@ RSpec.describe(MB::Sound::MIDI::ClipSource) do
 
   describe '#swap_clip' do
     it 'switches clips at an exact timeline position' do
-      src = MB::Sound::MIDI::ClipSource.new(MB::Sound::C4.n8.loop, transport: transport)
-      src.swap_clip(MB::Sound::E4.n16.loop, time: 1/4r)
+      src = MB::Sound::MIDI::ClipSource.new(MB::Sound::C4.n8.legato(1).loop, transport: transport)
+      src.swap_clip(MB::Sound::E4.n16.legato(1).loop, time: 1/4r)
       expect(src.pending_clip.events.first.value).to eq(64)
       events = src.read(0, 3/4r) # 0.75 s = 3/8 whole notes
       expect(events.map { |e| [e.time, e.type, e.note] }).to eq([
@@ -256,9 +256,9 @@ RSpec.describe(MB::Sound::MIDI::ClipSource) do
     end
 
     it 'switches at the next read without a time' do
-      src = MB::Sound::MIDI::ClipSource.new(MB::Sound::C4.n8, transport: transport)
+      src = MB::Sound::MIDI::ClipSource.new(MB::Sound::C4.n8.legato(1), transport: transport)
       src.read(0, 1/10r)
-      src.swap_clip(MB::Sound::E4.n8)
+      src.swap_clip(MB::Sound::E4.n8.legato(1))
       expect(src.read(1/10r, 1).map { |e| [e.time, e.type, e.note] }).to eq([[1/10r, :note_off, 60], [1/10r, :note_on, 64], [7/20r, :note_off, 64]])
     end
   end
@@ -321,7 +321,7 @@ RSpec.describe(MB::Sound::MIDI::ClipSource) do
     end
 
     it 'chases at a clip swap' do
-      src = MB::Sound::MIDI::ClipSource.new(MB::Sound::C4.n8.loop, transport: transport)
+      src = MB::Sound::MIDI::ClipSource.new(MB::Sound::C4.n8.legato(1).loop, transport: transport)
       src.swap_clip(clip, time: 3/8r)
       src.read(0, 1)
       expect(src.chase.time).to eq(3/4r)

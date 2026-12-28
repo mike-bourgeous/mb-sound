@@ -35,7 +35,7 @@ RSpec.describe('Tone null-test reference') do
     # resets), and a reset on a jump in value starts from its left side
     'clip_key_sync_variants' => 'phase jumps: ideal step area; 2026-10-08: first sample as if the tone had always run',
     'clip_synth' => 'phase jumps: ideal step area',
-    'clip_tone' => 'phase jumps: ideal step area',
+    'clip_tone' => 'phase jumps: ideal step area; 2026-12-27 (legato-1): a plain note sounds 0.99 of its length, and its wave runs on where the last still sounds',
     'reset' => 'phase jumps: ideal step area',
     'reset_edges' => 'phase jumps: ideal step area; 2026-10-08: first sample as if the tone had always run',
     'reset_fm_pm' => 'phase jumps: ideal step area; 2026-10-10: PM in cycles (last bits, residual below -130 dB)',

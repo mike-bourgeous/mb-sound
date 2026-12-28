@@ -259,11 +259,11 @@ module MB
           name = name_or_sound
           tr = s.arrangement.tracks[name]
           return MB::Sound.live_error(ArgumentError.new("bg #{name.inspect}: the track has no clip yet; give it one (`bg #{name.inspect}, clip`)")) if tr.patch? && tr.clip.nil?
-          if s.arrangement.clip_playing?(name) && !s.arrangement.rings_out?(name)
-            $stdout.puts "bg #{name.inspect}: #{name.inspect} is already playing (`bg #{name.inspect}, clip` changes its clip)" if MB::Sound.live?
-            return nil
+          entry = s.arrangement.play(name, :on, at: point.given? ? point : nil, fade: fade)
+          if entry.nil? && MB::Sound.live? && s.arrangement.clip_playing?(name)
+            $stdout.puts "bg #{name.inspect}: #{name.inspect} is already playing (`bg #{name.inspect}, clip` changes its clip)"
           end
-          return s.arrangement.play(name, :on, at: point.given? ? point : nil, fade: fade)
+          return entry
         end
         if sound.nil? && name_or_sound.is_a?(Symbol) && Session.left_behind.include?(name_or_sound) && !Session.current.arrangement.tracks[name_or_sound]
           # (ux-friction-9: the maintainer's `bg :drums` after `latency :low`

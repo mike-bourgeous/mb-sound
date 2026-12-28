@@ -142,7 +142,7 @@ module SettingEnds
   end
 
   # +code+ with +to+ given by keyword to the call that made the node at
-  # +path+ (`v.env(..., retrigger: :zero)`, which prints as a line of its
+  # +path+ (`v.env(..., retrigger: 1)`, which prints as a line of its
   # own), or nil.
   def self.by_keyword(code, path, to)
     rules = {}

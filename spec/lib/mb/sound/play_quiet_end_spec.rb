@@ -92,7 +92,7 @@ RSpec.describe('Where a play ends', :aggregate_failures) do
     last, = expect_whole { MB::Sound.synth(MB::Sound.seq(MB::Sound::A2.n8, MB::Sound::R.n1, MB::Sound::R.n1, MB::Sound::R.n1, MB::Sound::A2.n8)) { |v| v.hz.saw * v.amp_env(0.001, 0.1, 0, 0.01) } }
     expect(last).to be > 6
     last, = expect_whole { MB::Sound.synth(MB::Sound.seq(MB::Sound::A2.n1)) { |v| v.hz.triangle.at(-75.db) * v.amp_env(1.5, 0.1, 1, 0.5) } }
-    expect(last).to be > 2
+    expect(last).to be > 1.98 # (a whole note sounds for 0.99 of its 2 s)
   end
 
   it 'ends a drum head struck by a clip, with no synth, which rang on for ever' do

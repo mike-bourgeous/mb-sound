@@ -284,6 +284,8 @@ module MB
         @nodes = {}
         @control_nodes = nil # (see #own_controls)
         @envelopes = []
+        @volume_envelopes = @volume_count = nil # (see #volume_envelopes)
+        @part_retrigger = @part_legato = nil
         @voice_ends = nil # [[envelope, nodes], ...] (see #end_voice_with)
         @ending = nil # the nodes of @voice_ends by identity
         @quiet_check = nil
@@ -354,31 +356,31 @@ module MB
       # (0..1; a Notes::Trigger).  Inputs that take triggers (Tone#reset,
       # Envelope +:trigger+, #smooth +reset:+) react to its rising edges.
       #
-      # +legato: true+ leaves out legato note-ons (a Notes::LegatoTrigger;
-      # :touching also those that touch the last note, see MIDI::Touching):
-      # notes that start while another is held, or that a mono Synth lane
-      # gets marked legato, so slides and overlapping notes glide on
-      # without a new strike (the notes `v.hz.glide(t, legato: true)`
-      # glides; e.g. a pinged resonator voice, as the melodic 808 is).
+      # +legato: true+ leaves out legato note-ons (a Notes::LegatoTrigger):
+      # notes that overlap or touch the last (MIDI::Touching), so they glide
+      # on without a new strike (the notes `v.hz.glide(t)` glides; e.g. a
+      # pinged resonator voice, as the melodic 808 is).
       #
-      #     v.trigger(legato: true).ping(v.hz.glide(0.08, legato: true).freq, decay: 2)
+      # With nil the voice says it (Synth's +legato:+), else it is true, as an
+      # envelope's is.
+      #
+      #     v.trigger(legato: true).ping(v.hz.glide(0.08).freq, decay: 2)
       def trigger(legato: false)
-        legato = MIDI::Touching.legato(legato)
-        return memo([:legato_trigger, legato]) { LegatoTrigger.new(note_stream, legato: legato, notes: self, sample_rate: @sample_rate) } if legato
+        raise ArgumentError, "Trigger legato: is true (legato notes give none), false, or nil (as the voice says) (got #{legato.inspect})" unless [true, false, nil].include?(legato)
+        legato = @part_legato != false if legato.nil?
+        return memo(:legato_trigger) { LegatoTrigger.new(note_stream, notes: self, sample_rate: @sample_rate) } if legato
 
         memo(:trigger) { Trigger.new(note_stream, notes: self, sample_rate: @sample_rate) }
       end
 
-      # The key sync trigger (a Notes::KeyTrigger): #trigger without the
-      # note-ons that re-strike a voice whose energy is being added to, so
-      # oscillators keep their phase when a ringing note is struck again.
-      # A note-on is left out when an envelope made through this instance
-      # with +retrigger: :add+ (Envelope's; e.g. Synth's +retrigger: :add+,
-      # :ring, :string) is sounding (not idle) when it arrives (see
-      # #adding_at?); with only :restart envelopes (the default), or none,
-      # it is the same as #trigger.  A mono voice re-struck while its note
-      # is held or still ringing counts too, as does a Synth lane re-struck
-      # while ringing.
+      # The key sync trigger (a Notes::KeyTrigger, which has the rules):
+      # where a wave starts over.  In a mono voice that is at a note that
+      # comes to silence; a wave whose volume goes on runs on.  With
+      # +retrigger: true+ also at a note struck while the last still sounds,
+      # at once, click and all.  In a voice of a
+      # polyphonic Synth it is at every note, but those that add energy to a
+      # voice that still rings (Envelope +retrigger: :add+; e.g. Synth's
+      # +retrigger: :add+, :ring, :string).
       #
       # Oscillators from #hz key-sync to this (see NotePitch), and so should
       # tones that sync to notes by hand; #trigger keeps every note-on, for
@@ -386,8 +388,37 @@ module MB
       #
       #     (v.freq * ratio).tone.reset(v.key_trigger)    # key sync, like v.hz
       #     110.hz.square.reset(v.trigger)                # restarts at every note-on
-      def key_trigger
-        memo(:key_trigger) { KeyTrigger.new(note_stream, notes: self, sample_rate: @sample_rate) }
+      def key_trigger(retrigger: false, legato: true)
+        memo([:key_trigger, !!retrigger, !!legato]) { KeyTrigger.new(note_stream, notes: self, retrigger: retrigger, legato: legato, sample_rate: @sample_rate) }
+      end
+
+      # A KeyTrigger for one tone of a mono voice, whose settings are its own;
+      # in a polyphonic Synth's voice, where every wave starts at every note,
+      # the one they share.
+      def own_key_trigger(**settings)
+        return key_trigger unless mono_voice?
+        KeyTrigger.new(note_stream, notes: self, sample_rate: @sample_rate, **settings)
+      end
+
+      # True unless this is a voice of a polyphonic Synth: one voice plays all
+      # notes, so they meet.
+      def mono_voice?
+        s = note_stream
+        !(s.respond_to?(:allocator) && !s.allocator.mono?)
+      end
+
+      # What the parts of this voice do that don't say themselves (Synth's
+      # +retrigger:+ as a number, and +legato:+; nil: each by its kind).
+      attr_accessor :part_retrigger, :part_legato
+
+      # The envelopes that say when the voice is silent: those #amp_env made,
+      # else every one but those that only bend a pitch or a cutoff
+      # (#filter_env, #hold_last).
+      def volume_envelopes
+        return @volume_envelopes if @volume_envelopes && @volume_count == @envelopes.length
+        amps = @envelopes.select { |e| e.respond_to?(:amp?) && e.amp? }
+        @volume_count = @envelopes.length
+        @volume_envelopes = (amps.empty? ? @envelopes.reject { |e| e.is_a?(NoteEnvelope) && e.bends? } : amps).grep(NoteEnvelope).select(&:strikes?)
       end
       alias key_sync_trigger key_trigger
 
@@ -705,7 +736,9 @@ module MB
       def env(attack = nil, decay = nil, sustain = nil, release = nil, **options)
         note_envelope(:env, attack, decay, sustain, release, **options)
       end
-      alias envelope env
+
+      # Says that it's #env (see EnvelopeMethods#envelope).
+      def envelope(*, **) = EnvelopeMethods.not_env('v.')
 
       # An amplitude envelope (see #env and EnvelopeMethods#amp_env).
       def amp_env(attack = nil, decay = nil, sustain = nil, release = nil, **options)
@@ -735,7 +768,7 @@ module MB
       # pseudo-reverb tail), +:cycle+ (CYC: run every stage, ignoring the
       # key-up), +:loop+ (an extension: repeat from a segment while held),
       # +:restart+ (true: every note starts from 0, the SQ-80's ENV
-      # restart mode; Envelope retrigger: :zero),
+      # restart mode; Envelope retrigger: 1),
       # and +:curve+.  See MB::Sound::SQ80.env_options.  Other options are
       # Envelope's (e.g. +:retrigger+, +:octaves+).  Multiply by a depth or
       # move a value with #around for bipolar modulation.
@@ -830,8 +863,13 @@ module MB
       # else 0, held per note (a Notes::Accent).  Accents come from note
       # marks (`!A1`, Seq#acid) or played velocity.
       #
+      # With +struck: true+ it is the accent of the note struck last, which a
+      # joined note (see #trigger) leaves as it is: for what belongs to a
+      # strike, as how fast its envelope falls.
+      #
       #     amp = v.amp_env * (0.6 + 0.4 * v.accent)
-      def accent(threshold = ACCENT_THRESHOLD)
+      def accent(threshold = ACCENT_THRESHOLD, struck: false)
+        return memo([:struck_accent, threshold.to_f]) { StruckAccent.new(accent(threshold), trigger(legato: true), sample_rate: @sample_rate) } if struck
         memo([:accent, threshold.to_f]) { Accent.new(note_stream, threshold: threshold, notes: self, sample_rate: @sample_rate) }
       end
 
@@ -877,10 +915,11 @@ module MB
 
       # The TB-303's filter envelope (MEG): an instant attack and a decay
       # to 0 over +decay+ seconds (a number, Length, or node), or
-      # +accent_decay+ (the shortest) on accented notes (#accent with
-      # +threshold+).  Velocity doesn't scale it (use #accent or
-      # #accent_sweep).  Legato (slid notes don't restart it).  The fall
-      # is exponential (+curve:+ ACID_ENV_CURVE, 30; takes Envelope
+      # +accent_decay+ (the shortest) where an accented note (#accent with
+      # +threshold+) strikes it.  Velocity doesn't scale it (use #accent or
+      # #accent_sweep).  Slid and joined notes don't restart it
+      # (Envelope#legato), nor do they change how fast it falls.  The fall is
+      # exponential (+curve:+ ACID_ENV_CURVE, 30; takes Envelope
       # curves), with times ACID_ENV_TIME_SCALE (2.6) times a linear
       # fall's that passes half-way at the same moment: defaults 1.56 s
       # and 0.52 s (0.6 and 0.2 linear; the 303's DECAY knob spans 0.2 to
@@ -893,12 +932,14 @@ module MB
       def acid_env(decay: ACID_ENV_DECAY, accent_decay: ACID_ENV_ACCENT_DECAY, attack: 0.003, release: 0.02, threshold: ACCENT_THRESHOLD, curve: ACID_ENV_CURVE, gm: false)
         decay = Length.seconds(decay) unless decay.respond_to?(:sample)
         accent_decay = Length.seconds(accent_decay)
+        # (a joined accent doesn't cut the fall under way to a third)
+        struck = accent(threshold, struck: true)
         time = if decay.respond_to?(:sample)
-                 decay + accent(threshold) * (decay * -1 + accent_decay)
+                 decay + struck * (decay * -1 + accent_decay)
                else
-                 accent(threshold) * (accent_decay - decay) + decay
+                 struck * (accent_decay - decay) + decay
                end
-        env(attack, time, 0.0, release, sensitivity: 1.0..1.0, curve: curve, gm: gm).legato
+        env(attack, time, 0.0, release, sensitivity: 1.0..1.0, curve: curve, gm: gm)
       end
 
       # Vibrato in semitones (a node, for pitch offsets; see
@@ -950,8 +991,12 @@ module MB
       #            each note-on (Notes::FadeIn), from +:from+ (a fraction
       #            of the depth, default 0) to the full depth; the SQ-80's
       #            L1 -> L2 depth ramp.
+      # +:retrigger+, +:legato+ - whether it restarts at a struck note that
+      #                           comes while the last still sounds (true), and
+      #                           runs on through a legato one (true), in a mono
+      #                           voice (as KeyedTone's).
       # +:sync+ - :key (default for Hz rates: restart at phase 0 at each
-      #           note-on, the SQ-80's RESET), :free (never restart; tempo
+      #           struck note, the SQ-80's RESET), :free (never restart; tempo
       #           LFOs stay locked to the timeline, the default for
       #           Durations), or :random (a random phase at each note-on).
       # +:wheel+ - Mod wheel depth added to the depth (wheel × this; e.g.
@@ -980,7 +1025,7 @@ module MB
       #     cutoff = v.cutoff(400) * (2 ** v.lfo(1.n8, shape: :square, depth: 1))
       #     v.lfo(v.poly_pressure.around(1, 3.oct), shape: :noise)   # pressure speeds it up
       #     v.lfo(1.n4, skew: 0.9, phase: 0.55, unipolar: true)   # low on each beat, rising, falling just before the next
-      def lfo(rate = 5.0, shape: :triangle, depth: 1.0, delay: 0, from: 0, sync: nil, wheel: nil, pressure: nil, unipolar: false, human: nil, seed: nil, skew: nil, phase: nil)
+      def lfo(rate = 5.0, shape: :triangle, depth: 1.0, delay: 0, from: 0, sync: nil, wheel: nil, pressure: nil, unipolar: false, human: nil, seed: nil, skew: nil, phase: nil, retrigger: nil, legato: nil)
         wave = LFO_SHAPES.fetch(shape) { raise ArgumentError, "Unknown LFO shape #{shape.inspect} (#{LFO_SHAPES.keys.join(', ')})" }
         skew = nil if skew == 0.5
         if skew
@@ -997,7 +1042,10 @@ module MB
         depth = Interval.semitones(depth).to_f if depth.is_a?(Interval)
         rate = lfo_human(rate, human, seed) if human && human != 0
 
-        tone = tempo ? rate.lfo : MB::Sound::Tone.new(frequency: rate, sample_rate: @sample_rate).lfo
+        tone = tempo ? rate.lfo : KeyedLfo.new(frequency: rate, sample_rate: @sample_rate).lfo
+        # (a voice of its own for each note: it starts at every one, also where
+        # the wave runs on, #key_trigger)
+        restart = -> { !mono_voice? ? trigger : own_key_trigger(retrigger: retrigger.nil? ? true : retrigger, legato: legato, wave: false) }
         tone = case wave
                when :sine then tone
                when :noise then tone.asquare
@@ -1006,8 +1054,8 @@ module MB
                end
         tone.with_phase(phase) if phase
         case sync
-        when :key then phase ? tone.reset(trigger, to: phase) : tone.reset(trigger)
-        when :random then tone.reset(trigger, to: :random).tap { |t| t.seed = seed if seed }
+        when :key then phase ? tone.reset(restart.call, to: phase) : tone.reset(restart.call)
+        when :random then tone.reset(restart.call, to: :random).tap { |t| t.seed = seed if seed }
         end
 
         src = if wave == :noise
@@ -1021,7 +1069,7 @@ module MB
         depth = lfo_depth(depth, wheel, pressure)
         parts = [src, depth]
         unless delay == 0
-          fade = FadeIn.new(note_stream, delay: delay, notes: self, sample_rate: @sample_rate)
+          fade = FadeIn.new(note_stream, delay: delay, notes: self, sample_rate: @sample_rate, legato: legato)
           fade = fade * (1.0 - from) + from unless from == 0
           parts << fade
         end
@@ -1404,9 +1452,8 @@ module MB
         # shared nodes: a sleeping Synth sub-lane then only reads their
         # branches instead of advancing inputs of its own)
         inputs = !gate ? { trigger: trigger, velocity: velocity, choke: choke } : mask ? { gate: self.gate, trigger: trigger, velocity: velocity, choke: choke } : envelope_inputs
-        # (the envelope's own trigger, which leaves out notes that overlap
-        # the last while the envelope is legato; a shared or given one goes by
-        # the gate)
+        # (the inputs of its own, which work out how each note meets the last,
+        # Strikes; an envelope on shared or given ones strikes at every note)
         strikes = inputs.delete(:strikes)
         strikes = nil if options.key?(:trigger) || options.key?(:gate)
         inputs = inputs.merge(lift: lift).compact
@@ -1417,20 +1464,13 @@ module MB
         register(NoteEnvelope.from_preset(
           preset, attack, decay, sustain, release,
           notes: self, gm: gm, strikes: strikes, sample_rate: @sample_rate, **inputs, **options
-        ))
+        ).tap { |e| e.amp! if preset == :amp_env })
       end
 
-      # The gate, trigger, velocity, and choke inputs for a new envelope:
-      # with the Notes fast paths (Kernels.notes_fast?), one EnvelopeInputs node of its own (one
-      # reader instead of four shared nodes and their Tees), else #gate,
-      # #velocity, #choke, and a trigger of its own (the same samples).  Its
-      # +:strikes+ is the node that makes the trigger (see NoteEnvelope).
+      # The gate, trigger, velocity, and choke inputs for a new envelope: one
+      # EnvelopeInputs node of its own (one reader instead of four shared
+      # nodes and their Tees), which is its +:strikes+ too (see NoteEnvelope).
       def envelope_inputs
-        unless Kernels.notes_fast?
-          own = memo([:strikes, @envelopes.length]) { LegatoTrigger.new(note_stream, legato: false, notes: self, sample_rate: @sample_rate) }
-          return { gate: gate, trigger: own, velocity: velocity, choke: choke, strikes: own }
-        end
-
         node = memo([:envelope_inputs, @envelopes.length]) { EnvelopeInputs.new(note_stream, notes: self, sample_rate: @sample_rate) }
         { gate: node, trigger: node.trigger, velocity: node.velocity, choke: node.choke, strikes: node }
       end
@@ -1467,6 +1507,8 @@ require_relative 'notes/smoother'
 require_relative 'notes/node'
 require_relative 'notes/note_stack'
 require_relative 'notes/note_nodes'
+require_relative 'notes/strikes'
+require_relative 'notes/key_trigger'
 require_relative 'notes/channel_nodes'
 require_relative 'notes/frequency'
 require_relative 'notes/fade_in'

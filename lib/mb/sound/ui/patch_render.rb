@@ -136,8 +136,7 @@ module MB
         # Session#frames_rendered, or nil: the heavier steps start right
         # after the render thread finishes a buffer, .slack), +thread+ (a
         # Proc giving the live session's render thread, or nil: Worker
-        # threads give it the GVL whenever it wants it, Yielding), and
-        # +drive_mode+ and +echo_dry+ the track's (Session::Container's).
+        # threads give it the GVL whenever it wants it, Yielding).
         # +cells+: the numbers its code wrote are knobs (the track's
         # Container is #inner), so the copy's are too (.voice_of).
         # +wired+: { knob name => what its readers hear now } for the knobs
@@ -146,8 +145,8 @@ module MB
         # moment it was taken, when the LFO was put on or something else turned
         # (never one after another as it moves: a reading costs a third of a
         # second of a core).
-        Source = Data.define(:track, :synth, :clip, :bpm, :bar_length, :key, :tuning, :channels, :note, :words, :live, :frames, :thread, :drive_mode, :echo_dry, :cells, :wired) do
-          def initialize(words: nil, live: nil, synth: nil, frames: nil, thread: nil, drive_mode: nil, echo_dry: nil, cells: false, wired: nil, **rest) = super(words: words, live: live, synth: synth, frames: frames, thread: thread, drive_mode: drive_mode, echo_dry: echo_dry, cells: cells, wired: wired, **rest)
+        Source = Data.define(:track, :synth, :clip, :bpm, :bar_length, :key, :tuning, :channels, :note, :words, :live, :frames, :thread, :cells, :wired) do
+          def initialize(words: nil, live: nil, synth: nil, frames: nil, thread: nil, cells: false, wired: nil, **rest) = super(words: words, live: live, synth: synth, frames: frames, thread: thread, cells: cells, wired: wired, **rest)
         end
 
         # A drum kit standing in for a Synth in a Source (hand-tune-1: a
@@ -195,7 +194,7 @@ module MB
           # that had them)
           def copy_key
             s = source
-            [s.synth&.voice_block.object_id, s.synth&.seed, input.note, s.bpm, s.bar_length, s.key, s.tuning.object_id, s.channels, s.drive_mode, s.echo_dry, s.cells,
+            [s.synth&.voice_block.object_id, s.synth&.seed, input.note, s.bpm, s.bar_length, s.key, s.tuning.object_id, s.channels, s.cells,
              knobs.map(&:first)].freeze
           end
         end
@@ -682,8 +681,6 @@ module MB
             return unless src.cells
 
             c = turned ? TurnedCells.new(scope, src.track, job.knobs.to_h { |n, v, _| [n, v] }) : Session::Container.new(scope, src.track, inner: true)
-            c.drive_mode = src.drive_mode
-            c.echo_dry = src.echo_dry
             c
           end
 
@@ -708,7 +705,7 @@ module MB
           # before every render anyway.
           def scope_kept(job, rate, scopes)
             src = job.source
-            key = [src.bpm, src.bar_length, src.key, src.tuning.object_id, src.channels, src.drive_mode, src.echo_dry, rate, job.knobs.map { |n, _, sp| [n, sp] }].freeze
+            key = [src.bpm, src.bar_length, src.key, src.tuning.object_id, src.channels, rate, job.knobs.map { |n, _, sp| [n, sp] }].freeze
             scopes.delete_if { |k, sc| k != key && (sc.close || true) } if scopes.length > 2
             scopes[key] ||= scope_for(job, rate)
           end
@@ -727,8 +724,6 @@ module MB
             opts = { output: out, transport: transport, channels: src.channels, realtime: false, raise_errors: true }
             opts[:tuning] = src.tuning if src.tuning
             scope = Session.new(**opts)
-            scope.drive_mode = src.drive_mode
-            scope.echo_dry = src.echo_dry
             job.knobs.each do |name, value, sp|
               next scope.knob(name, sp.choice(value), range: sp.param.range, takeover: sp.takeover, smooth: sp.smooth) if sp.choices?
               # (its whole declaration: a time held as a tempo length is read

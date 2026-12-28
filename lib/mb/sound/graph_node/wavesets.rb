@@ -153,7 +153,7 @@ module MB
 
         # Settings by name (see the class description).
         attr_reader :input, :repeat, :shuffle, :shuffle_span, :shuffle_max, :average, :substitute, :multiply, :divide,
-          :harmonics, :replace, :quirk, :band, :envelope, :envelope_units, :interpolate,
+          :harmonics, :replace, :quirk, :band, :envelope_units, :interpolate,
           :omit_every, :omit_chance, :reverse_every, :reverse_chance,
           :group, :min, :max, :hysteresis, :seed, :latency
 

@@ -295,8 +295,12 @@ module MB
           instrument = code if code.is_a?(Library::Entry) && !(code.settings.is_a?(Hash) && code.settings[:document])
         end
         replay = !!Session.context&.replaying?
+        # (his file with a typo, half written, or from a newer mb-sound may
+        # hold a tuning: never taken for a fit he didn't tune; fit-keep-1)
+        unless instrument || fresh
+          FitPatch.readable!(name, FitPatch.path_of(name), instead: 'mend it, take another name (as: :another_name), or start over with fresh: true (its text stays in versions/)')
+        end
         tuned = !instrument && !fresh && saved_tuning(name)
-        FitPatch.version_path(File.read(FitPatch.path_of(name)), name) if fresh && saved_tuning(name) # (kept before it is written over)
         fit =
           if instrument
             nil
@@ -308,9 +312,9 @@ module MB
             Take.record_call_as(:tune, ->(n) { kept_line(n, track, f, name) })
             f
           elsif doc_source
-            FitPatch.adopt(name, code, file: !tuned)
+            FitPatch.adopt(name, code, file: !tuned, fresh: fresh)
           else
-            FitPatch.save(name, code, params, file: !tuned)
+            FitPatch.save(name, code, params, file: !tuned, fresh: fresh)
           end
         open = -> { UI::Design.open(track, fit || instrument, *[play].compact) }
         # (fresh: the fit's numbers, turned knobs too)
@@ -376,9 +380,10 @@ module MB
       #
       # A fit whose file holds tunings you saved (save_fit, S) plays those
       # instead of the code's numbers; `fresh: true` writes the fit from the
-      # code again (the saved file stays in tmp/fits/versions/).  Turns of
-      # the track not saved are listed with the `turn` line that puts them
-      # back.
+      # code again (the saved file stays in tmp/fits/versions/).  A fit's
+      # file that can't be read (a typo, half a file, a newer mb-sound's)
+      # stops tune with a line saying what is wrong with it.  Turns of the
+      # track not saved are listed with the `turn` line that puts them back.
       def tune(track, code, ref: nil, play: nil, as: nil, fresh: false, **params)
         o = HandTune.tune(track, code, ref: ref, play: play, as: as, fresh: fresh, **params)
         HandTune::Worker.prepare if MB::Sound.live? # (refine's worker loads while he turns knobs)

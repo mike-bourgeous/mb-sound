@@ -108,27 +108,41 @@ RSpec.describe(MB::Sound::Sequence::Seq) do
   describe '#legato' do
     it 'shortens notes without changing the rhythm, keeping unset lengths settable' do
       s = MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).legato(0.75).n8
-      expect(times(s)).to eq([[60, 0, 3/32r], [64, 1/8r, 3/32r]])
+      expect(s.events.map { |e| [e.value, e.start, e.sounds] }).to eq([[60, 0, 3/32r], [64, 1/8r, 3/32r]])
       expect(s.length).to eq(1/4r)
     end
 
     it 'converts float fractions to exact Rationals' do
-      expect(MB::Sound::C4.n4.legato(0.85).events[0].length).to eq(17/80r)
+      expect(MB::Sound::C4.n4.legato(0.85).events[0].sounds).to eq(17/80r)
     end
 
     it 'can make notes overlap' do
-      expect(MB::Sound::C4.n8.legato(2).events[0].length).to eq(1/4r)
+      expect(MB::Sound::C4.n8.legato(2).events[0].sounds).to eq(1/4r)
     end
 
     it 'has a staccato shortcut' do
-      expect(MB::Sound::C4.n4.staccato.events[0].length).to eq(1/8r)
+      expect(MB::Sound::C4.n4.staccato.events[0].sounds).to eq(1/8r)
     end
 
     it 'works on combined clips and grid kits' do
       c = (MB::Sound::C4.n4 | MB::Sound::E4.n4).legato(0.5)
-      expect(c.events.map(&:length)).to eq([1/8r, 1/8r])
+      expect(c.events.map(&:sounds)).to eq([1/8r, 1/8r])
       kit = MB::Sound.grid(8, kick: 'xx').legato(0.5)
-      expect(kit[:kick].events.map(&:length)).to eq([1/16r, 1/16r])
+      expect(kit[:kick].events.map(&:sounds)).to eq([1/16r, 1/16r])
+    end
+
+    it 'is 0.99 for notes that say nothing, and the last one said wins, whatever comes between' do
+      line = MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8
+      expect(line.events.map(&:sounds)).to eq([99/800r] * 2)
+      expect(line.legato(0.5).legato(1).events.map(&:sounds)).to eq([1/8r] * 2)
+      expect((line | line).legato(0.5).legato(1).events.map(&:sounds)).to eq([1/8r] * 4)
+      # (whole steps for what comes after: a second hit on its half)
+      expect(line.legato(0.5).ratchet(2).events.map { |e| [e.start, e.sounds] }).to eq((0..3).map { |i| [i / 16r, 1/32r] })
+      expect(line.ratchet(2).events.map(&:start)).to eq((0..3).map { |i| i / 16r })
+      expect(line.swing(2/3r, 8).events.map { |e| [e.start, e.end_time] }).to eq([[0, 1/6r], [1/6r, 1/4r]])
+      # (a length, as given; a listed one too)
+      expect(line.legato(1.n32).events.map(&:sounds)).to eq([1/32r] * 2)
+      expect(MB::Sound.events([0r, 1/8r, 60, 0.75], [1/8r, 1/8r, 64, 0.75, { legato: 1/2r }]).events.map(&:sounds)).to eq([1/8r, 1/16r])
     end
 
     it 'rejects invalid fractions' do

@@ -11,7 +11,7 @@ module MB
       # since.  The built-ins themselves stay with mb-sound (`collect
       # builtin: true` copies them instead, as before).
       #
-      #     library 1
+      #     library 12
       #
       #     # Built-in presets this song used, pinned by collect: loading warns when one changes.
       #     pin :reverb, :hall, mb_sound: "0.12.0 (e720da83)", fingerprint: "6b1e0c..."
@@ -179,7 +179,7 @@ module MB
           }
           if out.any? { |_, st, _| st != :same }
             FileUtils.mkdir_p(dir)
-            File.write(path, text)
+            Internal.replace_file(path, text)
           end
           out
         end

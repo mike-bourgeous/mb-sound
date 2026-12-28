@@ -169,6 +169,17 @@ module MB
           param :link, true, tier: :swap, description: 'One gain for every channel'
         end
 
+        # :"x/envelope".
+        module Follower
+          extend MB::Sound::Presettable
+          param :attack, 0.005, range: 0.0001..1.0, unit: 's', clamp: false, role: :time, description: 'How fast the level rises'
+          param :release, 0.1, range: 0.001..4.0, unit: 's', clamp: false, role: :time, description: 'How fast the level falls'
+          param :detector, :peak, range: Dynamics::EnvelopeFollower::DETECTORS, tier: :switch, role: :tone, description: 'What it measures: peaks, power, or the Hilbert magnitude'
+          param :rms, 0.01, range: 0.001..1.0, unit: 's', clamp: false, role: :time, description: 'Averaging time of detector: :rms'
+          param :link, true, tier: :swap, description: 'One level for every channel'
+          param :db, false, tier: :swap, description: 'The level in dB, not linear'
+        end
+
         # :"x/mono_below".
         module MonoBelow
           extend MB::Sound::Presettable

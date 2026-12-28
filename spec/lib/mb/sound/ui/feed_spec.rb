@@ -304,7 +304,7 @@ RSpec.describe(MB::Sound::UI::Feed, :aggregate_failures) do
       # inspector shows on their rows: live knobs M3b)
       expect(refs.map(&:first)).to eq([:cut, :"bass/amp_env/attack", :"bass/amp_env/decay", :"bass/amp_env/sustain", :"bass/amp_env/release",
                                              *%i[velocity_low velocity_high velocity_scale retrigger legato hold_last].map { |n| :"bass/amp_env/#{n}" },
-                                             *(0..2).flat_map { |i| [:"bass/amp_env/segment[#{i}]/curve", :"bass/amp_env/segment[#{i}]/shape"] }, :"bass/saw/amplitude", :"bass/saw/phase"])
+                                             *(0..2).flat_map { |i| [:"bass/amp_env/segment[#{i}]/curve", :"bass/amp_env/segment[#{i}]/shape"] }, :"bass/saw/amplitude", :"bass/saw/phase", :"bass/saw/retrigger", :"bass/saw/legato"])
 
       121.times { session.process_buffer } # past bar 2
       slow, = described_class.new(session).call

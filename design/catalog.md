@@ -55,12 +55,12 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `peq(pairs, ...)` Parametric peaking EQ (a serial FilterBank)
 - `peq_series(fundamental_hz, count:, ratio:, ...)` Serial peaks at harmonics of fundamental_hz
 - `bandpass_series(fundamental_hz, count:, ratio:, ...)` Parallel bandpasses at harmonics of fundamental_hz
-- `hilbert_iir(sample_rate:)` A complex analytic signal from an IIR phase difference network (Hilbert)
+- `hilbert_iir/hilbert(sample_rate:)` A complex analytic signal from an IIR Hilbert network
 - `clip_rate(max_rise, max_fall, reset:, sample_rate:)` Limits this node's slope to max_rise and max_fall units per second
 - `inertia(rate, substeps:, mode:)` Follows this node with its acceleration limited (GraphNode::Inertia)
 - `smooth(length, reset:, curve:, ...)` Smooths this node over length with an S-curve step (Filter::Smooth)
-- `derivative/differentiate/slope(mode:, per:)` The slope of this signal: how fast it changes, per second or per sample
-- `integral/accumulate/integrate(leak:, reset:, ...)` The running sum of this signal: its area so far, per second or per sample
+- `derivative/differentiate/slope(mode:, per:)` The slope of this signal, per second or per sample
+- `integral/accumulate/integrate(leak:, reset:, ...)` The running sum of this signal, per second or per sample
 
 ### Distortion and shaping
 
@@ -86,12 +86,12 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `delay(time, seconds:, smooth:, ..., &block)` Echoes after this node with `feedback:`; without, it is late
 - `feedback_delay(time, seconds:, smooth:, ..., &block)` #delay with a feedback insert block (see #delay)
 - `multitap/multitap_delay(*delays, name:, initial_buffer:, ...)` A multi-tap delay: one output per delay time, as a channel bundle
-- `haas(time, side:, level:)` A Haas (precedence effect) widener: one side delayed a few milliseconds
+- `haas(time, side:, level:)` A Haas widener: one side a few milliseconds late
 - `ping_pong/pingpong(time, feedback:, spread:, ...)` A ping-pong delay: echoes alternate left and right (GraphNode::DelayNetwork)
 - `dual_delay/stereo_delay(left, right, feedback:, level:, ...)` A dual delay: two delay lines with their own times, feedback, and cuts
 - `tape_echo(preset, seed:, ...)` A tape echo (GraphNode::TapeEcho): repeats run through a tape sim each pass
 - `reverb(preset, output_channels:, ...)` Adds a reverb beside the dry sound, as loud; mix: 1 is only the reverb
-- `convolve/ir(impulse, mix:, wet:, ...)` Convolves this signal with an impulse response (convolution reverb)
+- `convolve/ir(impulse, mix:, wet:, ...)` Convolves with an impulse response (convolution reverb)
 - `chorus/juno_chorus(mode, ...)` Appends a Juno-60-style stereo chorus (see Chorus), returning a stereo bundle
 - `phaser(preset_or_rate, ...)` A phaser (GraphNode::Phaser): moving notches from LFO-swept allpass stages
 - `flanger(preset_or_rate, ...)` A flanger: a short swept delay with feedback
@@ -111,6 +111,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `duck/sidechain_duck(sidechain, amount:, threshold:, ...)` Sidechain ducking: turns this signal down while sidechain is loud
 - `swell/anti_duck(sidechain, amount:, threshold:, ...)` #duck mirrored: turns this up while sidechain is loud
 - `transients/transient_shaper(attack:, sustain:, ...)` A transient shaper: attack and sustain levels
+- `envelope(attack:, release:, ...)` This sound's level (envelope follower)
 - `squeeze(preset, depth:, time:, ...)` Multiband upward + downward compression ("squeeze it to eleven")
 - `room_smash(preset, ...)` Drum smash: wet room, deep compressor, softclip
 - `bands/multiband(*frequencies, order:)` Splits this signal into Linkwitz-Riley bands for the block to process

@@ -269,8 +269,8 @@ RSpec.describe(MB::Sound::Session::Cue, :aggregate_failures) do
     let(:s) { MB::Sound::Session.current }
 
     it 'cues a track on a clip and launches it at the track quantization, adopting the clip' do
-      a = MB::Sound.seq(MB::Sound::C3).n4.loop
-      b = MB::Sound.seq(MB::Sound::G3).n4.loop
+      a = MB::Sound.seq(MB::Sound::C3).n4.legato(1).loop
+      b = MB::Sound.seq(MB::Sound::G3).n4.legato(1).loop
       MB::Sound.track(:t, q: 1) { |c| c.gate * c.number * 0.001 }
       MB::Sound.bg :t, a
       run(s, 800)
@@ -296,8 +296,8 @@ RSpec.describe(MB::Sound::Session::Cue, :aggregate_failures) do
     [false, true].each do |playing|
       it "rebuilds a cued track's copy when its effects change, at once, and undo puts it back (#{playing ? 'playing on MAIN' : 'cued only'})" do
         g = MB::Sound::G3.number * 0.001
-        a = MB::Sound.seq(MB::Sound::C3).n4.loop
-        b = MB::Sound.seq(MB::Sound::G3).n4.loop
+        a = MB::Sound.seq(MB::Sound::C3).n4.legato(1).loop
+        b = MB::Sound.seq(MB::Sound::G3).n4.legato(1).loop
         MB::Sound.track(:t, q: 1) { |c| c.gate * c.number * 0.001 }
         MB::Sound.bg :t, a if playing
         run(s, 800)
@@ -330,7 +330,7 @@ RSpec.describe(MB::Sound::Session::Cue, :aggregate_failures) do
       g = MB::Sound::G3.number * 0.001
       MB::Sound.track(:t, q: 1) { |c| c.gate * c.number * 0.001 }
       run(s, 800)
-      MB::Sound.cue :t, MB::Sound.seq(MB::Sound::G3).n4.loop
+      MB::Sound.cue :t, MB::Sound.seq(MB::Sound::G3).n4.legato(1).loop
       run(s, 24000)
       MB::Sound.launch :t
       MB::Sound.fx :t, ->(sig) { sig * 2 }
@@ -359,8 +359,8 @@ RSpec.describe(MB::Sound::Session::Cue, :aggregate_failures) do
     end
 
     it 'cues a scene and launches it with the cued graphs taking over' do
-      a = MB::Sound.seq(MB::Sound::C3).n4.loop
-      b = MB::Sound.seq(MB::Sound::G3).n4.loop
+      a = MB::Sound.seq(MB::Sound::C3).n4.legato(1).loop
+      b = MB::Sound.seq(MB::Sound::G3).n4.legato(1).loop
       MB::Sound.track(:t, q: 1) { |c| c.gate * c.number * 0.001 }
       MB::Sound.track(:u, q: 1) { |c| c.gate * c.number * 0.0001 }
       MB::Sound.scene :one, t: a, u: a

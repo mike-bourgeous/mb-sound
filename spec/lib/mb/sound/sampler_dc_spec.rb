@@ -109,39 +109,6 @@ RSpec.describe('Sampler DC removal', :aggregate_failures) do
     expect(m.synth(clip, voices: 1) { |v| inst.play(v) }.to_ruby).to include('dc: :remove')
   end
 
-  it 'loads documents older than format :sf2_dc with the filter off, and saves them again with dc: :keep' do
-    dir = File.dirname(tmp_path('x'))
-    sine_font(File.join(dir, 'dc.sf2'), offset: 0.2)
-    first = io::FORMATS.key(:sf2_dc)
-    doc = <<~DOC
-      graph %d, name: "s"
-      inputs :midi
-      sf2("dc.sf2", preset: 0).sampler(midi, voices: 1)
-    DOC
-    midi = -> { m::Notes.new(m.seq(m::A4).n1.loop) }
-    load = ->(version) {
-      File.write(File.join(dir, "v#{version}.mbg.rb"), format(doc, version))
-      io.load(File.join(dir, "v#{version}.mbg.rb"), inputs: { midi: midi.() })
-    }
-    old = load.(first - 1)
-    now = load.(first)
-    expect(render(old, 24000)[12000..].mean).to be > 0.1
-    expect(render(now, 24000)[12000..].mean.abs).to be < 0.01
-    expect(io.dump(old, inputs: { midi: midi.() })).to include('sf2("dc.sf2", preset: 0, dc: :keep)')
-    expect(io.dump(now, inputs: { midi: midi.() })).to include('sf2("dc.sf2", preset: 0).sampler')
-    expect(io.dump(now, inputs: { midi: midi.() })).to match(/^graph #{io::FORMAT},/)
-  end
-
-  it 'loads library files of format 3 with the filter off, and upgrades statements copied out of them' do
-    text = "library 3\ninstrument :pad do |midi|\n  sf2(\"x.sf2\", 0).sampler(midi, voices: 1)\nend\n"
-    up = m::Library::FileLoader.upgrade(text, 3)
-    expect(up).to include('sf2("x.sf2", 0, dc: :keep)')
-    expect(up).to start_with("library #{m::Library::FORMAT}")
-    expect(m::Library::FileLoader.upgrade("library 3\nsf2 \"x.sf2\", 0, dc: :remove\n", 3)).to include('sf2 "x.sf2", 0, dc: :remove')
-    expect(m::Library::FileLoader.upgrade("library 3\nf = sf2(\"x.sf2\")\n", 3)).to include('sf2("x.sf2")') # (a font, not an instrument)
-    expect(m::Library::FileLoader.upgrade("library 3\nsf2 \"x.sf2\", 0\n", 3)).to include('sf2 "x.sf2", 0, dc: :keep')
-  end
-
   it 'carries the filter states into a rebuilt synth' do
     path = sine_font(tmp_path('dc.sf2'), offset: 0.2)
     inst = m.sf2(path, 0)

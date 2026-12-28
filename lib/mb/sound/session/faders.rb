@@ -257,7 +257,7 @@ module MB
         end
 
         # The strip knob that +name+ (:"bass/level", :"bass/auto",
-        # :"kick/key", or :"pad/pan") names, made at unity (the center) if it wasn't yet,
+        # :"kick/key", :"pad/pan", or :"bass/legato") names, made at unity (the center) if it wasn't yet,
         # or nil if +name+ is none of these.
         def strip_knob!(name)
           nm = Name[name]
@@ -269,7 +269,54 @@ module MB
             key_fader!(nm.owner)
           elsif nm.pan?
             pan_fader!(nm.owner)
+          elsif nm.legato?
+            legato_fader!(nm.owner)
           end
+        end
+
+        # The range of a legato knob: the share of their lengths a clip's notes
+        # sound for.  1 is where they join; past it they overlap, up to eight
+        # of a line's at once (the chord an arpeggiator after it walks).
+        LEGATO_RANGE = (0.05..8.0).freeze
+
+        # The legato knob of player name +name+ (of the track whose monitor or
+        # cue player it is), or nil if none was made: its clip's notes sound
+        # as they are written.
+        def legato_fader(name)
+          owner = Name[name].strip_owner
+          legato = @legato_fader_names[owner] ||= Name.legato(owner)
+          @knob_lock.synchronize { @knobs[legato] }
+        end
+
+        # The legato knob of track +name+, made where its clip's own notes are
+        # (Clip#legato) if there is none.  It is the track's, like its level:
+        # it stays when the clip or the instrument changes, and says how the
+        # notes of whatever clip plays there meet (MIDI::ClipSource::Legato).
+        # Notes without a gate of their own (`~C4`, an arpeggiator's steps)
+        # keep theirs.  Returns nil if the name is taken by something else
+        # (after MB::Sound.live_error).
+        def legato_fader!(name)
+          raise ArgumentError, "Player names must be Symbols or Integers (got #{name.inspect})" unless name.is_a?(Symbol) || name.is_a?(Integer)
+          owner = Name[name].strip_owner
+          k = legato_fader(owner) and return k
+          clip = @arrangement&.tracks&.[](owner)&.clip
+          MIDI::ClipSource::Legato.rehearse(clip, @transport) if clip.is_a?(Sequence::Clip)
+          knob(Name.legato(owner), written_legato(owner), range: LEGATO_RANGE, curve: :exp,
+               description: "How much of their lengths the notes sound for: 1 joins them, more overlaps them")
+        end
+
+        # The share of their lengths that the notes of track +name+'s clip are
+        # written to sound for, within LEGATO_RANGE (of the first that has one).
+        def written_legato(name)
+          clip = @arrangement&.tracks&.[](name)&.clip
+          clips = clip.respond_to?(:rows) ? clip.rows.values : [clip]
+          share = clips.grep(Sequence::Clip).each { |c|
+            c = c.played_through&.first || c
+            e = (c.events.empty? && c.looping? ? c.events_for(0) : c.events).find { |x| !x.slid && x.legato != false } or next
+            break e.legato || 1
+          }
+          share = Sequence::Clip::LEGATO unless share.is_a?(Numeric)
+          share.to_f.clamp(LEGATO_RANGE.begin, LEGATO_RANGE.end)
         end
 
         # Raises an ArgumentError unless +value+ is a level #level takes: a
@@ -353,6 +400,7 @@ module MB
           @fader_names = {} # player name => its level knob's name (built once)
           @key_fader_names = {} # player name => its key level knob's name
           @pan_fader_names = {} # player name => its pan knob's name
+          @legato_fader_names = {} # track => its legato knob's name
           @auto_fader_names = {} # player name => its automation level knob's name
         end
 

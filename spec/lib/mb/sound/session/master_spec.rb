@@ -327,7 +327,7 @@ RSpec.describe(MB::Sound::Session::Master) do
     end
 
     it 'keeps the anchor of launch-aligned loops through seeks and rewinds' do
-      gate = MB::Sound.grid(4, 'x..').loop(align: :launch).gate # 3 beats, gate on in the first
+      gate = MB::Sound.grid(4, 'x..').legato(1).loop(align: :launch).gate # 3 beats, gate on in the first
       session.master(start_time: 1r, fade: 0) { |m| m * gate }
       data = run(96000 * 2)[0] # from frame 800
       frames = [96000 - 1, 96000, 96000 + 23999, 96000 + 24000, 96000 + 71999, 96000 + 72000]
@@ -346,7 +346,7 @@ RSpec.describe(MB::Sound::Session::Master) do
 
     it 'counts non-looping clips from the chain start through seeks, like players' do
       # One quarter note in a long non-looping clip (so the chain doesn't end)
-      gate = MB::Sound::Sequence::Clip.new(MB::Sound::C4.n4.events, length: 8).gate
+      gate = MB::Sound::Sequence::Clip.new(MB::Sound::C4.n4.legato(1).events, length: 8).gate
       session.master(start_time: 1r, fade: 0) { |m| m * gate }
       data = run(96000 + 48000)[0] # from frame 800
       expect(data.to_a.values_at(*[96000 - 1, 96000 + 23999, 96000 + 24000].map { |f| f - 800 })).to eq([1, 1, 0])

@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 17,
+graph 54,
   name: "dnb_reese",
   kind: :synth,
   saved: "2026-12-02T07:16:28Z",
@@ -20,12 +20,12 @@ param :drive, (0.5..8.0).at(2.2), description: "Reese drive into the softclipper
 param :glide, (0.0..0.5).at(0.035), description: "Reese legato glide in seconds (0.035)"
 
 synth(midi, voices: 1, seed: drawn_seed(900450186894289455)) { |v|
-  pitch = v.hz.glide(glide, legato: true)
+  pitch = v.hz.glide(glide)
   saws = pitch.unison(6, detune: 0.32, spread: 0.5) { |p, _i|
     p.saw
   }
   lfo = 2 ** v.lfo(lfo_bars.bars, shape: :sine, depth: lfo_depth)
-  amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato
+  amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false)
   reese = (saws.filter(:lowpass, cutoff: cutoff * lfo, resonance: resonance, slope: slope) * drive).softclip(0.35, 0.95) * amp
   reese.filter(:highpass, cutoff: low_cut, quality: 0.7).filter(:highpass, cutoff: low_cut, quality: 0.7)
 }.at(1.0.db)

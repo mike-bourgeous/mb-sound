@@ -21,16 +21,16 @@ RSpec.describe(MB::Sound::Notes::LegatoTrigger, :check_shared) do
     out
   end
 
-  it 'leaves out note-ons that start while another note is held' do
+  it 'leaves out note-ons that overlap or touch the last note' do
     v = notes_for(
       ev.note_on(40, 1.0), ev.note_on(43, 0.5, time: 1/10r), ev.note_off(40, time: 2/10r), ev.note_off(43, time: 3/10r),
       ev.note_on(45, 0.75, time: 4/10r), ev.note_off(45, time: 5/10r),
-      # (touching: a note-off and the next note-on at one time is not legato)
-      ev.note_on(47, 0.25, time: 5/10r), ev.note_off(47, time: 6/10r)
+      # (touching: a note-off and the next note-on at one time)
+      ev.note_on(47, 0.25, time: 5/10r), ev.note_off(47, time: 6/10r), ev.note_on(47, 0.5, time: 601/1000r)
     )
     expect(v.trigger(legato: true)).to be_a(described_class)
     expect(v.trigger(legato: true)).to equal(v.trigger(legato: true))
-    expect(hits(v.trigger(legato: true))).to eq([[0, 1.0], [19200, 0.75], [24000, 0.25]])
+    expect(hits(v.trigger(legato: true))).to eq([[0, 1.0], [19200, 0.75], [28848, 0.5]])
     expect(hits(notes_for(ev.note_on(40, 1.0), ev.note_on(43, 0.5, time: 1/10r)).trigger).length).to eq(2) # (#trigger keeps both)
   end
 

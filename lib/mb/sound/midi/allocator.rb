@@ -101,14 +101,11 @@ module MB
       # true (see Event), at the same time, so Notes keeps the gate up and
       # glides instead of retriggering.  Releasing the sounding note while
       # others are held returns to the one +:priority+ picks, also legato.
-      # A note played with nothing held is a normal note-on, unless
-      # +legato: :touching+ (library-tune-1, 2026-12-12; the maintainer, on
-      # a converted song's Reese: "Still need the legato on the descending
-      # notes") and it starts at the very time the last note ended (one note
-      # handing over to the next, as clips' and files' notes written end to
-      # end do): it is legato too.  The default, +legato: :overlap+, makes
-      # only overlapping notes legato (MIDI::Touching, which tells the two
-      # apart by their times, whichever event comes first).  Pass +mono: false+ for one
+      # So is one that starts at the very time the last note ended (one note
+      # handing over to the next, as notes written end to end in clips and
+      # files do: MIDI::Touching, whichever event comes first), but not from
+      # live input.  A note played after a gap is a normal note-on.
+      # Pass +mono: false+ for one
       # polyphonic voice (stealing with a spare).
       #
       # Event routing:
@@ -174,8 +171,6 @@ module MB
         # Polyphonic glide modes (see the class description).
         GLIDE_MODES = [:last, :voice, nil].freeze
 
-        # Mono mode legato modes (see the class description).
-        LEGATO_MODES = %i[overlap touching].freeze
 
         # Event types that change whether a lane is sounding (see #idle?).
         NOTE_TYPES = [:note_on, :note_off, :choke].freeze
@@ -472,7 +467,7 @@ module MB
 
         # Changes a rule between notes, for the next one: held and sounding
         # notes stay where they are.
-        attr_writer :priority, :legato, :same_key
+        attr_writer :priority, :same_key
 
         def glide_mode=(mode)
           mode = nil if mode == :off || mode == false
@@ -482,10 +477,6 @@ module MB
 
         # The polyphonic glide mode (:last, :voice, or nil).
         attr_reader :glide_mode
-
-        # The mono mode legato mode (:overlap or :touching; see the class
-        # description).
-        attr_reader :legato
 
         # How a note on a key that is down plays (SAME_KEY_MODES).
         attr_reader :same_key
@@ -508,12 +499,12 @@ module MB
         # +:voices+, +:spares+, +:steal+ (a policy or Array of policies),
         # +:protect+, +:mono+ (true by default for one voice), and
         # +:priority+, +:glide_mode+, +:retrigger+, +:same_key+ (nil: :restrike
-        # for real-time input, else :count), and +:legato+ (mono mode).
+        # for real-time input, else :count).
         # +:choke_time+ is the seconds after a :choke event when a lane
         # counts as free.
         def initialize(
           stream, voices: 8, spares: 2, steal: DEFAULT_STEAL, protect: nil, mono: nil, priority: :last,
-          glide_mode: :last, retrigger: :reuse, same_key: nil, legato: :overlap, choke_time: Envelope::CHOKE_TIME, reserve: 0
+          glide_mode: :last, retrigger: :reuse, same_key: nil, choke_time: Envelope::CHOKE_TIME, reserve: 0
         )
           unless voices.is_a?(Integer) && voices >= 1
             raise ArgumentError, "Voices must be a positive Integer (got #{voices.inspect})"
@@ -551,13 +542,9 @@ module MB
           @reserve = @mono ? 0 : reserve
           @reserve_from = nil # (the stream time #open_reserve was given)
           @priority = priority
-          unless LEGATO_MODES.include?(legato)
-            raise ArgumentError, "Unknown legato mode #{legato.inspect} (use #{LEGATO_MODES})"
-          end
-          @legato = legato
           @stack = []
           @playing = nil
-          # (legato: :touching: the note that ended with nothing held, and when)
+          # (the note that ended with nothing held, and when)
           @ended = nil
           @ended_at = nil
           @choke_time = choke_time.to_r.rationalize(Rational(1, 10**12))
@@ -1189,7 +1176,7 @@ module MB
             mono_play(voice, target, e.time, legato: true)
           else
             # (the lane already has the ended note's note-off at this time)
-            touching = @legato == :touching && @ended && @ended_at == e.time
+            touching = @ended && @ended_at == e.time && !@stream.realtime_input?
             mono_play(voice, target, e.time, legato: touching)
           end
         end

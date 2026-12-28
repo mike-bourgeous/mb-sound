@@ -33,7 +33,7 @@ RSpec.describe('flam marks', :aggregate_failures) do
     expect(ev.to_ruby).to include('{ flam: 0.02 }', '{ flam: true }')
     loaded = MB::Sound::GraphIO.load(MB::Sound::GraphIO.dump(s.tr909(c.loop, seed: 1), name: :f))
     expect(loaded).to be_a(MB::Sound::Drums::Kit)
-    expect(MB::Sound::GraphIO.load('graph 2, name: "x"' + "\n" + 'tr909(seq(D2.flam(0.02)).loop)')).to be_a(MB::Sound::Drums::Kit)
+    expect(MB::Sound::GraphIO.load('graph 54, name: "x"' + "\n" + 'tr909(seq(D2.flam(0.02)).loop)')).to be_a(MB::Sound::Drums::Kit)
   end
 
   it 'travels on MIDI streams as an Event field, not as MIDI 1.0 bytes' do

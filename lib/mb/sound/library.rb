@@ -30,53 +30,12 @@ module MB
         kit: :kit, seq: :clip, gen: :generator, flow: :flow, master: :master, set: :set, env: :envelope, edit: :sample_edit,
       }.freeze
 
-      # The library file format's version (`library 2` at the top of a file;
-      # optional, a file without it is read as the current format).
-      # Format 2 (fixes-21, 2026-12-01): `tween` plays once unless given
-      # `loop: true` (GraphIO::FORMATS 17); format 1 files' tweens without
-      # `loop:` load looping, as they played then, and statements copied
-      # out of them gain `loop: true` (FileLoader.upgrade).
-      # Format 3 (voice-ends-1, 2026-12-05): sampler instruments end voices
-      # with their sound by default (GraphIO::FORMATS 19); older files'
-      # `sf2(...)` (with a preset), `sfz(...)`, `Sampler::Instrument.new`
-      # and `.layered` calls without `ends:` load with `ends: :sample`, and
-      # statements copied out of them gain it (FileLoader.upgrade).
-      # Format 4 (sf2-dc-1, 2026-12-07): SoundFont instruments remove DC
-      # by default (GraphIO::FORMATS :sf2_dc); older files' `sf2(...)`
-      # calls with a preset and without `dc:` load with `dc: :keep`, and
-      # statements copied out of them gain it (FileLoader.upgrade).
-      # Format 5 (seq-key-1, 2026-12-14; the maintainer on library clips:
-      # "Key them"): clips carry the key they are written in
-      # (Sequence::Keyed, GraphIO::FORMATS :clip_keys): saved clips print
-      # it (`clip :walk, seq(A2, C3, key: :a).n8.loop`), and a seq without
-      # key: is written in the key where the shelf is read, in older files
-      # too (no special case: "Use consistent behavior").
-      # Format 7 (filter-drive-output-1, 2026-12-23; 6 is gen-harmony-2's): lp4's and the diode's
-      # drive saturates after the filter by default (GraphIO::FORMATS
-      # :drive_after_filter); older files' calls with a drive and without
-      # drive_mode: load with `drive_mode: :input`, and statements copied
-      # out of them gain it (FileLoader.upgrade).
-      #
-      # Format 8 (his RV2, 2026-12-24; 6 is gen-harmony-2's): the
-      # :shimmer reverb makes its octaves once (GraphIO::FORMATS
-      # :spectral_shimmer); older files' `reverb(:shimmer)` calls load with
-      # the settings it had, and statements copied out of them gain them
-      # (FileLoader.upgrade).
-      #
-      # Format 9 (GraphIO::FORMATS :touching_strikes): an envelope's
-      # `.legato` strikes on a note that only touches the last; older files'
-      # `.legato` and `acid_env` load as `.legato(:touching)`, and
-      # statements copied out of them gain it (FileLoader.upgrade).
-      #
-      # Format 10 (GraphIO::FORMATS :even_reverbs): a reverb's `mix:` and
-      # `wet:` count from the dry sound's loudness; older files' reverbs and
-      # reverb presets keep the levels they had, and statements copied out
-      # of them gain a `level:` that says so (FileLoader.upgrade).
-      #
-      # Format 11 (GraphIO::FORMATS :echoes_keep_dry): a `delay` with
-      # `feedback:` plays the dry sound too; older files' load with `dry: 0`,
-      # and statements copied out of them gain it (FileLoader.upgrade).
-      FORMAT = 11
+      # The library file format's version (`library 12` at the top of a file;
+      # optional, a file without it is read as the current format).  Raising it
+      # takes a GraphIO::Step, and older files are refused, as older graph
+      # documents are: what 1 to 10 changed is in GraphIO::LAST_READER's copy of
+      # this file.
+      FORMAT = 12
 
       # Words of graph document names that become tags (the genre prefix of
       # the persona panel's presets: dnb_reese is tagged dnb).

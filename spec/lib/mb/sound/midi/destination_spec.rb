@@ -49,7 +49,7 @@ RSpec.describe(MB::Sound::MIDI::Destination, :aggregate_failures) do
       d.log.select { |f, _| f < 30_000 }
     }
     expect(logs[0][0, 4]).to eq([[0, [0xb1, 0, 0]], [0, [0xb1, 32, 3]], [0, [0xc1, 4]], [0, [0x91, 48, 95]]])
-    expect(logs[0].map(&:first)).to eq([0, 0, 0, 0, 24000, 24000])
+    expect(logs[0].map(&:first)).to eq([0, 0, 0, 0, 23760, 24000]) # (the off a hundredth of the note before the next on)
     expect(logs[0][4..].map(&:last)).to eq([[0x81, 48, 64], [0x91, 52, 95]])
     logs[1..].each { |l| expect(l).to eq(logs[0]) }
   end
@@ -60,7 +60,7 @@ RSpec.describe(MB::Sound::MIDI::Destination, :aggregate_failures) do
     s.arrangement.track(:k, d)
     s.arrangement.play(:k, riff, start_time: 0)
     run(s, 30_000, 800)
-    expect(d.log.map(&:first)).to eq([480, 24480, 24480])
+    expect(d.log.map(&:first)).to eq([480, 24240, 24480])
   end
 
   it 'ends held notes on the frame a mute or a cut stop stops the reading, at any buffer size' do

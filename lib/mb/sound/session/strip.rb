@@ -330,6 +330,18 @@ module MB
           asleep_reads(p).each { |b| b.pass(frames, sample_rate) }
         end
 
+        # Has player +p+'s graph read on from where it is to session frame
+        # +frame+ without playing: muted or solo, held by a pause, waiting for its
+        # start again after a seek or rewind to before it (which left its side of a
+        # shared sound late for good, and stopped the track after a second), or
+        # before the frame inside the span that it plays from.
+        def read_on_to(p, frame)
+          return if p.read_to && p.read_to >= frame
+
+          read_while_asleep(p, frame - p.read_to) if p.read_to
+          p.read_to = frame
+        end
+
         # What sleeping player +p+ (or a kept graph; see #read_kept_graphs)
         # still reads (like a skipped Synth lane; see Synth#boundary), and
         # what a graph waiting to start skips (see #catch_up_waiting): its

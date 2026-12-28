@@ -690,7 +690,7 @@ module MB
           if MIDI::Stream::CLIP_BAKED.include?(name)
             define_method(name) do |*args, **kwargs, &block|
               spec = MIDI::Transform::Spec.new.public_send(name, *args, **kwargs, &block)
-              if generated?
+              made = if generated?
                 # (generators keep generating: each cycle goes through the
                 # transform as it's made; gen-ux-1)
                 bake_cycles(spec)
@@ -707,6 +707,8 @@ module MB
               else
                 bake(spec)
               end
+              # (a track's legato knob plays the line through it live)
+              %i[arp echo].include?(name) ? made.made_through(self, spec) : made
             end
           else
             define_method(name) do |*args, **kwargs, &block|

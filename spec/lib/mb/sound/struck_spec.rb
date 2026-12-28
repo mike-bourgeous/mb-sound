@@ -101,7 +101,7 @@ RSpec.describe(MB::Sound::Struck, :aggregate_failures) do
 
     Dir.mktmpdir do |dir|
       File.write(File.join(dir, 'bells.rb'), <<~RUBY)
-        library 1
+        library 12
         struck :soft_bell, resonator: :bell, decay: 6, beat: 0.4, tags: %i[soft]
         instrument :bar_pair do |midi|
           struck(midi, :bar, decay: 1.5) + struck(midi, :marimba) * 0.5

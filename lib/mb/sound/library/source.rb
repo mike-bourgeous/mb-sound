@@ -213,12 +213,6 @@ module MB
           when :squeeze
             notes << 'its three bands\' thresholds and ratios stay inside; sig.bands(120, 2500) { |lo, mid, hi| ... } with a compress on each builds your own'
             s = { depth: s[:depth], time: 1.0, upward: 1.0, downward: 1.0, split: s[:split] }
-          when :reverb
-            # (one from before set format 50, at its network's own level)
-            if s[:makeup].equal?(GraphNode::Reverb::OldLevels::OWN)
-              s = s.except(:makeup)
-              s = GraphNode::Reverb::OldLevels.leveled(s, GraphNode::Reverb::OldLevels.level(entry.name, s))
-            end
           when :shape_db
             name = value(s[:points])
             s = s.except(:points)
@@ -248,7 +242,7 @@ module MB
           # (what else it was given: `shuffle: 2`, a node inside a drum)
           own = {}
           entry.given.except(*KitEntry::OWN).each do |k, v|
-            if v.is_a?(Hash) then v.each { |x, y| (voices[k.to_s] ||= {})[x] = y unless entry.params.key?(:"#{k}/#{x}") }
+            if v.is_a?(Hash) then v.each { |x, y| (voices[k.to_s] ||= {})[x] = y unless entry.params.key?(Session::Name.join(k, x)) }
             elsif !entry.params.key?(k) then own[k] = v
             end
           end

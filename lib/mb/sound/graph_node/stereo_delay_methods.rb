@@ -112,7 +112,7 @@ module MB
         def delay(time = nil, seconds: nil, smooth: nil, smoothing: nil, max_delay: 1.0, feedback: false, dry: nil, wet: 1, mix: nil, interpolation: MB::Sound::DelayLine::DEFAULT_INTERPOLATION, ring_out: true, &insert)
           time = DelayMethods.seconds_keyword(time, seconds)
           DelayMethods.check_plain_time(time)
-          dry = DelayMethods.echo_dry if DelayMethods.echo?(feedback: feedback, dry: dry, mix: mix)
+          dry = 1 if DelayMethods.echo?(feedback: feedback, dry: dry, mix: mix)
           options = {
             smooth: DelayMethods.smooth_keyword(smooth, smoothing, true), max_delay: max_delay, feedback: feedback,
             dry: dry, wet: wet, mix: mix, interpolation: interpolation, ring_out: ring_out
@@ -294,8 +294,8 @@ module MB
         end
         alias stereo_delay dual_delay
 
-        # A Haas (precedence effect) widener: one side delayed a few
-        # milliseconds.  A mono sound spreads out while it still seems to come
+        # A Haas widener: one side a few milliseconds late.  This is the
+        # precedence effect.  A mono sound spreads out while it still seems to come
         # from the undelayed side.  Returns a stereo bundle (a stereo input
         # keeps its other side as it is).
         #

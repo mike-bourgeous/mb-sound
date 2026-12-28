@@ -260,8 +260,7 @@ module MB
           PatchRender::Source.new(track: name, synth: walk[:synth], clip: tr&.clip, bpm: t.bpm, bar_length: t.bar_length, key: t.key,
                                   tuning: s.tuning, channels: s.instance_variable_get(:@channels) || 2, note: note&.freeze,
                                   words: "#{name} #{info.code}".freeze, live: walk[:live], frames: (walk[:frames] ||= -> { s.frames_rendered }),
-                                  thread: (walk[:thread] ||= -> { s.render_thread }), drive_mode: s.container?(name)&.drive_mode || s.drive_mode,
-                                  echo_dry: s.container?(name)&.echo_dry || s.echo_dry, cells: !!s.container?(name)&.inner,
+                                  thread: (walk[:thread] ||= -> { s.render_thread }), cells: !!s.container?(name)&.inner,
                                   wired: wired_knobs(s, name, info.knobs))
         rescue StandardError => e
           warn_once(e)

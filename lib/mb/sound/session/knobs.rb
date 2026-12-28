@@ -229,18 +229,18 @@ module MB
         end
 
         # True if +name+ names a track's level, automation level, key
-        # level, or pan knob (:"bass/level", :"bass/auto", :"kick/key",
-        # :"pad/pan"), made yet or not (see Faders).
+        # level, pan, or legato knob (:"bass/level", :"bass/auto", :"kick/key",
+        # :"pad/pan", :"bass/legato"), made yet or not (see Faders).
         def track_strip_knob?(name)
           return false unless name.is_a?(Symbol)
           return true if Name[name].send? # (a send's amount: its track's, or its bus's)
           nm = Name[name]
-          (nm.level? || nm.auto? || nm.key? || nm.pan?) && @names.kind(nm.owner) == :track
+          nm.strip? && @names.kind(nm.owner) == :track
         end
 
         # A track hash's strip knobs (see #track_knob_name), suggested for
         # misspelled ones.
-        STRIP_PARAMS = %w[level pan key auto].freeze
+        STRIP_PARAMS = %w[level pan key auto legato].freeze
 
         # Mixer words for a track's fader and pan that aren't its knobs'
         # names, and the knob meant (track-strip-2; the console's `gain
@@ -259,6 +259,7 @@ module MB
           return Name.level(track) if param == :level
           return Name.key(track) if param == :key
           return Name.pan(track) if param == :pan
+          return Name.legato(track) if param == :legato
           return Name.auto(track) if param == :auto
           Name.param(track, param)
         end

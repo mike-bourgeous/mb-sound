@@ -1,6 +1,7 @@
 acid source SOURCE: glide | saw/phase | - | - | - | - | - | -
 acid filter FILTER: cutoff | diode/resonance | drive | env_mod | diode/cutoff/acid_env/attack | diode/cutoff/acid_env/decay | diode/cutoff/acid_env/sustain | diode/cutoff/acid_env/release
 acid amp ENV: - | - | - | - | env/attack | env/decay | env/sustain | env/release
+acid amp AMP: env/retrigger | env/legato | - | - | - | - | - | -
 acid fx FX: filter/cutoff | filter/quality | softclip/threshold | softclip/limit | - | - | - | -
 ambient_bowl source SOURCE: decay | resonate/beat | space | - | - | - | - | -
 ambient_bowl amp ENV: - | - | - | - | - | - | - | -
@@ -14,6 +15,7 @@ ambient_drone mod MOD: drift[5]/rate | from | - | - | - | - | - | -
 ambient_gong source SOURCE: ping[9]/decay | space | ping[9]/phase | - | - | - | - | -
 ambient_gong filter FILTER: tune | filter[1]/quality | ping[25]/decay | spread | filter/cutoff | filter/quality | ping[25]/phase | -
 ambient_gong amp ENV: attack | decay | adsr/sustain | release | env/attack | env/decay | env/sustain | env/release
+ambient_gong amp AMP: env/retrigger | env/legato | - | - | - | - | - | -
 ambient_gong mod MOD: filter[1]/cutoff/lfo/frequency | phase | - | - | - | - | - | -
 ambient_gong fx FX: reverb/decay | reverb/dry | reverb/wet | pan/position | room_size | damping | reverb/predelay | -
 ambient_harp source SOURCE: wear | noise[4]/gain | noise[5]/gain/aease.amount | noise[5]/gain | env/attack | env/decay | env/sustain | env/release
@@ -29,6 +31,7 @@ ambient_koto mod MOD: delay/delay/drift/rate | delay/delay/lfo/frequency | from 
 ambient_koto fx FX: reverb/decay | reverb/dry | reverb/wet | space | mix[3]/noise[1].level | mix[3]/noise.level | delay/wet | delay/dry
 ambient_rainstick source SOURCE: dust/rate | ping/decay | ping/phase | - | - | - | - | -
 ambient_rainstick amp ENV: attack | decay | pan/position/adsr/sustain | release | tip | env/decay | env/sustain | env/release
+ambient_rainstick amp AMP: env/retrigger | env/legato | - | - | - | - | - | -
 ambient_rainstick fx FX: pan/position | - | - | - | - | - | - | -
 ambient_rin source SOURCE: decay | resonate/beat | space | - | - | - | - | -
 ambient_rin amp ENV: - | - | - | - | - | - | - | -
@@ -37,6 +40,7 @@ ambient_rin fx FX: reverb/decay | reverb/dry | reverb/wet | pan/position | room_
 anthem_lead source SOURCE: detune | mix | unison_detune | scoop | glide | vibrato/env/attack | vibrato/env/decay | vibrato/env/sustain
 anthem_lead filter FILTER: cutoff | lp4/resonance | filter/cutoff | filter/quality | width | lp4/drive | lp4/cutoff/mix/aftertouch.level | lp4/cutoff/mix/velocity.level
 anthem_lead amp ENV: env/attack | env/decay | env/sustain | env/release | attack | amp_env/decay | amp_env/sustain | release
+anthem_lead amp AMP: amp_env/retrigger | amp_env/legato | - | - | - | - | - | -
 anthem_lead mod MOD: vibrato/tone[1]/frequency | vibrato/tone[1]/phase | - | - | - | - | - | -
 bamboo_flute source SOURCE: vibrato | scoop | glide | attack | breath | vibrato/mix[1]/aftertouch.level | vibrato/mix[1]/mod.level | vibrato/mix/aclip.level
 bamboo_flute filter FILTER: filter[1]/cutoff | filter[1]/quality | filter[2]/quality | blend | filter/cutoff | filter/quality | bandpass_series/ratio | -
@@ -51,6 +55,7 @@ bell amp ENV: - | - | - | - | - | - | - | -
 bell amp AMP: synth/voices | - | - | - | - | - | - | -
 bleep source SOURCE: blip | tone | glide | vibrato/mix/aftertouch.level | vibrato/mix/cc.level | wavetable/scan/env/attack | wavetable/scan/env/decay | wavetable/scan/env/sustain
 bleep amp ENV: env/attack | env/decay | env/sustain | env/release | env[1]/attack | decay | hold | env[1]/release
+bleep amp AMP: env[1]/retrigger | env[1]/legato | - | - | - | - | - | -
 bleep mod MOD: vibrato/tone/frequency | vibrato/tone/phase | - | - | - | - | - | -
 bleep fx FX: ping_pong/time | ping_pong/feedback | ping_pong/dry | echo | ping_pong/feedback/echo.amount | ping_pong/spread | - | -
 bowed_glass filter FILTER: tone | filter/quality | bow | decay | resonate/beat | - | - | -
@@ -76,6 +81,7 @@ brass_section mod MOD: vibrato/tone/frequency | vibrato/tone/phase | - | - | - |
 brass_section fx FX: filter/cutoff | filter/quality | softclip/threshold | softclip/limit | - | - | - | -
 breaks filter FILTER: cutoff | filter/quality | - | - | - | - | - | -
 breaks amp ENV: - | - | - | - | env/attack | env/decay | env/sustain | env/release
+breaks amp AMP: env/retrigger | env/legato | - | - | - | - | - | -
 breaks fx FX: filter[1]/cutoff | filter[1]/quality | grit | decimate/rate | softclip/threshold | softclip/limit | decimate/jitter | -
 breath_vowel source SOURCE: glide | env/attack | env/decay | env/sustain | env/release | saw/phase | - | -
 breath_vowel filter FILTER: - | - | vibrato | hold | breath | vowel | mix[1]/hold[1].level | mix[1]/hold.level
@@ -132,6 +138,7 @@ clean_808 amp AMP: drive_track | drive | - | - | - | - | - | -
 clean_reese source SOURCE: mix | detune | glide | spread | phase | - | - | -
 clean_reese filter FILTER: cutoff | filter[1]/quality | sweep | - | - | - | - | -
 clean_reese amp ENV: - | - | - | - | env/attack | env/decay | env/sustain | env/release
+clean_reese amp AMP: env/retrigger | env/legato | - | - | - | - | - | -
 clean_reese fx FX: filter/cutoff | filter/quality | width/amount | - | - | - | - | -
 coil_tine filter FILTER: tone | filter/quality | decay | clang | mix/resonate[1].level | mix/resonate.level | mix[2]/offset.level | filter/cutoff/mix/velocity.level
 coil_tine amp ENV: - | - | - | - | env/attack | env/decay | env/sustain | release
@@ -165,6 +172,7 @@ dirty_808 amp ENV: - | settle_time | - | - | - | - | - | -
 dirty_808 amp AMP: drive_track | drive | - | - | - | - | - | -
 dnb_boom source SOURCE: drop | phase | - | - | - | - | - | -
 dnb_boom amp ENV: env/attack | env/decay | env/sustain | env/release | env[1]/attack | decay | env[1]/sustain | env[1]/release
+dnb_boom amp AMP: env[1]/retrigger | env[1]/legato | synth/legato | - | - | - | - | -
 dnb_boom fx FX: softclip/threshold | reverb/decay | reverb/mix | softclip/limit | reverb/highpass | - | - | -
 dnb_drums source KICK: - | - | - | kick/abs/antialias | kick/env/attack | kick/env/decay | kick/env/sustain | kick/env/release
 dnb_drums source CYMBAL: cymbal_tune | cymbal_decay | cymbal_level | cymbal_tone | - | - | - | -
@@ -195,6 +203,7 @@ dnb_reese fx FX: low_cut | filter[1]/quality | - | - | - | - | - | -
 dnb_sub source SOURCE: glide/time | sine[2]/phase | - | - | - | - | - | -
 dnb_sub filter FILTER: cutoff | filter/quality | - | - | - | - | - | -
 dnb_sub amp ENV: - | - | - | - | env/attack | env/decay | env/sustain | release
+dnb_sub amp AMP: env/retrigger | env/legato | - | - | - | - | - | -
 drop_pluck source SOURCE: detune | snap | env/attack | env/decay | env/sustain | env/release | env[1]/attack | env[1]/decay
 drop_pluck filter FILTER: cutoff | resonance | filter/quality | lp4/drive | lp4/cutoff/env/attack | decay | lp4/cutoff/env/sustain | release
 drop_pluck amp ENV: - | - | - | - | amp_env/attack | decay | amp_env/sustain | release
@@ -209,6 +218,7 @@ dub_chord fx FX: filter[1]/quality | softclip/threshold | filter[2]/quality | pi
 dub_siren source SOURCE: shape | depth | filter/mix[1]/aclip.level | filter/mix[1]/lfo.level | filter/glide/time | phase | square_phase | -
 dub_siren filter FILTER: cutoff | filter/resonance | filter/drive | filter/cutoff/mix/aftertouch.level | filter/cutoff/mix/velocity.level | - | - | -
 dub_siren amp ENV: - | - | - | - | amp_env/attack | amp_env/decay | amp_env/sustain | release
+dub_siren amp AMP: amp_env/retrigger | amp_env/legato | - | - | - | - | - | -
 dub_siren mod MOD: rate | lfo_depth | delay | from | - | - | - | -
 dub_siren fx FX: echo | ping_pong/time | ping_pong/dry | ping_pong/spread | - | - | - | -
 electric_grand filter FILTER: tone | filter/quality | resonate[1]/decay | decay | filter/cutoff/mix/velocity.level | filter/cutoff/mix/keytrack.level | - | -
@@ -240,9 +250,10 @@ foghorn amp ENV: - | - | - | - | amp_env/attack | amp_env/decay | amp_env/sustai
 foghorn amp AMP: softclip[3]/threshold | drive | mix[2]/crossover[1].level | mix[2]/crossover.level | filter/cutoff/mix[1]/aftertouch.level | filter/cutoff/mix[1]/mod.level | softclip[3]/limit | filter/cutoff/aclip[1]/min
 foghorn mod MOD: lfo/tone/frequency | depth | delay | from | - | - | - | -
 foghorn fx FX: bands/edge[0]/frequency | - | - | - | - | - | - | -
-fretless_bass source SOURCE: glide | sub | phase | saw_phase | sine_phase | - | - | -
+fretless_bass source SOURCE: ping[1]/decay | hammer | glide | sub | phase | saw_phase | ping[1]/phase | sine_phase
 fretless_bass filter FILTER: cutoff | lp4/resonance | mwah | lp4/drive | lp4/cutoff/env/attack | lp4/cutoff/env/decay | lp4/cutoff/env/sustain | release
 fretless_bass amp ENV: - | - | - | - | env/attack | decay | env/sustain | release
+fretless_bass amp AMP: env/retrigger | env/legato | - | - | - | - | - | -
 fretless_bass mod MOD: vibrato/tone/frequency | vibrato/tone/phase | - | - | - | - | - | -
 funk_bass source SOURCE: saw/phase | sine/phase | - | - | - | - | - | -
 funk_bass filter FILTER: lp4/cutoff | lp4/resonance | bite | lp4/drive | lp4/cutoff/filter_env/attack | lp4/cutoff/filter_env/decay | lp4/cutoff/filter_env/sustain | lp4/cutoff/filter_env/release
@@ -288,6 +299,7 @@ garage_bass fx FX: width | - | - | - | - | - | - | -
 ghost_voice source SOURCE: glide/time | fm[1]/phase | - | - | - | - | - | -
 ghost_voice filter FILTER: filter[4]/cutoff | filter[4]/quality | filter[3]/cutoff | filter[3]/quality | filter[2]/cutoff | filter[2]/quality | filter/cutoff | filter/quality
 ghost_voice amp ENV: - | - | - | - | variant | amp_env/decay | amp_env/sustain | variant
+ghost_voice amp AMP: amp_env/retrigger | amp_env/legato | - | - | - | - | - | -
 ghost_voice mod MOD: at[1]/frequency | at[1]/amplitude | phase | lfo_phase | - | - | - | -
 glass source SOURCE: decay | resonate/beat | - | - | - | - | - | -
 glass amp ENV: - | - | - | - | - | - | - | -
@@ -318,11 +330,13 @@ harpsichord fx FX: filter[1]/cutoff | filter[1]/quality | - | - | - | - | - | -
 hoover source SOURCE: square[1]/width | swirl | dive | square/width | fall | glide | env/attack | env/sustain
 hoover filter FILTER: cutoff | lp4/resonance | dark | lp4/drive | lp4/cutoff/env/attack | lp4/cutoff/env/decay | lp4/cutoff/env/sustain | lp4/cutoff/env/release
 hoover amp ENV: - | - | - | - | attack | env[1]/decay | env[1]/sustain | release
+hoover amp AMP: env[1]/retrigger | env[1]/legato | - | - | - | - | - | -
 hoover mod MOD: square[1]/width/tone/frequency/around.amount | chorus/rate | chorus/dry | chorus/wet | phase_with_phase | tone_phase | tone2_phase | -
 hoover fx FX: filter/cutoff | filter/quality | - | - | - | - | - | -
 house_bass source SOURCE: saw/phase | sine/phase | - | - | - | - | - | -
 house_bass filter FILTER: cutoff | lp4/resonance | env | lp4/drive | lp4/cutoff/env/attack | filter_decay | lp4/cutoff/env/sustain | lp4/cutoff/env/release
 house_bass amp ENV: - | - | - | - | env/attack | env/decay | sustain | env/release
+house_bass amp AMP: env/retrigger | env/legato | synth/legato | - | - | - | - | -
 house_bass fx FX: softclip/threshold | body | mix/sine.level | mix/lp4.level | softclip/limit | - | - | -
 house_organ source SOURCE: click | perc_decay | perc | env/attack | env/sustain | env/release | env[2]/attack | env[2]/decay
 house_organ filter FILTER: hp1/cutoff | - | chebyshev[3]/drive | lp4/cutoff | lp4/resonance | lp4/drive | chebyshev[3]/h1 | chebyshev[3]/h2
@@ -353,10 +367,12 @@ jungle_808 amp ENV: - | settle_time | - | - | - | - | - | -
 jungle_808 amp AMP: drive_track | drive | - | - | - | - | - | -
 jungle_breaks filter FILTER: cutoff | filter/quality | - | - | - | - | - | -
 jungle_breaks amp ENV: - | - | - | - | env/attack | env/decay | env/sustain | env/release
+jungle_breaks amp AMP: env/retrigger | env/legato | - | - | - | - | - | -
 jungle_breaks fx FX: filter[1]/cutoff | filter[1]/quality | grit | decimate/rate | softclip/threshold | softclip/limit | decimate/jitter | -
 jungle_flute source SOURCE: glide | phase | triangle_phase | - | - | - | - | -
 jungle_flute filter FILTER: filter/cutoff | filter/quality | - | - | - | - | - | -
 jungle_flute amp ENV: - | - | - | - | attack | env/decay | env/sustain | env/release
+jungle_flute amp AMP: env/retrigger | env/legato | - | - | - | - | - | -
 jungle_flute mod MOD: vibrato/tone/frequency | vibrato/tone/phase | - | - | - | - | - | -
 jungle_flute fx FX: echo | delay/delay | delay/feedback | delay/dry | reverb/decay | reverb/mix | - | -
 jungle_keys source SOURCE: mix/sine[2].level | mix/sine[1].level | mix/sine.level | sine/phase_mod/env/attack | sine/phase_mod/env/decay | sine/phase_mod/env/sustain | sine/phase_mod/env/release | env/attack
@@ -377,13 +393,16 @@ jungle_perc fx FX: filter/cutoff | filter/quality | - | - | - | - | - | -
 jungle_reese source SOURCE: mix | glide | spread | phase | unison_phase | sine_phase | - | -
 jungle_reese filter FILTER: lp4/cutoff | lp4/resonance | lp4/drive | - | - | - | - | -
 jungle_reese amp ENV: - | - | - | - | env/attack | env/decay | env/sustain | release
+jungle_reese amp AMP: env/retrigger | env/legato | - | - | - | - | - | -
 jungle_reese mod MOD: lfo_phase | - | - | - | - | - | - | -
 jungle_reese fx FX: softclip/threshold | mix/sine.level | mix/lp4.level | softclip/limit | - | - | - | -
 jungle_sub source SOURCE: glide/time | phase | - | - | - | - | - | -
 jungle_sub amp ENV: - | - | - | - | env/attack | env/decay | env/sustain | release
+jungle_sub amp AMP: env/retrigger | env/legato | - | - | - | - | - | -
 ladder_lead source SOURCE: glide | square/phase | saw[1]/phase | - | - | - | - | -
 ladder_lead filter FILTER: cutoff | resonance | fenv | lp4/drive | lp4/cutoff/env/attack | fdecay | lp4/cutoff/env/sustain | lp4/cutoff/env/release
 ladder_lead amp ENV: - | - | - | - | env/attack | env/decay | env/sustain | env/release
+ladder_lead amp AMP: env/retrigger | env/legato | - | - | - | - | - | -
 low_fifth_pad source SOURCE: fifth_level | fifth | vel_sens | phase | - | - | - | -
 low_fifth_pad filter FILTER: cutoff | resonance | lp4/drive | keytrack | - | - | - | -
 low_fifth_pad amp ENV: - | - | - | - | attack | decay | sustain | release
@@ -411,6 +430,7 @@ noise_bands amp AMP: synth/voices | - | - | - | - | - | - | -
 notch_reese source SOURCE: glide/time | saw[2]/phase | - | - | - | - | - | -
 notch_reese filter FILTER: cutoff | lp4/resonance | lp4/drive | - | - | - | - | -
 notch_reese amp ENV: - | - | - | - | amp_env/attack | amp_env/decay | amp_env/sustain | amp_env/release
+notch_reese amp AMP: amp_env/retrigger | amp_env/legato | - | - | - | - | - | -
 notch_reese mod MOD: phase | - | - | - | - | - | - | -
 notch_reese fx FX: softclip/threshold | drive | mix/saw[2].level | mix/saw[1].level | mix/saw.level | filter[2]/cutoff | filter[2]/quality | filter/cutoff
 nylon_pluck source SOURCE: env/attack | env/decay | env/sustain | env/release | env/hold/period.amount | env[1]/attack | env[1]/decay | env[1]/sustain
@@ -453,6 +473,7 @@ plate_reed fx FX: filter[1]/cutoff | filter[1]/quality | gap | offset | - | - | 
 pulse_bass source SOURCE: square/width | square/phase | - | - | - | - | - | -
 pulse_bass filter FILTER: cutoff | resonance | fenv | filter/cutoff | lp4/cutoff/filter_env/attack | lp4/cutoff/filter_env/decay | lp4/cutoff/filter_env/sustain | lp4/cutoff/filter_env/release
 pulse_bass amp ENV: - | - | - | - | amp_env/attack | amp_env/decay | amp_env/sustain | amp_env/release
+pulse_bass amp AMP: amp_env/retrigger | amp_env/legato | synth/legato | - | - | - | - | -
 pump_organ source SOURCE: tone[1]/width | beat | tone[2]/width | octave | tone/width | bellows | tone[2]/frequency/freq.amount | mix[2]/drift.level
 pump_organ filter FILTER: cutoff | filter[3]/quality | filter/cutoff | filter/quality | filter[1]/cutoff | filter[1]/quality | filter[3]/cutoff/mix[1]/aftertouch.level | filter[3]/cutoff/mix[1]/mod.level
 pump_organ amp ENV: - | - | - | - | attack | env/decay | env/sustain | release
@@ -510,6 +531,7 @@ short_strings fx FX: filter[2]/cutoff | filter[2]/quality | softclip/threshold |
 sine_sub source SOURCE: saw | h2 | h3 | phase | sine_phase | - | - | -
 sine_sub filter FILTER: lp4/cutoff | lp4/resonance | lp4/drive | - | - | - | - | -
 sine_sub amp ENV: - | - | - | - | attack | decay | sustain | release
+sine_sub amp AMP: amp_env/retrigger | amp_env/legato | - | - | - | - | - | -
 square_bass source SOURCE: wavetable[1]/scan | wavetable/scan | phase_with_phase | wavetable[1]/phase | wavetable/phase | - | - | -
 square_bass filter FILTER: cutoff | resonance | lp4/drive | lp4/cutoff/mix/env.level | lp4/cutoff/mix/number.level | lp4/cutoff/env/segment[0]/time | lp4/cutoff/env/segment[0]/level | lp4/cutoff/env/segment[1]/time
 square_bass amp ENV: - | - | - | - | - | - | - | -
@@ -551,11 +573,13 @@ supersaw amp AMP: synth/voices | - | - | - | - | - | - | -
 sync_lead source SOURCE: sweep | sync | glide | phase | - | - | - | -
 sync_lead filter FILTER: cutoff | lp4/resonance | lp4/drive | - | - | - | - | -
 sync_lead amp ENV: env/attack | sweep_decay | env/sustain | env/release | env[1]/attack | env[1]/decay | env[1]/sustain | env[1]/release
+sync_lead amp AMP: env[1]/retrigger | env[1]/legato | - | - | - | - | - | -
 sync_lead mod MOD: vibrato/tone/frequency | vibrato/tone/phase | - | - | - | - | - | -
 sync_lead fx FX: filter/cutoff | filter/quality | - | - | - | - | - | -
 talking_sub source SOURCE: glide/time | at[1]/amplitude | fm/phase | at[1]/phase | - | - | - | -
 talking_sub filter FILTER: cutoff | filter/quality | - | - | - | - | - | -
 talking_sub amp ENV: env/attack | env/decay | env/sustain | env/release | attack | amp_env/decay | amp_env/sustain | amp_env/release
+talking_sub amp AMP: amp_env/retrigger | amp_env/legato | - | - | - | - | - | -
 talking_sub mod MOD: phase | - | - | - | - | - | - | -
 tape_pad source SOURCE: triangle/phase | saw[1]/phase | - | - | - | - | - | -
 tape_pad filter FILTER: cutoff | lp4/resonance | lp4/drive | - | - | - | - | -

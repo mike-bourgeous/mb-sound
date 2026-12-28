@@ -793,10 +793,6 @@ module MB
               args = [value(kwargs.delete(:seconds), indent)] if kwargs.key?(:seconds) && args.empty?
               kwargs = kwargs.to_h { |k, v| [k == :smoothing && !kwargs.key?(:smooth) ? :smooth : k, v] }
             end
-            if c.name == :reverb && kwargs.key?(:makeup)
-              moves = kwargs[:makeup].equal?(Reverb::OldLevels::OWN) && !Thread.current[:mb_sound_reverb_marks] && Reverb::OldLevels.moves?(kwargs)
-              kwargs = Reverb::OldLevels.printed(Reverb.preset_of(c.args[0], kwargs), kwargs)
-            end
             seed = drawn_seed(c)
             kwargs[:seed] = seed if seed
             args += kwargs.map { |k, v|
@@ -816,7 +812,6 @@ module MB
             name = c.name.to_s
             text = recv ? "#{recv}.#{name}" : name
             arg_notes = obj && !args.empty? && (obj.is_a?(GraphNode) || obj.is_a?(Channels)) && GraphIO::Comments.args_of(obj)
-            arg_notes = { **(arg_notes || {}), level: Reverb::OldLevels::MOVES } if moves
             if arg_notes && !arg_notes.empty?
               # (a document's argument comments, GraphIO::Comments: one
               # argument a line, each comment after its argument)
@@ -1508,8 +1503,12 @@ module MB
               return text
             end
             names = clip.events.all? { |e| !e.value.is_a?(Integer) || MB::Sound::Sequence::Event.note_value?(e.value) }
+            # (one share of their lengths for every note: a call after the rows)
+            shares = clip.events.reject(&:slid).map(&:legato).uniq
+            legato = shares[0] if shares.length == 1 && shares[0]
             rows = clip.events.map { |e|
               marks = MB::Sound::SequenceMethods::EVENT_MARKS.to_h { |k| [k, e[k]] }.compact
+              marks.delete(:legato) if legato || e.legato == false
               v = names && e.value.is_a?(Integer) ? NoteName.new(MB::Sound::Sequence::Event.note_name(e.value)) : e.value
               [e.start, e.length, v, e.velocity, *(marks.empty? ? [] : [marks])]
             }
@@ -1522,6 +1521,7 @@ module MB
             ck = MB::Sound::Sequence::Keyed.key_of(clip)
             kwargs[:key] = KeyValue.new(ck.to_ruby) if ck
             text = events_text(rows, kwargs, indent)
+            text += ".legato(#{num(legato)})" if legato
             text += ".named(#{clip.name.inspect})" if clip.named?
             text
           end
@@ -1561,6 +1561,7 @@ module MB
             # literal prints the same text again)
             text += ".#{plan.default[0]}" if plan.default
             text += ".vel(#{value(plan.vel, indent)})" if plan.vel
+            text += ".legato(#{num(plan.legato)})" if plan.legato
             text += plan.align ? ".loop(align: #{plan.align.inspect})" : '.loop' if plan.loop
             text
           end

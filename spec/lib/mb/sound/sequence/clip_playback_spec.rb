@@ -45,7 +45,7 @@ RSpec.describe(MB::Sound::Sequence::Clip, 'playback') do
 
   describe '#gate' do
     it 'is on during notes and off during rests' do
-      data = render(MB::Sound.seq(MB::Sound::C3, nil, MB::Sound::E3).n8.gate(transport: transport))
+      data = render(MB::Sound.seq(MB::Sound::C3, nil, MB::Sound::E3).n8.legato(1).gate(transport: transport))
       expect(data.length).to eq(36000 + 800) # the buffer with the last note-off
       expect(data[0...12000].to_a.uniq).to eq([1])
       expect(data[12000...24000].to_a.uniq).to eq([0])
@@ -53,8 +53,11 @@ RSpec.describe(MB::Sound::Sequence::Clip, 'playback') do
     end
 
     it 'stays on between legato notes' do
-      data = render(two_notes.gate(transport: transport))
+      data = render(two_notes.legato(1).gate(transport: transport))
       expect(data[0...24000].to_a.uniq).to eq([1])
+      # (written notes leave a gap, 1% of each)
+      data = render(two_notes.gate(transport: transport))
+      expect(nonzero_indices(1 - data[0...24000])).to eq([*11880...12000, *23880...24000])
     end
   end
 
@@ -174,9 +177,9 @@ RSpec.describe(MB::Sound::Sequence::Clip, 'playback') do
     end
 
     it 'plays a non-looping clip from its start, then ends' do
-      n = two_notes.loop.notes(transport: transport)
+      n = two_notes.legato(1).loop.notes(transport: transport)
       node = n.gate
-      n.stream.source.swap_clip(MB::Sound::C3.n8, time: 24000.5r / 96000)
+      n.stream.source.swap_clip(MB::Sound::C3.n8.legato(1), time: 24000.5r / 96000)
       data = render(node)
       expect(data.length).to eq(36800)
 

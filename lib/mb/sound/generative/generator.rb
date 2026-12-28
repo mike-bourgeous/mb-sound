@@ -191,6 +191,8 @@ module MB
           marks ||= {}
           unknown = marks.keys - MB::Sound::SequenceMethods::EVENT_MARKS
           raise ArgumentError, "#{name} made unknown event marks #{unknown.inspect}" unless unknown.empty?
+          # (a generator writes notes, as a seq does: Clip#legato)
+          marks = { legato: Sequence::Clip::LEGATO }.merge(marks) unless marks[:slid]
           marks = marks.merge(reverse: Sequence::Event.reverse_mark(marks[:reverse])) if marks.key?(:reverse)
           Sequence::Event.new(
             start: time(start, name), length: time(len, name), value: value,

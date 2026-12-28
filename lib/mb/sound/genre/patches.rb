@@ -12,20 +12,16 @@ module MB
         # bin/save_presets.rb --levels measures).  Genre roles playing a
         # patch were lowered by the same amount, so templates sound as
         # before.
-        LEVELS = { riser: 7.7, breaks: 5.3, rain: 13.4, wind: 15.1, house_bass: -0.6, acid: -6.4, roller: -0.3, stab: -4.4 }.freeze
+        LEVELS = { riser: 7.7, breaks: 5.3, rain: 13.4, wind: 15.1, house_bass: -0.6, acid: -6.4, roller: -0.3, stab: -4.8 }.freeze
 
         # ...and the level acid had with its drive before the filter
         # (Library::Former).
         OLD_LEVELS = { acid: -4.6 }.freeze
 
-        # ...and with its touching notes one long one (the same).
-        HELD_LEVELS = { acid: -5.3 }.freeze
-
         module_function
 
         # +node+ at patch +name+'s library level (LEVELS; OLD_LEVELS where it
-        # plays as it was: +old+; HELD_LEVELS where touching notes don't
-        # strike: Library::Former).
+        # plays as it was: +old+; Library::Former).
         def leveled(name, node, old: false)
           db = level(name, old: old)
           db ? node.at(db.db) : node
@@ -34,7 +30,7 @@ module MB
         # The level of #leveled in dB, or nil (also for the code Library::Source
         # prints, while it builds).
         def level(name, old: false)
-          (old && OLD_LEVELS[name]) || (Library::Former.held? && HELD_LEVELS[name]) || LEVELS[name]
+          (old && OLD_LEVELS[name]) || LEVELS[name]
         end
 
         # A noise riser that ignores its notes: a resonant bandpass sweeping
@@ -139,7 +135,9 @@ module MB
         # 240` is genre-fixes' bass.  Mono.
         def house_bass(source, cutoff: 200, env: 2.5, resonance: 0.3, body: 0.7, decay: 1.n8.dotted, sustain: 0.25,
                        filter_decay: 0.12, filter_sustain: 0.08, level: 1.0)
-          out = MB::Sound.synth(source, voices: 1) { |v|
+          # legato: false strikes a note joined to the last one too
+          # (`synth/legato`, one knob for both envelopes)
+          out = MB::Sound.synth(source, voices: 1, legato: false) { |v|
             # the filter opens env octaves on each note and falls back
             fenv = v.env(0.001, filter_decay, filter_sustain, 0.04, gm: false)
             # the level, a little louder for harder notes
@@ -165,15 +163,22 @@ module MB
         def acid(source, cutoff: 300, reso: 0.6, env_mod: 3.0, glide: 0.06, drive: 1.5, gain: 3.0)
           old = Library::Former.old?
           out = MB::Sound.synth(source, voices: 1) { |v|
-            pitch = v.hz.glide(glide, legato: true) # only slides (~A2) glide
+            # slides (~A2) and joined notes glide; the wave runs on through every
+            # note (a `.retrigger` on it adds a click to each)
+            pitch = v.hz.glide(glide)
             acc = v.accent # 1 on accented notes (!A2)
-            meg = v.acid_env # opens the filter on each note, faster on accents
+            meg = v.acid_env.retrigger # opens the filter, from zero on each note, faster on accents
+            # an accent opens it half as far and pushes with the sweep instead;
+            # one joined to the last note only pushes, so the fall goes on
+            struck = v.accent(struck: true)
             # accents in a row push the filter higher each time
             sweep = v.accent_sweep(meg, resonance: reso.respond_to?(:sample) ? 0.6 : reso)
-            octaves = meg * (1 - acc * 0.5) * env_mod + sweep * (0.8 * 5.25)
+            octaves = meg * (1 - struck * 0.5) * env_mod + sweep * (0.8 * 5.25)
             cut = ((2 ** octaves) * cutoff).clip(20, 16000)
-            # the level: a slow fall, held through slides
-            veg = v.env(0.002, 3.5, 0.0, 0.008, sensitivity: 1.0..1.0, curve: [0, 30, 0], gm: false).legato
+            # the level: a slow fall to half, held through slides and joined
+            # notes, so a joined line goes on (the start of a 303's fall to
+            # nothing in 3.5 s along 30 dB, cut off where it is at half)
+            veg = v.env(0.002, 0.671, 0.5, 0.008, sensitivity: 1.0..1.0, curve: [0, 5.75, 0], gm: false).retrigger
             amp = veg * (acc * 0.36 + sweep * 0.112 + 0.55)
             # The resonance opens with the note and shuts with its gate, in
             # 2 ms (slides hold it), or the envelope's jump sweeps the
@@ -190,7 +195,7 @@ module MB
         end
 
         # A techno roller: a short sub sine (lowpassed at +cutoff+ Hz, one
-        # voice) with a tick of filtered noise on every note (a bandpass
+        # voice) with a tick of filtered noise on every struck note (a bandpass
         # +tone+ times the note's frequency; +noise+ its level), and only
         # the part above 250 Hz (the tick and the sub's attack) in a small
         # room (+room+ wet), so the roll reads as a rhythm above the kick
@@ -199,13 +204,14 @@ module MB
         # noise and/or reverb, clashes with 808 kick").  Stereo.
         def roller(source, cutoff: 120, noise: 1.0, tone: 24, room: 0.35, level: 1.0)
           dry = MB::Sound.synth(source, voices: 1) { |v|
-            # the low end, and a tick of noise so small speakers hear the rhythm
+            # the low end, and a tick of noise on every struck note, so small
+            # speakers hear the rhythm
             sub = (v.hz.sine * v.env(0.002, 0.14, 0.5, 0.04, gm: false)).filter(:lowpass, cutoff: cutoff, quality: 0.7)
             tick = MB::Sound.noise.filter(:bandpass, cutoff: v.freq * tone, quality: 1.4) * v.env(0.001, 0.05, 0, 0.03, gm: false)
             sub + tick * noise
           } * level
           # only what is above 250 Hz goes to the room: the sub stays dry
-          wet = dry.filter(:highpass, cutoff: 250, quality: 0.7).reverb(:room, dry: 0, wet: room, output_channels: 2, **GraphNode::Reverb::OldLevels.tuned(:room, wet: 1))
+          wet = dry.filter(:highpass, cutoff: 250, quality: 0.7).reverb(:room, dry: 0, wet: room, output_channels: 2, level: GraphNode::Reverb.own_level(:room, level: GraphNode::Reverb.classic_level(8, 4)))
           leveled(:roller, MB::Sound.stereo(dry, dry) + wet)
         end
 
@@ -223,11 +229,11 @@ module MB
           gain = 1.0 + 1.2 * drive
           threshold = 0.9 - 0.55 * drive
           out = MB::Sound.synth(source, voices: 1) { |v|
-            pitch = v.hz.glide(0.035, legato: true)
+            pitch = v.hz.glide(0.035)
             # six saws, spread 0.32 semitones apart
             saws = pitch.unison(6, detune: 0.32, spread: 0.5) { |p, _i| p.saw }
             lfo = 2 ** v.lfo(2.bars, shape: :sine, depth: 0.8)
-            amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato(:touching)
+            amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato(false) # (every note strikes)
             ((saws.lp4(cutoff * lfo, resonance: 0.25) * gain).softclip(threshold, 0.95) * amp)
               .filter(:highpass, cutoff: 150, quality: 0.7).filter(:highpass, cutoff: 150, quality: 0.7)
           }

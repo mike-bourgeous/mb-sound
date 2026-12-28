@@ -24,6 +24,10 @@ module PortFuzz
   # What the two may differ by, of the reference's peak.  (A wire or a turn begins
   # up to 0.4 ms later: what is inside has read the knob for its filter.)
   TOLERANCE = 1.5e-2
+  # What a kind may differ by besides, for each time its line is typed again: what
+  # goes on across the line (the chorus's LFO) had been read 0.4 ms ahead, and goes on
+  # from there (graph_nodes.md, Open).  Measured: 0.004 a line.
+  AGAIN_DRIFT = { chorus: 6e-3 }.freeze
   # How late (frames) what is inside may be once its track was muted: as that wakes,
   # it still has what it had read ahead, for its filter.
   LATE = 48
@@ -257,7 +261,8 @@ module PortFuzz
       late = @typed[0..i].any? { |l| l.start_with?('mute') } ? LATE : 0
       off = (0..late).map { |l| a.zip(b).map { |x, y| (x[l..] - y[0...(y.length - l)]).abs.max }.max }.min / peak
       @counts[:furthest] = [@counts[:furthest], off].max
-      fail!(:sound, "#{off.round(4)} of the peak (#{peak.round(3)}) apart after the last line", i) if off > TOLERANCE
+      drift = AGAIN_DRIFT.fetch(@kind, 0) * @typed[1..i].count { |l| l.start_with?('track') }
+      fail!(:sound, "#{off.round(4)} of the peak (#{peak.round(3)}) apart after the last line", i) if off > TOLERANCE + drift
     end
   end
 end

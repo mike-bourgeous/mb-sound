@@ -143,21 +143,10 @@ module MB
           # inside MIDI::Channel.zero_based (graphs built later from their
           # blocks are not covered: a known limit)
           @midi_one_based = midi_one_based
-          # Where the drive of an lp4 or diode that doesn't say sat when
-          # the take was recorded (Session#drive_mode); takes saved before
-          # 2026-12-23 don't give it, and had it before the filter
-          @drive_mode = drive_mode
-          # Whether a note that touches the last strikes a legato envelope;
-          # takes saved before 2026-12-25 don't say, and it didn't
-          @touching_strikes = touching_strikes
-          # Whether reverbs that don't say get the make-up gain
-          # (Session#reverb_makeup); takes saved before set format 50 don't
-          # say, and had none
-          @reverb_makeup = reverb_makeup
-          # The dry level of a delay with feedback: that doesn't say
-          # (Session#echo_dry); takes saved before set format 51 don't give
-          # it, and had none
-          @echo_dry = echo_dry
+          # (+drive_mode+, +touching_strikes+, +reverb_makeup+, and +echo_dry+:
+          # takes of 2026-12-23 to 27 say them; every take plays its filters,
+          # notes, reverbs, and echoes as they are now, and names its own commit
+          # where that differs: Take::Versions)
           # How +at:+ and the lines that look at what plays were read
           # (Session#old_points); takes saved before 2026-12-26 don't say
           @exact_points = exact_points
@@ -267,10 +256,6 @@ module MB
           session.fade_in = @start[:fade_in]
           session.fade_out = @start[:fade_out]
           session.replace_declick = @start[:replace_declick]
-          session.drive_mode = @drive_mode
-          session.old_strikes = !@touching_strikes
-          session.reverb_makeup = @reverb_makeup
-          session.echo_dry = @echo_dry == 1 ? nil : @echo_dry
           session.old_points = !@exact_points
           session.old_blocks = !@typed_blocks
           session.restore_run(@start[:run_frame], @start[:odometer]) if @start[:run_frame].to_i > 0
@@ -390,7 +375,7 @@ module MB
           MB::Sound.live = true
           keys = session.arrangement.keys_design
           named = session.questions_names?
-          before = [session.exact_lanes, session.drive_mode, session.old_strikes, session.reverb_makeup, session.echo_dry, session.old_points, session.old_blocks]
+          before = [session.exact_lanes, session.old_points, session.old_blocks]
           session.exact_lanes = true # as #render (Synth#exact_lanes?)
           schedule(session)
           session.add(0.constant, name: :take_clock, on: :now) # keeps the timeline moving between lines
@@ -410,7 +395,7 @@ module MB
           SAVES.delete(session) if session
           session.arrangement.keys_design = keys if keys
           session.questions_names = named unless named.nil?
-          session.exact_lanes, session.drive_mode, session.old_strikes, session.reverb_makeup, session.echo_dry, session.old_points, session.old_blocks = before if before
+          session.exact_lanes, session.old_points, session.old_blocks = before if before
           MB::Sound.live = live unless live.nil?
         end
 

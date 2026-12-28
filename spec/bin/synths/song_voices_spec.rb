@@ -42,11 +42,11 @@ RSpec.describe('bin/synths/song_voices.rb') do
     # The converted song's bass voice and its bus (its synth seed is the
     # library's, so the saws start in the same phases; the song's cutoff
     # and volume were its controller curves), with touching notes legato
-    # (`legato: :touching`, library-tune-1: the song played :overlap).
+    # (library-tune-1: the song played only overlapping ones so).
     [:clean_reese, 'the converted song\'s bass', { cutoff: 300.0, sweep: 0.0 }, ->(d) { SV.song_voice_effect(d, :bass_echo_bus) }, ->(clip) {
       cutoff = 300.0
       volume = 1.0
-      ((SV.synth(clip, voices: 1, seed: SV::CLEAN_REESE_SEED, legato: :touching) { |v| (v.hz.glide(0.035, legato: true).unison(6, detune: 0.32, spread: 0.5) { |p, _i| p.saw }) * v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato }.filter(:lowpass, cutoff: cutoff, quality: 0.71).filter(:highpass, cutoff: 34.3, quality: 0.7) * volume * -13.7.db).width(0.1).then { |sig| sig.compress(threshold: -25.0.db, ratio: 4.1, attack: 0.00035, release: 0.035, makeup: 0.0.db).then { |s| m = s.mono; m.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071).delay((1r).n4, feedback: 0.62, dry: 0, wet: 0.196, max_delay: 8.0) { |fb| fb.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071) }.pan(-0.8) + m.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071).delay((15/16r).n4, feedback: 0.68, dry: 0, wet: 0.1988, max_delay: 8.0) { |fb| fb.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071) }.pan(0.8) + s * 1.0 } }).then { |x| ms = x.mid_side; SV.channels(ms.left, ms.right.filter(:highpass, cutoff: 500.0, quality: 0.7071)).from_mid_side } * 20.2.db
+      ((SV.synth(clip, voices: 1, seed: SV::CLEAN_REESE_SEED) { |v| (v.hz.glide(0.035).unison(6, detune: 0.32, spread: 0.5) { |p, _i| p.saw }) * v.env(0.004, 0.25, 0.85, 0.06, gm: false) }.filter(:lowpass, cutoff: cutoff, quality: 0.71).filter(:highpass, cutoff: 34.3, quality: 0.7) * volume * -13.7.db).width(0.1).then { |sig| sig.compress(threshold: -25.0.db, ratio: 4.1, attack: 0.00035, release: 0.035, makeup: 0.0.db).then { |s| m = s.mono; m.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071).delay((1r).n4, feedback: 0.62, dry: 0, wet: 0.196, max_delay: 8.0) { |fb| fb.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071) }.pan(-0.8) + m.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071).delay((15/16r).n4, feedback: 0.68, dry: 0, wet: 0.1988, max_delay: 8.0) { |fb| fb.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071) }.pan(0.8) + s * 1.0 } }).then { |x| ms = x.mid_side; SV.channels(ms.left, ms.right.filter(:highpass, cutoff: 500.0, quality: 0.7071)).from_mid_side } * 20.2.db
     }, 1, 0, nil],
     # The converted song's lead and its echo (the init voice then had no
     # library trim).
@@ -75,7 +75,8 @@ RSpec.describe('bin/synths/song_voices.rb') do
     [:pulse_bass, 'Munro\'s bass', {}, nil, ->(clip) {
       cutoff = 160
       n = clip.notes
-      osc = n.hz.square.pwm(0.3).filter(:highpass, cutoff: 60, quality: 0.7)
+      # (the wave started over at each note of a track, so the voice says it)
+      osc = n.hz.square.pwm(0.3).retrigger.filter(:highpass, cutoff: 60, quality: 0.7)
       env = n.amp_env(0.002, 1.n8.dotted, 0.1, 0.04)
       fenv = n.filter_env(0.002, 0.12, 0.0, 0.05)
       osc.lp4(fenv * 1400 + cutoff, resonance: 0.3) * env * 0.5

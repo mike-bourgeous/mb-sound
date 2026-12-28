@@ -65,7 +65,7 @@ RSpec.describe(MB::Sound::GraphIO, :aggregate_failures) do
     it 'reads a header with the format, metadata, inputs, and params' do
       doc = <<~RUBY
         # A comment
-        graph 1, name: "fuzz", kind: :effect, saved: "2026-10-11T00:00:00Z", mb_sound: "0.12.0"
+        graph 54, name: "fuzz", kind: :effect, saved: "2026-10-11T00:00:00Z", mb_sound: "0.12.0"
         inputs :input
         param :drive, 2.0, range: 1.0..10.0, description: "Gain into the clipper", cc: 7
 
@@ -94,7 +94,7 @@ RSpec.describe(MB::Sound::GraphIO, :aggregate_failures) do
     end
 
     it 'needs a graph at the end' do
-      expect_load_error("graph 1\n", nil, /no graph/)
+      expect_load_error("graph 54\n", nil, /no graph/)
       expect_load_error("x = 220.hz.saw\n3", 2, /last line must be a graph/)
     end
 
@@ -268,7 +268,7 @@ RSpec.describe(MB::Sound::GraphIO, :aggregate_failures) do
   describe 'params' do
     let(:doc) {
       <<~RUBY
-        graph 1, name: "tremolo", options: { voices: 4 }
+        graph 54, name: "tremolo", options: { voices: 4 }
         inputs :input
         param :depth, 0.5, range: 0.0..1.0
         param :rate, 4.0, range: 0.5..20.0
@@ -292,6 +292,16 @@ RSpec.describe(MB::Sound::GraphIO, :aggregate_failures) do
       expect(g.sample(10).to_a.uniq).to eq([1.0])
     end
 
+    # (a fitted kick loaded and saved had lost them all, and didn't load again)
+    it "keeps on a re-save a param and a knob that only a kit's voice reads (old-forms-1)" do
+      text = "graph #{io::FORMAT}, name: \"k\"\ninputs midi: :notes\nparam :boom, (30.0..110.0).at(51.0)\nknob :len, (0.1..2.0).at(0.4)\n\n" \
+             "kit(midi, seed: 1) { voice(:kick) { |h| h.mix(h.body(boom, decay: len)) } }\n"
+      load = ->(t) { io.load(t, inputs: { midi: MB::Sound.seq(36).n4.loop }) }
+      again = io.dump(load.(text))
+      expect(again.lines.drop(3)).to eq(text.lines.drop(1))
+      expect(render(load.(again), buffers: 10)).to eq(render(load.(text), buffers: 10))
+    end
+
     it 'prints params back as names and keeps them on a re-save' do
       g = io.load(doc, inputs: { input: 1.constant }, params: { rate: 2.5 })
       again = io.dump(g)
@@ -301,7 +311,7 @@ RSpec.describe(MB::Sound::GraphIO, :aggregate_failures) do
     end
 
     it 'reads a description from the header and keeps it on a re-save' do
-      described = doc.sub('graph 1, name: "tremolo",', 'graph 1, name: "tremolo", description: "A \\"wobbly\\" tremolo",')
+      described = doc.sub('graph 54, name: "tremolo",', 'graph 54, name: "tremolo", description: "A \\"wobbly\\" tremolo",')
       expect(io.parse(described).description).to eq('A "wobbly" tremolo')
       g = io.load(described, inputs: { input: 1.constant })
       expect(io.document_of(g).description).to eq('A "wobbly" tremolo')
@@ -311,7 +321,7 @@ RSpec.describe(MB::Sound::GraphIO, :aggregate_failures) do
     end
 
     it 'reads the canonical ranged spelling in param and knob lines' do
-      d = io.parse("graph 4\nparam :depth, (0.0..1.0).at(0.5)\nknob :cut, 800.0.in(100.0..8000.0), curve: :exp\n1.constant")
+      d = io.parse("graph 54\nparam :depth, (0.0..1.0).at(0.5)\nknob :cut, 800.0.in(100.0..8000.0), curve: :exp\n1.constant")
       expect(d.params[:depth][:range]).to eq(0.0..1.0)
       expect(d.params[:cut][:range]).to eq(100.0..8000.0)
       expect(d.declarations[:cut].curve).to eq(:exp)

@@ -189,6 +189,7 @@ module MB
         # with the assets of +entry+'s bundle when its document is in one.
         # Returns the path written (the bundle's document for a bundle).
         def write_text(target, text, entry)
+          GraphIO.keep_unreadable!(target, error: ArgumentError)
           src_dir = File.dirname(entry.location)
           if src_dir.end_with?('.mbg')
             dir = GraphIO.bundle_dir(target)
@@ -268,6 +269,7 @@ module MB
             warn "Not saved: #{name} exists (#{shown(target)}); save! #{label(name)}, ... replaces it, bump: true saves #{label(:"#{name}_v2")}"
             return nil
           end
+          FileLoader.readable!(target)
           from = Generators.origin(value)&.entry
           settings = {}
           if kind == :generator
@@ -491,6 +493,7 @@ module MB
           if File.exist?(dest)
             return [:same, dest] if same_tree?(src, dest)
             return [:exists, dest] unless replace
+            GraphIO.keep_unreadable!("#{dest.delete_suffix('.rb')}.rb", error: ArgumentError)
             stage = "#{dest}.saving-#{Process.pid}"
             begin
               FileUtils.rm_rf(stage)
@@ -511,10 +514,9 @@ module MB
           text, rel = statement_text(entry)
           dest = File.join(dir, rel)
           FileUtils.mkdir_p(File.dirname(dest))
+          FileLoader.readable!(dest)
           existing = File.file?(dest) ? File.read(dest) : nil
-          # Both texts in the current format, so a statement keeps its
-          # meaning in its new file (format 1 tweens looped by default)
-          existing = FileLoader.upgrade(existing, FileLoader.version_of(existing)) if existing
+          FileLoader.check_version(existing, dest) if existing
           found = existing && find_statement(existing, entry)
           if found
             return [:same, dest] if found[:text].strip == text.lines.last(entry_lines(text)).join.strip || found[:text].strip == text.strip
@@ -533,7 +535,7 @@ module MB
           if entry.source
             path = entry.location.to_s.sub(/:\d+\z/, '')
             rel = entry.shelf.dir && path.start_with?("#{entry.shelf.dir}/") ? path.delete_prefix("#{entry.shelf.dir}/") : File.basename(path)
-            [FileLoader.current_source(entry), rel]
+            [entry.source, rel]
           else
             [preset_line(entry), "#{entry.family}.rb"]
           end

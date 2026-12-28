@@ -134,7 +134,7 @@ module MB::Sound
     attack = variant_fade(0.04, 0.07, variant)
     release = variant_fade(0.25, 0.3, variant)
     out = synth(midi, voices: 1) { |v|
-      p = v.hz.glide(110.ms)
+      p = v.hz.glide(110.ms, retrigger: 0) # (every note slides)
       vib = -> { 5.3.hz.at(2.2) } # a little vibrato
       # (the first version's air draws its noise seed first, so a variant
       # knob at 0 is the first version sample for sample; at 1 the breath
@@ -185,7 +185,7 @@ module MB::Sound
     dry *= gain unless gain == 1
     return dry unless space
 
-    hall = (dry * variant_fade(-18.db.to_f, -5.db.to_f, variant)).filter(:highpass, cutoff: 400).reverb(:hall, mix: 1, **GraphNode::Reverb::OldLevels.tuned(:hall))
+    hall = (dry * variant_fade(-18.db.to_f, -5.db.to_f, variant)).filter(:highpass, cutoff: 400).reverb(:hall, mix: 1, level: -18.6068.db)
     wet = dry + hall
     if variant_builds?(variant, :in)
       echo = dry * mul(-12.db.to_f, variant_layer(variant, :in))
@@ -215,7 +215,7 @@ module MB::Sound
   def self.talking_sub(midi, attack: 0.03, cutoff: 420, talk: nil)
     talk ||= 4.bars.lfo.at(0.1..1.0)
     synth(midi, voices: 1) { |v|
-      f = v.hz.glide(60.ms)
+      f = v.hz.glide(60.ms, retrigger: 0) # (every note slides)
       grunt = v.env(0.004, 0.22, 0.3, 0.05)
       f.fm(f.transpose(HALFTIME_X3).at(90) * grunt + f.transpose(24).at(150) * talk * grunt) * v.amp_env(attack, 0.1, 1.0, 0.1)
     }.filter(:lowpass, cutoff: cutoff)
@@ -256,7 +256,7 @@ module MB::Sound
   # 1400 Hz over +notch_bars+ bars.  Mono, one voice.
   def self.notch_reese(midi, cutoff: 800, drive: 5, notch_bars: 3)
     reese = synth(midi, voices: 1) { |v|
-      f = v.hz.glide(60.ms)
+      f = v.hz.glide(60.ms, retrigger: 0) # (every note slides)
       (f.transpose(-0.09).saw + f.transpose(0.09).saw + f.transpose(12.04).saw * 0.3) * v.amp_env(0.06, 0.2, 0.9, 0.2)
     }
     (reese * drive).softclip(0.25, 0.8)

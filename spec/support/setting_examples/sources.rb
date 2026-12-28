@@ -33,6 +33,7 @@ SettingStates.example('MB::Sound::Notes::KeyedTone', 'square', written: ->(n, x)
 SettingStates.example('MB::Sound::Notes::Glide', 'glide', silent: { 'glide/legato' => 'no two notes here overlap in one voice' },
                       written: ->(n, x) { { 'glide/time' => ->(v) { v.hz.glide(x, overshoot: 0.2, legato: false).saw }, 'glide/overshoot' => ->(v) { v.hz.glide(0.05, overshoot: x, legato: false).saw },
                                           'glide/legato' => ->(v) { v.hz.glide(0.05, overshoot: 0.2, legato: x).saw } }[n] }) { |v| v.hz.glide(0.05, overshoot: 0.2, legato: false).saw }
+SettingStates.example('MB::Sound::Notes::KeyedLfo', 'lfo/tone', silent: { 'lfo/tone/legato' => 'no two notes here overlap in one voice', 'lfo/tone/retrigger' => 'every note comes to silence first' }) { |v| v.hz.saw * (v.lfo(3) * 0.3 + 0.6) * v.env(0.001, 0.05, 0.5, 0.02) }
 SettingStates::STILL = 'no controller moves in this riff'
 SettingStates.example('MB::Sound::Notes::Bend', 'lp4/cutoff/bend_semitones', silent: %w[/range /smooth .amount].to_h { |n| ["lp4/cutoff/bend_semitones#{n}", SettingStates::STILL] },
                       written: ->(n, x) { ->(v) { v.hz.saw.lp4(v.bend_semitones(x, smooth: 0.03) * 100 + 900) } if n.end_with?('/range') && x }) { |v| v.hz.saw.lp4(v.bend_semitones(12, smooth: 0.03) * 100 + 900) }
@@ -43,6 +44,7 @@ SettingStates.example('MB::Sound::Notes::Pressure', 'pressure', silent: { 'press
 SettingStates.example('MB::Sound::Notes::PolyPressure', 'poly_pressure', silent: { 'poly_pressure/smooth' => SettingStates::STILL }) { |v| v.hz.saw * (v.poly_pressure(smooth: 0.03) + 0.5) }
 SettingStates.example('MB::Sound::Notes::FadeIn', 'vibrato/fade_in', written: ->(n, x) { ->(v) { v.hz.vibrato(6, depth: 0.5, delay: x).saw } if n.end_with?('/delay') }) { |v| v.hz.vibrato(6, depth: 0.5, delay: 0.05).saw }
 SettingStates.example('MB::Sound::Notes::Accent', 'accent') { |v| v.hz.saw * (v.accent(0.76) + 0.5) }
+SettingStates.without('MB::Sound::Notes::StruckAccent', 'struck_accent', "what turns is the threshold of the accent it holds") { |v| v.hz.saw * (v.accent(0.76, struck: true) + 0.5) }
 SettingStates.example('MB::Sound::Envelope', 'adsr', silent: SettingStates::NOTE_SWITCHES.('adsr')) { |v|
   v.hz.saw * MB::Sound.adsr(0.01, 0.05, 0.3, 0.05, trigger: v.trigger, velocity: v.velocity, sensitivity: 0.2..1, hold: 0.1)
 }

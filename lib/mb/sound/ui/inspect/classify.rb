@@ -85,6 +85,7 @@ module MB
             'MIDI::Transform::Place' => 'MIDI', # (a synth's own place in what others may read)
             'Synth' => 'synth wiring', 'Synth::Output' => 'synth wiring', 'GraphNode::ChannelMixer::Output' => 'multi-output wiring',
             'GraphNode::Reverb::ReverbOutput' => 'multi-output wiring', 'GraphNode::Dynamics::Output' => 'multi-output wiring',
+            'GraphNode::Dynamics::EnvelopeFollower::Output' => 'multi-output wiring',
             'GraphNode::FilterBank::Output' => 'multi-output wiring',
             'GraphNode::Chorus::Tail' => 'multi-output wiring', 'GraphNode::Grains::Output' => 'multi-output wiring', 'GraphNode::MultitapDelay::DelayTap' => 'multi-output wiring',
             'GraphNode::FeedbackLoop::Variable' => 'multi-output wiring', 'Drums::Voice::Tap' => 'multi-output wiring',
@@ -97,7 +98,7 @@ module MB
           # Modulation sources with nothing to turn (shown as where a row's
           # param comes from, never as rows).
           CONTROLLERS = %w[
-            Notes::Velocity Notes::Accent Notes::Lift Notes::Control Notes::ParamControl Notes::Bend Notes::Aftertouch Notes::PolyPressure Notes::Pressure Notes::Newest Notes::Resonance
+            Notes::Velocity Notes::Accent Notes::StruckAccent Notes::Lift Notes::Control Notes::ParamControl Notes::Bend Notes::Aftertouch Notes::PolyPressure Notes::Pressure Notes::Newest Notes::Resonance
           ].freeze
 
           ENVELOPES = %w[Envelope Notes::NoteEnvelope].freeze
@@ -109,7 +110,7 @@ module MB
           SHAPERS = %w[GraphNode::Shaper GraphNode::CurveShaper GraphNode::DbShaper].freeze
           EFFECTS = %w[
             GraphNode::Reverb GraphNode::Chorus GraphNode::MultitapDelay GraphNode::FeedbackLoop GraphNode::Dynamics
-            GraphNode::Dynamics::Limiter GraphNode::Dynamics::TransientShaper
+            GraphNode::Dynamics::Limiter GraphNode::Dynamics::TransientShaper GraphNode::Dynamics::EnvelopeFollower
             GraphNode::Dynamics::Crossover::Band GraphNode::Decimator GraphNode::Sounding GraphNode::DelayNetwork
           ].freeze
           ARITHMETIC = %w[GraphNode::Multiplier GraphNode::Mixer GraphNode::Strip GraphNode::ProcNode GraphNode::BinaryOperation GraphNode::MapNode].freeze
@@ -130,6 +131,7 @@ module MB
             'GraphNode::ChannelMixer::Pan' => 'pan', 'GraphNode::Drift' => 'drift', 'GraphNode::SampleHold' => 'sample_hold',
             'GraphNode::Dust' => 'dust', 'GraphNode::MultitapDelay' => 'multitap', 'GraphNode::FeedbackLoop' => 'feedback',
             'GraphNode::Sounding' => 'sounding', 'GraphNode::Quantize' => 'quantize', 'GraphNode::Dynamics::Limiter' => 'limit',
+            'GraphNode::Dynamics::EnvelopeFollower' => 'envelope',
             'GraphNode::Dynamics::Crossover::Band' => 'bands', 'Drums::Repeats' => 'bursts', 'Drums::ChokeGate' => 'choke', 'Drums::NoteLevel' => 'note level',
           }.freeze
 
@@ -139,7 +141,7 @@ module MB
           # thousand nodes asks for it about thirty thousand times).
           def short_class(n)
             c = n.class
-            SHORT[c] || (c.name ? SHORT[c] = c.name.delete_prefix('MB::Sound::').freeze : '')
+            SHORT[c] || (c == Notes::KeyedLfo ? SHORT[c] = 'Tone' : c.name ? SHORT[c] = c.name.delete_prefix('MB::Sound::').freeze : '')
           end
           SHORT = {}.compare_by_identity
           private_constant :SHORT
@@ -496,7 +498,7 @@ module MB
             rows.sort_by!.with_index { |r, i| [r.voice.to_s, order.index(r.section) || 99, r.stage, i] }
             rows = attach_knobs(before ? all.select(&after) : all, users, rows)
             rows = rows.select { |r| after.(r.nodes.first) } if before
-            rows = with_voices(rows, all.select { |n| after.(n) && short_class(n) == 'Synth' && n.attached_cell(:voices) })
+            rows = with_voices(rows, all.select { |n| after.(n) && short_class(n) == 'Synth' && (n.attached_cell(:voices) || n.says_legato?) })
             rows = mark_twins(rows)
             rows = rows.map { |r| short_class(r.nodes.first) == 'MIDI::ClipSource' ? r.with(knobs: generator_knobs(r.nodes.first)) : r }
             voice_knobs = all.each_with_object({}) { |n, h|
@@ -511,8 +513,9 @@ module MB
             Result.new(rows: rows.freeze, hidden: hidden.freeze, plumbing: plumbing.freeze, unfit: unfit.freeze, total: all.count(&after), lanes: lanes, voice_knobs: voice_knobs, cutoff: cutoff, own: rows.length)
           end
 
-          # +rows+ with one for how many voices each of +synths+ plays, last in
-          # AMP.  Put in once the others are sorted: a synth reads everything, so
+          # +rows+ with one for each of +synths+: how many voices it plays, or
+          # how a one-voice one takes joined notes where its code says so, last
+          # in AMP.  Put in once the others are sorted: a synth reads everything, so
           # among them it drew the levels on its way out to its own row.
           def with_voices(rows, synths)
             return rows if synths.empty?
@@ -520,7 +523,7 @@ module MB
             order = SECTIONS + [:other]
             at = rows.index { |r| r.voice.nil? && (order.index(r.section) || 99) > order.index(:amp) } || rows.length
             mine = synths.map { |n|
-              Row.new(section: :amp, label: 'voices'.freeze, what: nil, dest: [].freeze, count: 1, copies: 1, channels: 1, nodes: [n].freeze, voice: nil, part: nil, knobs: [].freeze, stage: 999)
+              Row.new(section: :amp, label: (n.says_legato? ? 'joined notes' : 'voices').freeze, what: nil, dest: [].freeze, count: 1, copies: 1, channels: 1, nodes: [n].freeze, voice: nil, part: nil, knobs: [].freeze, stage: 999)
             }
             [*rows[0...at], *mine, *rows[at..]]
           end

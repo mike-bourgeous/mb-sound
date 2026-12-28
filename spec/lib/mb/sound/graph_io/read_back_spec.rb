@@ -318,6 +318,26 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
   # numbers turned while they play.
   # Known: a modeled kit's snare names a number otherwise as it loads
   # (resonator[34] for resonate), and with it turned the track is lost.
+  # (how far down a strike starts goes by the attack: a set that turned the
+  # attack has another number there when it loads, and plays the same)
+  it 'finds nothing in a setting that goes by its rule, and keeps one that was turned' do
+    s = set("track :lead, L.inst.hoover, seq(C3, E3).n8.loop\nbg :lead")
+    run_in(s) { MB::Sound.turn(:"lead/attack", 0.2) }
+    4.times { s.process_buffer }
+    expect(read_back(s)).to eq([])
+    run_in(s) { MB::Sound.turn(:"lead/env[1]/retrigger", 0.4) }
+    4.times { s.process_buffer }
+    expect(read_back(s)).to eq([])
+    s.close
+
+    # (a turn that waits for its bar is one, though the knob is at its rule's number yet)
+    s = set("track :lead, L.inst.hoover, seq(C3, E3).n8.loop\nbg :lead")
+    run_in(s) { MB::Sound.turn(:"lead/env[1]/retrigger", 0.4, at: MB::Sound.bar(9)) }
+    4.times { s.process_buffer }
+    expect(read_back(s).join).to include('was on its way to 0.4')
+    s.close
+  end
+
   it 'finds nothing in the library\'s instruments and genres with numbers turned' do
     entries = MB::Sound::Library.index.entries.select { |e| %i[instrument kit].include?(e.kind) && e.name != :modeled } # (Known)
     beat = "grid(16, kick: 'X...x...', snare: '....X...', hat: 'x.x.x.x.').loop"

@@ -9,7 +9,7 @@ module MB
     # header:
     #
     #     # mb-sound graph document: ...
-    #     graph 2, name: "dark_hall", kind: :effect, saved: "2026-10-11T14:02:11Z", mb_sound: "0.12.0"
+    #     graph 54, name: "dark_hall", kind: :effect, saved: "2026-10-11T14:02:11Z", mb_sound: "0.12.0"
     #     inputs :input
     #     param :mix, 0.4, range: 0.0..1.0
     #
@@ -32,341 +32,40 @@ module MB
     # Console (bin/sound.rb): `save :dark_hall, graph`, `preset :dark_hall,
     # input: mic, mix: 0.6`, `presets`, `ruby node` (to_ruby).
     module GraphIO
-      # The document format version written by GraphIO.dump; documents of
-      # newer versions don't load.  Format 2 (2026-10-13) marks seeds drawn
-      # when the graph was built as `seed: drawn_seed(N)`; seeds: :fresh
-      # redraws only those, keeping seeds the code gave (in format 1
-      # documents, and in text without a header, every seed counts as
-      # drawn).  Format 3 (2026-10-14) reads bare numbers given to
-      # dynamics levels, gains, and compander points as linear gains, like
-      # gains everywhere else (dB is written -12.db); older documents load
-      # with their old meaning (bare levels at 0 and below and every bare
-      # gain or point in dB, warning once; see
-      # GraphNode::DynamicsMethods.from_old_document).  Format 4
-      # (2026-10-17) marks two changes made together: sums ring until every
-      # input ends (omnibus8, GraphNode#ring; graphs of older documents are
-      # built with sums ending with their first input, as they were saved,
-      # GraphNode::Mixer.with_ring(:first); set documents' graphs and track
-      # patches too, also when patches build later at launch (omnibus9),
-      # and their recipes print .ring(:first), so saving them again as
-      # format 4 keeps the ending), and typed inputs (racks R2: `inputs
-      # sig: :audio, side: :audio`; `inputs :midi` still loads, as notes,
-      # other names as audio), `outputs :audio`, and rack documents (`graph
-      # 4, kind: :effect, rack: :arack`, whose knob lines are the rack's
-      # knobs); graphs using named racks carry their definitions.  Format 5
-      # (param-1, 2026-10-24) writes `param` and `knob` lines as
-      # MB::Sound::Params print them: typed values (2400.hz, -12.db) and
-      # ranged defaults (`knob :cut, (150.hz..8000.hz).at(2400.hz)`), plus
-      # `clamp: false`; older documents' `range:` lines still load.  Format
-      # 6 (parity-1, 2026-10-30) gives clips' (and Seqs') #shift its own
-      # meaning: it moves notes without wrapping (dropping those that leave
-      # the clip), where it was an alias of #rotate (wrapping); `.shift(`
-      # calls on clips in older documents load as `.rotate(`.  Format 7
-      # (printers-1, 2026-10-30) prints every value through
-      # MB::Sound::RubyValue: Rationals as `3/4r` and whole ones as `3r`
-      # (forms, tempo maps, and genre values printed whole Rationals as
-      # Integers), rack `using` knob values exactly; older documents load
-      # as before (`3r/4` and `3/4r` are the same Rational, and their
-      # Integers stay Integers).  Format 8 (lib-gen-1, 2026-10-31) calls
-      # the library's generators: a clip or chain an L.gen or L.flow entry
-      # built prints as that call (`L.gen.beat.techno(seed: 3)`,
-      # `L.flow.techno_chain.()`), which older mb-sound can't read (it
-      # stops at the format line instead of an unknown name `L`).  Format
-      # 9 (tempo-3, 2026-11-01; "bpm = base, tempo = live") writes a
-      # scene's or section's tempo as `tempo:` (a change where it lands)
-      # and a scene block's tempo change as `tempo`; `bpm` sets the song's
-      # base tempo.  Older documents' scene and section `bpm:` values and
-      # scene blocks' `bpm` lines load as `tempo:` and `tempo`.  Format 10
-      # (prefader-sends-1, 2026-11-10) writes pre-fader and pre-mute sends
-      # as `track :lead, pre_send: { verb: -12.db }` and `pre_mute_send:`,
-      # which older mb-sound doesn't know (it stops at the format line
-      # instead).  Format 11 (metadata-2, 2026-11-11; the maintainer chose
-      # the bump) carries descriptive metadata: a `meta: { ... }` keyword
-      # on the `graph` line, `.note(...)` calls, and inline comments read
-      # as notes (GraphIO::Comments); older documents' comments stay
-      # comments.  Format 15 (form-knobs-1, 2026-11-22) prints a scene's
-      # or section's knob values of a track as its track hash (`drums: {
-      # clip: beat, energy: 0.8 }` for `drums: beat, "drums/energy": 0.8`),
-      # and `over: :section` ramps, which older mb-sound reads as a track
-      # given a Hash (it stops at the format line instead); older
-      # documents' quoted keys load as before.  (Numbered 15 after
-      # drum-gen-1's 14, :beat_family, by the 2026-11-22 merge train.)
-      # Format 16 (midi-one-based-1, 2026-11-22; the maintainer's "yes"
-      # to channels and programs counted from 1 everywhere a person types
-      # or sees them): MIDI channel arguments print counted from 1
-      # (`riff.stream(channel: 2)`, `.channel(10)`, `cc(1, channel: 2)`);
-      # older documents' 0-based ones load shifted by one (Loader
-      # #old_midi_arguments; MIDI::Channel).  Format 17 (fixes-21,
-      # 2026-12-01; the maintainer: "tween" as a word doesn't imply
-      # looping): `tween` plays once by default, so looping tweens print
-      # `loop: true`; older documents' tweens without `loop:` load with
-      # `loop: true` (Loader#old_tween_arguments), which since tween-loop-1
-      # (2026-12-27) starts over at the last value, not a step later.
-      # The same format raised the :hot mastering preset's softclipper 3 dB
-      # (the maintainer, 2026-12-03); older documents' `:hot` without
-      # `clip_limit:` load with `clip_limit: 0.db` (Loader#old_hot_arguments).
-      # Format 18 (chop-gen-1, 2026-12-03): event rows may carry a
-      # reverse mark (`[0r, 1/16r, 38, 1.0, { reverse: true }]`,
-      # Sequence::Event#reverse), which older mb-sound refuses as an
-      # unknown mark; nothing older changes.
-      # Format 19 (voice-ends-1, 2026-12-05; the maintainer's Bench
-      # verdict on piano-voices-1): sampler instruments end voices with
-      # their sound by default (Sampler::Instrument::DEFAULT_ENDS
-      # :envelope), so instruments print `ends: :sample` when they keep
-      # the earlier behavior and nothing by default; older documents'
-      # `sf2(...)` (with a preset), `sfz(...)`, `Sampler::Instrument.new`
-      # and `.layered` calls without `ends:` load with `ends: :sample`, as
-      # they played then (Loader#old_ends_arguments).
-      # Format 22 (sf2-dc-1, 2026-12-07; the maintainer's decision of
-      # 2026-12-06): SoundFont instruments remove DC by default (a 10 Hz
-      # one-pole highpass after their voices sum; Sampler::Instrument::DC),
-      # so they print `dc: :keep` when they keep it and nothing by default;
-      # older documents' `sf2(...)` calls with a preset and without `dc:`
-      # load with `dc: :keep`, as they played then (Loader#old_dc_arguments).
-      # Format 23 (fx-entries-1, 2026-12-09; the maintainer's "Chain on
-      # entries"): a library effect followed by DSL methods (a
-      # Library::Composed) prints as written in set documents, as a
-      # track's `fx: L.fx.room_smash.limit` (alone or in a list) and as
-      # `master L.fx.room_smash.limit(ceiling: -1.db)`; documents walk
-      # L.fx and L.master to those (Registry::EFFECT_HEADS), which older
-      # mb-sound refuses as an unknown call; nothing older changes.
-      # Format 24 (ux-friction-11, 2026-12-09; the maintainer: "Release on
-      # note off by default, option for one-shot"): a Sample on the keys
-      # (`Sample[...].instrument`) ends each note at its note-off with a
-      # short release, prints as written (`.instrument(one_shot: true)` for
-      # the earlier behavior; before, it printed as an Instrument.new
-      # block), and older documents' `Sample#instrument` calls without
-      # `one_shot:` load with `one_shot: true`, as they played then
-      # (Loader#old_release_arguments).
-      # Format 25 (clip-editor-2, 2026-12-12; the maintainer's "seq when
-      # possible"): a clip without a recipe (a note edit, a capture, a
-      # Clip.new) prints as `seq(C3, E3, G3.n4).n8.loop` when its notes fit
-      # a seq (Sequence::SeqLiteral), else as events(...) with note names
-      # for note numbers (`[0r, 1/8r, C3, 0.75]`; Event.from_row reads a
-      # Note as its number); older documents' numbers load as before.
-      # Format 26 (midi-params-1, 2026-12-12; the maintainer's "NRPN and
-      # MSB/LSB support"): a knob's controller may be an RPN or NRPN by
-      # its 14-bit number (`cc: { nrpn: 151 }`, `cc: { rpn: 0 }`; the
-      # MSB:LSB halves `{ nrpn: [1, 23] }` load too and print back as the
-      # number: the maintainer's "14-bit, halves beside", 2026-12-12) or a
-      # 14-bit controller pair (`cc: [1, 33]`; MIDI::ParamNumber#to_ruby), and a plain controller may be pinned
-      # to 7 bits (`cc: 1, bits: 7`; a controller 0..31 otherwise follows
-      # its pair once detected), which older mb-sound refuses; nothing
-      # older changes.
-      # Format 27 (fx-recipes-1, 2026-12-13; the maintainer's "Print as
-      # Ruby" for a track's effects): a track's effect blocks save as
-      # lambdas built on a stand-in input (`fx: ->(sig) { sig.lp4(900) }`,
-      # alone or in a list beside effect names; GraphIO::SetWriter
-      # #fx_value), which the loader builds like patch blocks
-      # (Loader#fx_lambdas); blocks written with `it` or `_1` print as
-      # written (`-> { it.lp4(900) }`, `track(:pad) { it.synth { ... } }`).
-      # Older mb-sound refuses those (a lambda calling DSL methods is
-      # outside its runtime subset; `it` was refused); older documents had
-      # no effect blocks (a set holding one couldn't be saved), so nothing
-      # older changes.
-      # Format 28 (kit-tune-1, 2026-12-13): a track playing a kit entry
-      # given settings its knobs don't hold saves the entry as Ruby
-      # (`track :drums, drums, L.kit.tr909.transpose(2)`; the tune and
-      # voice settings save as the track's knob lines, so a plain
-      # `L.kit.tr909.tune(-6)` still saves as :tr909); older mb-sound
-      # refuses L.kit in documents, and older documents had no such
-      # entries, so nothing older changes.
-      # Format 29 (seq-key-1, 2026-12-14; the maintainer: "seq(...) takes
-      # the current session key ... seq(..., key: :f) is in key F", and for
-      # documents "Use consistent behavior, no special cases for sets
-      # here"): clips carry the key they are written in (Sequence::Keyed)
-      # and play transposed into the session key.  A seq of notes without
-      # key: is written in the key where it is read, in a document as in
-      # the console, so a seq of notes always prints its key
-      # (`seq(F3, A3, key: :f)`, `key: :c`, `key: nil` for an atonal one,
-      # `events(..., key: :f)`, `.key(:f, :major)`).  Older documents read
-      # the same way (no special case), so they play as they did in the key
-      # they are loaded in.  Older mb-sound refuses key:.
-      # Format 30 (seq-key-2, 2026-12-14; the maintainer: "Real keys after
-      # A/B"): set documents say the session key (`key :a, :minor`
-      # after `bpm`, `key :c, :major` too: "Always write it"), since their clips are written
-      # in keys and move into the session's; older mb-sound refuses `key`
-      # in sets, and older sets start in whatever key the session has.
+      # The format that GraphIO.dump writes on a document's `graph` line.  One
+      # form is read: a branch that changes what a saved word means raises it
+      # and adds a Step, which says how a file from before is brought to it;
+      # the oldest format that loads follows (Step.oldest), and an older file is
+      # refused (.too_old) with the commit that still reads it and the line that
+      # converts it.  The maintainer, 2026-12-26: "breaking old files is fine if
+      # everything in-repo is updated".
       #
-      # Format 33 (live knobs M3b, his K14, 2026-12-19: "the saved document
-      # prints each value's definition (what update! set) into the code
-      # and keeps the live value on its knob line"): a set's track code
-      # holds each inner number's definition, and a knob line carries a
-      # track's inner number only where its live value differs (or a
-      # controller, a cable, or a move holds it); a cell without a line
-      # loads at its definition.  Older sets load as before: their code's
-      # numbers the definitions, their knob lines the live values (a set
-      # saved with a designed track had a line for every cell), and the
-      # tracks with inner knob lines open designed.
-      # Format 34 (knobs fixes 2, his hardware test's note 14, 2026-12-20:
-      # a drive following an LFO saved as one sampled number): set
-      # documents hold `turn` lines after the tracks and wires for knobs
-      # following a node (`turn :"wah/lp4/drive", 3.beats.hz.lfo.at(0..1)`;
-      # SetWriter#follow_lines), and such a knob's line holds its
-      # definition or default; older mb-sound refuses `turn` in sets, and
-      # older sets saved the sampled value, which still loads as a value.
-      # Format 35 (knobs fixes 2, his hardware test: "The clip I recorded
-      # from the keyboard UI did not show up in the clips list after
-      # loading the set"): set documents keep the session's captures, each
-      # a clip variable, and a `captures lead_1: lead_1, ...` line puts
-      # them back in `captures`; older mb-sound refuses `captures`, and
-      # older sets had none.
-      # Format 36 (knobs fixes 2, his "sets save their playing state",
-      # 2026-12-20, after his reloaded set played nothing): set documents
-      # end with a `playing :wah, :drums` line naming the tracks playing
-      # when saved (none while a flow plays: the flow is saved); a loaded
-      # set starts nothing until the next start (`play`, `start`, `go`,
-      # NAV Space), which starts them.  Older mb-sound refuses `playing`;
-      # older sets load stopped, as before.
-      # Format 37 (knobs fixes 3, K40 C + E, decided on his delegation
-      # 2026-12-21): a set's knob line for a track's inner cell carries
-      # `written:`, the number the code wrote at that path when it was
-      # saved; a load whose code writes another number there lists the
-      # line and plays the code's number (Session::Container#mismatches).
-      # And inner paths route from names (Session::Container#keys_for:
-      # `lead/filter/cutoff/env/attack`, `drums/kick/mix/resonator.level`,
-      # where the rule before named them by call order, `lead/env/attack`,
-      # `drums/sum[1]/...`).  Older mb-sound refuses `written:`; older sets
-      # load unchecked, their inner paths in knob, wire, assign, and turn
-      # lines, scene and section values, and a library track's `with`
-      # read by the old rule against the loaded build and given their
-      # routes (Container#legacy!, Loader#legacy_paths), so they save again
-      # in the new form.
-      # Format 38 (live knobs M5, 2026-12-21): what a builder wires inside is
-      # its own section (`lead/flanger/depth`), where format 37 named the
-      # inner nodes; and a knob line may hold a choice (`knob
-      # :"lead/lp4/mode", :hp4, range: [...], written: :lp4`).  Older
-      # mb-sound refuses a knob holding a choice; format 37's paths are given
-      # their new ones at load as format 36's are (Container#legacy!), and a
-      # line for a node now inside a builder is listed, not applied.  And a
-      # track's second synth has names of its own (`lead/lp4[1]/cutoff`),
-      # where older sets' lines for a name both had move both
-      # (Session::Container#twins).
-      # Format 39 (his K100, 2026-12-22): a library instrument with numbers
-      # bound to knobs (`bind :lead, saw: :phase`) saves as its name with a
-      # `bind` line after its track line, so it loads as the library's sound
-      # with its panel; before, it saved as its code, its panel's knobs
-      # moving nothing.  Older mb-sound refuses `bind`; nothing older changes.
-      #
-      # Format 44 (his K104, 2026-12-23): numbers inside a sound have a
-      # player's words, `lead/filter/cutoff` where 38 to 42 had
-      # `lead/sample_wrapper/cutoff` (Session::Container::PlayerWords).  Older
-      # mb-sound refuses these sets; the old names go on being read, in sets
-      # and takes, and save again as the new.
-      #
-      # Format 45 (his GK2, 2026-12-24): a set has its snapshots, each a
-      # `snap :dark, "pad/cutoff" => 400.0.hz, ...` line (Session::Snaps).
-      # Older mb-sound refuses these sets; older sets have none.
-      #
-      # Format 46 (filter-drive-output-1, 2026-12-24; the maintainer: "I
-      # want the positive drive arrangement for both diode and lp4 (the
-      # output instead of input)"): the drive of lp4 and the diode saturates after the filter
-      # unless given `drive_mode:`, so they print `drive_mode: :input` when
-      # they keep it before the filter; older documents' calls with a drive
-      # and no drive_mode: load with `drive_mode: :input`, and older sets'
-      # tracks keep it for the library sounds on them
-      # (Loader#old_drive_arguments, Session::Container#drive_mode).
-      #
-      # Format 47 (stage-1, a proposal): what is on the stage, a `big` or
-      # `scope` line for each picture and an `fx` line for its effects
-      # (MB::Sound::Stage); older mb-sound refuses them.
-      #
-      # Format 48 (his RV2, 2026-12-24): the :shimmer reverb makes its
-      # octaves once, before the network.  Older documents'
-      # `reverb(:shimmer)` loads with the settings it had then, and saves
-      # again with them (Loader#old_shimmer_arguments).
-      #
-      # Format 49 (his answer, 2026-12-24: "Touching notes each get their
-      # attack; only overlapping notes or ties (~) slide without one"): an
-      # envelope's `.legato` strikes on a note that only touches the last,
-      # and `.legato(:touching)` holds through it, as `.legato` did before.
-      # Older documents' `.legato` and `acid_env` load as that
-      # (Loader#old_legato_arguments), so they play as saved and save again in the new
-      # form.
-      #
-      # Format 50 (2026-12-25; the maintainer: "I do think it's worth
-      # normalizing the wet level across reverb presets"): a reverb's
-      # `mix:` and `wet:` count from the dry sound's own loudness
-      # (GraphNode::Reverb::Makeup), and a `mix:` takes the place of the
-      # preset's own balance.  Older documents' reverbs keep the levels they
-      # had, and when saved again the `graph` line says which sounds do:
-      # `reverbs: { pad: 49 }` (GraphNode::Reverb::OldLevels).
-      #
-      # Format 51 (2026-12-26; the maintainer: "Delay was originally a pure
-      # primitive with no mix or feedback, but now that it's a full effect,
-      # dry on by default makes sense"): a `delay` with `feedback:` plays the
-      # note it repeats too unless given `dry:` or `mix:`.  Older documents'
-      # load with `dry: 0`, the echoes alone they had, and save again with it
-      # (Loader#old_delay_arguments).
-      #
-      # Format 53 (his pick, 2026-12-19: point curves as a Hash of x to
-      # value): curves drawn by their points, `Curve[0 => 0, 0.2 => 1, 1 =>
-      # 0]`, wherever a curve goes, and tremolo's drawn shapes as the same
-      # (`shape: Curve[0 => 1, 0.25 => [1, -1], 1 => -1]`), which were rows
-      # of [x, y].  Older documents' rows load as the curve
-      # (Loader#old_shape_arguments); older mb-sound refuses these.
-      #
-      # FORMATS names the change each version made, so loaders gate on a
-      # name (GraphIO.since?) and branches adding versions touch only this
-      # table.
+      # FORMATS names the change each version made, for a loader that has to
+      # tell two of them apart (GraphIO.since?).  What 1 to 52 changed is in
+      # LAST_READER's copy of this file.
       FORMATS = {
-        2 => :seed_marks,
-        3 => :linear_gains,
-        4 => :ring_all_typed_inputs,
-        5 => :typed_params,
-        6 => :clip_shift,
-        7 => :ruby_values,
-        8 => :library_calls,
-        9 => :tempo_live,
-        10 => :prefader_sends,
-        11 => :metadata,
-        12 => :following_scales,
-        13 => :rack_slots,
-        14 => :beat_family,
-        15 => :track_hashes,
-        16 => :midi_one_based,
-        17 => :tween_one_shot,
-        18 => :reverse_marks,
-        19 => :voice_ends,
-        20 => :sf2_transpose,
-        21 => :track_strip_options,
-        22 => :sf2_dc,
-        23 => :effect_chains,
-        24 => :sample_release,
-        25 => :seq_literals,
-        26 => :midi_params,
-        27 => :fx_blocks,
-        28 => :kit_entries,
-        29 => :clip_keys,
-        30 => :set_keys,
-        31 => :entry_variants,
-        32 => :controller_bindings,
-        33 => :saved_definitions,
-        34 => :knob_follows,
-        35 => :set_captures,
-        36 => :playing_state,
-        37 => :route_paths,
-        38 => :builder_paths,
-        39 => :saved_binds,
-        41 => :send_rows, # (40 is gen-harmony-2's)
-        42 => :links,
-        44 => :player_words, # (43 is unused)
-        45 => :snapshots,
-        46 => :drive_after_filter,
-        47 => :pictures,
-        48 => :spectral_shimmer,
-        49 => :touching_strikes,
-        50 => :even_reverbs,
-        51 => :echoes_keep_dry,
-        53 => :point_curves, # (52 is unused)
+        53 => :point_curves, # curves by their points, `Curve[0 => 0, 1 => 1]`
+        54 => :legato_notes, # notes that touch are legato; `legato:` true or false, `retrigger:` 0 to 1
       }.freeze
       FORMAT = FORMATS.keys.max
+
+      # The last commit that reads the formats before Step::FIRST, from 1 on, and
+      # converts them to it (its GraphIO::Converter, which today's runs).
+      LAST_READER = '65d4622af'
 
       # Whether documents of format +version+ have the change named
       # +feature+ (a FORMATS value).
       def self.since?(version, feature)
         first = FORMATS.key(feature) or raise KeyError, "no format change named #{feature.inspect}"
         version >= first
+      end
+
+      # What the error says of a file at +path+ (nil for text) that this
+      # mb-sound doesn't read any more: +how+ ("is graph format 37"), then who
+      # does (+reader+) and the line that converts it.
+      def self.too_old(how, path = nil, reader: LAST_READER)
+        "this #{how}, older than mb-sound reads now (commit #{reader} is the last that does): " \
+          "bin/convert_saved.rb --to DIR #{path ? path.to_s.shellescape : 'FILE'} writes it in today's"
       end
 
       # The file extension of graph documents.
@@ -504,7 +203,7 @@ module MB
         # Knobs that COMPARE has at their definition are written as the
         # edits it put aside (GraphNode::Knob.as_edited): a save keeps what
         # was made, not what is listened to just then.
-        def dump(graph, **options) = GraphNode::Knob.as_edited { GraphNode::Reverb::OldLevels.in_document { dump_text(graph, **options) } }
+        def dump(graph, **options) = GraphNode::Knob.as_edited { dump_text(graph, **options) }
 
         private def dump_text(graph, name: nil, kind: nil, inputs: {}, params: {}, options: {}, from: nil, meta: {}, assets: nil, stand_ins: nil, without: nil, leave_out: false, left_out: nil)
           # (values that set a set up save as that set: Tracker::Set)
@@ -556,6 +255,7 @@ module MB
           assets = Assets.new
           text = dump(graph, name: name, assets: assets, left_out: left_out, **opts)
           dir = bundle_dir(path)
+          keep_unreadable!(path)
           keep_tracks!(name, path, left_out.reject { |_, why| why == SetWriter::ASKED })
 
           if assets.empty? && bundle != true
@@ -585,6 +285,13 @@ module MB
           end
           FileUtils.rm_f(path)
           File.join(dir, File.basename(path))
+        end
+
+        # Raises +error+ if the document at +path+ (or its bundle) is there and
+        # can't be read (a typo, half a file, a newer mb-sound's): a save in
+        # its place would lose what it holds without a word (fit-keep-1).
+        def keep_unreadable!(path, error: DumpError)
+          [path, bundle_document(bundle_dir(path))].compact.each { |old| Internal.readable!(old, error: error) { parse(old) } }
         end
 
         # Raises DumpError if the set document at +path+ (or its bundle) has one
@@ -1003,7 +710,9 @@ module MB
       end
 
       # Saves like #save, replacing preset +name+ if it exists (the user
-      # shelf's git history keeps the old one).
+      # shelf's git history keeps the old one), unless its file can't be read
+      # (a typo, half a file, a newer mb-sound's): then it says why and
+      # changes nothing.
       #
       #     save! :dark_hall, g
       def save!(name, graph, tags: nil, about: nil, **opts)
@@ -1089,8 +798,8 @@ module MB
         Library.index.note_path(path) unless kept
         source = kept ? "#{name.inspect} (saved earlier in this replay)" : path
 
-        # (a library sound tuned again since: its old text, where an older set,
-        # take, or file plays it)
+        # (a library sound tuned again since: its old text, where a set
+        # says the drive's old place)
         text = Library::Former.document(path) unless kept
         doc = GraphIO.parse(path, text: text)
         if doc.kind == :set
@@ -1203,12 +912,12 @@ module MB
   end
 end
 
+require_relative 'graph_io/step'
 require_relative 'graph_io/registry'
 require_relative 'graph_io/number_only'
 require_relative 'graph_io/document'
 require_relative 'graph_io/loader'
 require_relative 'graph_io/comments'
-require_relative 'graph_io/old_decibels'
 require_relative 'graph_io/trusted_code'
 require_relative 'graph_io/file_guard'
 require_relative 'graph_io/assets'

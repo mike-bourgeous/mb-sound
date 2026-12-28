@@ -592,13 +592,18 @@ module MB
           structure
         end
 
-        # A complex analytic signal from an IIR phase difference network
-        # (Hilbert).  It removes negative frequencies.
+        # A complex analytic signal from an IIR Hilbert network.
+        #
+        # It removes negative frequencies: the real and imaginary parts are
+        # 90 degrees apart, so `.abs` is the sound's envelope and `.arg` its
+        # phase (#envelope has attack and release too).  No delay, but both
+        # parts' phase differs from the input's, by frequency.
         #
         # See MB::Sound::Filter::HilbertIIR.
         def hilbert_iir(sample_rate: reader_rate)
           filter(MB::Sound::Filter::HilbertIIR.new(sample_rate: sample_rate))
         end
+        alias hilbert hilbert_iir
 
         # Smooths this node over +length+ with an S-curve step (Filter::Smooth).
         # +length+ is seconds or any length (e.g. `60.samples`, `100.ms`,
@@ -688,8 +693,8 @@ module MB
           Inertia.build(self, rate, substeps: substeps, mode: mode)
         end
 
-        # The slope of this signal (GraphNode::Derivative): how fast it
-        # changes, per second (+per+ :second, the default: a full-scale sine
+        # The slope of this signal (GraphNode::Derivative),
+        # per second (+per+ :second, the default: a full-scale sine
         # at f Hz peaks at 2 pi f) or per sample (+per+ :sample: the
         # difference of neighboring samples, a 6 dB per octave tilt).
         # +mode+ :backward (default, x[n] - x[n - 1], half a sample late) or
@@ -705,8 +710,8 @@ module MB
         alias slope derivative
         alias differentiate derivative
 
-        # The running sum of this signal (GraphNode::Integral): its area so
-        # far, per second (+per+ :second, the default: a constant 1 climbs 1
+        # The running sum (area) of this signal (GraphNode::Integral),
+        # per second (+per+ :second, the default: a constant 1 climbs 1
         # per second, Hz integrate to cycles) or per sample (+per+ :sample).
         # Without +leak+ it is a true sum that holds and accumulates forever
         # (control signals); +leak+ (a time constant: seconds or a Length)

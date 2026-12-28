@@ -14,10 +14,12 @@ module MB
       # leave an output unchanged) are constant frozen buffers with
       # Kernels.notes_fast? on.
       #
-      # With #legato true, notes that overlap the last give no trigger, as
-      # in a LegatoTrigger: the envelope's strikes (NoteEnvelope).
+      # They say how each note meets the last (Strikes): a legato note the
+      # envelope goes on through gives no trigger; one that strikes while the
+      # last still sounds, and starts lower than that is, gives a choke at the
+      # note and the gate and trigger once it has fallen that far (#later).
       class EnvelopeInputs < NoteNode
-        include Touches
+        include Joins
 
         # One of the extra outputs of an EnvelopeInputs (see there).
         class Port
@@ -58,8 +60,10 @@ module MB
         # The Port nodes for the trigger, velocity, and choke outputs.
         attr_reader :trigger, :velocity, :choke
 
-        # Whether notes that overlap the last are left out of the trigger.
-        attr_accessor :legato
+        # The envelope these are for (NoteEnvelope sets it).
+        attr_writer :envelope
+
+        settings :@strikes, :@of_times
 
         def initialize(stream, notes: nil, sample_rate: 48000)
           super
@@ -70,7 +74,11 @@ module MB
           @outs = {}
           @bufs = {}
           @ended = false
-          @legato = false
+          @envelope = nil
+          @strikes = @of_times = nil
+          @strike_times = Strikes.none
+          @later = @later_value = nil # (the sample where a note strikes after its fade, and its velocity)
+          @ended_at = @from = nil
           @node_type_name = 'Notes envelope inputs'
         end
 
@@ -91,7 +99,9 @@ module MB
         end
 
         def sample(count)
+          @from = @reader.cursor
           out = super
+          @from = nil
           @ended = out.nil?
           out
         end
@@ -99,13 +109,56 @@ module MB
         private
 
         def level
-          @stack.held? ? 1.0 : 0.0
+          @stack.held? && @later.nil? ? 1.0 : 0.0
         end
 
-        # The velocity +event+ strikes with, or nil.  (Before #handle, which
-        # holds its note.)
-        def strike(event)
-          event.velocity if event.type == :note_on && !(@legato && (@stack.held? || event.legato?))
+        # How +item+ at offset +off+ meets the note before (see the class
+        # description), and #handle: yields the output, offset, and value of
+        # each impulse it gives in this block.  +first+ is the sample the block
+        # starts at.
+        def meet(item, off, first)
+          at = first + off
+          case item.type
+          when :note_on
+            joined = joined?(item)
+            handle(item)
+            fade = strikes ? strikes.note_on(item, at, joined) : 0
+            if fade == 0
+              @later = nil
+              yield :trigger, off, item.velocity.to_f
+            elsif fade
+              @later = at + fade
+              @later_value = item.velocity.to_f
+              yield :choke, off, 1.0
+            end
+          when :note_off
+            held = @stack.held?
+            handle(item)
+            @later = nil if held && !@stack.held? && strikes&.let_go(at, item.velocity)
+          else
+            handle(item)
+            if item.type == :choke || item.all_sound_off?
+              @later = nil
+              strikes&.choke(at)
+              yield :choke, off, 1.0
+            end
+          end
+        end
+
+        # The offset before +to+ where a note that faded strikes, or nil.
+        def due(first, to)
+          @later && @later < first + to ? MB::M.max(@later - first, 0) : nil
+        end
+
+        def note_off(event)
+          note_ended(event)
+        end
+
+        def strikes
+          return @strikes if @of_times.equal?(@strike_times) && @strikes
+          return nil if @envelope.nil?
+          @of_times = @strike_times
+          @strikes = Strikes.new(@envelope, @sample_rate, @strike_times)
         end
 
         def note_on(event)
@@ -118,6 +171,7 @@ module MB
 
         # No events: constant buffers for every output.
         def steady_buffer(count)
+          return nil if @later
           @outs[:trigger] = constant_buffer(count, 0.0, :trigger)
           @outs[:velocity] = constant_buffer(count, @velocity_value, :velocity)
           @outs[:choke] = constant_buffer(count, 0.0, :choke)
@@ -152,29 +206,30 @@ module MB
           }
 
           start = 0
-          items.each do |off, item|
+          give = ->(output, off, v) {
+            if output == :trigger
+              trig[off] = v if v > trig[off]
+              quiet_trigger = false
+            else
+              chk[off] = v if v > chk[off]
+              quiet_choke = false
+            end
+          }
+          first = sample_at(@from, 0)
+          each_due(items, first, count) do |off, item|
             if off > start
               fill.(start, off)
               start = off
             end
 
-            if item.is_a?(MIDI::Source::Chase)
+            if item.nil?
+              give.(:trigger, off, @later_value)
+              @later = nil
+            elsif item.is_a?(MIDI::Source::Chase)
               chase(item.event)
-              next
+            else
+              meet(item, off, first, &give)
             end
-
-            t = strike(item)
-            if t && t > trig[off]
-              trig[off] = t
-              quiet_trigger = false
-            end
-
-            if (item.type == :choke || item.all_sound_off?) && 1.0 > chk[off]
-              chk[off] = 1.0
-              quiet_choke = false
-            end
-
-            handle(item)
           end
 
           fill.(start, count) if start < count
@@ -185,6 +240,19 @@ module MB
           @outs[:choke] = fast && quiet_choke ? constant_buffer(count, 0.0, :choke) : chk
 
           gate_uniform ? gate_first : nil
+        end
+
+        # +items+ in order (each offset and item), with an offset and nil where
+        # a note that faded strikes between them.
+        def each_due(items, first, count)
+          items.each do |off, item|
+            # (one due where the next event comes may be let go there)
+            d = due(first, off)
+            yield d, nil if d
+            yield off, item
+          end
+          d = due(first, count)
+          yield d, nil if d
         end
 
         # The writable buffer of +output+ for rendering.

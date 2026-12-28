@@ -590,7 +590,7 @@ module MB
                   add.(knob_entry(session, arr, kn, label, kind, shown[name]&.value))
                   next
                 end
-                next unless b
+                next if b.nil? || INTERNAL_SETTINGS.include?(name)
 
                 v = shown[name]&.value
                 t = entry[:targets]&.[]([i, name])
@@ -729,9 +729,9 @@ module MB
 
           # DSL arguments that are plumbing, not settings (a filter call's
           # type and in-place switch): never entries (surface-entries-1's
-          # question 3, option a).  And an envelope's `.legato(:touching)`, a
-          # knob of its own.
-          INTERNAL_SETTINGS = %i[filter_or_type in_place legato_legato].freeze
+          # question 3, option a).  And an envelope's `.legato(false)` and
+          # `.retrigger(0)`, each a knob of its own.
+          INTERNAL_SETTINGS = %i[filter_or_type in_place legato_legato from_retrigger].freeze
 
           # +list+ (Entries) with names unique: bind's rule names a literal
           # after its setting unless the graph reads that knob already, so
@@ -1299,9 +1299,8 @@ module MB
         #
         # - an envelope's release, other than the amp envelope's, while the
         #   voice's amp envelope releases in MASKING_RELEASE or less;
-        # - a legato glide's time when +clip+ has no slides or overlapping
-        #   notes (acid's glide on his `legato(0.5)` eighths: -220 dB), nor,
-        #   with `legato: :touching`, touching ones.
+        # - the time of a glide that only legato notes take, when +clip+ has
+        #   none (acid's glide on his `legato(0.5)` eighths: -220 dB).
         def masked_of(nodes, sel, obj, clip: nil, knobs: {})
           n = nodes[sel]
           out = {}
@@ -1314,13 +1313,19 @@ module MB
             amp = nodes.find { |m| m.what == 'amp env' && (m.voice.nil? || n.voice.nil? || m.voice == n.voice) }
             a = amp && value.(amp, :release)
             r = value.(n, :release)
-            if a && r && a <= MASKING_RELEASE
+            # (one that starts below where it is falls first, so its tail moves
+            # the next note: Notes::Strikes)
+            # (or a wave starts over where it is silent, where the voice's
+            # volume doesn't say it is one: Notes#volume_envelopes)
+            falls = obj.is_a?(Notes::NoteEnvelope) && (obj.strike_depth > 0 || obj.notes.volume_envelopes.include?(obj))
+            if a && r && a <= MASKING_RELEASE && !falls
               out[:release] = "heard only within the amp env's #{Panes.fmt(a * 1000)} ms release (it ends the note first)".freeze
             end
           end
-          if obj.is_a?(Notes::Glide) && obj.legato && n.params.values.key?(:time) && clip && !legato_notes?(clip, touch: obj.legato == :touching)
-            out[:time] = glide_unheard(n, clip, obj.legato == :touching).freeze
+          if obj.is_a?(Notes::Glide) && obj.jump >= 1 && n.params.values.key?(:time) && clip && !legato_notes?(clip, joined: joined_by_knob?(n, knobs))
+            out[:time] = glide_unheard(n).freeze
           end
+          meet_unheard(n, obj, clip, knobs).each { |name, why| out[name] ||= why.freeze }
           # (a random start is the draw alone: Tone#initial_state)
           if obj.is_a?(Tone) && obj.random_phase? && n.params.values.key?(:phase)
             out[:phase] = 'each note starts at a random phase, whatever this says'
@@ -1337,15 +1342,61 @@ module MB
           out.freeze
         end
 
-        # Why glide row +n+ isn't heard in +clip+, with the line that makes it
-        # glide there: into the clip's touching notes, if it has some and they
-        # don't count yet (+touch+), else into every note.
-        def glide_unheard(n, clip, touch)
-          line = ->(v) { n.knob_of(:time) ? "turn :\"#{n.knob_of(:time)}/legato\", #{v}" : "legato: #{v}" }
-          return "glides only into notes that touch or overlap the last; the clip has none (#{line.('false')}: every note)" if touch
-          return "glides only into notes that overlap the last; the clip's touch (#{line.(':touching')} glides there)" if legato_notes?(clip)
+        # { :legato or :retrigger => why +clip+ doesn't make it heard } of part
+        # +obj+ (Notes::MeetSettings, or a Synth that says it for its parts), row +n+: no note is legato; none is
+        # struck while the last still sounds.
+        def meet_unheard(n, obj, clip, knobs)
+          return {} unless clip && (obj.is_a?(Notes::MeetSettings) || obj.is_a?(Synth))
+          names = %i[legato retrigger].select { |x| n.params.values.key?(x) }
+          return {} if names.empty?
 
-          "glides only into notes that overlap the last; the clip has none (#{line.('false')}: every note)"
+          out = {}
+          track = (k = n.knob_of(names[0])) && Session::Name.split(k)[0]
+          joined = joined_by_knob?(n, knobs, names[0])
+          out[:legato] = "no note of the clip is joined to the last#{" (`turn :\"#{track}/legato\", 1` joins them)" if track}" if names.include?(:legato) && !legato_notes?(clip, joined: joined)
+          if obj.is_a?(Notes::Glide)
+            still = (v = (g = n.knob_of(:time)) && knobs[g] ? knobs[g].value : n.params.values[:time]&.value).is_a?(Numeric) && v.zero?
+            names.each { |x| out[x] = 'its time is 0: every note jumps' } if still
+            return out
+          end
+          return out unless names.include?(:retrigger)
+
+          volumes = obj.is_a?(Notes::NoteEnvelope) ? [obj] : obj.own_trigger&.notes&.volume_envelopes || []
+          if volumes.any? && !struck_sounding?(clip, volumes.map { |e| e.release_seconds }.max)
+            out[:retrigger] = 'every note here comes to silence, where it starts anew anyway'
+          end
+          out
+        end
+
+        # True if a note of +clip+ starts within +release+ seconds of the last
+        # one's end; true when that can't be told.
+        def struck_sounding?(clip, release)
+          return true if legato_notes?(clip) || !clip.respond_to?(:events) || !clip.events.is_a?(Array)
+          notes = clip.events.select(&:length).sort_by(&:start)
+          return false if notes.empty?
+          gaps = notes.each_with_index.filter_map { |e, i|
+            at = (notes[i + 1] || (clip.looping? ? notes[0].with(start: clip.length + notes[0].start) : nil))&.start
+            at && at - e.start - e.sounds
+          }
+          gaps.any? { |g| Sequence.current_transport.seconds_of(g).to_f <= release }
+        rescue StandardError
+          true
+        end
+
+        # Why glide row +n+ isn't heard, with the lines that make it so.
+        def glide_unheard(n)
+          k = n.knob_of(:time)
+          return 'glides only into legato notes (joined to the last, or slid to), and the clip has none' unless k
+          track = Session::Name.split(k)[0]
+          every = n.knob_of(:retrigger)
+          "glides only into legato notes, and the clip has none (`turn :\"#{track}/legato\", 1` joins them#{"; `turn :\"#{every}\", 0`: every note glides" if every})"
+        end
+
+        # True if the legato knob of glide row +n+'s track joins its notes.
+        def joined_by_knob?(n, knobs, name = :time)
+          k = n.knob_of(name) or return false
+          v = knobs[Session::Name.legato(Session::Name.split(k)[0])]&.value
+          v.is_a?(Numeric) && v >= 1
         end
 
         # True if +clip+ has a note at or above the accent velocity
@@ -1363,9 +1414,10 @@ module MB
         end
 
         # True if +clip+ (a Sequence::Clip or anything with #events and
-        # #length) has slid notes or notes that overlap or, with +touch+, touch
-        # the next (a looping clip's last into its first); true when that can't be told.
-        def legato_notes?(clip, touch: true)
+        # #length) has slid notes or notes that touch or overlap the next as
+        # they sound (a looping clip's last into its first), all of them held
+        # whole with +joined+; true when that can't be told.
+        def legato_notes?(clip, joined: false)
           events = clip.respond_to?(:events) ? clip.events : nil
           return true unless events.is_a?(Array)
           notes = events.select { |e| e.respond_to?(:start) && e.respond_to?(:length) && e.length }.sort_by(&:start)
@@ -1375,7 +1427,7 @@ module MB
           notes.each_with_index.any? { |e, i|
             nxt = notes[i + 1]
             at = nxt ? nxt.start : len && len + notes.first.start
-            at && (e.start + e.length > at || (touch && e.start + e.length == at))
+            at && e.start + (joined || !e.respond_to?(:sounds) ? e.length : e.sounds) >= at
           }
         rescue StandardError
           true
@@ -1524,7 +1576,7 @@ module MB
         # own (synth lanes), by class name.
         CLASS_LABELS = {
           'FourPole' => 'lp4', 'DiodeLadder' => 'diode', 'NoteEnvelope' => 'env', 'Envelope' => 'env', 'Unison' => 'unison',
-          'Reverb' => 'reverb', 'Chorus' => 'chorus', 'Dynamics' => 'dynamics', 'Limiter' => 'limit', 'Formant' => 'formant', 'FilterBank' => 'filter_bank',
+          'Reverb' => 'reverb', 'Chorus' => 'chorus', 'Dynamics' => 'dynamics', 'Limiter' => 'limit', 'EnvelopeFollower' => 'envelope', 'Formant' => 'formant', 'FilterBank' => 'filter_bank',
           'SampleWrapper' => 'filter', 'Decimator' => 'decimate', 'ModalResonator' => 'resonate', 'Resonator' => 'ping',
         }.freeze
 

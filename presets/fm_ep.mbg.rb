@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 18,
+graph 54,
   name: "fm_ep",
   kind: :synth,
   saved: "2026-12-05T00:37:05Z",

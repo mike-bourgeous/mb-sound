@@ -116,7 +116,7 @@ module MB
           # (a group of library effects is Enumerable: as a list it would run
           # all of them in a row)
           value = [value] if value.is_a?(Hash) || value.is_a?(Library::Heads::Query)
-          Array(value).flat_map { |v| one(v, track) }.map { |v| GraphNode::Reverb.entry_as_of(v) }.freeze
+          Array(value).flat_map { |v| one(v, track) }.freeze
         end
 
         # The effect entry (or Proc) for one insert value.

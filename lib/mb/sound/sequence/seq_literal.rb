@@ -14,7 +14,8 @@ module MB
       # (Integers 12..127, printed as names), its notes start at or after
       # 0 and end by its length, every step's length is one the seq DSL
       # writes (`.n8`, `.n8.d`, `.n8.dd`, `.n8.t`, another division, or
-      # `.len(x)` on a 128th or 96th grid), and it has no controller
+      # `.len(x)` on a 128th or 96th grid), its notes sound for one share of
+      # their lengths (Event's +legato+), and it has no controller
       # lanes, performed velocities, or per-cycle variations.  The plan is
       # checked by building it: its events, length, looping, seed, and
       # alignment must equal the clip's.
@@ -30,9 +31,11 @@ module MB
 
         # A clip as seq(...): +items+, +default+ (the length call for
         # unset steps, [:n8], or nil), +vel+ (one velocity every note has,
-        # `.vel(0.6)` after the default length, or nil), +seed+, +loop+,
+        # `.vel(0.6)` after the default length, or nil), +legato+ (the
+        # share of their lengths they sound for, `.legato(1)`, or nil for
+        # Clip::LEGATO), +seed+, +loop+,
         # and +align+ (the loop's alignment when it isn't :timeline).
-        Plan = Data.define(:items, :default, :vel, :seed, :loop, :align)
+        Plan = Data.define(:items, :default, :vel, :legato, :seed, :loop, :align)
 
         # Note divisions tried first for a step's length (with .d, .t,
         # and .dd), before the other divisions.
@@ -52,6 +55,11 @@ module MB
             return nil if clip.events.empty? || clip.length <= 0
             return nil unless clip.looping? || clip.align == :timeline
 
+            # (a tied note's last step: `T`, which the steps below don't write)
+            return nil if clip.events.any? { |e| e.last || e.legato == false }
+            shares = clip.events.reject(&:slid).map { |e| e.legato || 1 }.uniq
+            return nil if shares.length > 1
+            legato = shares[0] unless shares[0] == Clip::LEGATO
             steps = steps_of(clip) or return nil
             default = default_length(steps)
             # (one velocity for every note, not every note's own: `.vel(v)`
@@ -64,7 +72,7 @@ module MB
               calls << [:vel, vel] if vel
               Item.new(step, calls.freeze)
             }
-            p = Plan.new(items.freeze, default && length_calls(default)[0], all, clip.seed, clip.looping?, clip.align == :timeline ? nil : clip.align)
+            p = Plan.new(items.freeze, default && length_calls(default)[0], all, legato, clip.seed, clip.looping?, clip.align == :timeline ? nil : clip.align)
             same?(build(p), clip) ? p : nil
           rescue ArgumentError
             nil
@@ -77,6 +85,7 @@ module MB
               s = Seq.new(items, seed: plan.seed)
               s = s.public_send(*plan.default) if plan.default
               s = s.vel(plan.vel) if plan.vel
+              s = s.legato(plan.legato) if plan.legato
               s = plan.align ? s.loop(align: plan.align) : s.loop if plan.loop
               s
             }

@@ -192,7 +192,7 @@ module MB::Sound
   # tension helpers below).
   def self.last_stop_hook(clip, cutoff: 2600, dry: 0.25, send: 0.35, feedback: 0.35, level: 0.8)
     hook = synth(clip, voices: 1) { |n|
-      pitch = n.hz.glide(0.025, legato: true)
+      pitch = n.hz.glide(0.025)
       src = pitch.pwm(0.16) * 0.6
 
       vowel = 0.31.hz.lfo.triangle * 0.5 + 0.5 # slowly between "oh" and "eh"

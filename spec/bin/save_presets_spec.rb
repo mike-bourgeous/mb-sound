@@ -25,9 +25,9 @@ RSpec.describe('bin/save_presets.rb') do
     (0...buffers).map { outs.map { |o| o.sample(800)&.dup } }
   end
 
-  # Bit for bit; a file (or the record in it) with a reverb from before set format 50 beside its
-  # script, which has that level in numbers (Reverb::OldLevels.tuned), to -100
-  # dB, or -50 dB where a bit crusher after it rounds some steps the other way.
+  # Bit for bit; a file (or the record in it) with a reverb whose level is in
+  # numbers, which its script works out, to -100 dB, or -50 dB where a bit
+  # crusher after it rounds some steps the other way.
   def expect_the_same(got, expected, file)
     return expect(got).to eq(expected) unless File.read(file).match?(/reverb\b|jungle_record/)
     a, b = [got, expected].map { |bufs| Numo::SFloat.cast(SpecBuffers.join(bufs.flat_map { |x| x.compact })) }

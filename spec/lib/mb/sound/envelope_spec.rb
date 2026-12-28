@@ -823,9 +823,9 @@ RSpec.describe(MB::Sound::Envelope) do
       MB::Sound::Kernels.with(kernels) { env.sample(1000) }
     end
 
-    it 'defaults to :restart, attacking to the new peak even when lower' do
-      expect(described_class.new.retrigger).to eq(:restart)
-      data = strikes(0.2, :restart)
+    it 'defaults to where it is, attacking to the new peak even when lower' do
+      expect(described_class.new.retrigger_mode).to eq(nil)
+      data = strikes(0.2, nil)
       expect(data[499]).to be_within(1e-6).of(0.501)
       expect(data[500]).to be_within(1e-6).of(0.2)
     end
@@ -878,12 +878,12 @@ RSpec.describe(MB::Sound::Envelope) do
       expect(data.max).to eq(1)
     end
 
-    it 'with :add, starts from silence like :restart' do
+    it 'with :add, starts from silence like the default' do
       env = ->(mode) {
         described_class.new(attack: 10.samples, decay: 10.samples, sustain: 0.5, release: 10.samples,
                             gate: array_node_class.new(pulses(200, 5..50, 100..150)), velocity: 0.4, retrigger: mode)
       }
-      expect(env.(:add).sample(200).to_a).to eq(env.(:restart).sample(200).to_a)
+      expect(env.(:add).sample(200).to_a).to eq(env.(nil).sample(200).to_a)
     end
 
     it 'gives the same samples in C and Ruby' do
@@ -895,13 +895,15 @@ RSpec.describe(MB::Sound::Envelope) do
     it 'can be changed with #retrigger and #retrigger=' do
       env = described_class.new
       expect(env.retrigger(:add)).to equal(env)
-      expect(env.retrigger).to eq(:add)
+      expect(env.retrigger_mode).to eq(:add)
       expect(env.kernel_config[0] & described_class::FLAG_ADD).not_to eq(0)
       expect(env.to_s).to include('retrigger add')
-      env.retrigger = :restart
+      env.retrigger = 0
       expect(env.kernel_config[0] & described_class::FLAG_ADD).to eq(0)
-      expect { env.retrigger = :louder }.to raise_error(ArgumentError, /restart/)
-      expect { described_class.new(retrigger: :bogus) }.to raise_error(ArgumentError, /Retrigger/)
+      expect { env.retrigger = :louder }.to raise_error(ArgumentError, /from zero.*:louder/)
+      expect { env.retrigger = :zero }.to raise_error(ArgumentError, /that is 1 now/)
+      expect(env.retrigger.retrigger_mode).to eq(1)
+      expect { described_class.new(retrigger: :bogus) }.to raise_error(ArgumentError, /retrigger/)
     end
 
     it 'predicts the peak of a note with #velocity_peak and #retrigger_peak' do

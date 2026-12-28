@@ -30,7 +30,15 @@ module MB
       def env(attack = nil, decay = nil, sustain = nil, release = nil, **options)
         MB::Sound::Envelope.from_preset(:env, attack, decay, sustain, release, **options)
       end
-      alias envelope env
+
+      # `envelope` was a longer name for #env; it is a sound's follower now
+      # (GraphNode::DynamicsMethods#envelope), so this says which is which.
+      def envelope(*, **) = EnvelopeMethods.not_env
+
+      # Raises for `+on+envelope(...)` meant as +on+ `env`.
+      def self.not_env(on = '')
+        raise ArgumentError, "the envelope with times is #{on}env (#{on}env(0.01, 0.3, 0.6, 0.5)); .envelope follows a sound's level (drums.envelope(release: 0.2))"
+      end
 
       # An amplitude envelope: :analog curves with a gentler release ([12,
       # 60, 40] dB, for pads), and velocity from -18 dB to 0 dB (interpolated
