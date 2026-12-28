@@ -118,6 +118,10 @@ module MB
           @generation ||= 0
         end
 
+        # The stream time where the content last jumped (nil: it never has), maybe
+        # still to come for a reader that is behind others.
+        def jumped_at = @jumped_at
+
         # True if this source is fed from a real-time input (a keyboard,
         # the terminal UI's virtual keyboard, a Session's MIDI input, or a
         # take replaying one), where a note-on for a key that is already
@@ -237,6 +241,7 @@ module MB
         # read.
         def jumped
           @generation = generation + 1
+          @jumped_at = position
           @jump_pending = true
           @chase = chase_at(position)
         end

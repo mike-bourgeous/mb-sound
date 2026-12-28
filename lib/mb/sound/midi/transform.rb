@@ -37,6 +37,8 @@ module MB
           @parent.generation
         end
 
+        def jumped_at = @parent.jumped_at
+
         def seek(time)
           @parent.seek(time)
           self

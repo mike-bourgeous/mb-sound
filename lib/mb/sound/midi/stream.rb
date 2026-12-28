@@ -288,6 +288,9 @@ module MB
           @source.generation
         end
 
+        # Where the latest of them was (see Source#jumped_at).
+        def jumped_at = @source.jumped_at
+
         # Restarts the root source (see Source#restart).  Every stream
         # reading that source sees the jump.
         def restart

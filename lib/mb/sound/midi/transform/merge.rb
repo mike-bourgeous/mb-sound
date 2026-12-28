@@ -25,6 +25,8 @@ module MB
             @inputs.sum(&:generation)
           end
 
+          def jumped_at = @inputs.filter_map(&:jumped_at).max
+
           def seek(time)
             @inputs.each { |s| s.seek(time) }
             self

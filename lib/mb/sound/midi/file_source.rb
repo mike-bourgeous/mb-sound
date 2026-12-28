@@ -92,7 +92,7 @@ module MB
           # Set later by Source and the methods below (here so every source
           # has one instance variable layout; see GraphNode::IvarPreset)
           @position = nil
-          @generation = nil
+          @generation = @jumped_at = nil
           @jump_pending = nil
           @chase = nil
           @sounding = nil

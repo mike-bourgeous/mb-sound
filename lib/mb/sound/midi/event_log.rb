@@ -322,7 +322,7 @@ module MB
 
           @node_type_name = "MIDI Log #{File.basename(@path)}"
           @position = nil
-          @generation = nil
+          @generation = @jumped_at = nil
           @jump_pending = nil
           @chase = nil
           @sounding = nil

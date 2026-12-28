@@ -155,6 +155,51 @@ RSpec.describe(MB::Sound::Synth::Inlets) do
     }
   end
 
+  # The synth reads the bend and the wheel for all voices, on the voices' own note
+  # stream.  A jump in it (a clip put in another's place, a seek) that this reading
+  # came to first woke the voices at the start of the block it was in: another start
+  # at each buffer size.
+  {
+    'a swap and its undo' => { 1.2 => proc { swap :x, @other }, 1.6 => proc { undo } },
+    'a swap at once, and its undo' => { 1.2 => proc { swap :x, @other, on: :now }, 1.6 => proc { undo } },
+    'a seek' => { 2.3 => proc { seek bar(5.3) } },
+  }.each do |what, ops|
+    [1, 3].each do |voices|
+      it "wakes a sleeping voice where the notes jump, at any block size: #{what}, #{voices} voice#{'s' if voices > 1}" do
+        play = ->(size) {
+          MB::Sound.rewind
+          MB::Sound.seed(1)
+          session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: size)
+          session.exact_lanes = true
+          MB::Sound::Session.with_context(session: session) {
+            MB::Sound.instance_exec {
+              notes = [[0r, 1/16r, 45, 0.8], [3/16r, 1/16r, 57, 0.5], [5/8r, 1/8r, 50, 0.7]]
+              @other = events(*notes.map { |at, len, note, vel| [at + 1/16r, len, note + 5, vel] }, length: 1r).loop
+              track(:x, events(*notes, length: 1r).loop) { |c|
+                c.synth(voices: voices, seed: 3) { |v|
+                  (v.hz.saw.lp4((v.env(0.002, 0.12, 0.1, 0.05, gm: false) + v.mod * 0.1 + v.bend * 0.01).around(500, 2.oct)) * v.env(0.001, 0.1, 0.0, 0.05, gm: false)).proc { |b| b }
+                }
+              }
+              bg :x, on: :now
+              ops.each { |bars, op| after(bars.bars) { instance_exec(&op) } }
+            }
+          }
+          out = Array.new(5 * 96_000 / size) { session.process_buffer[0].to_a }.flatten
+          session.close
+          out.first(4 * 96_000)
+        }
+        ref = play.(800)
+        expect(ref.last(96_000).map(&:abs).max).to be > 0.01
+        [128, 367].each { |size|
+          got = play.(size)
+          expect(got.each_index.find { |i| (got[i] - ref[i]).abs > 1e-6 }).to be_nil, "blocks of #{size}"
+        }
+      ensure
+        MB::Sound.rewind
+      end
+    end
+  end
+
   # What one voice has read far ahead was dropped after 64 blocks, and the next
   # one to wake stopped the track.
   it 'keeps what a `.with_buffer` in a voice has read ahead until all have heard it' do

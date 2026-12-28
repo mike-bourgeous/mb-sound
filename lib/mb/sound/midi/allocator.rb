@@ -254,6 +254,19 @@ module MB
             log && queued ? [log, queued].min : log || queued
           end
 
+          # The stream time from +from+ to before +to+ where what sleeps on this lane
+          # wakes, or nil: at its first event (see #first_pending_time), or where the
+          # content jumps, whoever has read the stream that far already.  At +from+
+          # if it slept through a jump (+known+: the #generation it fell asleep in).
+          def wake_time(from, to, known, &filter)
+            time = first_pending_time(from, to, &filter)
+            jump = jumped_at
+            return generation == known ? time : from if jump.nil? || jump < from
+            return time if jump >= to
+
+            time && time < jump ? time : jump
+          end
+
           # The result of the idle check, or nil if there isn't one.
           def idle?
             @idle_check ? !!@idle_check.call : nil
@@ -691,6 +704,8 @@ module MB
         def generation
           @stream.generation
         end
+
+        def jumped_at = @stream.jumped_at
 
         def music_end
           @stream.music_end

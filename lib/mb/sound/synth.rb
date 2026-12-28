@@ -1546,22 +1546,27 @@ module MB
       end
 
       # The offset in the block (from +o+, of +count+) where skipped
-      # +voice+ wakes: +o+ if its content jumped (a new generation, at the
-      # start of a block), the exact sample of its next event (at the
-      # offset Notes nodes give it), or nil if it stays asleep.
+      # +voice+ wakes: the exact sample of its next event (at the offset Notes
+      # nodes give it) or where its content jumps (Lane#wake_time), or nil if it
+      # stays asleep.
       def wake_offset(voice, o, count)
         lane = voice.lane
-        if (gen = lane.generation) != (skip = voice.skip_generation)
-          return o unless skip.is_a?(CarriedSleep) && gen - skip.generation <= 1
-
-          # (a lane asleep in the graph a carrying rebuild replaced sleeps
-          # on through its new source's start, which is a jump)
-          voice.skip_generation = gen if gen != skip.generation
-        end
-
         clock = voice.clock
         from = clock.cursor
-        time = lane.first_pending_time(from, clock.next_cursor(count - o))
+        to = clock.next_cursor(count - o)
+        skip = voice.skip_generation
+        if skip.is_a?(CarriedSleep)
+          # (a lane asleep in the graph a carrying rebuild replaced sleeps
+          # on through its new source's start, which is a jump)
+          time = lane.first_pending_time(from, to)
+          case lane.generation - skip.generation
+          when 0 then nil
+          when 1 then voice.skip_generation = lane.generation
+          else time = lane.wake_time(from, to, nil)
+          end
+        else
+          time = lane.wake_time(from, to, skip)
+        end
         return nil if time.nil?
 
         o + ((time - from) * @sample_rate.to_r).floor

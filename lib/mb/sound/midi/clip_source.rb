@@ -106,7 +106,7 @@ module MB
           @named = nil
           @timeline_origin = nil
           @position = nil
-          @generation = nil
+          @generation = @jumped_at = nil
           @jump_pending = nil
           @chase = nil
           @sounding = nil
@@ -1124,6 +1124,7 @@ module MB
               @pending_swap = nil
               apply_swap(clip, swap_time, split)
               @generation = generation + 1
+              @jumped_at = split
               @chase = chase_at(split)
               out << Jump.new(split)
               out << Event.cc(ALL_SOUND_OFF, 0, channel: @channel, time: split) if choke

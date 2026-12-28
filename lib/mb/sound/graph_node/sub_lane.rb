@@ -595,11 +595,9 @@ module MB
         # The offset (from +o+ of +count+) of the first event that wakes
         # the sub-lane, or nil (see the class description).
         def wake_offset(o, count)
-          return o if @lane.generation != @generation
-
           from = @reader.cursor
           to = @lane.advance(from, count - o, @rate)
-          time = @wake ? @lane.first_pending_time(from, to, &@wake) : @lane.first_pending_time(from, to)
+          time = @lane.wake_time(from, to, @generation, &@wake)
           return nil if time.nil?
 
           o + ((time - from) * @rate_r).floor
