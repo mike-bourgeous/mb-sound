@@ -605,6 +605,7 @@ module MB
         # Called by Region#foreign_read.
         def foreign_read(node)
           return if @excluded.key?(node)
+          return if @stale && @urgent # (known: the rebuild before the next block finds that reader)
 
           warn "Plan: #{Plan.node_label(node)} inside a fused region was read from outside it (an unseen reader); replanning with it as a boundary" if $VERBOSE || Plan.check
           @excluded[node] = 'read by a reader outside the planned graphs'
