@@ -97,18 +97,19 @@ module MB
         drones?
       end
 
-      # Session#add's preparations on the building thread, from one walk of
-      # the graph: #drones?, #synths, nodes' #prime_render (e.g. Drums::Voice), and #prime_node_set (alloc-2).
+      # Session#add's preparations on the building thread: #drones?, #synths,
+      # nodes' #prime_render (e.g. Drums::Voice), and #prime_node_set (alloc-2).
+      #
+      # The node set comes last: a drum opens its Ports as it is prepared, which
+      # changes the graph.  Listed before that, the set was old at once, and the
+      # render thread walked the graph again, and every other one, under its lock.
       def prime
-        structure = GraphNode.structure_changes
-        set = GraphNode::NodeSet.of(self, refs: true)
-        nodes = set.nodes
+        nodes = graph
         @synths ||= nodes.grep(MB::Sound::Synth).freeze
         @slotted = nodes.any?(GraphNode::Slot::Output)
         drones?
         nodes.each { |n| n.prime_render if !n.equal?(self) && n.respond_to?(:prime_render) }
-        @node_set = [structure, set].freeze
-        nil
+        prime_node_set
       end
 
       # Just describes the number of channels.
