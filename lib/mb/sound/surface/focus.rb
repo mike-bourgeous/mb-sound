@@ -150,6 +150,7 @@ module MB
             key :lower4, :audition
             key :lower5, :revert_all
             key :lower6, :ab
+            key :lower6, :before, shift: true
             hold :lower7, :save, seconds: 1
             hold :lower7, :save_over, seconds: 1, shift: true
           end

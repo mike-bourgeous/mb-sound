@@ -68,7 +68,8 @@ module MB
             on ['P'], :view, help: 'the front panel or the sections', label: 'P F'
             on ['F'], :fixed, help: "a preset's numbers as panel cells, or not", label: 'P F'
             on ['p'], :plumbing, help: 'every node as chips, the hidden plumbing too (again: back)', label: 'p'
-            on ['b'], :ab, help: 'A/B: the reference or the patch (ab)'
+            on ['b'], :ab, help: 'A/B: the reference or the patch (ab)', label: 'b B'
+            on ['B'], :before, help: 'the version before its last line, or after (compare :x, :before)', label: 'b B'
             # (hand-tune-3: the tuner's step 3 keys, named by the tune strip)
             on ['R'], :refine, help: 'refine against the reference (again: stop; then A/B it)', label: 'R A C'
             on ['A'], :apply, help: "apply refine's proposal (one undo step)", label: 'R A C'
@@ -287,6 +288,11 @@ module MB
             x = c.text(x, 0, hd[8], :key) unless hd[8].empty?
             c.text_fit(x, 0, hd[6], [c.w - x, 0].max, :dim)
             y = 1
+            if (flip = Session.existing&.version_shown(info.track))
+              # (which of two versions is heard, and what differs)
+              c.text_fit(0, y, flip.to_s, c.w, flip.side == :before ? :key : :text)
+              y += 1
+            end
             if info.error
               c.text_fit(0, y, info.error, c.w, :warn)
               y += 1
@@ -1058,6 +1064,13 @@ module MB
             info = state[:snap]&.inspector
             track = info&.track or return 'nothing to inspect'
             [*flush(state), PaneKeys::Run["ab #{track.inspect}", "ab #{track}: the patch or its reference"]]
+          end
+
+          # B: flips the inspected track between its last line and the one before
+          # (Session::Versions); the header says which one is heard.
+          def key_before(state)
+            track = state[:snap]&.inspector&.track or return 'nothing to inspect'
+            [*flush(state), PaneKeys::Run["compare #{track.inspect}, :before", "compare #{track}: before or after"]]
           end
 
           # R: refine's next step for the inspected track (start a search

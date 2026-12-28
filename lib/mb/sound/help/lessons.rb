@@ -157,8 +157,8 @@ module MB
         def path = File.join(dir, 'progress.json')
 
         def load
-          JSON.parse(File.read(path)).transform_keys(&:to_sym)
-        rescue Errno::ENOENT, JSON::ParserError
+          Internal.json_hash(path).transform_keys(&:to_sym)
+        rescue Errno::ENOENT, JSON::ParserError, ArgumentError
           {}
         end
 
@@ -168,11 +168,14 @@ module MB
           v.is_a?(Hash) ? !v['completed'].nil? : v.is_a?(Integer) && v >= lesson.steps.length
         end
 
-        # Records that lesson +name+ was finished.
+        # Records that lesson +name+ was finished, or warns that the file
+        # can't be read, which then keeps what it holds.
         def complete(name)
+          why = Internal.unreadable(path) { Internal.json_hash(path) }
+          return warn("#{path} can't be read, so finishing #{name.inspect} wasn't recorded: #{why}; mend it or delete it") if why
           data = load.merge(name.to_sym => { 'completed' => Time.now.utc.iso8601 })
           FileUtils.mkdir_p(dir)
-          File.write(path, JSON.pretty_generate(data))
+          Internal.replace_file(path, JSON.pretty_generate(data))
         end
       end
 

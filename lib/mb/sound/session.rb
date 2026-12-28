@@ -47,6 +47,7 @@ require_relative 'session/container_curves'
 require_relative 'session/wire_text'
 require_relative 'session/cable_rows'
 require_relative 'session/sound_edits'
+require_relative 'session/versions'
 require_relative 'session/clocks'
 require_relative 'session/gestures'
 require_relative 'session/decisions'
@@ -143,6 +144,7 @@ module MB
       include Containers
       include ChainSounds
       include SoundEdits
+      include Versions
       include Clocks
       include Gestures
       include Decisions
@@ -181,7 +183,8 @@ module MB
       #
       # +gain+ is the current fade level (0..1) while +ramp+ (a Fades::Ramp)
       # is nil; +ramp+ is a fade in progress.  +fade_in+ and +fade_out+ are
-      # fade lengths in bars; a player with a +stop_at+ time and a
+      # fade lengths in bars, +fade_in+ only until the player's first frame,
+      # where it becomes the +ramp+; a player with a +stop_at+ time and a
       # +fade_out+ fades out from +stop_at+ (+fading_out+ once it has
       # begun) instead of stopping there.  +keep+ is true if the player
       # should be kept for #resume once it stops.  +start+ becomes the start
@@ -216,6 +219,7 @@ module MB
         :pause_level, :pause_ramp, # (the strip's pause level and its Fades::Ramp while the transport pauses; nil for 1; TransportPause)
         :pause_whole, # (true while it holds as a whole: not rendered once faded; TransportPause)
         :bad_warned, # (true once its bad numbers were reported; BadNumbers)
+        :trim, # (a gain below 1 while it is compared with a quieter version of its sound, or nil; Versions)
         :aside, # (one of Aside::ASIDES for a `play` beside the mix, nil for a player of the mix; Aside)
         keyword_init: true
       ) do
@@ -670,8 +674,10 @@ module MB
       CARRIED_PLAYER_FIELDS = %i[strip_level strip_ramp cue].freeze
 
       # The fields a cut (no crossfade) carries besides: the fade-in in
-      # progress.
-      CARRIED_CUT_FIELDS = (CARRIED_PLAYER_FIELDS + %i[gain ramp]).freeze
+      # progress, or still to begin (+fade_in+).  Without that, two rebuilds
+      # landing in one buffer, the first a crossfade, left the track at the
+      # crossfade's first level, 0, until an undo (two-changes-1).
+      CARRIED_CUT_FIELDS = (CARRIED_PLAYER_FIELDS + %i[gain ramp fade_in]).freeze
 
       # The change of the running command that starts +name+ (its last), or
       # nil.
@@ -2592,7 +2598,8 @@ module MB
           aside: aside,
           carried: carried,
           clip: clip,
-          container: container
+          container: container,
+          trim: version_trim(name, input)
         )
         @midi_export&.player_started(@players[@next_serial])
 
@@ -2774,7 +2781,10 @@ module MB
             p.start = start
           end
           p.started = true
-          p.ramp = Fades::Ramp.new(0.0, 1.0, base + offset, fade_length(p.fade_in, rate)) if p.fade_in
+          if p.fade_in
+            p.ramp = Fades::Ramp.new(0.0, 1.0, base + offset, fade_length(p.fade_in, rate))
+            p.fade_in = nil
+          end
           align_grids(p, base + offset)
           catch_up_kept(p, base + offset) # a graph kept since it stopped
           catch_up_started(p, offset) # a graph that waited to start
@@ -3001,6 +3011,7 @@ module MB
             return
           end
           data = finite_data(data, p)
+          @version_ears&.[](p.input)&.hear(data, frames)
 
           # A ringing tail stops on the sample where it has been quiet long
           # enough, or fades out once it has rung too long

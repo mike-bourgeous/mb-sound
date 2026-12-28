@@ -428,8 +428,9 @@ module MB
         def fader_levels(p, frame, frames)
           k = fader(p.name)
           a = auto_fader(p.name)
-          return nil unless k || a
+          return nil unless k || a || p.trim
           v = k ? k.read(frame, frames) : 1
+          v = v * p.trim if p.trim
           if a
             w = a.read(frame, frames)
             if !w.is_a?(Numeric) || w != 1

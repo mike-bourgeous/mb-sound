@@ -392,7 +392,7 @@ module MB
         def end_ring_out(time: nil, replay: true)
           clip = @ring_clip or return self
           @ring_clip = nil
-          @port&.uncut
+          @port&.uncut(again: !replay)
           @choke_swap = nil
           if time && !replay && @clip.equal?(clip) && clip_over?
             @pending_swap = nil # (it was over when the ring-out began)
@@ -765,11 +765,14 @@ module MB
           @past ||= begin
             @carried_moved = false
             @key_chains = nil
-            events = @ring_clip ? [] : past_events(time, seconds)
-            sounding = events.each_with_object({}) { |e, by|
+            sounding = {}
+            # (as #balance: the end of a note that a swap or a seek landed in,
+            # which never began, is left out)
+            events = (@ring_clip ? [] : past_events(time, seconds)).select { |e|
               key = [e.channel, e.note]
-              n = (by[key] || 0) + (e.note_on? ? 1 : -1)
-              n > 0 ? by[key] = n : by.delete(key)
+              n = (sounding[key] || 0) + (e.note_on? ? 1 : -1)
+              n > 0 ? sounding[key] = n : sounding.delete(key)
+              n >= 0
             }
             @carried_sounding = sounding.dup
             @port ? @port.past(events, sounding, time) : events
@@ -903,9 +906,10 @@ module MB
             time = at if at < time
           end
           @seeks = transport.generation
-          @played_from = time
+          # (one that joins in the middle of a note plays that note: #past)
+          @played_from = joining ? nil : time
           @swap_anchor = nil if fresh
-          @port&.restart if fresh && c.nil? # (a stopped synth comes back without the keys it had)
+          @port&.restart(again: joining) if fresh && c.nil? # (a stopped synth comes back without the keys it had)
           @graph_origin = origin
 
           if @clip.clocking
@@ -1169,7 +1173,7 @@ module MB
           @key_chains&.each_value(&:clear) # (the swap's Jump ends every note)
           note_param_nodes(clip)
           @swap_anchor = clip.launch_aligned? ? swap_time : nil
-          @played_from = swap_time
+          @played_from = joining? ? nil : swap_time
           if clip.clocking
             @content_from = nil
             clock_rf = @clock ? clock_rf_of(split) : nil

@@ -105,6 +105,10 @@ RSpec.describe(MB::Sound::Arrangement::Fx, :aggregate_failures) do
     MB::Sound::Session.with_context(session: s) {
       expect { MB::Sound.fx(:keys, :plate) }.to raise_error(described_class::Error, /2 effects are named plate \(L\.fx\.reverb\.plate, L\.fx\.resonator\.plate\)/)
       expect { MB::Sound.fx(:keys, :hal) }.to raise_error(described_class::Error, /no effect :hal.*hall/m)
+      # (a group is Enumerable: `fx :bass, L.fx.chorus` ran all four, 16 dB louder)
+      [MB::Sound::L.fx.chorus, [MB::Sound::L.fx.hall, MB::Sound::L.fx.chorus], MB::Sound::L.fx].each do |group|
+        expect { MB::Sound.fx(:keys, group) }.to raise_error(described_class::Error, /\Afx :keys: L\.fx\S* is \d+ entries \(.*name one \(L\.fx\./)
+      end
       expect { MB::Sound.fx(:keys, MB::Sound::L.inst.dnb_sub) }.to raise_error(described_class::Error, /L\.inst\.dnb_sub is an instrument, not an effect/)
       expect { MB::Sound.fx(:keys, 3) }.to raise_error(described_class::Error, /a library effect.*Integer/)
       expect { MB::Sound.fx(:pad, :hall) }.to raise_error(described_class::Error, /:pad plays a graph: its effects go in its graph/)

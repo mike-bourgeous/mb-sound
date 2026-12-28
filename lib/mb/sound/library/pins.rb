@@ -179,7 +179,7 @@ module MB
           }
           if out.any? { |_, st, _| st != :same }
             FileUtils.mkdir_p(dir)
-            File.write(path, text)
+            Internal.replace_file(path, text)
           end
           out
         end

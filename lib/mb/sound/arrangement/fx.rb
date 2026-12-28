@@ -113,7 +113,10 @@ module MB
         # +track+ naming the track in messages.
         def chain(value, track: :x)
           return [].freeze if OFF.include?(value)
-          Array(value.is_a?(Hash) ? [value] : value).flat_map { |v| one(v, track) }.freeze
+          # (a group of library effects is Enumerable: as a list it would run
+          # all of them in a row)
+          value = [value] if value.is_a?(Hash) || value.is_a?(Library::Heads::Query)
+          Array(value).flat_map { |v| one(v, track) }.freeze
         end
 
         # The effect entry (or Proc) for one insert value.
@@ -124,6 +127,8 @@ module MB
             raise Error, "fx #{track.inspect}: #{value.head_path} is #{a_kind(value)}, not an effect (L.fx lists effects)"
           when Proc, Method, Library::Composed
             [value]
+          when Library::Heads::Query
+            raise Error, Library::Heads.several(value, "fx #{track.inspect}")
           when Rack
             return [value] if value.kind == :effect
             raise Error, "fx #{track.inspect}: #{value.label} is #{a_kind(value)} rack (#{value.signature}), not an effect rack (audio in, audio out)"

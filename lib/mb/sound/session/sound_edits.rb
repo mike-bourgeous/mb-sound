@@ -126,9 +126,12 @@ module MB
           keep = Array(except).map { |x| param_knob(x) }
           key = Container.normal(name).to_sym
           state = c.comparing[key]
+          whole = except.nil? && versions?(key)
+          return compare_versions(key) if whole && state.nil? && version_flip(key)&.side == :before
           if state.nil?
             edits = (knobs - keep).select { |k| edit?(k) }
             cables = (knobs - keep).flat_map { |k| k.cables.select { |cb| cb.on? && !cb.defined } }
+            return compare_versions(key) if whole && edits.empty? && cables.empty?
             return "compare #{key.inspect}: nothing to compare (it plays as defined)" if edits.empty? && cables.empty?
 
             live = edits.to_h { |k| [k, edit_state(k)] }
@@ -139,7 +142,7 @@ module MB
             parts = []
             parts << "#{edits.length} #{edits.length == 1 ? 'edit' : 'edits'} at the definition" unless edits.empty?
             parts << "#{cables.length} live #{cables.length == 1 ? 'cable' : 'cables'} off" unless cables.empty?
-            "compare #{key.inspect}: #{parts.join(', ')} (compare #{key.inspect} again returns)"
+            "compare #{key.inspect}: #{parts.join(', ')} (compare #{key.inspect} again returns#{"; compare #{key.inspect}, :before is the version before its last line" if whole})"
           else
             # (a knob turned while compared stays where it is, a cable muted
             # then stays muted: the last command wins)

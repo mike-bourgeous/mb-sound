@@ -120,12 +120,16 @@ module MB
             check(text, as, base_dir: File.dirname(e.location))
             [text, e, changed, unkept(track, session)]
           }
+          say_version(track, session) if path
           play_saved(track, path, session) if path
           path
         rescue ArgumentError => err
           raise if err.message.start_with?('Not saved: ') # (Saving.save_text said so)
           MB::Sound.live_error(ArgumentError.new("Not saved: #{err.message}"))
         end
+
+        # (Session::Versions)
+        def say_version(track, session) = session.version_saved([track.to_sym])&.then { |line| puts line }
 
         # True if track +track+ plays a patch block of your own: no library
         # entry, no fitted sound (`tune`), a block that takes its clip.
@@ -168,6 +172,7 @@ module MB
           path = Saving.save(name, graph, replace: replace, bump: bump, inputs: { midi: clip }, params: params, kind: :synth, **options)
           return nil unless path
           warn "#{name} doesn't have #{left.join(', ')} (what was turned or wired inside the sound goes in its code)" unless left.empty?
+          say_version(track, session)
           play_saved(track, path, session)
           path
         rescue ArgumentError => err

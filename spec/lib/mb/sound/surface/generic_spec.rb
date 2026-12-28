@@ -229,6 +229,15 @@ RSpec.describe(MB::Sound::Surface::Generic) do
       s.learn(:done)
       path = s.save_learned(:mine)
       expect(File.read(path)).to include("control :fader1, cc: 7, channel: 1\n")
+      # (fit-keep-1: a file that can't be read is never written over)
+      text = File.read(path)
+      ["#{text}(((", text[0, text.rindex(',') + 1], "#{text}hologram :x\n"].each do |bad|
+        File.write(path, bad)
+        expect { s.save_learned(:mine) }.to raise_error(ArgumentError, /#{Regexp.escape(path)} can't be read, so nothing was written: line \d+: /)
+        expect(File.read(path)).to eq(bad)
+      end
+      File.write(path, text)
+      s.save_learned(:mine)
       s.off
 
       s = MB::Sound.surface('mbspec_controller', api: :jack, profile: :generic, learned: :mine)

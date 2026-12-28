@@ -63,6 +63,45 @@ RSpec.describe('DESIGN keys on a designed track', :aggregate_failures) do
     end
   end
 
+  # A track whose line was typed again: its cutoff was 300, and is 6000.
+  def retyped
+    MB::Sound.rewind
+    s = MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 2, sleep: false))
+    @sessions << s
+    line = ->(cut) { ->(c) { c.synth(voices: 2) { |v| v.hz.saw.lp4(cut) * v.amp_env } } }
+    MB::Sound::Session.with_context(session: s) {
+      MB::Sound.track(:lead, MB::Sound.seq(MB::Sound::A3).n8.loop, &line.(300))
+      MB::Sound.bg(:lead)
+      s.process_buffer
+      MB::Sound.track(:lead, on: :now, &line.(6000))
+    }
+    2.times { s.process_buffer }
+    @said = []
+    [s, MB::Sound::Surface::Mapper.new(model, MB::Sound::Surface::SessionSide.new(s), track: :lead, worker: false, clock: clock, out: ->(t) { @said << t })]
+  end
+
+  it 'flips to the version before with SHIFT + A/B, blinking while it is heard' do
+    s, m = retyped
+    cutoff = -> { s.process_buffer; s.knob_named(:"lead/lp4/cutoff").value.to_f }
+    lights = -> { at(m, now[0] + 1); model.led_state(:lower6) }
+    [300, 6000].each_with_index { |v, i|
+      model.input(:user4, :press)
+      press(:lower6)
+      model.input(:user4, :release)
+      expect(cutoff.()).to eq(v)
+      expect(@said.last).to include(i == 0 ? 'BEFORE is heard' : 'AFTER is heard')
+      expect(lights.()).to(i == 0 ? eq(:fast) : eq(:off))
+    }
+  end
+
+  it 'plays the version before while COMPARE is held where the sound has no edits' do
+    s, = retyped
+    cutoff = -> { s.process_buffer; s.knob_named(:"lead/lp4/cutoff").value.to_f }
+    press(:lower3) { expect(cutoff.()).to eq(300) }
+    expect(cutoff.()).to eq(6000)
+    2.times { |i| press(:lower6); expect(cutoff.()).to eq([300, 6000][i]) } # (A/B)
+  end
+
   # (the key compares the sound heard, and asked the newest if it was on)
   it 'ends COMPARE on the sound it began on where another waits, has landed, or is given' do
     mb = MB::Sound

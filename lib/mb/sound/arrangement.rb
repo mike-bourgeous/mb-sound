@@ -508,6 +508,8 @@ module MB
       # The undo participant of #untrack: puts track +name+ back (a Track)
       # or takes it out (nil), its name claimed or freed.
       class TrackRemoval
+        attr_reader :name
+
         def initialize(arrangement, session, name)
           @arrangement = arrangement
           @session = session
@@ -1798,10 +1800,17 @@ module MB
       # track's monitor that undo puts back is known to match
       # (BuildCopies#sync_copies).
       def restore_undo_state(state)
-        moved = @mutex.synchronize {
+        @mutex.synchronize {
           @current_scene = state[:scene]
           @arms = state[:arms].dup if state[:arms]
-          state[:tracks].filter_map { |n, was|
+        }
+        put_back_tracks(state[:tracks])
+      end
+
+      # Puts back the values of tracks +list+ ({ name => a copy of the Track }).
+      def put_back_tracks(list)
+        moved = @mutex.synchronize {
+          list.filter_map { |n, was|
             tr = @tracks[n] or next
             had = [tr.graph, tr.ahead]
             tr.put_back(was, Track::UNDONE)
@@ -1810,6 +1819,13 @@ module MB
         }
         # (one graph typed again with another lead: its clips have the last one's)
         moved.each { |tr| @session.timeline_nodes_in(tr.graph).each { |s| s.ahead = tr.ahead if s.is_a?(MIDI::ClipSource) || s.is_a?(Sequence::Tween) } }
+      end
+
+      # Builds playing track +name+ again, now, as COMPARE has put it back
+      # (Session::Versions): where the version it goes to has no graph that was
+      # heard, its line typed while the track was stopped.
+      def rebuild_version(name, carry:)
+        rebuild_track(tracks[name], LaunchPoint.new(on: :now), nil, carry: carry, spill: true, line: :code)
       end
 
       # Takes back a scene's launch that never landed (a fill's, when the form
