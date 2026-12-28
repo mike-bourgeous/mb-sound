@@ -1565,7 +1565,7 @@ module MB
           # (the span's own ends where the segment has them: no Rationals)
           seg_from = p0 == 0 ? from : Sequence::Transport.position_at(from, p0, per_sample)
           seg_to = to && p1 == @bus_span_count ? to : Sequence::Transport.position_at(from, p1, per_sample)
-          activate_master(chains, seg_from, seg_to, per_sample, rate)
+          activate_master(chains, seg_from, seg_to, per_sample, rate, @frame + p0)
           # Shared branches catch up with frames the chains didn't read
           # (asleep, or not started yet) before the segment
           bus_read_shared(b, @frame + p0, chains)

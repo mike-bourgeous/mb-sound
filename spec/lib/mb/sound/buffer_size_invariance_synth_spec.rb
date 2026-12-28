@@ -235,6 +235,35 @@ RSpec.describe 'Buffer size invariance (samplers, drums, Synth lanes)' do
       MB::Sound.rewind
     end
 
+    # (a synth in a bus or in the master chain got neither: with a gap before
+    # each chord, which of its voices was free hung on the block; session
+    # fuzz seeds 111 to 162)
+    %w[bus(:color) master].each do |where|
+      it "allocates the same lanes in #{where} at any buffer size" do
+        renders = [800, 367].map do |size|
+          MB::Sound.rewind
+          MB::Sound.seed(1)
+          s = MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 1, sleep: false), transport: MB::Sound::Sequence::Transport.new(bpm: 120), channels: 1, buffer_size: size, realtime: false, raise_errors: true)
+          s.exact_lanes = true
+          MB::Sound::Session.with_context(session: s) do
+            MB::Sound.module_eval(<<~RUBY)
+              #{where} { |sig| seq([E2, G2, B2], [C2, E2, G2]).n1.loop.synth(voices: 4) { |v| (sig * 0.01).ping(v.freq, decay: 0.3) * v.gate.smooth(4.ms) } }
+              track(:t, seq(C3).n1.loop) { |c| c.synth(voices: 1) { |v| v.hz.triangle * v.gate } * 0.3 }
+              #{'feed :t, :color, 1' unless where == 'master'}
+              bg :t, on: :now
+            RUBY
+          end
+          SpecBuffers.join(Array.new((3.0 * 48_000 / size).ceil) { s.process_buffer[0].dup })[0...140_000]
+        ensure
+          s&.close
+        end
+        expect(renders[0][100_000..].abs.max).to be > 0.05
+        expect((renders[0] - renders[1]).abs.max).to be < 1e-5
+      ensure
+        MB::Sound.rewind
+      end
+    end
+
     it 'reads whole buffers without exact_lanes (the default) at any buffer size' do
       syn = clip.call.synth(voices: 2) { |v| v.hz.sine.free * v.amp_env(0.001, 0.02, 0, 0.012) }
       expect(syn.exact_lanes?).to eq(false)
