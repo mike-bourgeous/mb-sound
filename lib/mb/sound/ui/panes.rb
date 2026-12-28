@@ -376,7 +376,10 @@ module MB
             bar = ((s.pos - f.from) / len).floor + 1
             bar = bar.clamp(1, [bars.ceil, 1].max)
             x = c.line(0, [f.section.to_s, :key], [" #{f.pass}#{f.looping ? ' ∞' : ''} ", :dim])
-            x = c.meter(bars > 0 ? (bar - 1 + (s.beat.to_f - 1) / (len * 4).to_f) / bars : 0.0, width: 8, x: x, y: 0, role: :key)
+            # (from the section's own start, which needn't be on a bar line: a
+            # module's pattern break, a skip)
+            through = f.to > f.from ? ((s.pos - f.from) / (f.to - f.from)).to_f.clamp(0.0, 1.0) : 0.0
+            x = c.meter(through, width: 8, x: x, y: 0, role: :key)
             x = c.line(0, [" #{bar}/#{Panes.fmt(bars)}", :dim], x: x)
             c.line(0, ["  #{c.glyph(:arrow)} ", :dim], [f.next ? f.next.to_s : '?', f.committed ? :name : :dim], [" #{f.next_at}", :dim], x: x)
           end
