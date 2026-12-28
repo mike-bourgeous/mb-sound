@@ -128,6 +128,25 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
     expect(level(long, 0.76, 0.85)).to be < level(long, 0.01, 0.1) - 6
   end
 
+  # (`with` made a knob of each setting given, and a choice has no number: it
+  # raised on a track, `shaper:` too)
+  it 'takes a choice from the library on a track, and a set keeps it' do
+    session = -> { s::Session.new(output: s::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800, channels: 2, raise_errors: true) }
+    level = ->(x) { Numo::SFloat.hstack(Array.new(240) { x.process_buffer[0].dup })[-24_000..].abs.max }
+    a, b = session.call, session.call
+    line = ->(with) { "track :b, seq(E1, E1, E1, E1).n8.legato(1).loop, L.inst.jungle_808#{with}; bg :b" }
+    s::Session.with_context(session: a) { s.module_eval(line.('.with(legato: false, shaper: :fold)')) }
+    s::Session.with_context(session: b) { s.module_eval(line.('')) }
+    text = s::GraphIO.dump(a.arrangement, name: 'set')
+    expect(level.(a)).to be > 1.5 * level.(b)
+    expect(text).to include('jungle_808.with(legato: false, shaper: :fold)')
+    s::GraphIO.load(text, session: (c = session.call))
+    expect(s::GraphIO.dump(c.arrangement, name: 'set')).to include('jungle_808.with(legato: false, shaper: :fold)')
+  ensure
+    [a, b, c].compact.each(&:close)
+    s.rewind
+  end
+
   # A strike while the last note rings plays on the other ring and chokes
   # the first (CHOKE), so the new note starts as cleanly as the first: a
   # resonator restarted mid-cycle jumped by about 0.36 here

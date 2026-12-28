@@ -200,7 +200,9 @@ module MB
           panel, inner = split(entry)
           unless panel.empty?
             free = panel.reject { |k, _| kwargs.key?(k) }
-            held = MB::Sound::Arrangement::TrackKnobs.current || MB::Sound::Arrangement::TrackKnobs.saving? ? MB::Sound::Arrangement::TrackKnobs.entry_knobs(entry, free.keys) : {}
+            # (a choice, read when it is built, is no knob: `with(legato: false)`)
+            turned = free.reject { |_, v| v == true || v == false || v.is_a?(Symbol) }.keys
+            held = MB::Sound::Arrangement::TrackKnobs.current || MB::Sound::Arrangement::TrackKnobs.saving? ? MB::Sound::Arrangement::TrackKnobs.entry_knobs(entry, turned) : {}
             kwargs = free.merge(held).merge(kwargs)
           end
           unless inner.empty?

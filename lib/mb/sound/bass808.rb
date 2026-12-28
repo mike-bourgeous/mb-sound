@@ -63,7 +63,7 @@ module MB
       param :tone, 0.5, range: 0.0..1.0, role: :tone, description: 'Brightness of the click (its lowpass, 400 Hz to 6.4 kHz), as the 808 kick\'s tone'
       param :click, 0.5, range: 0.0..4.0, role: :level, description: 'Level of the click on each strike (1: the 808 kick\'s; 0 none)'
       param :keytrack, 0.0, range: -12.0..12.0, unit: 'dB', role: :level, description: 'dB per octave each strike gets above E2 (and loses below it): -3 evens out a line spanning octaves, whose high notes sound louder than its low ones'
-      param :legato, true, role: :shape, tier: :swap, description: 'A note that is joined to the last (it touches or overlaps it, or is slid to) glides there without a strike; false: it strikes too, gliding still (read when built)'
+      param :legato, true, range: [true, false], role: :shape, tier: :swap, description: 'A note that is joined to the last (it touches or overlaps it, or is slid to) glides there without a strike; false: it strikes too, gliding still (read when built)'
       param :level, 0.543, range: 0.0..4.0, role: :level, description: 'Output gain (the presets: the library\'s instrument level, about -12 LUFS on a bass phrase before the master)'
 
       # Seconds a ring takes to fall 60 dB once the other ring is struck.
