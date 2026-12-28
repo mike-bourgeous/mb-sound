@@ -248,6 +248,12 @@ RSpec.describe MB::Sound::Library do
       expect { index.reload!; index.problems }.not_to output.to_stderr
     end
 
+    it 'counts files of older formats beside one that is no UTF-8' do
+      write('old_a.mbg.rb', "graph 32, name: \"old_a\"\n1.constant\n")
+      File.binwrite(File.join(user, 'fx/latin.rb').tap { |f| FileUtils.mkdir_p(File.dirname(f)) }, "# caf\xE9\nreverb :cafe, decay: 2\n".b)
+      expect { expect(index.problems.length).to be >= 1 }.to output(/^Library: 1 file in .* is older than mb-sound reads now/).to_stderr
+    end
+
     it 'lets a user shelf shadow a built-in with a warning once, and find shows it' do
       write('fx/hall.rb', "reverb :hall, room_size: 0.9, decay: 5, tags: %i[huge]\n")
       expect { expect(MB::Sound::GraphNode::Reverb.preset_settings(:hall)).to eq(room_size: 0.9, decay: 5) }

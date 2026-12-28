@@ -548,7 +548,7 @@ module MB
         # Whether the file at +path+ begins with a `graph` or `library` line of
         # a format older than those read.
         def too_old?(path)
-          line = File.foreach(path).find { |l| !l.match?(/\A\s*(#|$)/) }.to_s.scrub
+          line = File.foreach(path).lazy.map(&:scrub).find { |l| !l.match?(/\A\s*(#|$)/) }.to_s
           return false unless line =~ /\A\s*(graph|library)[\s(]\s*(\d+)/
 
           $2.to_i < GraphIO::Step.oldest($1.to_sym)
