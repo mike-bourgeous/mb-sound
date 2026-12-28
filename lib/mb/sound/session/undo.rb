@@ -128,7 +128,7 @@ module MB
         # is true for one that puts back a line `undo` took back, which was no
         # step (LaterLines); +order+ is its place among what was typed.  +flip+ is what a
         # COMPARE of two versions left heard (Versions::Flip).  +typed+ is the place of the
-        # scheduled block that made it, if one did.
+        # repeating block that made it, if one did.
         Step = Struct.new(:label, :changes, :extras, :cancelled, :line, :audition, :waited, :order, :flip, :typed, keyword_init: true) do
           # The label and where the step's changes land, e.g. "go :drop
           # lands 9:1".
@@ -299,7 +299,7 @@ module MB
 
           @undo_lock.synchronize {
             @undo_stack << Step.new(label: label, changes: changes, extras: extras, cancelled: cancelled, line: changes.first&.entry&.line, audition: Session.context&.audition,
-                                    order: @journal.last_seq, typed: Session.context&.typed)
+                                    order: @journal.last_seq, typed: (Session.context.typed if Session.context&.repeats))
             @redo_stack.clear unless landing_line? # (nobody typed anything then)
           }
           prune_steps
@@ -382,8 +382,10 @@ module MB
         end
 
         # The line or block that waits and was typed after everything the undo list
-        # has, or nil.  What a block did has the place where the block was typed:
-        # nobody typed it when it ran.  In a scheduled block, none is.
+        # has, or nil.  What an `every` did has the place where the `every` was typed,
+        # so it can be stopped while it plays; what a block with one bar did is as new
+        # as its bar, so in a song pasted into the console `undo` takes back what was
+        # heard last, not the bars to come.  In a scheduled block, none is.
         def last_typed_line
           return nil if Session.context&.source == :schedule
           l = (later_lines + typed_blocks).max_by(&:seq) or return nil

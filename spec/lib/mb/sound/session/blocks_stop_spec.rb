@@ -107,6 +107,53 @@ RSpec.describe('Stopping an every', :aggregate_failures) do
     expect(waits).to eq([])
   end
 
+  # (Linux's whole run, 2026-12-27: `undo` in bar 3 of a playing song file
+  # canceled its bar 20, and loop_church's own `undo` its bar 63)
+  describe 'undo beside a song with a block at each bar' do
+    let(:song) { "at_bar(3) { mute :a, on: :now }\nat_bar(20) { outro }\nevery(16) { }\nat_marker(:end) { }\n" }
+
+    def undone = type('undo').to_s
+    def muted? = s.muted?(:a)
+
+    def play_file
+      path = tmp_path('song.rb')
+      File.write(path, "MB::Sound.instance_eval do\n#{song}end\n")
+      type("load #{path.inspect}")
+    end
+
+    it 'takes back his own lines, then what its bar did, and never its bars to come, where it is a file' do
+      play_file
+      run(2.5)
+      expect(muted?).to be(true)
+      type('turn :k, 0.5')
+      expect(undone).to include('turn :k')
+      expect(undone).to include('bar 3')
+      run(1)
+      expect(muted?).to be(false)
+      3.times { type('undo') }
+      expect(waits).to contain_exactly('at_bar 20', 'every 16', 'at_marker :end')
+    end
+
+    it 'takes back what its bar did first where it was pasted' do
+      song.lines.each { |l| type(l) }
+      run(2.5)
+      expect(undone).to include('bar 3')
+      expect(waits.length).to eq(3)
+      run(1)
+      expect(muted?).to be(false)
+    end
+
+    it 'takes back his own block, not one of the file or of a block' do
+      play_file
+      type('at_bar(2) { at_bar(30) { } }')
+      type('every(1.beat) { turn :k, 0.5 }')
+      run(0.75)
+      expect(undone).to include('every 1.beat')
+      type('undo') while s.undo_steps.any?
+      expect(waits).to contain_exactly('at_bar 20', 'every 16', 'at_marker :end', 'at_bar 30', 'at_bar 3')
+    end
+  end
+
   it 'stops one that raises three times in a row, printing its error once' do
     said = capture_stderr { type("every(1.beat) { raise 'no plot of that' }"); run(3) }
     expect(said.scan('no plot of that').length).to eq(1)
