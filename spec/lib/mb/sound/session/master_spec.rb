@@ -482,5 +482,30 @@ RSpec.describe(MB::Sound::Session::Master) do
         s&.close
       end
     end
+
+    # (a player reads a branch; the chain read the sound itself, so it ran twice
+    # a buffer, and once more for each chain typed after it)
+    it 'runs a sound once a buffer where a master or bus chain ends in it and a track plays it, typed again and undone' do
+      { master: ->(&b) { MB::Sound.master(at: :now, &b) }, bus: ->(&b) { MB::Sound.bus(:v, at: :now, &b) } }.each do |kind, chain|
+        { side: ->(y, x) { MB::Sound.channels(x.left, y.left) }, whole: ->(y, _) { y } }.each do |shape, block|
+          s = MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 2, sleep: false), transport: MB::Sound::Sequence::Transport.new(bpm: 480), buffer_size: 800, realtime: false, raise_errors: true)
+          within = ->(&b) { MB::Sound::Session.with_context(session: s, &b) }
+          frames = 0
+          y = 100.hz.sine.proc { |d| frames += d.length; d }.pan(0)
+          rate = -> { from = frames; 15.times { s.process_buffer }; (frames - from) / 12_000.0 }
+          within.() { MB::Sound.bg(:a, MB::Sound.channels(y.left, 0.constant), at: :now) }
+          rate.()
+          lines = [-> { chain.() { |x| block.(y, x) } }, -> { chain.() { |x| block.(y, x) } }, -> { chain.() { |x| x * 0.5 } }, -> { MB::Sound.undo }, -> { MB::Sound.redo! }, -> { MB::Sound.undo }]
+          rates = lines.map { |l|
+            within.(&l)
+            3.times { rate.() } # (past the next bar, 0.5 s on)
+            rate.()
+          }
+          expect(rates).to eq([1.0] * lines.length), "#{kind}, #{shape}: #{rates}"
+        ensure
+          s&.close
+        end
+      end
+    end
   end
 end

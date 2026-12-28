@@ -539,7 +539,7 @@ module MB
           # (the section is on the bands, not on their sum: what the block
           # makes of them keeps its own names)
           if cells.live?
-            cells.members(:edge, :frequency, frequencies.length) { |i| i }.each_with_index do |key, i|
+            cells.members(:frequency, frequencies.length) { |i| i }.each_with_index do |key, i|
               cells.hand(key, wanted[i]) { |hz|
                 wanted[i] = hz
                 splits.each { |s| s.retune(wanted) }
@@ -684,7 +684,7 @@ module MB
               ).tap { |c| squeezed << c.outputs[0].builder_section }
             }
           }
-          cells.members(:split, :frequency, 2) { |i| [:split, i] }.each_with_index do |key, i|
+          cells.members(:frequency, 2) { |i| [:split, i] }.each_with_index do |key, i|
             cells.hand(key, Dynamics::Crossover.hz(split[i])) { |hz| edges.give(:"edge[#{i}]/frequency", hz) }
           end
           bands_of = settings[:bands]

@@ -51,7 +51,7 @@ module MB
         # of a format that loads.
         def self.check_version(text, path)
           version = text[/\A(?:\s*#[^\n]*\n|\s*\n)*\s*library\s+(\d+)/, 1]&.to_i or return
-          raise GraphIO::LoadError.new(GraphIO.too_old("is library format #{version}", path, reader: GraphIO::Step.reader(:library, version)), path: path) if version < GraphIO::Step.oldest(:library)
+          raise GraphIO::TooOld.new(GraphIO.too_old("is library format #{version}", path, reader: GraphIO::Step.reader(:library, version)), path: path) if version < GraphIO::Step.oldest(:library)
         end
 
         # The entries of the library file at +path+ on +shelf+ (an Array);
@@ -90,7 +90,7 @@ module MB
               version = v.is_a?(Prism::IntegerNode) ? v.value : nil
               raise error(st, "library needs a format version (library #{Library::FORMAT})") unless version
               raise error(st, "the file is library format #{version}, newer than this mb-sound reads (#{Library::FORMAT}); update mb-sound") if version > Library::FORMAT
-              raise error(st, GraphIO.too_old("is library format #{version}", @path, reader: GraphIO::Step.reader(:library, version))) if version < GraphIO::Step.oldest(:library)
+              raise error(st, GraphIO.too_old("is library format #{version}", @path, reader: GraphIO::Step.reader(:library, version)), GraphIO::TooOld) if version < GraphIO::Step.oldest(:library)
               next
             end
             if st.is_a?(Prism::LocalVariableWriteNode)

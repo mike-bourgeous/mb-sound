@@ -108,8 +108,8 @@ module MB
       module MultitapSettings
         extend MB::Sound::Presettable
 
-        param :time, 0.25, range: 0.001..4.0, unit: 's', clamp: false, role: :time, description: "The tap's delay time"
-        param :gain, 0.3, range: 0.0..1.0, role: :tone, description: 'How much of the tap comes back'
+        param :time, 0.25, range: 0.001..4.0, unit: 's', clamp: false, role: :time, each: :tap, description: "The tap's delay time"
+        param :gain, 0.3, range: 0.0..1.0, role: :tone, each: :tap, description: 'How much of the tap comes back'
         param :feedback, 0.5, range: 0.0..1.0, role: :tone, description: 'How much of the taps together comes back'
         param :interpolation, :sinc, range: %i[linear cubic sinc], tier: :switch, role: :tone, description: 'How delays between samples are read'
       end

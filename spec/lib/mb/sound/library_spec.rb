@@ -235,6 +235,25 @@ RSpec.describe MB::Sound::Library do
       expect { lib::FileLoader.load(File.join(user, 'bad.rb'), shelf: lib.shelf(:user)) }.to raise_error(MB::Sound::GraphIO::LoadError, /bad\.rb:2/)
     end
 
+    it 'says files of older formats in one line, with their count and what converts them' do
+      write('old_a.mbg.rb', "# mine\n\ngraph 32, name: \"old_a\"\n1.constant\n")
+      write('old_b.mbg.rb', "graph 31, name: \"old_b\", kind: :set\n\nbpm 120\n")
+      write('fx/old.rb', "library 9\nreverb :older, decay: 2\n")
+      write('fx/new.rb', "library #{MB::Sound::GraphIO::Step.oldest(:library)}\nreverb :newer, decay: 2\n")
+      problems = nil
+      line = "Library: 3 files in #{user} are older than mb-sound reads now (skipped): bin/convert_saved.rb --to DIR #{user} writes them in today's form\n"
+      expect { problems = index.problems }.to output(line).to_stderr
+      expect(problems.grep(/this is (graph|library) format \d+, older/).length).to eq(3) # (each is there, by name)
+      expect(MB::Sound::GraphNode::Reverb.preset?(:newer)).to be(true)
+      expect { index.reload!; index.problems }.not_to output.to_stderr
+    end
+
+    it 'counts files of older formats beside one that is no UTF-8' do
+      write('old_a.mbg.rb', "graph 32, name: \"old_a\"\n1.constant\n")
+      File.binwrite(File.join(user, 'fx/latin.rb').tap { |f| FileUtils.mkdir_p(File.dirname(f)) }, "# caf\xE9\nreverb :cafe, decay: 2\n".b)
+      expect { expect(index.problems.length).to be >= 1 }.to output(/^Library: 1 file in .* is older than mb-sound reads now/).to_stderr
+    end
+
     it 'lets a user shelf shadow a built-in with a warning once, and find shows it' do
       write('fx/hall.rb', "reverb :hall, room_size: 0.9, decay: 5, tags: %i[huge]\n")
       expect { expect(MB::Sound::GraphNode::Reverb.preset_settings(:hall)).to eq(room_size: 0.9, decay: 5) }

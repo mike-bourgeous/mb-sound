@@ -348,7 +348,7 @@ module MB::Sound
         f = v.hz.glide(k[:glide] * (1 - k[:hammer]) + k[:hammer] * 0.003).vibrato(4.6, depth: v.mod * 0.35)
         # down: a soft knock on the board, and a duller note until the next
         knock = down.ping(140, decay: 0.09) * 0.25 + down.ping(720, decay: 0.02) * 0.12
-        dull = down.sample_hold(0 ** (joined * 0 ** (step * step)))
+        dull = down.sample_hold((1 - joined + step * step).ceil)
         # off: the finger plucks the lower note lightly, half as wide as a strike
         pull = off.integral(per: :sample, leak: 0.05) # (1, falling to a third in 50 ms)
         pluck = v.env(0.001, 0.08, 0, 0.05, gm: false).no_velocity

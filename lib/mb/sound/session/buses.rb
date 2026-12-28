@@ -158,7 +158,8 @@ module MB
           code = bus_definitions[bus]&.first
           chain ||= @mutex.synchronize { @buses[bus]&.chains&.reverse&.find { |c| c.block.equal?(code) } }
           outs = chain&.nodes or return
-          reverbs = outs.map { |n| n.instance_variable_get(:@owner) || n }.uniq(&:__id__)
+          # (past the branch that the chain reads: Master#build_master)
+          reverbs = outs.map { |n| GraphNode.climb_tee_tree(n) }.map { |n| n.instance_variable_get(:@owner) || n }.uniq(&:__id__)
           return unless !reverbs.empty? && reverbs.all? { |r| r.is_a?(GraphNode::Reverb) && r.dry_on? }
 
           coming = routed_names.to_h { |n| [n, coming_route(n)] }

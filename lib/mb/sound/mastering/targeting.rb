@@ -789,7 +789,9 @@ module MB
           return nil unless b.tap && b.tap.buffers.length == record.frames.length
           outs = b.output.respond_to?(:outputs) ? b.output.outputs : [b.output]
           outs = outs * record.chain.nodes.length if outs.length == 1
-          outs.length == record.chain.nodes.length && outs.zip(record.chain.nodes).all? { |a, n| a.equal?(n) } ? b : nil
+          # (the chain reads a branch of each node its block returned: Master#build_master)
+          return nil unless outs.length == record.chain.nodes.length
+          b if outs.zip(record.chain.nodes).all? { |a, n| GraphNode.climb_tee_tree(a).equal?(GraphNode.climb_tee_tree(n)) }
         end
 
         # Runs a recorded chain again with trim +gain+ (linear) and adds the

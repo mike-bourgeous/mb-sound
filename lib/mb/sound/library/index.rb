@@ -80,6 +80,7 @@ module MB
           @pins = [] # pin lines of the file shelves (Library::Pins)
           @problems = []
           @warned = Set.new
+          @old_said = Set.new # (the folders #say_old spoke of)
           @documents = {} # path => [mtime, size, Entry]
           @document_list = nil # (the last scan's entries and when: what live threads read)
           @document_list_at = nil
@@ -328,7 +329,7 @@ module MB
                 Library.library_files(shelf.dir).each do |path|
                   list.concat(FileLoader.load(path, shelf: shelf, pins: shelf.shipped? ? nil : pins))
                 rescue StandardError, ScriptError => e
-                  problem(shelf, "file #{path}: #{e.message}")
+                  problem(shelf, "file #{path}: #{e.message}", old: e.is_a?(GraphIO::TooOld) && path)
                 end
               end
               @files = list.freeze
@@ -430,7 +431,7 @@ module MB
           e
         rescue StandardError, ScriptError => e
           @lock.synchronize { @documents[path] = [st&.mtime, st&.size, nil] }
-          problem(shelf, "document #{path}: #{e.message}")
+          problem(shelf, "document #{path}: #{e.message}", old: e.is_a?(GraphIO::TooOld) && path)
           nil
         end
 
@@ -522,11 +523,37 @@ module MB
         end
 
         # Records a problem; on shelves other than the shipped one it also
-        # warns (once), since nothing else would say so.
-        def problem(shelf, message)
+        # warns (once), since nothing else would say so: for a file of a
+        # format that isn't read any more (+old+: its path), one line for all
+        # of them (#say_old).
+        def problem(shelf, message, old: nil)
           text = "#{shelf.name}: #{message}"
           added = @lock.synchronize { @problems.include?(text) ? false : (@problems << text) }
-          once("#{text} (skipped)") if added && !shelf.shipped?
+          return if !added || shelf.shipped?
+          old ? say_old(shelf, old) : once("#{text} (skipped)")
+        end
+
+        # One line, the first time a file of a format that isn't read any more
+        # turns up on +shelf+ (+path+): how many there are and what converts
+        # them (#problems names each).  He had a long line for each.
+        def say_old(shelf, path)
+          return unless @lock.synchronize { @old_said.add?(shelf.dir) }
+
+          all = Library.library_files(shelf.dir) + Library.document_paths(shelf.dir)
+          n = (all.select { |f| too_old?(f) } | [path]).length
+          once("#{n} file#{'s' unless n == 1} in #{shelf.dir} #{n == 1 ? 'is' : 'are'} older than mb-sound reads now (skipped): " \
+               "bin/convert_saved.rb --to DIR #{shelf.dir.to_s.shellescape} writes #{n == 1 ? 'it' : 'them'} in today's form")
+        end
+
+        # Whether the file at +path+ begins with a `graph` or `library` line of
+        # a format older than those read.
+        def too_old?(path)
+          line = File.foreach(path).lazy.map(&:scrub).find { |l| !l.match?(/\A\s*(#|$)/) }.to_s
+          return false unless line =~ /\A\s*(graph|library)[\s(]\s*(\d+)/
+
+          $2.to_i < GraphIO::Step.oldest($1.to_sym)
+        rescue SystemCallError
+          false
         end
 
         def once(message)

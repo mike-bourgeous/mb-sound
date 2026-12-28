@@ -131,14 +131,15 @@ module MB
       # the Synth (drawn when nil).
       def build(source, name, seed: nil, **overrides)
         s = settings(name, **overrides)
-        out = MB::Sound.synth(source, voices: 1, seed: seed) { |v| voice(v, s) }
+        out = MB::Sound.synth(source, voices: 1, legato: s[:legato], seed: seed) { |v| voice(v, s.merge(legato: nil)) }
         level = s[:level]
         level.is_a?(Numeric) && level == 1 ? out : out * level
       end
 
       # One melodic 808 voice on +notes+ (a Notes: a Synth lane), with
       # settings +s+ (a Hash of VOICE_KEYS: numbers or nodes; legato
-      # true or false).
+      # true or false, or nil: as the synth says, as it plays, which .build says
+      # there, the knob :"bass/synth/legato"; it glides either way).
       def voice(notes, s)
         s = preset_params.transform_values(&:default).merge(s)
         s[:punch] = punch_share(s[:punch])
@@ -146,7 +147,7 @@ module MB
         cells = GraphNode::BuilderSection.new(self, :bass808, t)
         s = live_settings(cells, s)
         t = keytracked(t, notes, s[:keytrack], cells) if amount?(s[:keytrack])
-        freq = notes.hz.glide(s[:glide]).freq
+        freq = notes.hz.glide(s[:glide], legato: s[:legato].nil? || nil).freq
         freq = settled(freq, t, s[:settle], s[:settle_time], s[:settle_curve], cells) if amount?(s[:settle])
         held = s[:release] + notes.gate * cells.derive(s[:decay], s[:release]) { |d, r| d - r }
 

@@ -35,6 +35,7 @@ module SweepSample
     spec/lib/mb/sound/ui/inspect_editability_spec.rb
     spec/lib/mb/sound/ui/library_pictures_spec.rb
     spec/lib/mb/sound/session/wire_shared_spec.rb
+    spec/lib/mb/sound/session/saved_parts_fresh_spec.rb
   ].freeze
 
   module_function

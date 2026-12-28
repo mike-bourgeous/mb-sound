@@ -130,6 +130,40 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
     expect(level(long, 0.76, 0.85)).to be < level(long, 0.01, 0.1) - 6
   end
 
+  # (it was offered and struck nothing, and turned off took the glide away)
+  it 'strikes joined notes or not as :"b/synth/legato" is turned, as `with` says it, and a set keeps it' do
+    sessions = []
+    make = -> { s.rewind; s.seed(1); sessions << s::Session.new(output: s::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800, channels: 2, raise_errors: true); sessions.last }
+    within = ->(x, line) { s::Session.with_context(session: x) { s.module_eval(line) } }
+    render = ->(x) { Numo::SFloat.hstack(Array.new(120) { x.process_buffer[0].dup }) }
+    playing = ->(with) { "track :b, seq(E1, G1, A1, E1).n8.legato(1).loop, L.inst.#{with}; bg :b, on: :now" }
+    described_class.preset_names.each do |name|
+      said = described_class.settings(name)[:legato]
+      within.(turned = make.(), playing.(name))
+      turned.process_buffer
+      within.(turned, "turn :\"b/synth/legato\", #{!said}")
+      heard = render.(turned)
+      within.(with = make.(), playing.("#{name}.with(legato: #{!said})"))
+      with.process_buffer
+      expect((heard - render.(with)).abs.max).to eq(0), name.to_s
+      within.(plain = make.(), playing.(name))
+      plain.process_buffer
+      expect((heard - render.(plain)).abs.max).to be > 0.1, name.to_s
+
+      loaded = [turned, with, plain].map { |x|
+        text = s::GraphIO.dump(x.arrangement, name: 'set')
+        s::GraphIO.load(text, session: (l = make.()))
+        within.(l, 'bg :b, on: :now')
+        render.(l)
+      }
+      expect((loaded[0] - loaded[1]).abs.max).to eq(0), name.to_s
+      expect((loaded[0] - loaded[2]).abs.max).to be > 0.1, name.to_s
+    end
+  ensure
+    sessions.each(&:close)
+    s.rewind
+  end
+
   # (`with` made a knob of each setting given, and a choice has no number: it
   # raised on a track, `shaper:` too)
   it 'takes a choice from the library on a track, and a set keeps it' do

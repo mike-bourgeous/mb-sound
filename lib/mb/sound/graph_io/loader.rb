@@ -610,8 +610,8 @@ module MB
               end
               @document.format = version
               # (a `reverbs:` of 2026-12-25 to 27 needs the oldest reader)
-              raise error(node, GraphIO.too_old('has reverbs of graph format 49 (its reverbs: says so)', @path)) if version >= Step.first(:graph) && kwargs.key?(:reverbs)
-              raise error(node, GraphIO.too_old("is graph format #{version}", @path, reader: Step.reader(:graph, version))) if version < Step.oldest(:graph)
+              raise error(node, GraphIO.too_old('has reverbs of graph format 49 (its reverbs: says so)', @path), TooOld) if version >= Step.first(:graph) && kwargs.key?(:reverbs)
+              raise error(node, GraphIO.too_old("is graph format #{version}", @path, reader: Step.reader(:graph, version)), TooOld) if version < Step.oldest(:graph)
               @document.read_graph_line(kwargs, offsets: @header_offsets || {})
             when :inputs
               bad = args.reject { |a| a.is_a?(Symbol) }
@@ -1949,9 +1949,9 @@ module MB
           end
         end
 
-        def error(node, message)
+        def error(node, message, kind = LoadError)
           line = node.respond_to?(:location) ? node.location.start_line : nil
-          LoadError.new("#{@label}:#{line}: #{message}", path: @path, line: line)
+          kind.new("#{@label}:#{line}: #{message}", path: @path, line: line)
         end
       end
     end
