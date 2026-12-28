@@ -221,6 +221,7 @@ module MB
 
         def to_s = "just before #{length}"
 
+        include MB::Sound::OneLinePrint # (pp prints the inspect below: Pry results in one line)
         def inspect = "#{RubyValue.text(length) || length}.before"
       end
 
