@@ -1,4 +1,5 @@
 require 'json'
+require 'mb/sound/help'
 
 # A saved file that can't be read is never written over (fit-keep-1): with a
 # typo from an edit by hand, half written, or from a newer mb-sound, it used

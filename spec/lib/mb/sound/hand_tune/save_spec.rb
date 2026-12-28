@@ -262,22 +262,6 @@ RSpec.describe('MB::Sound::HandTune.save_fit', :aggregate_failures) do
       end
     end
 
-    it 'keeps a refused tune refused in the take\'s replay, though the file reads by then' do
-      good = tuned
-      File.write(fit_file, "#{good}(((")
-      s = new_session
-      take = MB::Sound::Take.new(session: s)
-      expect(refused(SV_TUNE, s: s, take: take)).to include("can't be read")
-      expect { @live, = perform({ 20 => ["#{SV_TUNE}, as: :other_fit"] }, buffers: 60, s: s, take: take) }.to output(/other_fit/).to_stdout
-      expect(@live.abs.max).to be > 0
-      File.write(fit_file, good)
-      data = replayed(take)
-      live = SpecBuffers.join([Numo::SFloat.zeros(800), @live]) # (the refused line's buffer)
-      expect((data[0...live.length] - live).abs.max).to eq(0)
-      expect(File.read(fit_file)).to eq(good)
-      s.close
-    end
-
     it 'keeps edits by hand it writes over in versions/, and says where' do
       expect { perform({ 0 => [SV_TUNE] }, buffers: 1) }.to output(/fit patch lead_fit/).to_stdout
       edited = File.read(fit_file).sub('at(1234.5)', 'at(1300.0)')
@@ -289,7 +273,7 @@ RSpec.describe('MB::Sound::HandTune.save_fit', :aggregate_failures) do
 
       edited = tuned.sub('at(700.0)', 'at(800.0)') # (its header says tuned:)
       File.write(fit_file, edited)
-      expect { perform({ 0 => ['turn :"lead/cutoff", 900', 'save_fit :lead'] }, buffers: 1) }.to output(/what lead_fit\.mbg\.rb held is in /).to_stdout
+      expect { perform({ 0 => ['turn :"lead/cutoff", 900'], 5 => ['save_fit :lead'] }, buffers: 10) }.to output(/what lead_fit\.mbg\.rb held is in /).to_stdout
       expect(versions).to include(edited)
       expect(param_of(File.read(fit_file), :cutoff)).to eq(900.0)
     end

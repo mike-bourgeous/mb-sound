@@ -298,7 +298,7 @@ module MB
         # (his file with a typo, half written, or from a newer mb-sound may
         # hold a tuning: never taken for a fit he didn't tune; fit-keep-1)
         unless instrument || fresh
-          FitPatch.readable!(name, FitPatch.path_of(name), instead: 'mend it, take another name (as: :another_name), or start over with fresh: true (its text stays in versions/)')
+          FitPatch.readable!(FitPatch.path_of(name), instead: 'mend it, take another name (as: :another_name), or start over with fresh: true (its text stays in versions/)')
         end
         tuned = !instrument && !fresh && saved_tuning(name)
         fit =

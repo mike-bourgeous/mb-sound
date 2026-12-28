@@ -71,7 +71,6 @@ module MB
         name = (old.name || File.basename(lineage, GraphIO::EXTENSION)).to_sym
         given = FitPatch.declare(params)
         replay = !!Session.context&.replaying?
-        FitPatch.readable!(name, lineage, instead: "mend it, or rename it and #{code || document ? 'retune again' : "`save_fit #{track.inspect}` writes a new one"}")
         edited = false # (code instead of edits to the file not loaded yet: they stay beside it)
         if code
           decls = old.declarations.select { |_, p| p.is_a?(Param) }.merge(given)
@@ -94,6 +93,7 @@ module MB
           end
           Take.record_call_as(:retune, "retune #{track.inspect}, document: #{text.inspect}") { |n| (n.arguments&.arguments || []).length == 1 }
         end
+        FitPatch.readable!(lineage, instead: "mend it, or rename it and #{code || document ? 'retune again' : "`save_fit #{track.inspect}` writes a new one"}")
         FitPatch.check(name, text)
         new_doc = GraphIO.parse(text)
         before = old.declarations

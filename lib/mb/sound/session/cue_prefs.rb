@@ -51,11 +51,7 @@ module MB
           def split_warned? = read['split_warned'] == true
 
           # (nothing he asked for: a file that can't be read is only told of)
-          def note_split_warned
-            write(split_warned: true)
-          rescue ArgumentError => e
-            warn e.message
-          end
+          def note_split_warned = (write(split_warned: true) rescue warn($!.message))
 
           # Sets Session.cue_mix_default from the saved preference (bin/sound.rb
           # at startup).  Returns it.

@@ -156,7 +156,7 @@ module MB
         old_path, old, lineage = fit_of(session, track)
         name = (old.name || File.basename(lineage, GraphIO::EXTENSION)).to_sym
         replay = !!Session.context&.replaying?
-        FitPatch.readable!(name, lineage, instead: 'mend it, or rename it and save again')
+        FitPatch.readable!(lineage, instead: 'mend it, or rename it and save again')
         refused = {}
         if document
           text = document.to_s
@@ -270,7 +270,6 @@ module MB
         e = saves(name).find { |x| x.number == number } or raise ArgumentError, "restore_fit #{track.inspect}, #{number.inspect}: #{name} has no save #{number.inspect} (fit_saves #{track.inspect} lists them)"
         raise ArgumentError, "restore_fit #{track.inspect}, #{number}: its version #{e.version} is gone" unless File.file?(e.version)
         text = File.read(e.version)
-        FitPatch.readable!(name, fit_of(session, track).last, instead: 'mend it, or rename it and restore again')
         Take.record_call_as(:restore_fit, "save_fit #{track.inspect}, document: #{text.inspect}, note: #{"restored save #{number}".inspect}")
         save_fit(track, document: text, note: "restored save #{number} (#{e.at})", reset: true)
       end
