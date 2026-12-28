@@ -108,6 +108,9 @@ module MB
         @synths ||= nodes.grep(MB::Sound::Synth).freeze
         @slotted = nodes.any?(GraphNode::Slot::Output)
         drones?
+        # (every drum's Ports before any drum lists what it reads on while it
+        # sleeps: a Port at the metal bank that two hats share changes that list)
+        nodes.each { |n| n.open_ports if n.is_a?(Drums::Voice) || n.is_a?(Drums::Kit) }
         nodes.each { |n| n.prime_render if !n.equal?(self) && n.respond_to?(:prime_render) }
         prime_node_set
       end

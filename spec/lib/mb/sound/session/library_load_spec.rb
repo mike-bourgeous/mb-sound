@@ -49,6 +49,9 @@ RSpec.describe('Loading a library instrument onto a playing track', :aggregate_f
       MB::Sound.track(:lead, MB::Sound::L.kit.tr909)
       400.times { s.process_buffer }
       expect(s.spills).to eq(2)
+      # (its hats share a metal bank)
+      MB::Sound.track(:lead, MB::Sound::L.kit.tr808)
+      400.times { s.process_buffer }
     end
     expect(walks).to eq([])
   ensure

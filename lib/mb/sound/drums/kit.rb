@@ -232,6 +232,12 @@ module MB
           clip.values.all? { |v| @clip_notes.any? { |n| v == n } }
         end
 
+        # Has the drums only the keys play open their Ports (GraphNodeInput#prime does
+        # the others itself).
+        def open_ports
+          @for_keys.each { |v| GraphNode.graph(v).each { |n| n.open_ports if n.is_a?(Voice) } }
+        end
+
         # Gets the drums only the keys play ready where the graph is built
         # (GraphNodeInput#prime finds the others itself).
         def prime_render
