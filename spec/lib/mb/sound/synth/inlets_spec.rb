@@ -219,6 +219,38 @@ RSpec.describe(MB::Sound::Synth::Inlets) do
     end
   end
 
+  # A drum asleep played on what the others read of it, and moved the Port behind that
+  # as well: it ran away from `$l`, and the track stopped.
+  it "keeps what a sleeping drum plays on for two others in step with an LFO behind it" do
+    play = lambda do |size|
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: size, raise_errors: true)
+      MB::Sound::Session.with_context(session: session) {
+        MB::Sound.instance_exec {
+          lfo = 2.hz.lfo
+          track(:x, grid(16, kick: 'X...X...', snare: '..X.', hat: 'xxxx').loop) { |c|
+            tone = nil
+            kit(c, seed: 3) {
+              voice(:hat) { |h| (tone = (900.hz.sine * (lfo * 0.3 + 0.5)).softclip(0.2, 0.4)) * h.env(0.03) }
+              voice(:snare) { |h| tone * h.env(0.04) * lfo }
+              voice(:kick) { |h| 60.hz.sine * h.env(0.05) * tone }
+            }
+          }
+          bg :x, on: :now
+        }
+      }
+      Array.new(153_600 / size) { session.process_buffer[0].to_a }.flatten
+    ensure
+      session&.close
+      MB::Sound.rewind
+    end
+    ref = play.(800)
+    expect(ref.map(&:abs).max).to be > 0.05
+    got = play.(128)
+    expect(got.each_index.find { |i| (got[i] - ref[i]).abs > 1e-6 }).to be_nil
+  end
+
   # What one voice has read far ahead was dropped after 64 blocks, and the next
   # one to wake stopped the track.
   it 'keeps what a `.with_buffer` in a voice has read ahead until all have heard it' do

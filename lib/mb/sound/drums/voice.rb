@@ -569,7 +569,8 @@ module MB
           # first frames, so a ramp landed differently by buffer size)
           knobs = @knob_readers.reject { |n| upstream[n.__id__] }
 
-          list = shared + notes_nodes + knobs + @own.ports
+          # (a Port that what is played on for others reads moves as that reads it)
+          list = shared + notes_nodes + knobs + @own.ports.reject { |p| upstream[p.__id__] }
 
           # The random streams that pause with the voice (not read through
           # the list above; see #catch_up)
