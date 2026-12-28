@@ -62,13 +62,14 @@ module MB
         # Synths whose voices do.  +outside+ counts the new
         # graph's nodes that start fresh though no voice holds them.
         # +fresh+ has the new nodes' own snapshots, for one whose restore
-        # raises (.apply).
+        # raises (.apply).  +lists+ are the voices the +synths+ had then, { Synth
+        # => its #voice_list } (#outgrown?).
         #
         # +voices+ are the Voices of synths whose lanes don't go by number:
         # which of their pairs carry is known only where the swap lands
         # (#landed, which puts them with the others and +lanes+, { new Synth
         # => { old lane => new lane } }, in the Plan it returns).
-        Plan = Data.define(:pairs, :adopts, :unfit, :synths, :stateful, :matched, :uncarried, :left, :changed, :handing, :outside, :old_input, :sleepers, :voices, :lanes, :fresh) do
+        Plan = Data.define(:pairs, :adopts, :unfit, :synths, :stateful, :matched, :uncarried, :left, :changed, :handing, :outside, :old_input, :sleepers, :voices, :lanes, :fresh, :lists) do
           # The Plan as the notes that sound now have it; on the swap frame.
           def landed
             return self if voices.empty?
@@ -91,6 +92,11 @@ module MB
           # uncut, echoes and all.  (Crossfading the graphs whole, the old
           # one faded out without its delay lines, which had moved: a step.)
           def voices_alone? = Carry.counts && !full? && outside == 0 && uncarried == 0 && left == 0 && !handing.empty? && handing.all? { |o, n| o.channel_count == n.channel_count }
+
+          # True if voices joined or left since: which goes on as which has to be
+          # found again.  None does while the swap waits (Session#carry_waits?),
+          # but for one that `undo` called off and `redo!` brings back, some may.
+          def outgrown? = lists.any? { |s, l| !s.voice_list.equal?(l) }
 
           def to_s
             "#{matched}/#{stateful} stateful nodes, #{synths.length} synth#{'s' unless synths.length == 1}" \
@@ -228,7 +234,8 @@ module MB
                    matched: matched,
                    uncarried: rest.count { |x| uncarried?(x) } + unfit.length, left: gone.length, changed: changed, handing: handing.freeze, outside: outside,
                    old_input: old_input, sleepers: sleepers.freeze, voices: m.voices.freeze, lanes: nil,
-                   fresh: (pairs.map(&:last) + m.voices.flat_map(&:copied)).to_h { |x| [x, x.plan_snapshot] }.compare_by_identity)
+                   fresh: (pairs.map(&:last) + m.voices.flat_map(&:copied)).to_h { |x| [x, x.plan_snapshot] }.compare_by_identity,
+                   lists: m.synths.flatten(1).to_h { |s| [s, s.voice_list] }.compare_by_identity.freeze)
         end
 
         # Tells the new clip sources of +adopts+ (see Plan) which of them play their

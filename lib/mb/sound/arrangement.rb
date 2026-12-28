@@ -208,6 +208,12 @@ module MB
         @start_tracks = nil # (#start_tracks: a loaded set's `playing` line)
         @captures = nil # (Recording: name => clip)
         @capture_names = nil # (Recording#capture_into: names queued captures took)
+        @built = nil # (#start_track: track name => the graph built last)
+        @last_form = nil # (#build_form)
+        @design_previews = nil # (Recording: name => [clip, text])
+        @bind_refusal = nil # (LiteralBinding)
+        @probe = nil # (PatchCheck)
+        @insert_spec_cache = @player_documents = @written_values = @preset_values = nil # (TrackKnobs)
       end
 
       # Calls +block+ with each Form #play_form is about to start, before
@@ -1623,22 +1629,24 @@ module MB
         @session.command("bg #{name.inspect}") {
           before = undo_state
           time = start_time ? start_time.to_r : resolve(tr.q || @quant, tr, point)
-          result = if rings_out?(name) && (value == :on || value == true || tr.clocked_clip(value).equal?(tr.clocked_clip(tr.clip)))
-                     # (its one-shot again, over what still rings of it)
-                     start_track(tr, tr.clocked_clip(tr.clip), time, fade.nil? ? tr.fade : fade, spill: :release)
-                   else
-                     set_track(tr, value, time, fade: fade)
-                   end
-          @session.note_undo_extra(self, before, undo_state)
+          result = set_track(tr, value, time, fade: fade)
+          @session.note_undo_extra(self, before, undo_state) if result # (nothing changed: no step)
         }
         result && @session.journal[result.seq]
       end
 
       # True if track +name+ is over but for its echo or release: it plays a
-      # one-shot that has ended, and no keys.
-      def rings_out?(name)
+      # one-shot that has ended, and no keys.  A launch of its clip at +time+
+      # plays it again (`bg`, a scene, a flow's section), over what still rings
+      # of it, unless a launch that waits plays there.  It has ended where the
+      # launch is asked for (Session#now: a flow's section asks for its start,
+      # a line typed while the notes play changes nothing).  Never where a jump
+      # lands: what rings goes along and may play its clip again by itself
+      # (Session#jump_unread?).
+      def rings_out?(name, time)
         tr = tracks[name]
-        !tr.nil? && tr.patch? && !tr.clip.nil? && clip_playing?(name) && !@session.keys_on?(name) && !@session.last_queued(name)&.starts && @session.clips_over_by?(name, @session.now)
+        !tr.nil? && tr.patch? && !tr.clip.nil? && clip_playing?(name) && !@session.keys_on?(name) && !@session.jump_unread?(name) &&
+          @session.clips_over_by?(name, @session.now) && @session.clips_over_by?(name, time)
       end
 
       # True if track +tr+, one without a patch, plays clips: what plays as it
@@ -2590,16 +2598,16 @@ module MB
           last_change(tr.name)
 
         when :on, true
-          return wake(tr, tr.clocked_clip(tr.clip), musical, fade) if tr.clip && resting?(tr.name)
-          return nil if playing
+          return wake(tr, tr.clocked_clip(tr.clip), musical, fade) if tr.clip && resting?(tr.name, @session.now)
+          return play_again(tr, musical, fade) if playing
           start_track(tr, tr.clocked_clip(tr.clip), musical, fade)
 
         else
           check_clip(tr, value)
           value = tr.clocked_clip(value)
-          return wake(tr, value, musical, fade) if resting?(tr.name)
+          return wake(tr, value, musical, fade) if resting?(tr.name, @session.now)
           if playing && tr.clip.equal?(value)
-            nil
+            play_again(tr, musical, fade)
           elsif playing && tr.patch? && (tr.clip.nil? || new_rows?(tr.clip, value) || !swappable?(tr, value))
             start_track(tr, value, musical, fade)
           elsif playing && tr.patch?
@@ -2620,6 +2628,16 @@ module MB
             start_track(tr, value, musical, fade)
           end
         end
+      end
+
+      # Launches track +tr+'s clip, which it plays, at +musical+: a loop, or a
+      # one-shot that still plays, goes on as it is (nil); a one-shot that is over
+      # plays again, and its echo or release rings on under it (#rings_out?; not
+      # asked for the launch's #early time: a first pass that nothing could lead
+      # ends on the bar).
+      def play_again(tr, musical, fade)
+        return nil if changed_nothing? || !rings_out?(tr.name, musical)
+        start_track(tr, tr.clocked_clip(tr.clip), musical, fade, spill: :release)
       end
 
       # +time+ for a change to track +tr+: #ahead earlier (see #track).

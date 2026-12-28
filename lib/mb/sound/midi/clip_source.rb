@@ -429,6 +429,11 @@ module MB
           !@clip.looping? && !@lazy_from && @clip_position > @clip.length
         end
 
+        # True from a jump of the timeline until this source starts again where
+        # it went: its clip position is still the one before the jump.  True too
+        # before its first start (a launch on the frame where the jump lands).
+        def jump_unread? = @seeks != transport.generation
+
         # True if this source plays a non-looping clip that has ended, or
         # will have ended by timeline position +time+ (whole notes, as given
         # to #swap_clip; nil: now), with no swap or ring-out waiting: a swap

@@ -286,6 +286,12 @@ module MB
           loader.entries(shelf).tap { pins&.concat(loader.pins) }
         end
 
+        # Raises ArgumentError when there is a library file at +path+ that
+        # can't be read, before anything is written to it.
+        def self.readable!(path)
+          Internal.readable!(path) { load(path, shelf: Shelf.new(name: :project, dir: File.dirname(path), label: 'check')) }
+        end
+
         # The file's `pin` lines (Library::Pins::Pin), once #entries has
         # read it.
         def pins = @pins || []

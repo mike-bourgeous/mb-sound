@@ -189,7 +189,11 @@ module MB
       # fade lengths in bars, +fade_in+ only until the player's first frame,
       # where it becomes the +ramp+; a player with a +stop_at+ time and a
       # +fade_out+ fades out from +stop_at+ (+fading_out+ once it has
-      # begun) instead of stopping there.  +keep+ is true if the player
+      # begun) instead of stopping there.  +swap+ (a Fades::Ramp, +swap_in+ its
+      # length until the first frame) is the short crossfade in from the graph
+      # it took the place of, over that fade, which goes on from graph to
+      # graph; +entry+ is the serial of the player whose start began the fade.
+      # +keep+ is true if the player
       # should be kept for #resume once it stops.  +start+ becomes the start
       # of the sample the player starts on; +launch+ stays the exact launch
       # time (see Sequence::TimelineNode#start_at).
@@ -207,7 +211,7 @@ module MB
       # last read it (only counted while a feed is attached; see UIFeed).
       Player = Struct.new(
         :serial, :name, :input, :description, :start, :launch, :stop_at, :timeline_nodes,
-        :started, :slow_warned, :loads, :gain, :ramp, :fade_in, :fade_out, :fading_out, :keep,
+        :started, :slow_warned, :loads, :gain, :ramp, :fade_in, :fade_out, :fading_out, :swap, :swap_in, :entry, :keep,
         :strip_level, :strip_ramp, :asleep, :ring, :asleep_reads, :read_to, :cpu, :cue, :waited,
         :level_buf, # ([value, frozen SFloat] of a steady level; Faders#fader_levels)
         :pan_gains, # ([value, [left, right]] of a steady pan; Faders#pan_gains)
@@ -677,14 +681,17 @@ module MB
       attr_reader :spills
 
       # Player fields a carrying rebuild's player takes from the one it
-      # replaces (see #add_now).
-      CARRIED_PLAYER_FIELDS = %i[strip_level strip_ramp cue].freeze
+      # replaces (see #add_now), its fade too, in progress or still to begin:
+      # an `fx` typed in a four-bar fade-in was at full level in 5 ms
+      # (last-fixes-1).
+      CARRIED_FADE_FIELDS = %i[gain ramp fade_in entry].freeze
+      CARRIED_PLAYER_FIELDS = (%i[strip_level strip_ramp cue] + CARRIED_FADE_FIELDS).freeze
 
-      # The fields a cut (no crossfade) carries besides: the fade-in in
-      # progress, or still to begin (+fade_in+).  Without that, two rebuilds
-      # landing in one buffer, the first a crossfade, left the track at the
-      # crossfade's first level, 0, until an undo (two-changes-1).
-      CARRIED_CUT_FIELDS = (CARRIED_PLAYER_FIELDS + %i[gain ramp fade_in]).freeze
+      # The fields a cut (no crossfade) carries besides: a crossfade in
+      # progress, or still to begin.  Without that, two rebuilds landing in one
+      # buffer, the first a crossfade, left the track at the crossfade's first
+      # level, 0, until an undo (two-changes-1).
+      CARRIED_CUT_FIELDS = (CARRIED_PLAYER_FIELDS + %i[swap swap_in]).freeze
 
       # The change of the running command that starts +name+ (its last), or
       # nil.
@@ -1092,7 +1099,9 @@ module MB
           }
           old = follows ? nil : @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? } }
           @planning_carry = name # (to the end: #carry_waits?)
-          carried = Carry.plan(follows ? follows.graph : old.input, nodes, found: found, clip: clip, line: line, playing: clips_of_others(name)) if follows || old
+          from = follows ? follows.graph : old&.input
+          plan = ->(found) { Carry.plan(from, nodes, found: found, clip: clip, line: line, playing: clips_of_others(name)) }
+          carried = plan.(found) if from
           # (+full_now+: a time for a swap that cuts, sooner than +time+;
           # Arrangement#rebuild_track in sound design)
           time = full_now if full_now && carried&.full?
@@ -1138,6 +1147,7 @@ module MB
           container&.had_start = true
           if carried # (see Undo#revert_step)
             c.carries = carried.old_input
+            c.recarry = -> { carried = plan.(nil) if carried.outgrown? }
             # (queued: what plays now, or the graph the start it follows plays)
             c.base = follows ? pending_state(follows) : undo_snapshot(snapshot_subject(c)) unless c.lands
           end
@@ -1362,9 +1372,16 @@ module MB
         @scheduler.schedule(time, period: period, description: description, epoch: epoch, owner: owner, label: label, exact: exact, held: held, seq: seq, &block)
       end
 
-      # A place among what was typed, for a block scheduled now; nil where nobody
-      # typed it (in a scheduled block), and in an older take (#old_blocks).
-      def typed_seq = old_blocks || Session.context&.source == :schedule ? nil : @journal.next_seq
+      # A place among what was typed, for +block+ scheduled now; nil where nobody
+      # typed it at the console: written in a file (a song, a script, one that is
+      # `load`ed), scheduled by another block, or in an older take (#old_blocks).
+      def typed_seq(block)
+        return nil if old_blocks || Session.context&.source == :schedule
+
+        # (typed code has no file: "(pry)", "(eval at ...)", "take line 3")
+        file = block.source_location&.first
+        @journal.next_seq if file.nil? || file.match?(/\A(?:\(|take line )/)
+      end
 
       # Starts the background rendering thread of a realtime session (and
       # opens its output) if it isn't running, so scheduled blocks run even
@@ -2323,6 +2340,7 @@ module MB
           # dropped (carry-1: starting it played the track's clip again, a
           # one-shot from its start, or put the old clip back over the
           # launch; SessionFuzz's :carry relation)
+          cur = nil
           if carry
             cur = @players.each_value.find { |p| p.name == name && p.current? }
             return if cur.nil? || !cur.input.equal?(carry.old_input)
@@ -2400,17 +2418,21 @@ module MB
             end
           end
 
-          np = start_player(name: name, input: input, description: description, timeline_nodes: timeline_nodes, start: start, fade: fade, after: after,
+          np = start_player(name: name, input: input, description: description, timeline_nodes: timeline_nodes, start: start, fade: (fade unless cur), after: after,
                             carried: carried_from && [carried_from.start, carried_from.launch, @transport.generation].freeze, clip: clip, container: container, aside: aside)
           if carried_from && (q = @players[@next_serial]) && q.name == name
             # (a carried player goes on as the old one: from its start and
             # launch, so a seek back before the swap doesn't leave it
             # waiting; at its fader, mute ramps, and CUE levels, so a mute
-            # landing on the same frame ramps on; and on a cut its fade-in
-            # in progress)
+            # landing on the same frame ramps on; and in its fade-in, over
+            # which the crossfade goes)
             q.start = carried_from.start
             q.launch = carried_from.launch
             copy_player_fields(q, carried_from, fade.nil? ? CARRIED_CUT_FIELDS : CARRIED_PLAYER_FIELDS)
+            q.swap_in = fade if fade
+          elsif cur && (q = @players[@next_serial]) && q.name == name
+            # (one muted, or still to begin, has no state to carry, but its fade)
+            copy_player_fields(q, cur, CARRIED_FADE_FIELDS)
           end
           # (a player that handed its state over on a cut plays no frame
           # after the swap, even if a seek on the same frame moves the
@@ -2624,6 +2646,7 @@ module MB
           ramp: nil,
           fade_in: fade,
           fading_out: false,
+          entry: @next_serial,
           keep: false,
           # (beside the mix a solo elsewhere doesn't count: Aside)
           strip_level: aside && !@muted.include?(name) ? 1.0 : initial_strip_level(name),
@@ -2820,6 +2843,10 @@ module MB
           if p.fade_in
             p.ramp = Fades::Ramp.new(0.0, 1.0, base + offset, fade_length(p.fade_in, rate))
             p.fade_in = nil
+          end
+          if p.swap_in
+            p.swap = Fades::Ramp.new(0.0, 1.0, base + offset, fade_length(p.swap_in, rate))
+            p.swap_in = nil
           end
           align_grids(p, base + offset)
           catch_up_kept(p, base + offset) # a graph kept since it stopped
@@ -3066,6 +3093,10 @@ module MB
           # mute/solo; readers hear it pre-fader, before the mute (+reader+
           # below: its fade and key level; Faders#reader_levels)
           fade = fade_ramp(p, base + offset, frames)
+          if p.swap
+            sl = swap_ramp(p, base + offset, frames)
+            fade = fade ? fade * sl : sl
+          end
           if p.pause_ramp || (p.pause_level && p.pause_level < 1)
             pl = ramp_levels(p, :pause_level, :pause_ramp, base + offset, frames)
             fade = fade ? fade * pl : pl if pl

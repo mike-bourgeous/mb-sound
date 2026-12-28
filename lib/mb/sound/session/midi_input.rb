@@ -877,7 +877,7 @@ module MB
             @last_id = hub.span_id
             @history = nil # (see #history)
             @pending = []
-            @down = {} # (the items given to the graph and not let go: .item)
+            @down = {} # (the items given to the graph and not let go: .item; see #hand_out)
             @node_type_name = 'MIDI Input'
           end
 
@@ -952,7 +952,7 @@ module MB
 
             span = @hub.span
             if span && span.id != @last_id
-              missed = span.id > @last_id + 1
+              missed = span.id > @last_id + 1 || !@pending.empty?
               @last_id = span.id
               rate = @hub.sample_rate
               pf = @hub.player_frame
@@ -961,17 +961,25 @@ module MB
                 s.event.at(from + Rational(s.frame - base, rate)) if s.frame >= base
               }
               end_missed(from) if missed && !@down.empty?
-              note_down unless @pending.empty?
             end
 
-            n = @pending.index { |e| e.time >= to } || @pending.length
-            @pending.shift(n)
+            hand_out(to)
           end
 
-          # What was let go in spans the graph didn't read ends at +from+,
-          # where it reads again.  An undo brings back an armed track's
-          # earlier voice, stopped with a key down: let go meanwhile, it rang
-          # for good.
+          # The pending events before +to+.  Only now do they count as given: the
+          # graph may stop reading inside a span (a mute's ramp ends there), and a
+          # key let go in the rest of it has to end when it reads again.
+          def hand_out(to)
+            n = @pending.index { |e| e.time >= to } || @pending.length
+            given = @pending.shift(n)
+            note_down(given) unless given.empty?
+            given
+          end
+
+          # What was let go in spans, or the rest of one, that the graph didn't
+          # read ends at +from+, where it reads again.  An undo brings back an
+          # armed track's earlier voice, stopped with a key down: let go
+          # meanwhile, it rang for good.
           def end_missed(from)
             gone = @down.keys.reject { |k|
               first = @pending.find { |e| Tap.item(e) == k }
@@ -998,8 +1006,8 @@ module MB
             end
           end
 
-          def note_down
-            @pending.each { |e|
+          def note_down(events)
+            events.each { |e|
               remember(e)
               k = Tap.item(e) or next
               if k == :notes_off then @down.delete_if { |i, _| i < PEDAL_ITEMS && (i >> 7) == (e.channel.to_i & 15) }

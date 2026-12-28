@@ -1,6 +1,7 @@
 require 'date'
 require 'fileutils'
 require 'json'
+require 'shellwords'
 
 module MB
   module Sound
@@ -82,11 +83,17 @@ module MB
         # The day's file for +day+ (a Date).
         def path_for(day) = File.join(dir, "#{day.strftime('%Y-%m-%d')}.md")
 
-        # What the screen +screen+ (Tiles, Band, or nil) shows: { layout:,
-        # focus:, mode:, size:, text: }, read now.  The tiles' NAV # prompt
-        # takes this when the prompt opens (what was looked at), not when
-        # Enter saves.
+        # What the screen +screen+ (Tiles, Band, or nil) shows, and what plays:
+        # { layout:, focus:, mode:, size:, text:, sound:, playing: }, read
+        # now.  The tiles' NAV # prompt takes this when the prompt opens (what
+        # was looked at), not when Enter saves.
         def capture(screen = UI.screen || (UI.tiles if UI.tiles&.hidden?), session: nil)
+          playing = playing_lines(session || (screen.respond_to?(:session) && screen.session) || Session.existing)
+          capture_screen(screen, session: session).merge(playing: playing)
+        end
+
+        # #capture's screen.
+        def capture_screen(screen, session: nil)
           return { layout: nil, focus: nil, mode: :off, size: nil, text: nil, sound: sound_capture(nil, session) } unless screen
           if screen.is_a?(Tiles)
             {
@@ -159,7 +166,7 @@ module MB
         # he heard with what he saw (format RECORD_VERSION): +text+,
         # +time+, +code+ (the commit mb-sound runs and whether it had
         # uncommitted changes; nil where unknown), +screen+ (layout, size, focus, mode, the screen as text),
-        # +playing+ (the Markdown's lines), +commands+ (the last console
+        # +playing+ (the Markdown's lines), +program+ (its command line), +commands+ (the last console
         # lines), +take+ (its lines so far, the timeline position and frame:
         # where in the take the note was written), +sound+ (the inspected
         # track, its instrument and graph document, its knobs and the
@@ -178,7 +185,8 @@ module MB
             version: RECORD_VERSION, text: text, time: time.strftime('%Y-%m-%dT%H:%M:%S%z'),
             code: Take::Versions.current.slice(:commit, :dirty),
             screen: { where: where(c), layout: c[:layout], size: c[:size], focus: c[:focus], mode: c[:mode], text: c[:text] },
-            playing: playing_lines(session),
+            playing: c[:playing] || playing_lines(session),
+            program: program,
             commands: (Take.active&.recent_lines(COMMANDS) || []).map { |stamp, code| { at: stamp.to_s, code: code } },
             take: take_info(session),
             sound: snd.except(:view, :render),
@@ -187,6 +195,11 @@ module MB
             pointed: pointed.empty? ? nil : pointed,
           }
         end
+
+        # The program that runs and what it was started with, as typed in a
+        # shell: a player or a script has no console lines to say what he was
+        # doing.
+        def program = Shellwords.join([$PROGRAM_NAME, *ARGV])
 
         # Where the console's take is: its lines so far, the session's
         # timeline position (bar:beat) and frame.
@@ -310,7 +323,8 @@ module MB
             end
             out << "- **about**: #{about.join(', ')}"
           end
-          out.concat(playing_lines(session))
+          out.concat(c[:playing] || playing_lines(session))
+          out << "- **program**: #{program}"
           lines = Take.active&.recent_lines(COMMANDS) || []
           unless lines.empty?
             out << "- **last commands**:" << '' << '```ruby'

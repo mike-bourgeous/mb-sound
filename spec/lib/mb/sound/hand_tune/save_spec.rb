@@ -180,4 +180,150 @@ RSpec.describe('MB::Sound::HandTune.save_fit', :aggregate_failures) do
     perform({ 0 => ['undo'] }, buffers: 130, take: @take)
     expect(param_of(File.read(MB::Sound::Reference.document_path(session, :lead)), :cutoff)).to eq(2000.0)
   end
+
+  # (fit-keep-1: a tuned fit whose file had a typo from an edit by hand, was
+  # half written, or came from a newer mb-sound read as never tuned, and
+  # tune wrote the code's numbers over it without a word)
+  describe 'with a fit file that can\'t be read' do
+    fits = MB::Sound::FitPatch
+    newer = MB::Sound::GraphIO::FORMAT + 1
+    breaks = {
+      'a typo' => [->(t) { "#{t}\n(((" }, /line \d+: syntax error: /],
+      'half of it' => [->(t) { t[0, t.rindex('(') + 1] }, /line \d+: syntax error: /],
+      'a newer format' => [->(t) { t.sub(/^graph \d+/, "graph #{newer}") }, /line \d+: the document is format #{newer}, newer than this mb-sound reads/],
+    }
+
+    # The error +line+ raises in session +s+ (nil: none), whatever it prints.
+    def refused(line, s: session, take: MB::Sound::Take.new(session: s))
+      error = nil
+      expect {
+        begin
+          perform({ 0 => [line] }, buffers: 1, s: s, take: take)
+        rescue MB::Sound::FitPatch::Error => e
+          error = e.message
+        end
+      }.to output(/.*/m).to_stdout
+      error
+    end
+
+    # Tunes and saves the fit (one save), and returns its file's text.
+    def tuned
+      expect { perform({ 0 => [SV_TUNE], 5 => ['turn :"lead/cutoff", 700'], 10 => ['save_fit :lead'] }, buffers: 20) }.to output(/saved lead/).to_stdout
+      File.read(fit_file)
+    end
+
+    def versions = Dir[File.join(MB::Sound::FitPatch.dir, 'versions', '*')].map { |f| File.read(f) }
+
+    # The samples of +take+ replayed, and what it printed.
+    def replayed(take)
+      path = tmp_path('take.rb')
+      expect { take.save(path) }.to output(/Saved/).to_stdout
+      load path
+      MB::Sound.seed(5)
+      out = []
+      expect {
+        MB::Sound::Take::Replay.last.render(MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, buffer_sizes: [800], tail: 0) { |mix| out << mix[0].dup }
+      }.to output(/.*/m).to_stdout.and output(/.*/m).to_stderr
+      SpecBuffers.join(out)
+    end
+
+    breaks.each do |what, (change, why)|
+      it "stops every command that writes it, with #{what}, and plays on" do
+        bad = change.(tuned)
+        File.write(fit_file, bad)
+        beside = Dir.children(fits.dir).sort
+        said = /\A#{Regexp.escape(fit_file)} can't be read, so nothing was written: #{why}/
+
+        other = new_session
+        expect(refused(SV_TUNE, s: other)).to match(said).and match(/; mend it, .*as: :another_name.*fresh: true/)
+        other.close
+        ["turn :\"lead/cutoff\", 900\nsave_fit :lead", 'retune :lead', "retune :lead, #{SV_CODE.sub('CLIP', 'midi').inspect}", "retune :lead, document: #{bad.inspect}",
+         'restore_fit :lead, 1', "fit_patch :lead_fit, #{SV_CODE.inspect}, #{SV_PARAMS}"].each do |line|
+          expect(refused(line)).to match(said), line
+          expect(File.read(fit_file)).to eq(bad), line
+        end
+        expect(Dir.children(fits.dir).sort).to eq(beside)
+        expect(session.process_buffer[0].abs.max).to be > 0
+
+        expect(refused("#{SV_TUNE}, as: :other_fit")).to be_nil
+        expect(File.read(fit_file)).to eq(bad)
+        expect(refused("#{SV_TUNE}, fresh: true")).to be_nil
+        expect(param_of(File.read(fit_file), :cutoff)).to eq(1234.5)
+        expect(versions).to include(bad)
+      end
+
+      it "replays a take without writing it, with #{what}" do
+        expect { @live, @take = perform({ 0 => [SV_TUNE], 20 => ['turn :"lead/cutoff", 700'] }, buffers: 40) }.to output(/fit patch lead_fit/).to_stdout
+        bad = change.(File.read(fit_file))
+        File.write(fit_file, bad)
+        data = replayed(@take)
+        expect((data[0...@live.length] - @live).abs.max).to eq(0)
+        expect(File.read(fit_file)).to eq(bad)
+      end
+    end
+
+    # (without the refusal in the take, its replay ran the line: up to 0.29
+    # from what was played)
+    {
+      'tune' => SV_TUNE, 'fit_patch' => "track :lead, fit_patch(:lead_fit, #{SV_CODE.inspect}, #{SV_PARAMS})",
+      'retune with code' => "retune :lead, #{SV_CODE.sub('CLIP', 'midi').sub('saw', 'square').inspect}", 'retune from the file' => 'retune :lead',
+      'save_fit' => 'save_fit :lead', 'restore_fit' => 'restore_fit :lead, 1',
+    }.each do |command, line|
+      it "refuses #{command} in a take's replay where it was refused live, and the undo after it takes back the same turn" do
+        good = nil
+        steps = {
+          0 => [SV_TUNE], 10 => ['turn :"lead/cutoff", 400'], 15 => ['save_fit :lead'], 18 => ['turn :"lead/cutoff", 2000', 'turn :"lead/resonance", 0.6'], 22 => ['save_fit :lead'],
+          40 => ['turn :"lead/cutoff", 5000'], 50 => [line], 60 => ['undo'],
+        }
+        take = MB::Sound::Take.new(session: session)
+        b = MB::Sound::Take.console_binding
+        MB::Sound.seed(5)
+        out = []
+        errors = []
+        expect {
+          200.times do |i|
+            File.write(fit_file, "#{good = File.read(fit_file)}(((") if i == 45
+            steps.fetch(i, []).each do |code|
+              MB::Sound::Session.with_context(session: session) { take.line(code, b) }
+            rescue MB::Sound::FitPatch::Error => e
+              errors << [i, e.message]
+            end
+            out << session.process_buffer[0].dup
+          end
+        }.to output(/saved lead/).to_stdout
+        expect(errors.length).to eq(1)
+        expect(errors[0]).to match([50, /can't be read, so nothing was written/])
+        expect(knob(:"lead/cutoff")).to eq(2000.0)
+        File.write(fit_file, good) # (mended since)
+        live = SpecBuffers.join(out)
+        data = replayed(take)
+        expect((data[0...live.length] - live).abs.max).to eq(0)
+        expect(File.read(fit_file)).to eq(good)
+      end
+    end
+
+    it 'keeps edits by hand it writes over in versions/, and says where' do
+      expect { perform({ 0 => [SV_TUNE] }, buffers: 1) }.to output(/fit patch lead_fit/).to_stdout
+      edited = File.read(fit_file).sub('at(1234.5)', 'at(1300.0)')
+      File.write(fit_file, edited)
+      other = new_session
+      expect { perform({ 0 => [SV_TUNE] }, buffers: 1, s: other) }.to output(%r{what lead_fit\.mbg\.rb held is in .*versions/lead_fit-\h{12}\.mbg\.rb}).to_stdout
+      expect(versions).to include(edited)
+      other.close
+
+      edited = tuned.sub('at(700.0)', 'at(800.0)') # (its header says tuned:)
+      File.write(fit_file, edited)
+      expect { perform({ 0 => ['turn :"lead/cutoff", 900'], 5 => ['save_fit :lead'] }, buffers: 10) }.to output(/what lead_fit\.mbg\.rb held is in /).to_stdout
+      expect(versions).to include(edited)
+      expect(param_of(File.read(fit_file), :cutoff)).to eq(900.0)
+    end
+
+    it 'leaves an edited file where it is when retune\'s code doesn\'t play' do
+      edited = "#{tuned}# mine\n"
+      File.write(fit_file, edited)
+      expect(refused('retune :lead, "synth(midi) { |v| v.hz.saw.no_such_thing(0.5) }"')).to include("doesn't load or play")
+      expect(File.read(fit_file)).to eq(edited)
+      expect(File.exist?("#{fit_file}.unloaded")).to be(false)
+    end
+  end
 end

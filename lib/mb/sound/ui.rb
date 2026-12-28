@@ -596,16 +596,25 @@ module MB
         end
       end
 
-      # Writes layout text +text+ as +name+ in .layouts_dir.  Returns the
-      # path.
+      # Writes layout text +text+ as +name+ in .layouts_dir, unless a file
+      # is there that can't be read (ArgumentError).  Returns the path.
       def self.save_layout_text(name, text)
         raise ArgumentError, "Layout names are Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
         dir = layouts_dir
         FileUtils.mkdir_p(dir)
         path = File.join(dir, "#{name}.rb")
-        File.write(path, "# mb-sound terminal UI layout: `ui #{name.inspect}` shows it (see help :ui)\n#{text}")
+        Internal.readable!(path) { check_layout(File.read(path), path) }
+        Internal.replace_file(path, "# mb-sound terminal UI layout: `ui #{name.inspect}` shows it (see help :ui)\n#{text}")
         @layout_mtimes&.delete(path)
         path
+      end
+
+      # Raises when layout file text +text+ is neither a tiled layout nor a
+      # band's.
+      private_class_method def self.check_layout(text, path)
+        MB::Term::Viewports::Loader.parse(text, path, extra: %i[at color look])
+      rescue MB::Term::DataFile::LoadError => e
+        LayoutLoader.parse(text, path) rescue raise(e)
       end
 
       # Runs console +code+ for a UI action (KEYS mode's Enter capture,
