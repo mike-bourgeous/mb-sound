@@ -15,8 +15,6 @@ module MB
           @resamples = resamples
           @outer_rate = resamples[0].sample_rate.to_f
           @multiplier = resamples[0].oversample_multiplier
-          @together = {}.compare_by_identity
-          @leaving = {}.compare_by_identity
         end
 
         # The rate in it.
@@ -43,14 +41,6 @@ module MB
           @outer_rate = rate
           Internal.with_local(:mb_sound_port_bring, true) { @resamples.each { |r| r.upstream_branch.sample_rate = self.rate } }
           @resamples.each(&:ratio_changed)
-        end
-
-        # What reads the channels of the sound whose one output Tee +tee+ is on,
-        # for +port+.
-        # +out+: for a port that leads out.
-        def together(tee, port, out: false)
-          outputs = Tee.channels(tee.sources[:input])
-          (out ? @leaving : @together)[outputs[0]] ||= Port::Together.new(outputs, port)
         end
       end
     end

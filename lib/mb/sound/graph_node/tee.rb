@@ -571,7 +571,6 @@ module MB
             # (one that comes later: what is in the container is ahead)
             ahead = container ? (container.ahead * sample_rate).round : 0
             mine.sample(ahead) if ahead > 0
-            port.join(container.together(self, port)) if container && port.kind == :sound && Tee.channels(@source)
           end
           tee = port.outlet
           tee.container = container
@@ -717,7 +716,6 @@ module MB
 
           mine = Internal.with_local(:mb_sound_port_bring, true) { add_branch }
           @way_out = Port.new(mine, @container.outer_rate)
-          @way_out.join(@container.together(self, @way_out, out: true)) if Tee.channels(@source)
           @way_out
         end
 

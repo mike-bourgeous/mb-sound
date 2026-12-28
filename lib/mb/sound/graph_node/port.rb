@@ -22,8 +22,6 @@ module MB
       # - +:strike+: a trigger is one frame long at any rate.
       # - +:sound+: everything else goes through the resampler's filter, which reads
       #   ahead (#ahead), so nothing inside is late.
-      #
-      # The channels of one sound are read together (Together).
       class Port
         include GraphNode
         include NodeOutput
@@ -90,69 +88,6 @@ module MB
             }
             pass(count, data.length, 0.0)
             out
-          end
-        end
-
-        # The channels of one sound, read from the node that makes them all at
-        # once: asked for one channel again before the others, it goes on to its
-        # next frames, and the others miss some.  So each is read in the same
-        # steps: first what one has made already, then the rest.
-        class Together
-          # What a channel that nobody asks for may keep.
-          KEEP = 48_000
-
-          def initialize(outputs, port)
-            # (of the sound itself, also where a container took it)
-            @branches = Internal.with_local(:mb_sound_port_bring, true) {
-              outputs.map { |o| o.get_sampler.tap { |b| Tee.read_at(port, b) } }
-            }
-            @outputs = outputs
-            @waiting = @branches.map { [] } # (each channel's buffers not asked for yet)
-            @lengths = @branches.map { 0 }
-          end
-
-          # Puts +branch+, a port's own, in the place of the one made for its
-          # channel.
-          def take(branch)
-            i = @outputs.index { |o| o.equal?(branch.owner_tee.sources[:input]) }
-            @branches[i].destroy
-            @branches[i] = branch
-            i
-          end
-
-          def sample(i, count)
-            read(count - @lengths[i]) if @lengths[i] < count
-            list = @waiting[i]
-            return nil if list.empty?
-            return (@lengths[i] = 0) && list.shift if list.length == 1 && list[0].length <= count
-
-            all = list.length == 1 ? list[0] : Numo::NArray.concatenate(list)
-            n = MB::M.min(count, all.length)
-            @lengths[i] = all.length - n
-            @waiting[i] = n < all.length ? [all[n..].dup] : []
-            all[0...n].dup
-          end
-
-          private
-
-          def read(count)
-            while count > 0
-              made = @branches.filter_map { |b| (u = b.unread) > 0 ? u : nil }.min
-              n = made ? MB::M.min(made, count) : count
-              got = 0
-              @branches.each_with_index { |b, i|
-                d = b.sample(n)
-                next if d.nil? || d.empty?
-
-                got = MB::M.max(got, d.length)
-                @waiting[i] << d.dup
-                @lengths[i] += d.length
-                @lengths[i] -= @waiting[i].shift.length while @lengths[i] > KEEP
-              }
-              return if got == 0
-
-              count -= got
-            end
           end
         end
 
@@ -299,7 +234,7 @@ module MB
           @mode = mode
           @kind = Port.kind(branch)
           @steps = @resampler = @resampler_from = nil
-          @together = @channel = @container = nil
+          @container = nil
           @fed = @given = 0
           @imaginary = @other = nil # (of a complex sound)
           @held = nil
@@ -316,12 +251,6 @@ module MB
 
         # The Tee its readers have.
         def outlet = @internal_tee ||= Tee.new(self, 0)
-
-        # Has the Port read with those of the source's other channels.
-        def join(together)
-          @together = together
-          @channel = together.take(@branch)
-        end
 
         def sample_rate=(rate)
           return if rate.to_f == @sample_rate
@@ -400,7 +329,7 @@ module MB
 
         # The source's next +count+ frames.
         def read(count)
-          data = @together ? @together.sample(@channel, count) : @branch.sample(count)
+          data = @branch.sample(count)
           @fed += data.length if data
           data
         end
