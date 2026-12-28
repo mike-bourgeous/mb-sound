@@ -372,7 +372,7 @@ RSpec.describe('one slot table', :aggregate_failures) do
     # The section of each lowpass of a document whose `cutoff` is +use+d so.
     def lowpass_sections(use)
       s = session
-      doc = "graph 53, kind: :synth, name: \"d\"\ninputs midi: :notes\nparam :cutoff, (100.0..5000.0).at(800.0)\n#{use}\n"
+      doc = "graph 54, kind: :synth, name: \"d\"\ninputs midi: :notes\nparam :cutoff, (100.0..5000.0).at(800.0)\n#{use}\n"
       Dir.mktmpdir do |dir|
         path = File.join(dir, 'd.mbg.rb')
         File.write(path, doc)
@@ -427,7 +427,7 @@ RSpec.describe('one slot table', :aggregate_failures) do
         expect(firsts.(o)).to eq(%w[lead/lp4/cutoff pad/lp4/cutoff])
 
         fx = File.join(dir, 'low.mbg.rb')
-        File.write(fx, "graph 53, kind: :effect, name: \"low\"\ninputs input: :audio\nparam :cutoff, (100.0..5000.0).at(800.0)\ninput.lp4(cutoff)\n")
+        File.write(fx, "graph 54, kind: :effect, name: \"low\"\ninputs input: :audio\nparam :cutoff, (100.0..5000.0).at(800.0)\ninput.lp4(cutoff)\n")
         x = session
         run(x) { track(:lead, seq(MB::Sound::C3).n4.loop) { |c| MB::Sound.preset(fx, input: c.synth(voices: 2, &voice)) }; bg(:lead) }
         3.times { x.process_buffer }

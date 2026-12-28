@@ -124,7 +124,7 @@ module MB
         end
 
         # What a track focus's encoder pages can be.
-        TRACK_PAGES = %i[pan send_a send_b key macro_a macro_b].freeze
+        TRACK_PAGES = %i[pan send_a send_b key macro_a macro_b legato].freeze
 
         # The default DESIGN focus (the decided layout's DESIGN: pages from
         # the inspector's sections, upper keys revert their column's param,

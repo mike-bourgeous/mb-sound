@@ -115,7 +115,7 @@ module MB::Sound
     cutoff: 1400, reso: 0.75, formant_mix: 0.6, crush: 4200, crush_track: 1.0, crush_mix: 0.5, jitter: 0.0, glide: 0.04,
     drop: 0, drop_time: 0.25, gain: 1.0, transpose: nil
   )
-    pitch = v.hz.glide(glide, legato: true)
+    pitch = v.hz.glide(glide)
     pitch = pitch.transpose(transpose) if transpose
     if drop > 0
       # 0 while the note is held, falling linearly (in octaves) after it
@@ -147,7 +147,7 @@ module MB::Sound
 
     # With a drop the release lasts the dive and fades gently, so the
     # slow end of it is heard
-    amp = drop > 0 ? v.env(0.004, 0.3, 0.75, drop_time, curve: [12, 60, 6]).legato(:touching) : v.env(0.004, 0.3, 0.75, 0.12).legato(:touching)
+    amp = drop > 0 ? v.env(0.004, 0.3, 0.75, drop_time, curve: [12, 60, 6]) : v.env(0.004, 0.3, 0.75, 0.12)
     (crushed * amp * gain).filter(:highpass, cutoff: 90, quality: 0.7).softclip(0.7, 0.98)
   end
 

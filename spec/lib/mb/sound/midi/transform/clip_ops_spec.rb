@@ -6,7 +6,7 @@ RSpec.describe('MIDI clip operations on streams', :midi_transforms, :aggregate_f
 
   # [value as a number, start, length, velocity] of every event of +clip+.
   def rows(clip)
-    clip.events.map { |e| [MB::Sound::Sequence::Clip.ghost_number(e.value), e.start, e.length, e.velocity.round(6)] }
+    clip.events.map { |e| [MB::Sound::Sequence::Clip.ghost_number(e.value), e.start, e.sounds, e.velocity.round(6)] }
   end
 
   # Eight notes, a quarter second apart (an 8th at 120 BPM), an eighth
@@ -15,7 +15,7 @@ RSpec.describe('MIDI clip operations on streams', :midi_transforms, :aggregate_f
     list_stream(*8.times.flat_map { |i| [ev.note_on(60 + i, 0.5, time: i / 4r), ev.note_off(60 + i, time: i / 4r + 1/8r)] })
   end
 
-  let(:riff) { s.seq(s::C4, s::E4, s::G4, s::B4, s::A4, s::F4, s::D4, s::C4).n8 }
+  let(:riff) { s.seq(s::C4, s::E4, s::G4, s::B4, s::A4, s::F4, s::D4, s::C4).n8.legato(1) }
 
   describe 'the shared cores give clips and streams the same notes where both can' do
     it 'swings a clip and its baked stream alike' do
@@ -37,7 +37,7 @@ RSpec.describe('MIDI clip operations on streams', :midi_transforms, :aggregate_f
     end
 
     it 'snaps to ghost chords alike, with chords following the timeline' do
-      hook = s.seq(s::A3, s::C4, s::Rest, s::E4, s::C4, s::Rest, s::A3, s::B3).n8.repeat(4)
+      hook = s.seq(s::A3, s::C4, s::Rest, s::E4, s::C4, s::Rest, s::A3, s::B3).n8.legato(1).repeat(4)
       fx = MB::Sound::MIDI::Transform::Spec.new.ghost_chords(1, 4, 7, 6, scale: s.scale(:minor, :a))
       expect(rows(hook.bake(fx))).to eq(rows(hook.ghost_chords(1, 4, 7, 6, scale: s.scale(:minor, :a))))
     end
@@ -282,7 +282,7 @@ RSpec.describe('MIDI clip operations on streams', :midi_transforms, :aggregate_f
 
   describe 'rotate and shift (parity-1, maintainer 2026-10-30: rotate wraps, shift shifts)' do
     it 'wraps a clip with rotate and drops what leaves it with shift' do
-      clip = s.seq(s::C4, s::E4, s::G4, s::B4).n4
+      clip = s.seq(s::C4, s::E4, s::G4, s::B4).n4.legato(1)
       expect(rows(clip.rotate(1.n4)).map(&:first)).to eq([71, 60, 64, 67])
       expect(rows(clip.rotate(1.n4)).map { |r| r[1] }).to eq([0r, 1/4r, 1/2r, 3/4r])
       expect(rows(clip.shift(1.n4))).to eq([[60, 1/4r, 1/4r, 0.75], [64, 1/2r, 1/4r, 0.75], [67, 3/4r, 1/4r, 0.75]])
@@ -404,7 +404,7 @@ RSpec.describe('MIDI clip operations on streams', :midi_transforms, :aggregate_f
     it 'round-trips clip operations through recipes and graph documents' do
       c = s.seq(s::C4, s::E4).n8.loop.transpose(2, scale: s.scale(:minor, :a)).shift(1.n16).ratchet(2, rate: 1.n32).legato(1.n32)
       expect(c.to_ruby).to eq('seq(C4, E4, key: :c).n8.loop.transpose(2, scale: scale(:minor, A4)).shift(1.n16).ratchet(2, rate: 1.n32).legato(1.n32)')
-      text = "graph 53\nseq(C4, E4).n8.loop.bake(echo(1.n8, 1).swing(0.6).ratchet(2, rate: 1.n32).ghost_chords(1, 4)).synth { |v| v.hz.saw }\n"
+      text = "graph 54\nseq(C4, E4).n8.loop.bake(echo(1.n8, 1).swing(0.6).ratchet(2, rate: 1.n32).ghost_chords(1, 4)).synth { |v| v.hz.saw }\n"
       g = MB::Sound::GraphIO.load(text)
       expect(g.to_ruby).to include('bake(echo(1.n8, 1).swing(0.6).ratchet(2, rate: 1.n32).ghost_chords(1, 4))')
     end

@@ -333,26 +333,51 @@ module MB
       about <<~TEXT
         Envelopes land exactly on their targets at whole samples; curves
         are signed dB (+60 falls like a 60 dB exponential).  Without a gate
-        they are one-shots.  On notes, each one strikes; with `.legato`,
-        notes that overlap the last or are slid (`~`) go on without an
-        attack, as on a 303, and with `.legato(:touching)` so do notes
-        written end to end.  `tween(values, step)` moves through keyframes
+        they are one-shots.
+
+        How notes meet in one voice, by the gap alone: after a gap, however
+        small, a note is struck; one that touches or overlaps the last, or
+        is slid to (`~`), is legato.  A clip's notes sound for 0.99 of
+        their lengths, so they are struck; `clip.legato(1)` or the track's
+        knob (`turn :"bass/legato", 1`) joins them.  At a legato note
+        envelopes, waves, and LFOs go on and a glide slides
+        (`legato: false` on a part: there it is struck too).  At a struck
+        one an envelope starts from where it is, lower the slower its
+        attack (`retrigger:` from 0, where it is, to 1, zero), a wave
+        starts over only from silence (`.saw.retrigger`: at every one, with
+        the click of it), an LFO on the keys (`v.lfo(5)`) starts
+        over at every one (`retrigger: false`: only from silence), and a
+        glide jumps (`retrigger: 0`: it slides).  Each is a knob: `turn :"bass/env/retrigger", 1`.
+        So a joined line on an envelope that decays to zero (sustain 0) is
+        one note that dies away: give it some sustain, or `.legato(false)`
+        to strike every note.  One whose strikes add (`retrigger: :add`, a
+        synth's `:string` or `:ring`) always strikes.  `synth(voices: 1, legato: false)` says it
+        for all of a voice's envelopes, and is one knob: `turn
+        :"bass/synth/legato", true` joins a house bass.
+
+        `tween(values, step)` moves through keyframes
         once, with `step` between each two (not the whole length), and
         holds the last: `tween([300.hz, 3000.hz], 2.bars)` rises over two
         bars and stays open; `tween([100.hz, 5000.hz, 100.hz], 2.bars)`
         takes 4 bars to come back down.  It starts at its first keyframe
-        when it launches.  `loop: true` repeats it, back to the first value
-        over one more step: `tween([100.hz, 5000.hz], 2.bars, loop: true)`
-        is up and down every 4 bars.  `over:` is the whole length instead:
+        when it launches.  What you write is what plays, and `loop:` says
+        when it starts over: `loop: true` right after the last value (a
+        ramp that jumps back), or after a length, the time left being the
+        way back to the first: `tween([100.hz, 5000.hz], 2.bars, loop:
+        4.bars)` is up and down every 4 bars, `loop: 2.5.bars` is a quick
+        return.  `over:` is the time to the last value instead of a step:
         `tween([300.hz, 3000.hz], over: 8.bars)`.  Or give each value its
         time, as in `turn`: `tween(0 => 300.hz, 8 => 3000.hz, 12 =>
         800.hz)` in bars (or lengths) from the start, or the song's bar
-        numbers, `tween(bar(1) => 300.hz, bar(33) => 3000.hz)`.  In bars it
+        numbers, `tween(bar(1) => 300.hz, bar(33) => 3000.hz)`.  A value
+        may have the shape of the way from it, `8 => [3000.hz, :hold]`, and
+        `4.bars.before => 5000.hz, 4.bars => 200.hz` jumps at bar 4:
+        it arrives at 5000 and goes on from 200.  In bars it
         follows the song, also when you seek; in seconds (`tween([0, 1],
         10.seconds)`) it runs by the time played.  A curve
         drawn in bars is one too: `tween(Curve[0 => 200.hz, 8 => 4000.hz])`.
         `.clocked(x)` puts it on a clock instead, as it does a clip
-        (`help :clocks`): `tween([0, 1], 8.bars, loop: true).clocked(:tide)`.
+        (`help :clocks`): `tween([0, 1], 8.bars, loop: 16.bars).clocked(:tide)`.
         `curve:` may be a list, one per step, cycling like the steps
         (breakpoint automation, each segment with its own shape: `:hold
         :linear :fast :slow :smooth :sharp`), and so may a glide's `shape:`, one
@@ -373,10 +398,13 @@ module MB
         bg :try, 220.hz.saw.at(-12.db).lp4(300 + env([[3000, 0.002], [0, 0.4, 40]])) * env([[1, 0.002], [0, 0.8, 60]])
       end
       example 'a line where only the slid note has no attack' do
-        bg :try, seq(D2, D2, ~F2, A1).n8.loop.synth(voices: 1) { |v| v.hz.glide(60.ms, legato: true).saw.at(-10.db).lp4(900) * v.env(0.002, 0.3, 0, 0.02).legato }.until(2.bars)
+        bg :try, seq(D2, D2, ~F2, A1).n8.loop.synth(voices: 1) { |v| v.hz.glide(60.ms).saw.at(-10.db).lp4(900) * v.env(0.002, 0.3, 0, 0.02) }.until(2.bars)
+      end
+      example 'the same line joined: one long note that slides' do
+        bg :try, seq(D2, D2, F2, A1).n8.legato(1).loop.synth(voices: 1) { |v| v.hz.glide(60.ms).saw.at(-10.db).lp4(900) * v.env(0.002, 0.3, 0.6, 0.02) }.until(2.bars)
       end
       example 'a sweep on its own clock: up and down every 1.7 seconds, whatever the tempo' do
-        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar, loop: true).clocked(1.7.seconds)).until(2.bars)
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar, loop: 2.bars).clocked(1.7.seconds)).until(2.bars)
       end
       example 'a filter that opens over a bar and stays open (a one-shot tween)' do
         bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar)).until(2.bars)
@@ -384,11 +412,17 @@ module MB
       example 'values at their own times: open for a bar, half shut by the next beat' do
         bg :try, 55.hz.saw.at(-16.db).lp4(tween(0 => 200.hz, 1 => 3000.hz, 5.beats => 700.hz)).until(2.bars)
       end
+      example 'a ramp, over again each bar: loop: true starts over at the last value' do
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar, loop: true)).until(2.bars)
+      end
+      example 'a jump in the middle: up to 4000 Hz, on from 300, and back by the end of the loop' do
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween(0 => 200.hz, 2.beats.before => 4000.hz, 2.beats => 300.hz, 3.beats => 1500.hz, loop: 1.bar)).until(2.bars)
+      end
       example 'a curve per step: up fast, hold and drop, then back along :sharp (looping)' do
-        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz, 600.hz], 2.beats, curve: [:fast, :hold, :sharp], loop: true)).until(2.bars)
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz, 600.hz], 2.beats, curve: [:fast, :hold, :sharp], loop: 6.beats)).until(2.bars)
       end
       example 'a glide shape per note: :fast, then :hold, in turn' do
-        bg :try, seq(A2, E3, C3, G3).n4.loop.synth(voices: 1) { |v| v.hz.glide(150.ms, shape: [:fast, :hold]).saw.at(-18.db) * v.amp_env }.until(2.bars)
+        bg :try, seq(A2, E3, C3, G3).n4.loop.synth(voices: 1) { |v| v.hz.glide(150.ms, shape: [:fast, :hold], retrigger: 0).saw.at(-18.db) * v.amp_env }.until(2.bars)
       end
       example 'a filter that opens only while an LFO rises (its slope)' do
         bg :try, 110.hz.saw.at(-16.db).lp4(400 + 0.5.hz.lfo.derivative.aclip(0, 3.2) * 800).until(2.bars)
@@ -414,7 +448,8 @@ module MB
         point is for the way from it to the next: `0.2 => [1, :fast]`,
         `0.6 => [0.3, :hold]`.  Two values make a jump, `0.5 => [1, -1]`
         (it arrives at 1 and leaves from -1; `[1, -1, :hold]` with a
-        shape).  Values may be frequencies (even in pitch between points),
+        shape); in lengths also `4.bars.before => 1, 4.bars => -1`.
+        Values may be frequencies (even in pitch between points),
         levels (`-6.db`, even in dB), or octaves.
 
         `Curve.join(0.3)` is a joint as one number: 0 is held, 0.5 straight,
@@ -433,7 +468,8 @@ module MB
         What reads a curve says what its x are:
 
         `tween(way)` plays it once along the song: x are bars, or the
-        lengths or seconds you drew it in (`loop: true` goes round).
+        lengths or seconds you drew it in.  `loop: true` goes round,
+        `loop: 8.bars` too, back to its first value by then.
 
         `wob.lfo` goes round again and again: x are seconds, or lengths
         that follow the song (`Curve[0 => 200.hz, 1.beat => 3000.hz, 1.bar
@@ -525,7 +561,7 @@ module MB
         bg :try, noise.at(0.3).bandpass_series(110, count: 24, width: 20.cents, pan: per_harmonic(0.15.hz.lfo, phase: 0...1, rate: 1..2), normalize: true).at(-12.db).until(4.bars)
       end
       example 'a swept four-pole (one bar up, one bar down: the length is per step)' do
-        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 4000.hz], 1.bar, loop: true), resonance: 0.6).until(2.bars)
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 4000.hz], 1.bar, loop: 2.bars), resonance: 0.6).until(2.bars)
       end
       example 'a gentle 6 dB/octave treble shelf on a one-pole lowpass' do
         bg :try, 110.hz.saw.at(-16.db).lp1(2000).filter(:highshelf1p, cutoff: 4000, gain: 6.db).until(2.bars)
@@ -996,10 +1032,10 @@ module MB
         as a bass.  Each note strikes the kick's resonator at the note's
         pitch, starting punch above it and falling onto it over sweep, so
         it lands in tune; the ring falls 60 dB over decay while the note
-        is held and over release after it.  It is mono: a note that starts
-        while another is held (a slide, `~A1`, or any overlap) glides there
-        over glide without a new strike (retrigger: :always strikes every
-        note, still gliding).  A strike while the last note rings plays on
+        is held and over release after it.  It is mono: a slide
+        (`~A1`) glides there over glide without a new strike (legato: true
+        does so for notes that touch or overlap too, one long ring; false
+        strikes every note, still gliding).  A strike while the last note rings plays on
         a second ring and chokes the first, so it starts clean.  Then the
         kick's click (click, its brightness tone) and a drive stage (drive:
         up to 30 dB into the shaper; shaper: :fuzz, a dB-curve fuzz, the
@@ -1010,11 +1046,12 @@ module MB
         source; none: live `midi`), a pitch for one half note
         (`bass808(E1)`), a preset, and settings: `bass808(clip, :dirty_808,
         decay: 1.5)`.  Presets: :trap_808 (the default: a long ring,
-        slides, some fuzz under a lowpass), :dirty_808 (fuzz driven hard, a
-        bigger punch),
+        some fuzz under a lowpass), :dirty_808 (fuzz driven hard, a
+        bigger punch), which strike slid and joined notes as they glide,
         :jungle_808 (melodic jungle: a short fall, then a ring held as
         long as the note, a touch of drive), :clean_808 (a gentle fall,
-        then a held sine).  Settings (Params, so they are knobs on a
+        then a held sine), which only glide there.  `legato: true` or false
+        says it for any of them.  Settings (Params, so they are knobs on a
         track): decay, release, glide, punch (a share of the note's
         frequency: 0.45 is the 808 kick's pitch sigh, 1 an octave, 20 a
         zap; or an Interval: 12.st, 50.cents, 1.oct), sweep (how long that
@@ -1023,7 +1060,7 @@ module MB
         its shape in dB; off at settle 0), drive, drive_track (dB per octave of drive from
         E2: negative drives high notes less), shaper, cutoff, tone, click,
         keytrack (dB per octave from E2: -3 evens out a line spanning
-        octaves), retrigger, level.
+        octaves), legato, level.
 
         The presets are library entries: `play L.inst.trap_808` plays an
         808 line, `track :bass, seq(E1.n2, (~G1).n4, A1.n4).loop,
@@ -1040,7 +1077,7 @@ module MB
         bg :try, bass808(seq(E1.n4, E1.n8, (~G1).n8, A1.n4, R.n8, E1.n8).loop).at(-6.5.db)
       end
       example 'a distorted 808, every note struck' do
-        bg :try, bass808(seq(E1.n8, E1.n8, (~G1).n8, A1.n8, R.n4, D2.n8, C2.n8).loop, :dirty_808, retrigger: :always).at(-6.db)
+        bg :try, bass808(seq(E1.n8, E1.n8, (~G1).n8, A1.n8, R.n4, D2.n8, C2.n8).loop, :dirty_808, legato: false).at(-6.db)
       end
       example 'a slow pitch settle after each strike' do
         bg :try, bass808(seq(E1.n1, A1.n2, G1.n2).loop, :jungle_808, settle: 80, settle_time: 0.9, settle_curve: 15).at(-7.db)
@@ -1641,8 +1678,11 @@ module MB
         `clip.show` prints a clip as text: `:grid` (grid characters, so a
         kit's `show.rows` parse back), `:roll` (a piano roll), or
         `:degrees` (scale degrees in the session key).
-        `clip.legato(0.85)` is the notes' gate time (staccato 0.5, touching
-        1): how much of its step each one sounds.
+        `clip.legato(0.85)` is the notes' gate time: how much of its
+        length each one sounds (0.99 unless said: a small gap, so each is
+        struck; staccato 0.5; 1 joins them, more overlaps).  On a track it
+        is a knob, `turn :"bass/legato", 1`, up to 8, which reaches an
+        `arp` after the clip too: past 1 a line plays its own chords.
         `lead.within(E1..E2)` moves every note into a register by octaves
         (same degrees; generators keep generating, streams too).
         `clip.edit(move: 1/16r, notes: 3)` changes single notes (picked
@@ -1862,10 +1902,12 @@ module MB
 
         Blocks on the timeline are for several changes at one bar, repeats,
         and code that looks at that moment.  `at_bar`, `after`, `every`, and
-        `at_marker` return a handle: `.cancel` takes the block back
-        (`ticks = every(1) { ... }; ticks.cancel`), `cancel` alone cancels
-        every scheduled block (`undo` puts back what is still to come),
-        `scheduled` lists them, and
+        `at_marker` print how to stop them: `cancel 2`, by number
+        (`scheduled` lists them), or `undo` right after you typed one.
+        `cancel` alone cancels every scheduled block (`undo` puts back what
+        is still to come), and in code a handle does it (`ticks = every(1)
+        { ... }; ticks.cancel`).  A repeating block that raises three times
+        in a row stops.
         `reset_scheduler` (or `panic`, which also stops the players)
         cancels everything, stops a song form, and replaces a stuck
         scheduler.  `cancel queued: :bass, kind: :stop` takes back a change
@@ -2188,6 +2230,9 @@ module MB
         Named values that graphs read (`knob(:cut)`) and you turn, with
         ramps, launch points, MIDI learn, snapshots, and crossfades.
 
+        Tab completes knob names, a section at a time: `turn :lead/` and
+        Tab puts in the quotes, `turn :"lead/env/` lists what is in it.
+
         MIDI learn: `learn :cut` (or a parameter, `learn
         :"pad/filter/cutoff"`) binds the next panel control moved on any
         device (a keyboard's knob or slider, a BCF2000 fader, a controller
@@ -2200,7 +2245,8 @@ module MB
         type one to name a controller outright, channels counting from 1:
         `assign :cut, nrpn: 129, channel: 16`), and it wins over the
         sound's own controller (`cc:` in its code, `knob :cut, cc: 74`) and
-        over a device's columns (`help :surface`).  One move turns one
+        over a device's columns (`help :surface`) on every page until
+        `unlearn`.  One move turns one
         thing.  A control without a motor picks the value up (it moves
         nothing until it passes where the value is); a motor fader jumps
         and is moved when another hand turns its value.  A switch learned
@@ -3335,6 +3381,13 @@ module MB
         L.kit.tr909` a kit with each drum's.  A comment says what stays
         inside (a recording, a voice that is one word).
 
+        From a preset on a track to a sound of your own: `ruby :pad,
+        expand: true` prints track `:pad` with its instrument written out,
+        your clip, effects, and level on its line and the values you turned
+        in its code.  Paste it while it plays: a held note goes on, the
+        knobs and cables stay, and every number is yours to change (`undo`
+        brings the preset back).
+
         Generators are entries too: `L.gen.beat.techno(seed: 3, energy:
         knob(:energy))` is the demo songs' evolving beat as a clip (a word
         given keywords builds; `L.gen.beat.techno.()` at the defaults,
@@ -3439,8 +3492,11 @@ module MB
         a big scope (`vis spectrum: true`: a spectrum; `graphical: true`:
         inline images).  With the tiled screen up, a plot shows in a plot
         pane beside the console, at the pane's size (the next plot
-        replaces it; q in it, or `ui.plot false`, closes it).  `node.draw`
-        draws a graph by rank: boxes from the inputs on the left to the node
+        replaces it; q in it, or `ui.plot false`, closes it).  There
+        `plot :bass` (a track's sound) and `plot :"bass/wave"` (a drawn
+        curve or wave in it) follow the track as its knobs turn.
+
+        `node.draw` draws a graph by rank: boxes from the inputs on the left to the node
         on the right, typed wires (audio solid, control dotted, notes
         dashed, feedback double), constants on their inputs.
 
@@ -3840,7 +3896,7 @@ module MB
         every node, plumbing too; a kit picks its voice with v/V.  A param
         this voice and clip can't make heard shows dim, `· not heard here`,
         the reason when picked (a filter envelope's release under a short
-        amp release; a legato glide when no notes overlap).
+        amp release; a glide when no notes are joined).
 
         / finds: only the settings whose name has what you type (Esc
         clears it; a control surface's DESIGN pages follow the same find).
@@ -3914,7 +3970,8 @@ module MB
         cables off, and back again (`compare :"lead/filter"` one section,
         `except:` keeps some); `revert :"lead/fenv"` (or `revert :lead`)
         goes back to the definition; `update! :lead` makes your edits the
-        definition.  Saving while you compare keeps your edits.
+        definition (`ruby :lead, expand: true` prints it as code).  Saving
+        while you compare keeps your edits.
         `compare :lead, :before` plays the sound as it was before you typed
         its line again, or put an effect on or took it off, in the same
         place of the clip; again, the one after (B in the inspector, SHIFT +

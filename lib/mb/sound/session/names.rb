@@ -84,6 +84,7 @@ module MB
       # | :"bass/level"       | player :bass's level knob (#level?)         |
       # | :"kick/key"         | player :kick's key level knob (#key?)       |
       # | :"pad/pan"          | player :pad's pan knob (#pan?)              |
+      # | :"bass/legato"      | track :bass's legato knob (#legato?)         |
       # | :"pad/auto"         | player :pad's automation level (#auto?)     |
       # | :"bass/cutoff"      | a track knob (a patch param, a live literal)|
       # | :"dub/space"        | rack :dub's knob :space                     |
@@ -121,6 +122,10 @@ module MB
         # the gain scenes and sections set, referenced to (multiplying) its
         # level, which the console's `level` sets.
         AUTO = 'auto'
+
+        # The leaf of a track's legato knob (Session::Faders): how much of
+        # their lengths its clip's notes sound for.
+        LEGATO = 'legato'
 
         # (parsed names; cleared when it grows past CACHE_LIMIT)
         @cache = {}
@@ -302,10 +307,15 @@ module MB
             join(name, AUTO)
           end
 
+          # Track +name+'s legato knob name (:"bass/legato").
+          def legato(name)
+            join(name, LEGATO)
+          end
+
           # Leaves that mean something of their own (#monitor?, #cue?,
-          # #level?, #key?, #pan?, #auto?), which a track param's knob
+          # #level?, #key?, #pan?, #auto?, #legato?), which a track param's knob
           # can't take.
-          RESERVED_LEAVES = [MONITOR, CUE, LEVEL, KEY, PAN, AUTO].freeze
+          RESERVED_LEAVES = [MONITOR, CUE, LEVEL, KEY, PAN, AUTO, LEGATO].freeze
 
           # Track +track+'s knob for patch param +param+ (:"bass/cutoff"):
           # the one knob name rule for preset params, bound literals, and
@@ -450,6 +460,15 @@ module MB
         def auto?
           @parts.length == 2 && @parts.last == AUTO
         end
+
+        # True for a track's legato knob name (:"bass/legato").
+        def legato?
+          @parts.length == 2 && @parts.last == LEGATO
+        end
+
+        # True for a knob of a player's strip, made when first set and kept
+        # with the name (Session::Faders).
+        def strip? = level? || auto? || key? || pan? || legato?
 
         # The track whose monitor player this is (:lead for :"lead/live"),
         # or nil.

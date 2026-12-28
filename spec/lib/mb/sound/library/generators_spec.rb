@@ -499,7 +499,7 @@ RSpec.describe MB::Sound::Library::Generators do
 
     it 'hold generators and flows with keyword params and param lines, used like the shipped ones' do
       write('gen/mine.rb', <<~RUBY)
-        library 11
+        library 12
         generator :my_beat, instrument: :tr909, tags: %i[drums mine], about: 'A plain four with hats' do |seed: 2|
           param :energy, (0.0..1.0).at(0.6), description: 'How busy'
           beats(16, energy: energy, seed: seed) { kick [1, 0, 0, 0] * 4; hat euclid(7, 16), mutate: 0.3 }

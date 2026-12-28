@@ -33,6 +33,10 @@ RSpec.describe(MB::Sound::Sequence::NoteEdit) do
     it 'lengthens and shortens notes, never below MIN_LENGTH' do
       expect(rows(riff.edit(lengthen: 1/16r, notes: [0, 2])).map { |r| r[1] }).to eq([3/16r, 1/8r, 5/16r])
       expect(riff.edit(lengthen: -1r, notes: 1).events[1].length).to eq(edit::MIN_LENGTH)
+      # (a tied one's last step no longer than what is left of it: it sounded
+      # for less than nothing, and its code didn't load)
+      tied = MB::Sound.seq(MB::Sound::C3, MB::Sound::T, MB::Sound::D3).n4.legato(0.25).edit(lengthen: -3/8r, notes: 0).events[0]
+      expect([tied.length, tied.last, tied.sounds]).to eq([1/8r, 1/8r, 1/32r])
     end
 
     it 'transposes, sets velocities, and marks the picked notes' do

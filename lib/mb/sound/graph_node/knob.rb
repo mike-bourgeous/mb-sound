@@ -270,6 +270,24 @@ module MB
             param.clamp ? value.to_f.clamp(range.begin, range.end) : value.to_f
           end
 
+          # Where a hand that moves the knob to +value+ from +from+ gets: a hand
+          # stops at the range's ends, also on a knob whose code may leave the
+          # range (clamp: false, an envelope's times).  One beyond an end already
+          # (12 s, written in code) comes back step by step.
+          def reached(value, from: nil)
+            lo = range.begin
+            hi = range.end
+            if from.is_a?(Numeric) && from.real? && from.finite?
+              lo = from if from < lo
+              hi = from if from > hi
+            end
+            value.to_f.clamp(lo, hi)
+          end
+
+          # True where +value+ is at an end of the range, or past it (not for
+          # steps: a switch is always at one).
+          def end?(value) = !stepped? && (value <= range.begin || value >= range.end)
+
           # True unless the knob was declared with clamp: false.
           def clamp?
             param.clamp

@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 53,
+graph 54,
   name: "ambient_gong",
   kind: :synth,
   saved: "2026-12-02T07:17:23Z",
@@ -19,7 +19,7 @@ voice = synth(midi, voices: 1, seed: drawn_seed(900450186894289455)) { |n|
   hit = n.trigger
   fall = adsr(0, 4, 0, 0, trigger: hit, curve: :linear)
   f = 55.0 * 2 ** ((n.number - 38) / 12.0)
-  swell = n.env(2.2, 7, 0, 3, curve: :swell, gm: false)
+  swell = n.env(2.2, 7, 0, 3, curve: :swell, gm: false).legato(false).retrigger(0)
   osc = noise
   sig2 = 0.7.hz.lfo.square.sample_hold
   band = osc.filter(:bandpass, cutoff: sig2.smooth(1.4285714285714286, from: 0).at(2400..5200) * sig, quality: 1.5)

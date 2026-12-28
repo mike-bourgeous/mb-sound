@@ -17,6 +17,8 @@ module MB
           :@step, :@step_count, :@step_rate, :@rate_r, :@outs, :@bufs,
           :@node_type_name, :@graph_node_name, :@named, :@graph_recipe, :@graph_io_document, :@channel_group,
           :@feedback_sources, :@internal_tee, :@handled_spies, :@curve, :@gm_time,
+          :@unsaid, # (what its knobs were made at: Unsaid)
+          :@strikes, :@of_times, :@of_envelopes, :@envelope, # (made from the marks: Notes::Strikes)
           :@delay, :@delay_buf, :@time_node, :@time_buf, :@time_held, :@spec, :@first_fill, :@uniform, :@render_offset, :@segment_start, :@adding, :@from,
           :@glide_bufs, # (scratch, see Glide#fill)
           :@curves, # (Glide's list of curves, fixed)
@@ -539,9 +541,20 @@ module MB
       end
 
       class KeyTrigger
+        # What changes the held notes too, as LegatoTrigger's.
+        def plan_relevant?(event)
+          case event.type
+          when :note_on, :note_off, :choke then true
+          when :cc then event.all_sound_off? || event.all_notes_off?
+          else false
+          end
+        end
+
         def plan_feed_events(count, from, to, events, ended)
           @from = from
           super
+        ensure
+          @from = nil
         end
       end
 
@@ -563,30 +576,33 @@ module MB
           vel = plan_event_list(:velocity).held!
           chk = plan_event_list(:choke).impulses!
 
-          @plan_held = events.empty? && chase.nil? # (see Node#plan_quiet?)
+          @plan_held = events.empty? && chase.nil? && @later.nil? # (see Node#plan_quiet?)
           if @plan_held
             gate.fill(0, count, level)
             vel.fill(0, count, @velocity_value)
           else
             step(count)
             start = 0
-            items(events, chase, from, @rate_r, count).each do |off, item|
+            give = ->(output, off, v) {
+              list = output == :trigger ? trig : chk
+              list.impulse(off, v) if v > list.impulse_at(off)
+            }
+            first = sample_at(from, 0)
+            each_due(items(events, chase, from, @rate_r, count), first, count) do |off, item|
               if off > start
                 gate.fill(start, off, level)
                 vel.fill(start, off, @velocity_value)
                 start = off
               end
 
-              if item.is_a?(MIDI::Source::Chase)
+              if item.nil?
+                give.(:trigger, off, @later_value)
+                @later = nil
+              elsif item.is_a?(MIDI::Source::Chase)
                 chase(item.event)
-                next
+              else
+                meet(item, off, first, &give)
               end
-
-              t = strike(item)
-              trig.impulse(off, t.to_f) if t && t > trig.impulse_at(off)
-              chk.impulse(off, 1.0) if (item.type == :choke || item.all_sound_off?) && 1.0 > chk.impulse_at(off)
-
-              handle(item)
             end
 
             if start < count

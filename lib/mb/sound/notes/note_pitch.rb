@@ -1,15 +1,53 @@
 module MB
   module Sound
     class Notes
-      # A Tone made from a Notes pitch (Notes#hz): its phase resets at each
-      # note-on of the Notes instance (key sync, Tone#reset(v.key_trigger))
-      # by default, except re-strikes that add energy to a sounding voice
-      # (envelopes with +retrigger: :add+; see Notes#key_trigger), so a
-      # ringing note struck again keeps its phase instead of clicking.  Calling #free, #lfo, #sync, or #softsync
+      # A Tone made from a Notes pitch (Notes#hz): its phase resets with the
+      # notes of the Notes instance (key sync, Tone#reset(v.key_trigger);
+      # Notes::KeyTrigger has the rules): in a mono voice at a note that comes
+      # to silence, so that a wave whose volume goes on never steps, and in a
+      # polyphonic Synth's voice at every note.  In a mono voice each tone
+      # says itself what it does otherwise: #retrigger, #legato.  Calling #free, #lfo, #sync, or #softsync
       # drops the key sync quietly, since those mean the tone isn't reset by
-      # notes; #reset replaces it; #rnd keeps it (a random phase at each
+      # notes (after a #retrigger, #free says so: of the two the last call
+      # wins); #reset replaces it; #rnd keeps it (a random phase at each
       # note).
       class KeyedTone < MB::Sound::Tone
+        include MeetSettings
+        include Unsaid
+
+        option :retrigger, [false, true], role: :shape, tier: :note, place: { nil => nil }, description: 'The wave starts over at a struck note while the last still sounds, at once (a click, where the volume is up); false: it runs on',
+          read: -> { own_trigger&.retrigger }, write: ->(v) { @key_trigger.retrigger = v }
+        option :legato, [false, true], role: :shape, tier: :note, place: { nil => nil }, description: 'The wave runs on through a legato note; false: as at a struck one',
+          read: -> { (t = own_trigger) && unsaid(:legato, t.legato, t.goes_on?) }, write: ->(v) { @key_trigger.legato = said(:legato, v) }
+
+        # Has the wave start over also at a note struck while the last still
+        # sounds, on the note's own sample, whatever the volume does: every
+        # note has the same start, with the click of the step.  With
+        # `.legato(false)` too, at joined notes as well.  Without it the wave
+        # runs on there, and starts over only from silence.  In a polyphonic
+        # Synth every wave starts at every note.  After #free it is key synced
+        # again, with a warning.  Returns self.
+        #
+        #     v.hz.sine.retrigger * v.amp_env(0.001, 0.2, 0.3, 0.05)   # a bass that knocks
+        def retrigger(on = true)
+          raise ArgumentError, "A wave's retrigger is true or false (got #{on.inspect}); an envelope's is an amount" unless on == true || on == false
+          if on && free? && @key_notes && @reset.nil? && @sync_source.nil? # (a synced wave starts over with its master)
+            override_warning('retrigger overrides free (it starts over at notes again)')
+            configure { @free = false }
+            key_sync(@key_notes.own_key_trigger)
+          end
+          @starts_over = on
+          own_trigger&.retrigger = on
+          self
+        end
+
+        # Has the wave run on through legato notes (true, the default), or
+        # take them as struck ones (false).  Returns self.
+        def legato(on = true)
+          own_trigger&.legato = MIDI::Touching.legato(on, 'Wave')
+          self
+        end
+
         # Turns key sync on with +trigger+ (a Notes#key_trigger).  Returns
         # self.
         #
@@ -25,7 +63,19 @@ module MB
             @reset = fixup_source(trigger)
             @reset_to = nil
             @key_sync = @reset
+            @key_trigger = trigger
+            @key_notes = trigger.notes if trigger.respond_to?(:notes)
           end
+        end
+
+        # (a unison has many waves, and what one does at a legato note is
+        # heard only where its volume strikes there: a knob, on no page)
+        private def meet_settings = %i[retrigger]
+
+        # The KeyTrigger that is this tone's own, or nil: one it shares with
+        # the others of a polyphonic voice, or none.
+        def own_trigger
+          key_sync? && @key_trigger.is_a?(KeyTrigger) && @key_trigger.notes.mono_voice? ? @key_trigger : nil
         end
 
         # True if the tone still resets at each note (see the class
@@ -40,6 +90,8 @@ module MB
         end
 
         def free(free = true)
+          override_warning('free overrides retrigger (it never starts over)') if free && @starts_over
+          @starts_over = false if free
           drop_key_sync if free
           super
         end
@@ -77,6 +129,30 @@ module MB
           end
           @key_sync.destroy if @key_sync.respond_to?(:destroy)
           @key_sync = nil
+          @key_trigger = nil # (one that nobody reads never ends: Notes#ended?)
+        end
+      end
+
+      # The oscillator of a per-voice LFO that notes restart (Notes#lfo): in a
+      # mono voice at every struck note, and not at a legato one, unless its
+      # +retrigger:+ and +legato:+ say otherwise.
+      class KeyedLfo < MB::Sound::Tone
+        include MeetSettings
+        include Unsaid
+
+        option :retrigger, [false, true], role: :shape, tier: :note, place: { nil => nil }, description: 'It restarts at a struck note while the last still sounds; false: only from silence',
+          read: -> { own_trigger&.retrigger }, write: ->(v) { @key_trigger.retrigger = v }
+        option :legato, [false, true], role: :shape, tier: :note, place: { nil => nil }, description: 'It runs on through a legato note; false: it restarts',
+          read: -> { (t = own_trigger) && unsaid(:legato, t.legato, t.goes_on?) }, write: ->(v) { @key_trigger.legato = said(:legato, v) }
+
+        def reset(trigger, **)
+          @key_trigger = trigger
+          super
+        end
+
+        # (as KeyedTone's)
+        def own_trigger
+          @key_trigger.is_a?(KeyTrigger) && @key_trigger.notes.mono_voice? ? @key_trigger : nil
         end
       end
 
@@ -171,9 +247,13 @@ module MB
         # Returns a NotePitch that glides between notes (portamento) over
         # +time+ (seconds or a length, e.g. `50.ms`; a node of seconds; or
         # :gm for CC 5 time with CC 65 on/off and CC 84), in the pitch
-        # domain.  Every note after the first glides; with +legato: true+
-        # only those that overlap the last (or are slid), with
-        # +legato: :touching+ also those that start as it ends.  Each glide
+        # domain.  In a mono voice legato notes glide (those that touch or
+        # overlap the last, or are slid to; MIDI::Touching), and struck ones,
+        # after a gap, jump.  +retrigger:+ says how much of the way a struck
+        # note jumps: 1 all of it (the default), 0 none, so it slides from the
+        # last note however long ago that was.  With +legato: false+ legato
+        # notes do as struck ones.  In a polyphonic Synth's voice every note
+        # slides, unless +retrigger:+ is given.  Each glide
         # has its own, so one oscillator can glide where another jumps.
         # +from:+ (a Pitch or note number)
         # is where the pitch starts, so the first note glides from it too.
@@ -198,14 +278,15 @@ module MB
         # `p.glide(50.ms)`).
         #
         #     play v.hz.glide(80.ms).saw * v.amp_env
-        #     play v.hz.glide(:gm, legato: true).saw * v.amp_env.legato
-        #     play (v.hz.glide(80.ms, legato: :touching).saw + v.hz.saw) * v.amp_env  # only one of them slides
+        #     play v.hz.glide(:gm).saw * v.amp_env
+        #     play v.hz.glide(80.ms, retrigger: 0).saw * v.amp_env              # every note slides
+        #     play (v.hz.glide(80.ms).saw + v.hz.saw) * v.amp_env               # only one of them slides
         #     play v.hz.glide(100.ms, from: 440.hz).saw * v.amp_env
         #     play v.hz.glide(300.ms, overshoot: 0.1).saw * v.amp_env
         #     play v.hz.glide(400.ms, shape: :squiggle).saw * v.amp_env
         #     play v.hz.glide(500.ms, shape: :elastic, overshoot: 0.4, cycles: 4).saw * v.amp_env
         #     play v.hz.glide(150.ms, shape: [:fast, :hold, :sharp]).saw * v.amp_env  # a shape per note, in turn
-        def glide(time, legato: false, from: nil, overshoot: nil, shape: nil, cycles: nil)
+        def glide(time, legato: nil, retrigger: nil, from: nil, overshoot: nil, shape: nil, cycles: nil)
           time = per_copy(time)
           # Per-copy starts of Intervals stay relative (see Unison::Copy)
           relative = Unison::Copy.per_copy?(from) && Unison::Copy.values_of(from).all?(Interval)
@@ -214,7 +295,7 @@ module MB
           overshoot = per_copy(overshoot)
           shape = per_copy(shape)
           cycles = per_copy(cycles)
-          settings = [time, Glide.legato(legato)]
+          settings = [time, [Glide.legato(legato), Glide.retrigger(retrigger)].freeze]
           if shape.nil? && cycles.nil?
             overshoot ||= 0
             settings << from unless from.nil? && overshoot == 0
@@ -247,7 +328,7 @@ module MB
 
         # A KeyedTone at +frequency+, key synced to the notes (see Pitch#new_tone).
         def new_tone(frequency, wave_type)
-          KeyedTone.new(frequency: frequency, wave_type: wave_type, sample_rate: @sample_rate).key_sync(@notes.key_trigger)
+          KeyedTone.new(frequency: frequency, wave_type: wave_type, sample_rate: @sample_rate).key_sync(@notes.own_key_trigger)
         end
 
         private
@@ -262,10 +343,10 @@ module MB
         def number_node
           return @notes.number(marks: true) unless @settings[:glide]
 
-          time, legato, from, overshoot, shape, cycles = @settings[:glide]
+          time, (legato, retrigger), from, overshoot, shape, cycles = @settings[:glide]
           @notes.send(:memo, [:glide, @settings[:glide], @sample_rate]) {
             Glide.new(
-              @notes.note_stream, time: time, legato: legato, from: from, overshoot: shape ? overshoot : overshoot || 0, shape: shape, cycles: cycles,
+              @notes.note_stream, time: time, legato: legato, retrigger: retrigger, from: from, overshoot: shape ? overshoot : overshoot || 0, shape: shape, cycles: cycles,
               notes: @notes, sample_rate: @sample_rate, marks: true
             )
           }

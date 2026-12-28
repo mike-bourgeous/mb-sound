@@ -1,3 +1,5 @@
+require_relative 'legato_step'
+
 module MB
   module Sound
     module GraphIO
@@ -5,8 +7,8 @@ module MB
       # is brought to the next (bin/convert_saved.rb, GraphIO::Converter).  A
       # branch that raises the format adds one to LIST:
       #
-      #     Step.new(graph: 53, library: 11, reader: '0a979a4e6', about: 'notes that touch are legato',
-      #              change: ->(text, _kind) { text.gsub('.legato(:touching)', '.legato') })
+      #     Step.new(graph: 54, library: 12, reader: 'abc123def', about: 'cutoffs say hz',
+      #              change: ->(text, _kind) { text.gsub(/lp4\((\d+)\)/, 'lp4(\1.hz)') })
       #
       # +graph+ and +library+ are the formats it starts from (nil for one that
       # stayed), +reader+ the last commit that reads those (the one the branch
@@ -21,7 +23,9 @@ module MB
 
       class Step
         # The steps since formats FIRST, oldest first.
-        LIST = [].freeze
+        LIST = [
+          Step.new(graph: 53, library: 11, reader: 'ecd12763f', about: 'the words for how notes meet', change: LegatoStep.method(:call)),
+        ].freeze
 
         # The formats that LAST_READER converts every older one to.
         FIRST = { graph: 53, library: 11 }.freeze
@@ -36,8 +40,8 @@ module MB
           # The oldest format that loads: what the last step with a change
           # gives.
           def oldest(kind)
-            last = of(kind).rindex(&:change) or return first(kind)
-            after(kind, last)
+            step = of(kind).reverse.find(&:change) or return first(kind)
+            kind == :library ? step.library + 1 : FORMATS.keys.select { |f| f > step.graph }.min
           end
 
           # The commit that still reads format +format+ of +kind+.
@@ -67,8 +71,6 @@ module MB
           private
 
           def of(kind) = LIST.select { |s| s.from(kind) }
-
-          def after(kind, i) = of(kind)[i + 1]&.from(kind) || current(kind)
         end
       end
     end

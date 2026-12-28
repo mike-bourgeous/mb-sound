@@ -22,7 +22,7 @@ module MB
 
         # One step of a Seq.  +value+ is nil for a rest.  +length+ is nil if
         # unset.  +legato+ is the fraction of the step the note sounds for (nil
-        # for all of it).  +clip+ is set for a nested Clip that plays in place
+        # for Clip::LEGATO).  +clip+ is set for a nested Clip that plays in place
         # of a single note.  +chord+ holds every value of a stacked step (an
         # Array or a Generative::Chord given to MB::Sound#seq, ux-fix-1:
         # `seq([C3, E3, G3], chord(:min7, root: :d)).n2`), +value+ its first.
@@ -225,13 +225,14 @@ module MB
 
         # The Event for a note +step+ starting at +start+, held for +total+
         # whole notes (its step plus any ties), the last step being +last+
-        # long: it sounds until +last+ × the step's legato before the end, or
+        # long, of which it sounds for the step's legato (Event#sounds), or
         # into the next step for a +slide+ (true for SLIDE_LEGATO, or a
         # legato fraction).
         def self.note_event(step, start, total, last, slide, value: step.value)
-          legato = slide ? (slide == true ? SLIDE_LEGATO : slide) : (step.legato || 1)
+          over = slide ? (slide == true ? SLIDE_LEGATO : slide) : 1
           Event.new(
-            start: start, length: total - last + last * legato, value: value, velocity: step.velocity,
+            start: start, length: total - last + last * over, value: value, velocity: step.velocity,
+            legato: slide ? nil : Clip.legato_mark(step.legato || LEGATO), last: slide || last == total ? nil : last,
             probability: step.probability, accented: step.accented || nil, slid: slide ? true : nil,
             condition: step.condition, fill_mark: step.fill_mark, pitch: step[:pitch], flam: step[:flam], reverse: step.reverse
           )

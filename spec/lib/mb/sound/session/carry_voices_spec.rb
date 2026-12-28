@@ -70,6 +70,34 @@ RSpec.describe(MB::Sound::Session::Carry::Voices, :aggregate_failures) do
     end
   end
 
+  # A line that waits for its bar holds the voices as they are.  Called off by
+  # `undo`, it let those come or go that a turn had asked for, and `redo!` brought
+  # it back with what it had found before: a TypeError stopped the sound
+  # (last-fixes-1).
+  it 'plays a held chord on when redo! brings back a line whose voices came or went since' do
+    chord = [48, 52, 55, 59, 62]
+    # (a bar is 400 blocks, 2 s: the line lands at the next one, over the chord)
+    [
+      [3, 5, 3, [300, 301, 310, 390]], # (the new ones join after the undo)
+      [3, 5, 3, [300, 301, 310, 312]],
+      [3, 5, 8, [300, 301, 310, 390]],
+      [8, 3, 8, [10, 12, 20, 600]], # (those past the count leave, 2 s after it)
+      [3, 2, 3, [10, 12, 20, 600]],
+    ].each do |from, turned, typed, at|
+      bar = at.last < 400 ? 400 : 800
+      held = chord.first(turned)
+      list = held.each_with_index.map { |n, i| [n, (bar * 0.005 - 0.2 + i * 0.01).round(3), bar * 0.005 + 0.5] }
+      line = ->(n) { "track(:x) { |c| c.synth(voices: #{n}) #{NOTES_PATCH} }" }
+      lines = [line.(from), :"turn :\"x/voices\", #{turned}", line.(typed), :undo, :redo!]
+      got, plan = notes(lines, list, at: at, blocks: bar + 140)
+      what = "#{from} turned to #{turned}, #{typed} typed, at #{at}"
+      expect(plan).not_to be_nil, what
+      expect(got[bar - 20...bar].uniq).to eq([held.sum]), what
+      expect(got[bar + 5...bar + 95].uniq).to eq([held.last(typed).sum]), what
+      expect(got[bar + 105..].uniq).to eq([0]), what
+    end
+  end
+
   it 'leaves the notes as they were with Carry.counts off (the A/B: MB_SOUND_CARRY_COUNTS=0)' do
     old = MB::Sound::Session::Carry.counts
     MB::Sound::Session::Carry.counts = false

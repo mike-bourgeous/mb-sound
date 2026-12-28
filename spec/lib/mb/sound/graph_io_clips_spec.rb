@@ -39,7 +39,7 @@ module MB::Sound
       # with note names)
       'Clip.new events' => [
         -> { Sequence::Clip.new([MB::Sound::Sequence::Event.new(start: 0r, length: 1/8r, value: 60, velocity: 0.787), MB::Sound::Sequence::Event.new(start: 1/4r, length: 1/8r, value: 64, velocity: 1.0, accented: true, probability: 0.5)], length: 1/2r).loop.tone },
-        'seq(C4.n8.vel(0.787), Rest, !E4.chance(0.5), Rest, key: nil).n8.loop', # (Clip.new is atonal; Sequence::Keyed)
+        'seq(C4.n8.vel(0.787), Rest, !E4.chance(0.5), Rest, key: nil).n8.legato(1).loop', # (Clip.new is atonal; Sequence::Keyed; its notes sound whole)
       ],
       'Clip.new events, overlapping' => [
         -> { Sequence::Clip.new([MB::Sound::Sequence::Event.new(start: 0r, length: 3/8r, value: 60, velocity: 0.787), MB::Sound::Sequence::Event.new(start: 1/4r, length: 1/8r, value: 64, velocity: 1.0, accented: true, probability: 0.5)], length: 1/2r).loop.tone },
@@ -176,9 +176,9 @@ RSpec.describe('graph documents with clips', :aggregate_failures) do
     end
 
     it 'takes drawn_seed only as a seed: value' do
-      expect { io.load("graph 53
+      expect { io.load("graph 54
 220.hz.saw.at(drawn_seed(3))") }.to raise_error(io::LoadError, /drawn_seed\(n\) goes only in seed:/)
-      expect { io.load("graph 53
+      expect { io.load("graph 54
 noise(seed: drawn_seed(1.5))") }.to raise_error(io::LoadError, /drawn_seed takes an Integer/)
     end
   end

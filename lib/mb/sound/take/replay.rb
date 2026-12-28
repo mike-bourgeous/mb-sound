@@ -131,7 +131,7 @@ module MB
         # +:named+ is true for a take made since a clip on an unknown name was
         # refused (Session#questions_names?); in one saved before, it plays, and
         # `untrack` refuses what it refused.
-        def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, root_seed: nil, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false, drive_mode: nil, hands: false, one_synth: false, named: false, versions: nil, touching_strikes: false, reverb_makeup: nil, echo_dry: nil, exact_points: false)
+        def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, root_seed: nil, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false, drive_mode: :input, hands: false, one_synth: false, named: false, versions: nil, touching_strikes: false, reverb_makeup: false, echo_dry: 0, exact_points: false, typed_blocks: false)
           @meta = MB::Sound::Meta::Value.of(meta) # (Take#meta, saved; never read to replay)
           @versions = versions&.to_h&.transform_keys(&:to_sym)
           @versions_checked = false
@@ -143,16 +143,17 @@ module MB
           # inside MIDI::Channel.zero_based (graphs built later from their
           # blocks are not covered: a known limit)
           @midi_one_based = midi_one_based
-          # Whether a note that touches the last strikes a legato envelope;
-          # takes saved before 2026-12-25 don't say, and it didn't
-          @touching_strikes = touching_strikes
-          # (+drive_mode+, +reverb_makeup+, and +echo_dry+: takes of 2026-12-23
-          # to 27 say them; every take plays its filters, reverbs, and echoes
-          # as they are now, and names its own commit where that differs:
-          # Take::Versions)
+          # (+drive_mode+, +touching_strikes+, +reverb_makeup+, and +echo_dry+:
+          # takes of 2026-12-23 to 27 say them; every take plays its filters,
+          # notes, reverbs, and echoes as they are now, and names its own commit
+          # where that differs: Take::Versions)
           # How +at:+ and the lines that look at what plays were read
           # (Session#old_points); takes saved before 2026-12-26 don't say
           @exact_points = exact_points
+          # Whether `undo` takes back a scheduled block typed last, and one that
+          # keeps raising stops (Session#old_blocks); takes saved before
+          # 2026-12-27 don't say
+          @typed_blocks = typed_blocks
           @start = { bpm: bpm, tempo_map: tempo_map, bar_length: bar_length, meters: meters, key: key, master_gain: master_gain, master_gain_post: master_gain_post, fade_in: fade_in, fade_out: fade_out, replace_declick: replace_declick, rng: rng, root_seed: root_seed, run_frame: run_frame, odometer: odometer }
           @ends = ends&.to_r
           @ends_epoch = ends_epoch
@@ -255,8 +256,8 @@ module MB
           session.fade_in = @start[:fade_in]
           session.fade_out = @start[:fade_out]
           session.replace_declick = @start[:replace_declick]
-          session.old_strikes = !@touching_strikes
           session.old_points = !@exact_points
+          session.old_blocks = !@typed_blocks
           session.restore_run(@start[:run_frame], @start[:odometer]) if @start[:run_frame].to_i > 0
           # (a take from before they kept the seed: the usual one, a guess
           # that is wrong for an evening that began after a `seed 7`)
@@ -374,7 +375,7 @@ module MB
           MB::Sound.live = true
           keys = session.arrangement.keys_design
           named = session.questions_names?
-          before = [session.exact_lanes, session.old_strikes, session.old_points]
+          before = [session.exact_lanes, session.old_points, session.old_blocks]
           session.exact_lanes = true # as #render (Synth#exact_lanes?)
           schedule(session)
           session.add(0.constant, name: :take_clock, on: :now) # keeps the timeline moving between lines
@@ -394,7 +395,7 @@ module MB
           SAVES.delete(session) if session
           session.arrangement.keys_design = keys if keys
           session.questions_names = named unless named.nil?
-          session.exact_lanes, session.old_strikes, session.old_points = before if before
+          session.exact_lanes, session.old_points, session.old_blocks = before if before
           MB::Sound.live = live unless live.nil?
         end
 

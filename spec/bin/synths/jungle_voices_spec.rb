@@ -107,18 +107,40 @@ RSpec.describe('bin/synths/jungle_voices.rb') do
 
   # (a cable whose amount has no unit moves its base by Hz, not octaves: it
   # turns without error and does nothing audible)
-  it 'moves as described: the mwah opens after the pluck, the pad opens while held, a roll keeps the pan sounding' do
+  # (the maintainer, 2026-12-27: "Could the joined version be made to sound
+  # like hammer-on and lift-off on an actual fretless neck?")
+  it 'puts fingers down and pulls them off with hammer, on joined notes only' do
+    line = ->(share, up) { MB::Sound.seq(*(up ? [36, 43] : [43, 36]).map { |n| MB::Sound::Note.new(n) }).n4.legato(share) }
+    bass = ->(share, up, hammer) { render(:fretless_bass, 1.0, source: line.(share, up), hammer: hammer)[0] }
+    at = ->(x, from, to) { rms_db(x[(from * 48_000).round...(to * 48_000).round]) }
+
+    # struck notes have no finger
+    expect((bass.(0.99, true, 1) - bass.(0.99, true, 0)).abs.max).to be < 1e-6
+    [true, false].each do |up|
+      slid, fingered = [0, 1].map { |h| bass.(1, up, h) }
+      # the level goes on, where a struck note's jumps
+      expect(at.(fingered, 0.5, 0.54) - at.(fingered, 0.46, 0.5)).to be_between(-2, 2.5), up.to_s
+      # (its pitch is there in 10 ms: the cycles from then on are the new note's)
+      period = 48_000 / MB::Sound::Note.new(up ? 43 : 36).frequency
+      cycle = ->(x) { a, b = [24_480, (24_480 + period).round].map { |i| x[i...(i + period.round)] }; (a * b).sum / Math.sqrt((a**2).sum * (b**2).sum) }
+      expect(cycle.(fingered)).to be > cycle.(slid), up.to_s
+    end
+  end
+
+  it 'moves as described: the mwah closes slowly, the pad opens while held, a roll keeps the pan sounding' do
     from = ->(data, a, b) { data.map { |c| seconds(c, a, b) } }
     # (the share over twelve times the note: how far the filter is open)
     top = ->(mwah) {
       bass = render(:fretless_bass, source: held(:fretless_bass), mwah: mwah)
       [[0.0, 0.05], [0.12, 0.2], [0.45, 0.55]].map { |a, b| share_over(from.(bass, a, b), 65.4 * 12) }
     }
-    _pluck, mwah, later = top.(0.6)
+    # (it opened slowly on every note: "opens slowly instead of closing slowly")
+    pluck, mwah, later = top.(0.6)
+    expect([pluck, mwah, later]).to eq([pluck, mwah, later].sort.reverse)
     expect(mwah).to be > later + 10
     plain = top.(0)
     expect(plain[1]).to be < plain[0] # (no mwah: closed after the pluck)
-    expect(mwah).to be > plain[1] + 10
+    expect(mwah).to be > plain[1] + 5
 
     pad = render(:dawn_pad, 1.0, source: held(:dawn_pad), rise: 0.8, attack: 0.005)
     expect(brightness(from.(pad, 0.7, 0.9))).to be > brightness(from.(pad, 0.0, 0.2)) * 1.2

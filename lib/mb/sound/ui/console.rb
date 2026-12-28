@@ -140,8 +140,8 @@ module MB
         # Commands and the names they complete.
         CONTEXTS = {
           scenes: %i[go scene],
-          knobs: %i[turn move knob learn unlearn assign unassign snap recall xfade],
-          tracks: %i[stop mute unmute solo unsolo arm disarm rec record capture resume swap track bg ahead forget launch tweak ruby],
+          knobs: %i[turn move knob learn unlearn assign unassign snap recall xfade wire unwire link revert plot],
+          tracks: %i[level pan design plot stop mute unmute solo unsolo arm disarm rec record capture resume swap track bg ahead forget launch tweak ruby],
           buses: %i[bus route feed],
           layouts: %i[ui layout],
           panes: %i[pane],
@@ -167,12 +167,14 @@ module MB
           return nil unless str.empty? || str.start_with?(':')
           before = line.to_s[0, line.to_s.length - str.length]
           cmd = before[/(?:\A|[\s;(.])(\w+)[\s(]+(?:[^\s(]*,\s*)?\z/, 1]&.to_sym
-          kind = CONTEXTS.find { |_, cmds| cmds.include?(cmd) }&.first
-          return nil if kind.nil? && str.empty?
+          kinds = CONTEXTS.select { |_, cmds| cmds.include?(cmd) }.keys
+          return nil if kinds.empty? && str.empty?
 
-          names = kind ? names_of(kind, session) : CONTEXTS.keys.flat_map { |k| names_of(k, session) }.uniq
+          names = (kinds.empty? ? CONTEXTS.keys : kinds).flat_map { |k| names_of(k, session) }.uniq
           prefix = str.delete_prefix(':')
-          found = names.map(&:to_s).select { |n| n.start_with?(prefix) }.sort.map { |n| ":#{n}" }
+          # (a path needs quotes, `:"lead/cutoff"`: its track alone here, and Tab
+          # after the slash puts them in, #quote_path)
+          found = names.map { |n| n.to_s.sub(%r{/.*}m, '/') }.uniq.select { |n| n.start_with?(prefix) }.sort.map { |n| ":#{n}" }
           found.empty? ? nil : found
         end
 
@@ -197,6 +199,76 @@ module MB
           []
         end
 
+        # Knob paths completing +str+, what is typed of one, a section at a time
+        # as directories do ("lead/", "lead/env/", "lead/env/attack"); a short
+        # name too ("bass/wave/3" for :"bass/wavetable/wave/3").  A section alone
+        # gives what is in it, since Reline closes the quote after a lone word.
+        # Nil where nothing fits.  (His note of 2026-12-27: `turn :'lead/` and Tab.)
+        def self.knob_paths(str, session = Session.existing)
+          return nil if session.nil?
+
+          names = (names_of(:knobs, session) + names_of(:tracks, session)).map(&:to_s).uniq
+          found = path_level(names, str)
+          if found.empty? && (cut = str.index('/'))
+            owner = str[0..cut]
+            typed = str[(cut + 1)..]
+            tails = names.select { |n| n.start_with?(owner) }.flat_map { |n|
+              parts = n.delete_prefix(owner).split('/')
+              (1...parts.length).map { |i| parts.drop(i).join('/') }
+            }
+            found = path_level(tails.uniq, typed).map { |t| "#{owner}#{t}" } unless typed.empty?
+          end
+          return found.empty? ? nil : found unless found.length == 1 && found[0].end_with?('/') && found[0] != str
+
+          knob_paths(found[0], session)
+        end
+
+        # +names+ starting with +str+, each cut after the section below it.
+        def self.path_level(names, str)
+          names.select { |n| n.start_with?(str) && n != str }.map { |n| (i = n.index('/', str.length)) ? n[0..i] : n }.uniq.sort + (names.include?(str) ? [str] : [])
+        end
+
+        # What #knob_paths has for +str+ inside an open quote of +line+: a quoted
+        # Symbol's anywhere (`turn :'lead/`), a String's after a command that takes
+        # knobs; nil elsewhere.
+        def self.quoted_paths(str, line, session = Session.existing)
+          return nil if str.match?(/['"]/) || !line.end_with?(str)
+
+          before = line[0, line.length - str.length]
+          return nil unless before.match?(/(?<![\w:]):['"]\z/) ||
+            ((m = before.match(/(?:\A|[\s;(.])(\w+)[\s(]+(?:[^'"]*,\s*)?['"]\z/)) && CONTEXTS[:knobs].include?(m[1].to_sym))
+          knob_paths(str, session)
+        end
+
+        # The path typed without quotes, +str+ (`:lead/`), as it has to be written,
+        # and as far as Tab gets with it (`:"lead/`), or nil for no path.
+        def self.quote_path(str, session = Session.existing)
+          return nil unless str.match?(%r{\A:\w+/})
+
+          found = knob_paths(str.delete_prefix(':'), session) or return nil
+          common = found.reduce { |a, b| a[0, a.each_char.zip(b.each_char).take_while { |x, y| x == y }.length] }
+          ":\"#{common}#{'"' if found.length == 1 && !common.end_with?('/')}"
+        end
+
+        # Puts +text+ in place of the word +str+ before Reline's cursor.
+        def self.replace_word(str, text)
+          return false unless defined?(::Reline) && !::Reline.autocompletion
+
+          editor = ::Reline.core.line_editor
+          line = editor.current_line
+          at = editor.byte_pointer
+          return false unless line.byteslice(0, at).end_with?(str)
+          before = line.byteslice(0, at - str.bytesize) + text
+          editor.set_current_line(before + line.byteslice(at..), before.bytesize)
+          true
+        end
+
+        # +line+ up to the cursor, where Reline's word +str+ ends.
+        def self.to_cursor(line, str)
+          return line if line.end_with?(str) || !defined?(::Reline) || !::Reline.respond_to?(:point) || ::Reline.point.to_i > line.bytesize
+          line.byteslice(0, ::Reline.point)
+        end
+
         # Commands whose string argument names a file: Tab inside the
         # quotes completes paths (the maintainer's UI note, 2026-11-21,
         # after typing an sf2 path by hand: "Would like tab completion
@@ -218,9 +290,7 @@ module MB
         def self.paths_for(str, line)
           str = str.to_s
           return nil if str.match?(/['"]/)
-          line = line.to_s
-          # (the line up to the cursor, where Reline's word ends)
-          line = line.byteslice(0, ::Reline.point) if !line.end_with?(str) && defined?(::Reline) && ::Reline.respond_to?(:point) && ::Reline.point.to_i <= line.bytesize
+          line = to_cursor(line.to_s, str)
           return nil unless line.end_with?(str)
           before = line[0, line.length - str.length]
           m = before.match(/(?:\A|[\s;(=.,\[])(\w+)(?:\s+|\s*\(\s*|\[\s*)(?:[^'"()]*,\s*)?(['"])\z/) or return nil
@@ -272,6 +342,12 @@ module MB
           line = defined?(::Reline) ? ::Reline.line_buffer : nil
           paths = Completion.paths_for(str.to_s, line || str.to_s)
           return paths if paths
+
+          # Knob paths in quotes, and `:lead/` typed without them
+          knobs = Completion.quoted_paths(str.to_s, Completion.to_cursor((line || str).to_s, str.to_s))
+          return knobs if knobs
+          quoted = Completion.quote_path(str.to_s)
+          return [] if quoted && Completion.replace_word(str.to_s, quoted)
 
           # Library heads (L.fx.reverb.<Tab>): their words, walked without
           # running the chain (see Library::Heads.completions)

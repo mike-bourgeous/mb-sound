@@ -189,6 +189,13 @@ module MB
         end
       end
 
+      # The place just before this long after the start (Before): where a drawn
+      # curve or a tween arrives, to jump from there.
+      #
+      #     tween(0 => 200.hz, 4.bars.before => 5000.hz, 4.bars => 200.hz, 8.bars => 900.hz)
+      #     Curve[0 => 0, 2.seconds.before => 1, 2.seconds => 0.3, 5.seconds => 0]
+      def before = Before.new(self)
+
       # The length in samples at +sample_rate+ (default protocol method).
       def to_samples(sample_rate: 48000, transport: Sequence.current_transport)
         to_seconds(sample_rate: sample_rate, transport: transport) * sample_rate
@@ -197,6 +204,25 @@ module MB
       # True for numbers (Duration and fixed Seconds/Samples).
       def fixed?
         true
+      end
+
+      # The place just before +length+ (Length#before; the maintainer's idea,
+      # 2026-12-27): no time at all before it, so what arrives there and what
+      # goes on from +length+ make an exact jump (Curve::Points.jumps).  Not a
+      # Length: only the times of a drawn curve and a tween take one.
+      Before = Data.define(:length) do
+        def initialize(length:)
+          raise ArgumentError, "before goes with a fixed length (4.bars.before), not something that moves (got #{length})" unless length.fixed?
+          raise ArgumentError, "before goes with a length over 0 (4.bars.before; got #{RubyValue.text(length) || length}.before)" unless length.to_f > 0
+          super
+        end
+
+        def to_ruby = "#{RubyValue.to_ruby(length)}.before"
+
+        def to_s = "just before #{length}"
+
+        include MB::Sound::OneLinePrint # (pp prints the inspect below: Pry results in one line)
+        def inspect = "#{RubyValue.text(length) || length}.before"
       end
 
       # True if +value+ is a fixed length or number below zero (`-1.n8`,

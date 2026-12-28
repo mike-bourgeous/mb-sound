@@ -143,14 +143,18 @@ module MB
           if baked && MB::Sound.live?
             $stdout.puts "tweak #{name.inspect}: #{clip_label(name, clip)} came from a generator; its first cycle is now a literal to edit"
           end
-          play_tweak(tr, new_clip, "tweak #{name.inspect}, #{text} -> #{new_clip.name.inspect}#{baked ? ' (baked)' : ''}", point, fade)
+          play_tweak(tr, new_clip, "tweak #{name.inspect}, #{text} -> #{new_clip.name.inspect}#{baked ? ' (baked)' : ''}", point, fade, legato: kind == :legato ? value : nil)
         end
 
         # Has track +tr+ play +new_clip+, made by #tweak, as one step called
         # +label+.  Returns the journal entry, or the clip where the track
         # isn't playing.
-        def play_tweak(tr, new_clip, label, point, fade)
+        # +legato+: where the track's legato knob goes too, if it has one (the
+        # knob is what its notes go by: Session::Faders#legato_fader).
+        def play_tweak(tr, new_clip, label, point, fade, legato: nil)
           name = tr.name
+          slur_hint(name, new_clip)
+          k = legato && @session.legato_fader(name)
           unless clip_playing?(name)
             # A stopped track (clip-editor-2; the maintainer's pick,
             # 2026-12-12: "Set + arm"): the version becomes the clip it
@@ -160,12 +164,14 @@ module MB
               before = undo_state
               @mutex.synchronize { tr.clip = new_clip }
               @session.note_undo_extra(self, before, undo_state)
+              @session.turn(k.name, legato) if k
             }
             return new_clip
           end
           entry = nil
           @session.command(label) {
             entry = play(name, new_clip, at: point, fade: fade)
+            @session.turn(k.name, legato, start_time: entry.respond_to?(:time) ? entry.time : nil) if k
           }
           entry
         end

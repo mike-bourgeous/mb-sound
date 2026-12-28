@@ -611,20 +611,13 @@ RSpec.describe(MB::Sound::MIDI::Allocator) do
       expect(a.lanes[0].state).to eq(:released)
     end
 
-    # library-tune-1: notes written end to end (a clip's or a file's, one
-    # ending as the next starts) play legato with legato: :touching (a
-    # converted song's Reese glided through its descending runs); a gap
-    # still plays a fresh note, and the default keeps them apart.
-    it 'plays a note starting as the last one ends legato with legato: :touching' do
+    # (a converted song's Reese glided through its descending runs, notes
+    # written end to end; a gap still plays a fresh note)
+    it 'plays a note starting as the last one ends legato' do
       events = [on(60), [off(60), on(58)], [off(58), on(57)], off(57), on(55), off(55)]
-      expect(lanes(alloc(*events, voices: 1, legato: :touching))).to eq([[
+      expect(lanes(alloc(*events, voices: 1))).to eq([[
         'on60@0', 'off60@1', 'leg58@1', 'off58@2', 'leg57@2', 'off57@3', 'on55@4', 'off55@5',
       ]])
-      expect(lanes(alloc(*events, voices: 1))).to eq([[
-        'on60@0', 'off60@1', 'on58@1', 'off58@2', 'on57@2', 'off57@3', 'on55@4', 'off55@5',
-      ]])
-      expect(alloc(voices: 1).legato).to eq(:overlap)
-      expect { alloc(voices: 1, legato: :always) }.to raise_error(ArgumentError, /legato mode :always/)
     end
 
     it 'keeps the velocity of the note it returns to' do

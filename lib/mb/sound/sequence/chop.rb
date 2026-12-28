@@ -221,7 +221,7 @@ module MB
           when :velocity then v *= 2.0**(MB::M.min(semis, 0.0) / 12.0)
           when :toms then note = tom_for(note, semis)
           end
-          e.with(start: start, length: length, value: note, velocity: v.clamp(0.0, 1.0), pitch: mark)
+          e.with(start: start, length: length, last: nil, value: note, velocity: v.clamp(0.0, 1.0), pitch: mark)
         end
 
         # The drum a snare family hit +note+ raised +semis+ plays with

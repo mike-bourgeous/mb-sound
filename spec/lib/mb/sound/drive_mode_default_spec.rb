@@ -66,7 +66,7 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
   describe 'set documents' do
     # (each of these sounds as a set from before the drive moved says it)
     formerly = {
-      'acid' => 'L.inst.acid.with(env: { legato: :touching }, diode: { drive_mode: :input, cutoff: { acid_env: { legato: :touching } } })',
+      'acid' => 'L.inst.acid.with(diode: { drive_mode: :input })',
       'square_bass' => 'L.inst.square_bass.with(reso: 0.481, lp4: { drive_mode: :input })',
       'organ_reso' => 'L.inst.organ_reso.with(reso: 0.5, lp4: { drive_mode: :input })',
       'digibrass' => 'L.inst.digibrass.with(lp4: { drive_mode: :input })',
@@ -106,12 +106,15 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
     # parts, [the sound, its slope (the brighter the higher)], recorded from
     # master-ai 90c57a108 (format 37), before the drive moved, acid's
     # resonance opened with the note, and the wave voices were tuned again:
-    # every track line (and the knob line with it) plays them for good.
+    # every track line (and the knob line with it) plays them for good.  (Its
+    # notes joined, as they were then; acid's levels are today's, where a
+    # joined note goes on, and a joined accent, the E2, doesn't cut the fall
+    # under way: older files play by the rule there is.)
     def self.old_levels = {
       ['L.inst.acid', nil] =>
-        [[-13.16, -45.29], [-12.3, -44.9], [-11.8, -45.22], [-26.39, -63.26], [-15.32, -44.28], [-13.19, -43.88]],
+        [[-13.16, -45.29], [-12.15, -43.38], [-11.45, -40.35], [-25.85, -53.88], [-15.15, -42.87], [-13.11, -43.46]],
       ['L.inst.acid', 'knob :"lead/diode/resonance", (0.0..1.0).at(0.85), written: 0.6'] =>
-        [[-13.34, -42.86], [-12.4, -42.28], [-11.88, -42.44], [-26.49, -61.42], [-15.51, -41.96], [-13.32, -41.21]],
+        [[-13.34, -42.86], [-12.31, -41.24], [-11.63, -38.71], [-26.03, -52.6], [-15.34, -40.73], [-13.26, -40.84]],
       ['L.inst.square_bass', nil] =>
         [[-9.45, -42.6], [-7.81, -40.93], [-8.57, -45.3], [-15.0, -54.28], [-12.25, -41.28], [-9.61, -45.34]],
       ['L.inst.square_bass', 'knob :"lead/lp4/drive", (0.0..16.0).at(6.0), written: 2.5'] =>
@@ -134,7 +137,7 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
 
     old_levels.each do |(sound, knob), levels|
       it "plays #{sound}#{" with #{knob[/:"([^"]+)/, 1]} turned" if knob} in its former tuning as it was, also saved again; plainly it plays the new one" do
-        text = ->(said) { "graph #{io::FORMAT}, name: \"s\", kind: :set\n#{knob}\nbpm 120\nline = seq(C2, !E2, R, G2, key: :c).n8.loop\ntrack :lead, #{said}\nscene :a, lead: line\n" }
+        text = ->(said) { "graph #{io::FORMAT}, name: \"s\", kind: :set\n#{knob}\nbpm 120\nline = seq(C2, !E2, R, G2, key: :c).n8.legato(1).loop\ntrack :lead, #{said}\nscene :a, lead: line\n" }
         near = ->(got) { got.flatten.zip(levels.flatten).map { |a, b| (a - b).abs }.max }
         former = formerly.fetch(sound.delete_prefix('L.inst.'), sound)
         got, s = second(text.(former))

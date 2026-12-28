@@ -181,7 +181,7 @@ RSpec.describe('settings saved and printed where their call takes them', :aggreg
   it "leaves a drum hit's env as written, whose first argument is its decay" do
     hits = [0.0005, 0.05].map { |a|
       s = session
-      text = "graph 53, name: \"s\", kind: :set\n\nbpm 120\ntrack :lead, kit(grid(16, hat: 'x...x...x...x...').loop) { voice(:hat) { |h| h.metal * h.env(0.2, attack: #{a}) } }\n"
+      text = "graph 54, name: \"s\", kind: :set\n\nbpm 120\ntrack :lead, kit(grid(16, hat: 'x...x...x...x...').loop) { voice(:hat) { |h| h.metal * h.env(0.2, attack: #{a}) } }\n"
       io.load(text, session: s)
       run(s, 'bg :lead')
       Numo::SFloat.hstack(Array.new(20) { s.process_buffer[0].dup })

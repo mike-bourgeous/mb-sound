@@ -237,7 +237,9 @@ module MB
       # +glide:+ - Each copy's glide time between notes (seconds or
       #            Lengths; default Unison::SWARM_GLIDE, random from 80 ms to
       #            0.9 s), or nil for no glide.
-      # +legato:+ - Only legato notes glide (see Notes::NotePitch#glide).
+      # +legato:+, +retrigger:+ - Which notes glide (see
+      #                           Notes::NotePitch#glide): here every one,
+      #                           struck ones too (a +retrigger:+ of 0).
       # +overshoot:+ - How far glides pass their target, as a fraction of
       #                the glide (default none; e.g. 0..0.15; see Notes::Glide;
       #                with a +shape:+, that curve's size).
@@ -268,10 +270,10 @@ module MB
       #     midi.synth(voices: 1) { |v| v.hz.swarm(24, chord: [-12, 0, 7, 12, 16, 19], scatter: 2.oct, glide: 2..6) * v.amp_env(2, 0, 1, 3) }
       #     play 110.hz.swarm(9, glide: nil, drift: 15.cents)                                  # a drifting cloud on a fixed pitch
       #     midi.synth(voices: 1) { |v| v.hz.swarm(10, glide: spread(40.ms..600.ms), shape: :squiggle, cycles: 3..6) * v.amp_env }
-      def swarm(count = 12, chord: nil, detune: 15.cents, glide: :auto, legato: false, overshoot: nil, shape: nil, cycles: nil, scatter: nil, from: nil, drift: nil,
+      def swarm(count = 12, chord: nil, detune: 15.cents, glide: :auto, legato: nil, retrigger: 0, overshoot: nil, shape: nil, cycles: nil, scatter: nil, from: nil, drift: nil,
                 drift_rate: Unison::SWARM_DRIFT_RATE, spread: 1, **unison, &block)
         Unison.swarm(
-          self, count, chord: chord, detune: detune, glide: glide, overshoot: overshoot, shape: shape, cycles: cycles, scatter: scatter, from: from, legato: legato,
+          self, count, chord: chord, detune: detune, glide: glide, overshoot: overshoot, shape: shape, cycles: cycles, scatter: scatter, from: from, legato: legato, retrigger: retrigger,
           drift: drift, drift_rate: drift_rate, spread: spread, **unison, &block
         )
       end

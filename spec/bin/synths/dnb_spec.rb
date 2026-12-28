@@ -90,10 +90,10 @@ RSpec.describe('bin/synths/dnb.rb') do
     # bit-for-bit check of the defaults.
     def old_reese(midi)
       MB::Sound.synth(midi, voices: 1) { |v|
-        pitch = v.hz.glide(0.035, legato: true)
+        pitch = v.hz.glide(0.035)
         saws = pitch.unison(6, detune: 0.32, spread: 0.5) { |p, _i| p.saw }
         lfo = 2 ** v.lfo(2.bars, shape: :sine, depth: 0.8)
-        amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato
+        amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false)
         ((saws.lp4(2400 * lfo, resonance: 0.25) * 2.2).softclip(0.35, 0.95) * amp)
           .filter(:highpass, cutoff: 150, quality: 0.7).filter(:highpass, cutoff: 150, quality: 0.7)
       }

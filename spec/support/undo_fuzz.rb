@@ -324,7 +324,27 @@ module UndoFuzz
       @session.instance_variable_get(:@redo_stack).reject! { |st| st.waited || st.label.include?('queued: :all') }
     end
 
+    # A block typed last (`every`, `at_bar`, `at_marker`) is what `undo` takes back
+    # first, and is no step either; `redo!` has it wait again.
+    def take_back_blocks!
+      while @session.send(:last_typed_line)
+        depth = @session.undo_steps.length
+        was = waiting
+        %w[undo redo! undo].each do |w|
+          say(w)
+          fail!(:step, w, 'a block typed last', "#{depth} steps, then #{@session.undo_steps.length}; #{was} waited, now #{waiting}") unless
+            @session.undo_steps.length == depth && waiting.length == was.length - (w == 'undo' ? 1 : 0)
+        end
+        @counts[:block_back] += 1
+        @looks[depth] = nil
+        @session.instance_variable_get(:@redo_stack).reject!(&:waited)
+      end
+    end
+
+    def waiting = @session.scheduled.map(&:to_s) + @session.markers.waits.map(&:to_s)
+
     def step(word)
+      take_back_blocks! if word == 'undo'
       from = @session.undo_steps.length
       return if (word == 'undo' ? @session.undo_steps : @session.redo_steps).empty?
 
@@ -397,10 +417,13 @@ module UndoFuzz
     def settle
       quiet do
         (BARS * BAR / BUFFER).times { @session.process_buffer }
-        # (the timeline stands still while nothing plays)
+        # (the timeline stands still while nothing plays: it never gets there, and
+        # two of five waits were such, two bars each)
         (2 * BAR / BUFFER).times {
           break if (@session.now % 1 - AT).between?(0, @session.transport.whole_notes_per_frame(RATE) * BUFFER)
+          was = @session.now
           @session.process_buffer
+          break if @session.now == was
         }
       end
     end

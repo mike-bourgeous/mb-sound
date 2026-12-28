@@ -400,7 +400,7 @@ RSpec.describe(MB::Sound::Notes) do
     it 'end the graph once the stream ended and the envelopes finished' do
       v = clip_notes(MB::Sound.seq(MB::Sound::C4).n8) # 0.25 s
       out = v.gate.get_sampler
-      e = v.amp_env(0, 0.01, 1, 0.2) # releases from 0.25 s for 0.2 s
+      e = v.amp_env(0, 0.01, 1, 0.2) # releases from 0.2475 s (0.99 of 0.25) for 0.2 s
       n = 0
       loop do
         o = out.sample(480)
@@ -408,7 +408,7 @@ RSpec.describe(MB::Sound::Notes) do
         break if o.nil? || b.nil?
         n += 1
       end
-      expect(n).to be_between(46, 48)
+      expect(n).to be_between(45, 47)
     end
   end
 
@@ -445,18 +445,26 @@ RSpec.describe(MB::Sound::Notes) do
       expect(v.hz.frequency).to be_within(1e-2).of(440 * 2 ** (2 / 12.0)) # the latest value
     end
 
-    it 'makes tones that reset at every note-on' do
-      v = notes_for(ev.note_on(69, 1.0), ev.bend(1.0, time: 1/100r), ev.note_on(57, 1.0, time: 1/5r + 1/96000r))
+    it 'makes tones that reset at every struck note, and run on through a legato one' do
+      v = notes_for(ev.note_on(69, 1.0), ev.bend(1.0, time: 1/100r), ev.note_off(69, time: 19/100r), ev.note_on(57, 1.0, time: 1/5r + 1/96000r))
       keyed = v.hz.sine
       expect(keyed).to be_a(MB::Sound::Notes::KeyedTone)
       expect(keyed.key_sync?).to eq(true)
-      free = notes_for(ev.note_on(69, 1.0), ev.bend(1.0, time: 1/100r), ev.note_on(57, 1.0, time: 1/5r + 1/96000r)).hz.sine.free
+      free = notes_for(ev.note_on(69, 1.0), ev.bend(1.0, time: 1/100r), ev.note_off(69, time: 19/100r), ev.note_on(57, 1.0, time: 1/5r + 1/96000r)).hz.sine.free
       a = SpecBuffers.join(30.times.map { keyed.sample(480).dup })
       b = SpecBuffers.join(30.times.map { free.sample(480).dup })
       reset = 9600 # the sample containing 0.2 s + half a sample
       expect(a[0...reset].to_a).to eq(b[0...reset].to_a)
       expect((a[reset...reset + 200] - b[reset...reset + 200]).abs.max).to be > 0.1
       expect(a[reset + 40]).to be_within(0.02).of(Math.sin(2 * Math::PI * 220 * 2 ** (2 / 12.0) * 40 / 48000.0)) # bent up 2 st
+
+      held = [ev.note_on(69, 1.0), ev.note_on(57, 1.0, time: 1/5r)]
+      a, b, c = [->(t) { t }, :free.to_proc, ->(t) { t.legato(false) }].map { |f|
+        t = f.(notes_for(*held).hz.sine)
+        SpecBuffers.join(30.times.map { t.sample(480).dup })
+      }
+      expect(a.to_a).to eq(b.to_a)
+      expect(c[9600]).to be_within(1e-6).of(0)
     end
 
     it 'leaves free tones, LFOs, and synced tones alone, quietly' do
@@ -479,8 +487,7 @@ RSpec.describe(MB::Sound::Notes) do
       r = v.hz.saw.reset(other)
       expect(r.key_sync?).to eq(false)
       expect(r.reset_input).not_to eq(nil)
-      tee = v.key_trigger.get_sampler.instance_variable_get(:@tee)
-      expect(tee.branches.length).to eq(2) # the rnd tone's and this branch; dropped ones are destroyed
+      expect(r.graph.grep(MB::Sound::Notes::KeyTrigger)).to eq([])
     end
   end
 
@@ -645,17 +652,18 @@ RSpec.describe(MB::Sound::Notes) do
 
   describe 'glide' do
     # Note numbers from a glide over +events+ for +buffers+ buffers of 480.
-    def glide_numbers(*events, time: 0.05, legato: false, buffers: 60)
+    def glide_numbers(*events, time: 0.05, legato: nil, retrigger: nil, buffers: 60)
       v = notes_for(*events)
-      g = MB::Sound::Notes::Glide.new(v.stream, time: time, legato: legato, notes: v)
+      g = MB::Sound::Notes::Glide.new(v.stream, time: time, legato: legato, retrigger: retrigger, notes: v)
       SpecBuffers.join(buffers.times.map { g.sample(480).dup })
     end
 
     let(:gap) { [ev.note_on(60), ev.note_off(60, time: 1/10r), ev.note_on(72, time: 2/10r)] }
     let(:overlap) { [ev.note_on(60), ev.note_on(72, time: 2/10r), ev.note_off(72, time: 3/10r)] }
 
-    it 'glides every note after the first by default, along a smoothstep in note numbers' do
-      n = glide_numbers(*gap)
+    it 'jumps to a note after a gap, and glides to it with retrigger: 0, along a smoothstep in note numbers' do
+      expect(glide_numbers(*gap)[9600]).to eq(72)
+      n = glide_numbers(*gap, retrigger: 0)
       expect(n[0]).to eq(60)
       expect(n[9600]).to be_within(1e-4).of(60 + 12 * (1 / 2400.0) ** 2 * (3 - 2 / 2400.0))
       expect(n[9600 + 1199]).to be_within(1e-3).of(66)
@@ -663,9 +671,19 @@ RSpec.describe(MB::Sound::Notes) do
       expect(n[9600 + 2400]).to eq(72)
     end
 
-    it 'glides only legato notes with legato: true' do
-      expect(glide_numbers(*gap, legato: true)[9600]).to eq(72)
-      n = glide_numbers(*overlap, legato: true)
+    it 'jumps retrigger: of the way to a struck note, then glides' do
+      n = glide_numbers(*gap, retrigger: 0.5)
+      expect(n[9600]).to be_within(1e-3).of(66)
+      expect(n[9600 + 1199]).to be_within(1e-3).of(69)
+      expect(n[9600 + 2400]).to eq(72)
+      expect { glide_numbers(*gap, retrigger: 2) }.to raise_error(ArgumentError, /Glide retrigger.*0.*1/)
+      expect { glide_numbers(*gap, retrigger: :zero) }.to raise_error(ArgumentError, /Glide retrigger/)
+    end
+
+    it 'glides legato notes, or takes them as struck ones with legato: false' do
+      expect(glide_numbers(*overlap, legato: false)[9600]).to eq(72)
+      expect(glide_numbers(*overlap, legato: false, retrigger: 0)[9600 + 1199]).to be_within(1e-3).of(66)
+      n = glide_numbers(*overlap)
       expect(n[9600 + 1199]).to be_within(1e-3).of(66)
       # releasing the newest note glides back to the held one
       expect(n[14400 + 1199]).to be_within(1e-3).of(66)
@@ -673,82 +691,83 @@ RSpec.describe(MB::Sound::Notes) do
     end
 
     it 'treats legato-marked note-ons as legato (allocator mono lanes)' do
-      n = glide_numbers(ev.note_on(60), ev.note_off(60, time: 2/10r), ev.note_on(72, time: 2/10r, legato: true), legato: true)
+      n = glide_numbers(ev.note_on(60), ev.note_off(60, time: 2/10r), ev.note_on(72, time: 2/10r, legato: true))
       expect(n[9600 + 1199]).to be_within(1e-3).of(66)
     end
 
-    # (the maintainer, 2026-12-24: "an option per patch, or maybe even per
-    # oscillator.  Default to overlap")
-    it 'glides into a note on the sample the last ended with legato: :touching, in either event order, and not with true or :overlap' do
+    # (the maintainer, 2026-12-26: "legato 1.0 (touching) and above, and
+    # overlapping midi notes, would be considered legato")
+    it 'glides into a note on the sample the last ended, in either event order, and not after a gap of two' do
       touch = [ev.note_on(60), ev.note_off(60, time: 2/10r), ev.note_on(72, time: 2/10r)]
       gap = [ev.note_on(60), ev.note_off(60, time: 2/10r - 2/48000r), ev.note_on(72, time: 2/10r)]
       [touch, [touch[0], touch[2], touch[1]], [touch[0], touch[1].with(time: 0.1 + 0.1 + 1e-12), touch[2]]].each do |events|
-        n = glide_numbers(*events, legato: :touching)
+        n = glide_numbers(*events)
         expect(n[9600]).to be_within(0.01).of(60)
         expect(n[9600 + 1199]).to be_within(1e-3).of(66)
         expect(n[9600 + 2400]).to eq(72)
       end
-      [true, :overlap].each { |l| expect(glide_numbers(*touch, legato: l)[9600]).to eq(72) }
-      expect(glide_numbers(*gap, legato: :touching)[9600]).to eq(72)
-      expect(glide_numbers(*overlap, legato: :touching)).to eq(glide_numbers(*overlap, legato: true))
-      expect { glide_numbers(*touch, legato: :touch) }.to raise_error(ArgumentError, /:touching/)
+      expect(glide_numbers(*gap)[9600]).to eq(72)
+      expect(glide_numbers(*overlap)).to eq(glide_numbers(*overlap, legato: true))
+      expect { glide_numbers(*touch, legato: :touching) }.to raise_error(ArgumentError, /Glide legato.*true.*false/)
     end
 
     # How many pitches each glide of a synth of +voices+ passes through
-    def glided(notes, voices, legato)
+    def glided(notes, voices, **how)
       MB::Sound.rewind
       # (:voice: by default a polyphonic synth sends its lanes :glide events)
-      g = MB::Sound.synth(notes, voices: voices, spares: 0, glide_mode: :voice) { |v| v.hz.glide(0.05, legato: legato).sine * v.env(0.001, 0.01, 0.5, 0.01) }
+      g = MB::Sound.synth(notes, voices: voices, spares: 0, glide_mode: :voice) { |v| v.hz.glide(0.05, **how).sine * v.env(0.001, 0.01, 0.5, 0.01) }
       seen = g.graph.grep(MB::Sound::Notes::Glide).uniq.map { |n| [n, []] }
       60.times { g.sample(480); seen.each { |n, l| l << n.value } }
       seen.map { |_, l| l.uniq.length }
     end
 
-    it 'glides between every note, touching notes, or overlapping ones, from a clip and from a MIDI file alike' do
+    it 'glides between joined notes, or every note, or none, from a clip and from a MIDI file alike' do
       line = MB::Sound.seq(MB::Sound::C3, MB::Sound::C4, MB::Sound::C3, MB::Sound::C4).n16
       Dir.mktmpdir do |dir|
-        { 0.9 => [true, false, false], 1 => [true, true, false], 1.2 => [true, true, true] }.each do |length, glides|
+        { 0.9 => [true, false, false], 1 => [true, true, false], 1.2 => [true, true, false] }.each do |length, glides|
           clip = line.legato(length)
           path = File.join(dir, "#{length}.mid")
           MB::Sound.save_midi(path, clip)
           [-> { clip }, -> { MB::Sound.midi_file(path) }].each do |notes|
-            got = [false, :touching, true].map { |l| glided(notes.call, 1, l).all? { |n| n > 6 } }
+            got = [{ retrigger: 0 }, {}, { legato: false }].map { |how| glided(notes.call, 1, **how).all? { |n| n > 6 } }
             expect(got).to eq(glides), "legato(#{length}): #{got}"
           end
         end
       end
     end
 
-    it 'never glides between the touching chords of a polyphonic synth' do
-      chords = MB::Sound.seq([MB::Sound::C3, MB::Sound::E3, MB::Sound::G3], [MB::Sound::F3, MB::Sound::A3, MB::Sound::C4]).n16.loop
-      expect(glided(chords, 3, :touching)).to all(be <= 3)
+    # (every voice slides from its own last note; with a retrigger: 1 none does)
+    it 'takes the joined chords of a polyphonic synth as struck' do
+      chords = MB::Sound.seq([MB::Sound::C3, MB::Sound::E3, MB::Sound::G3], [MB::Sound::F3, MB::Sound::A3, MB::Sound::C4]).n16.legato(1).loop
+      expect(glided(chords, 3, retrigger: 1)).to all(be <= 3)
+      expect(glided(chords, 3)).to all(be > 6)
     end
 
     it 'has a choice for each oscillator' do
       v = MB::Sound::Notes.new(MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.note_on(60), ev.note_off(60, time: 2/10r), ev.note_on(72, time: 2/10r))))
-      a, b = v.hz.glide(0.05, legato: :touching), v.hz.glide(0.05, legato: true)
+      a, b = v.hz.glide(0.05), v.hz.glide(0.05, legato: false)
       g = a.sine + b.sine
-      slides, jumps = [:touching, true].map { |l| g.graph.grep(MB::Sound::Notes::Glide).find { |n| n.legato == l } }
+      slides, jumps = [nil, false].map { |l| g.graph.grep(MB::Sound::Notes::Glide).find { |n| n.legato == l } }
       21.times { g.sample(480) }
       expect([slides.value, jumps.value]).to match([be_between(60.01, 71), 72])
     end
 
     it 'glides the next note from a :glide event or CC 84, never moving a sounding note' do
-      n = glide_numbers(ev.note_on(60), ev.note_off(60, time: 1/10r), ev.glide(48, time: 1/10r), ev.note_on(72, time: 2/10r), legato: true)
+      n = glide_numbers(ev.note_on(60), ev.note_off(60, time: 1/10r), ev.glide(48, time: 1/10r), ev.note_on(72, time: 2/10r))
       expect(n[4800...9600].to_a.uniq).to eq([60])
       expect(n[9600]).to be_within(1e-3).of(48)
       expect(n[9600 + 1199]).to be_within(1e-3).of(60)
 
-      n = glide_numbers(ev.note_on(60), ev.cc_raw(84, 36, time: 1/10r), ev.note_on(72, time: 2/10r), ev.cc_raw(84, 50, time: 3/10r), legato: true)
+      n = glide_numbers(ev.note_on(60), ev.cc_raw(84, 36, time: 1/10r), ev.note_on(72, time: 2/10r), ev.cc_raw(84, 50, time: 3/10r))
       expect(n[4800...9600].to_a.uniq).to eq([60])
       expect(n[9600 + 1199]).to be_within(1e-3).of(54)
       expect(n[14400..].to_a.uniq.last).to eq(72) # the pending 84 waits for a note
     end
 
     it 'uses CC 5 and CC 65 with :gm' do
-      off = glide_numbers(*gap, time: :gm)
+      off = glide_numbers(*gap, time: :gm, retrigger: 0)
       expect(off[9600]).to eq(72)
-      on = glide_numbers(ev.cc_raw(65, 127), ev.cc_raw(5, 64), *gap, time: :gm)
+      on = glide_numbers(ev.cc_raw(65, 127), ev.cc_raw(5, 64), *gap, time: :gm, retrigger: 0)
       len = (MB::Sound::Notes::GM_CONTROLS[:portamento_time].value(64) * 48000).round
       expect(on[9600 + len / 2 - 1]).to be_within(0.05).of(66)
       expect(on[9600 + len]).to eq(72)
@@ -763,8 +782,8 @@ RSpec.describe(MB::Sound::Notes) do
       expect(n[0...4800].to_a.uniq).to eq([69])
       expect(n[4800 + 1199]).to be_within(1e-3).of(64.5)
       expect(n[4800 + 2400]).to eq(60)
-      # later notes glide as usual
-      expect(n[14400 + 1199]).to be_within(1e-3).of(66)
+      # a later one jumps after a gap, as usual
+      expect(n[14400]).to eq(72)
 
       # Pitches, note numbers, and time 0 (holds, then jumps)
       g = MB::Sound::Notes::Glide.new(notes_for(*events).stream, time: 0, from: 48, notes: v)
@@ -778,7 +797,7 @@ RSpec.describe(MB::Sound::Notes) do
     end
 
     it 'reads a time node on the note-on sample' do
-      n = glide_numbers(*gap, time: 0.1.constant)
+      n = glide_numbers(*gap, time: 0.1.constant, retrigger: 0)
       expect(n[9600 + 2399]).to be_within(1e-3).of(66)
     end
 
@@ -794,10 +813,10 @@ RSpec.describe(MB::Sound::Notes) do
 
     it 'glides the frequency of a pitch' do
       v = notes_for(*gap)
-      f = v.hz.glide(50.ms).freq
+      f = v.hz.glide(50.ms, retrigger: 0).freq
       out = SpecBuffers.join(60.times.map { f.sample(480).dup })
       expect(out[9600 + 1199]).to be_within(0.05).of(MB::Sound.tuning.frequency_of(66))
-      expect(v.hz.glide(:gm, legato: true).settings[:glide]).to eq([:gm, true])
+      expect(v.hz.glide(:gm, legato: true).settings[:glide]).to eq([:gm, [true, nil]])
     end
   end
 

@@ -631,7 +631,7 @@ RSpec.describe(MB::Sound::Sampler::SF2, :aggregate_failures) do
       dir = File.dirname(tmp_path('x'))
       FileUtils.cp(sine_font({ sample_modes: 1 }), File.join(dir, 'sine.sf2'))
       doc = <<~DOC
-        graph 53, name: "s"
+        graph 54, name: "s"
         inputs :midi
         synth(midi, voices: 1) { |v| sf2("sine.sf2", preset: 0, dc: :keep, transpose: -12).play(v) }
       DOC
@@ -701,7 +701,7 @@ RSpec.describe(MB::Sound::Sampler::SF2, :aggregate_failures) do
       FileUtils.mkdir_p(File.join(dir, 'fonts'))
       FileUtils.cp(sine_font({ sample_modes: 1 }), File.join(dir, 'fonts', 'sine.sf2'))
       doc = <<~DOC
-        graph 53, name: "s"
+        graph 54, name: "s"
         inputs :midi
         synth(midi, voices: 1) { |v| sf2("fonts/sine.sf2", preset: 0).play(v) }
       DOC

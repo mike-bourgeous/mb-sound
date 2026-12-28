@@ -1118,8 +1118,8 @@ module MB
           # (console lines count MIDI channels from 1; takes saved before
           # midi-one-based-1 don't say so, and replay counting from 0)
           midi_one_based: true,
-          touching_strikes: !s.old_strikes, # (takes saved before 2026-12-25 don't say so)
           exact_points: !s.old_points, # (Session#old_points; takes saved before 2026-12-26 don't say so)
+          typed_blocks: !s.old_blocks, # (Session#old_blocks; takes saved before 2026-12-27 don't say so)
           rng: [Marshal.dump(MB::Sound::Internal.root_rng)].pack('m0'),
           root_seed: MB::Sound::Internal.root_seed,
           time: Time.now.strftime('%Y-%m-%d %H:%M:%S'),

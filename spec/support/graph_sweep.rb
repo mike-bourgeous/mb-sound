@@ -357,10 +357,11 @@ module GraphSweep
       }],
       # Values with times, from the start and on the timeline (Sequence::TweenKeys)
       ['tween in seconds, on a clock, and drawn', ->(c) {
-        c.sig * c.s.tween([0.0, 1.0, 0.25], 0.01.seconds, curve: :linear) + c.sig * c.s.tween([0.0, 0.5], 1.n64, loop: true).clocked(5/4r) + c.sig * c.s.tween(MB::Sound::Curve[0 => 0.1, 0.02 => 0.5])
+        c.sig * c.s.tween([0.0, 1.0, 0.25], 0.01.seconds, curve: :linear) + c.sig * c.s.tween([0.0, 0.5], 1.n64, loop: 2.n64).clocked(5/4r) + c.sig * c.s.tween(MB::Sound::Curve[0 => 0.1, 0.02 => 0.5])
       }],
       ['tween with times and bar numbers', ->(c) {
-        c.sig * c.s.tween(0 => 0.0, 1.n64 => 1.0, 3.n64 => 0.25) + c.sig * c.s.tween(c.s.bar(1.02) => 0.0, c.s.bar(1.05) => 0.5)
+        c.sig * c.s.tween(0 => 0.0, 1.n64 => 1.0, 3.n64 => 0.25) + c.sig * c.s.tween(c.s.bar(1.02) => 0.0, c.s.bar(1.05) => 0.5) +
+          c.sig * c.s.tween(0 => 0.1, 1.n64.before => 0.8, 1.n64 => [0.3, :fast], 2.n64 => 0.5, loop: 3.n64)
       }],
       # A curve per step (Glide curve lists, Chase#index; tween-curves-1)
       ['tween with a curve per step', ->(c) {
@@ -962,7 +963,7 @@ module GraphSweep
       ['notes nodes', ->(c) {
         n = c.notes
         n.gate + n.trigger + n.number / 100.constant + n.velocity + n.lift + n.choke + n.freq / 1000.constant +
-          n.bend + n.pressure + n.aftertouch + n.poly_pressure + n.mod + n.key_trigger + n.accent + n.cc(74) + n.nrpn(129, range: 0..2) + n.cc([1, 33]) + n.learn + n.trigger(legato: true) + n.reverse_mark
+          n.bend + n.pressure + n.aftertouch + n.poly_pressure + n.mod + n.key_trigger + n.accent + n.accent(struck: true) + n.cc(74) + n.nrpn(129, range: 0..2) + n.cc([1, 33]) + n.learn + n.trigger(legato: true) + n.reverse_mark
       }],
       ['notes envelopes and voice helpers', ->(c) {
         n = c.notes
@@ -974,16 +975,18 @@ module GraphSweep
       ['glide time nodes', ->(c) {
         c.notes.hz.glide(c.mod(0.0005, 0.004, 3)).square.at(0.3) + c.notes.hz.glide(0.0031.constant).saw.at(0.3)
       }],
+      ['notes lfo at a moving rate', ->(c) { c.notes.lfo(c.mod(3, 6)) }],
       ['notes lfo and fade-in', ->(c) { c.notes.lfo(5, delay: 0.002) + c.notes.lfo(3, shape: :noise) + c.notes.hz.vibrato(5).sine }],
       ['synth', ->(c) { c.clip.synth(voices: 2) { |v, _i| v.hz.saw.filter(:lowpass, cutoff: v.cutoff(1000)) * v.amp_env(0.001, 0.002, 0.5, 0.002) } }],
       ['synth stereo voices', ->(c) { c.clip.synth(voices: 2) { |v, _i| (v.hz.saw * v.env).pan(0.3) } }],
-      # a mono synth playing notes written end to end legato (library-tune-1)
-      ['mono synth, touching legato', ->(c) { c.clip.synth(voices: 1, legato: :touching) { |v, _i| v.hz.glide(0.01, legato: true).saw * v.env(0.001, 0.002, 0.5, 0.002).legato } }],
-      # touching notes that strike and overlapping ones that don't, and an
-      # envelope that holds through both (acid-strike-1)
+      # one voice's notes joined (legato-1), and with its own words for them
+      ['mono synth, joined notes', ->(c) { c.clip.legato(1).synth(voices: 1) { |v, _i| v.hz.glide(0.01).saw * v.env(0.001, 0.002, 0.5, 0.002) } }],
+      ['mono synth, struck from zero', ->(c) { c.clip.synth(voices: 1, legato: false, retrigger: 1) { |v, _i| v.hz.glide(0.01, retrigger: 0.5).saw.retrigger * v.env(0.001, 0.002, 0.5, 0.002) + v.lfo(30, legato: true, retrigger: false) } }],
+      # touching, overlapping, and struck notes, for envelopes that go on and
+      # that strike, and one that dies away
       ['mono synth, touching strikes', ->(c) {
         clip = c.s.events([0r, 1r/128, 40, 0.8], [1r/128, 1r/64, 43, 0.6], [1r/64, 1r/64, 45, 0.9], [1r/32, 1r/128, 45, 1.0], length: 3r/64, loop: true)
-        clip.synth(voices: 1) { |v, _i| v.hz.glide(0.002, legato: true).saw * v.env(0.001, 0.004, 0, 0.002).legato + v.hz.sine * v.env(0.001, 0.004, 0.5, 0.002).legato(:touching) }
+        clip.synth(voices: 1) { |v, _i| v.hz.glide(0.002).saw * v.env(0.001, 0.004, 0, 0.002) + v.hz.sine.retrigger.legato(false) * v.env(0.02, 0.004, 0.5, 0.002).legato(false).retrigger }
       }],
       # The melodic 808 (melodic-808-1): legato strikes, two rings struck in
       # turn and choked, a gliding slide, the drive stage
@@ -1027,8 +1030,8 @@ module GraphSweep
       # a tween as a machine voice's knob and inside a named hit's block
       ['drums kit builder with console commands', ->(c) {
         c.s.kit(c.s.grid(32, kick: 'x.x.', snare: '.x.x')) {
-          tr909 :snare, snare: { tone: tween([0.2, 0.9], 1.n32, loop: true) }
-          voice(:kick) { |h| h.body(tween([60.0, 45.0], 1.n32, loop: true), decay: 0.1) + h.click }
+          tr909 :snare, snare: { tone: tween([0.2, 0.9], 1.n32, loop: 2.n32) }
+          voice(:kick) { |h| h.body(tween([60.0, 45.0], 1.n32, loop: 2.n32), decay: 0.1) + h.click }
         }
       }],
       # Live kit knobs (kit-live-1): voice settings given as knobs that move
@@ -1261,6 +1264,7 @@ module GraphSweep
     'MB::Sound::Notes::NoteEnvelope::GmTime' => 'reads a note stream',
     'MB::Sound::Notes::EnvelopeInputs::Port' => 'reads a note stream',
     'MB::Sound::Notes::Aftertouch' => 'reads a note stream',
+    'MB::Sound::Notes::StruckAccent' => "holds the notes' accent",
     'MB::Sound::Notes::Cutoff' => 'reads a note stream',
     'MB::Sound::Notes::Resonance' => 'reads a note stream',
     'MB::Sound::Notes::Quality' => 'reads a note stream',

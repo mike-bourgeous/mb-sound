@@ -121,7 +121,7 @@ RSpec.describe(MB::Sound::ScheduleMethods) do
       end
 
       it 'starts a non-looping clip on the bar line sample' do
-        expect(launch(MB::Sound.seq(MB::Sound::A2).n4.gate)).to eq([[0, 0], [bar2, 1], [bar2 + 25714, 0]])
+        expect(launch(MB::Sound.seq(MB::Sound::A2).n4.legato(1).gate)).to eq([[0, 0], [bar2, 1], [bar2 + 25714, 0]])
       end
 
       it 'starts a constant on the bar line sample' do
@@ -256,7 +256,7 @@ RSpec.describe(MB::Sound::ScheduleMethods) do
         b = MB::Sound.every(2) { }
         expect(MB::Sound.scheduled).to eq([b, a])
         expect(MB::Sound.scheduled.map(&:to_s)).to eq(['every 2 runs next 1:1', 'at_bar 5 runs 5:1'])
-        expect(a.inspect).to eq("#<Schedule #{a.id}: at_bar 5 runs 5:1>")
+        expect(a.inspect).to eq("#<Schedule #{a.id}: at_bar 5 runs 5:1 (cancel #{a.id} takes it back)>")
         expect(MB::Sound.cancel(a)).to eq([a])
         expect(a.to_s).to eq('at_bar 5 cancelled')
         expect(MB::Sound.cancel(b.id)).to eq([b])

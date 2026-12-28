@@ -173,7 +173,7 @@ RSpec.describe MB::Sound::Stage::Board do
   it 'reads only effects from a set\'s fx line' do
     b = played
     ['fx :title, ->(pic) { pic.fuzz(0.1).instance_eval }', 'fx :title, ->(pic) { exit }', 'fx :title, :hall', 'fx :none, ->(pic) { pic.fuzz(0.1) }'].each do |line|
-      text = "graph 53, kind: :set\n\nbig :title, \"x\"\n#{line}\n"
+      text = "graph 54, kind: :set\n\nbig :title, \"x\"\n#{line}\n"
       expect { MB::Sound::GraphIO.load(text, session: b) }.to raise_error(MB::Sound::GraphIO::LoadError)
     end
   ensure

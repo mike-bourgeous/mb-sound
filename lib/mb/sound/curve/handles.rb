@@ -49,6 +49,13 @@ module MB
           @ranges = @heights.map { |y| height_span(y) }.freeze
         end
 
+        # A copy turns by itself, and nobody watches it.
+        def initialize_copy(other)
+          super
+          @now = other.now
+          @watching = nil
+        end
+
         # How many points it has.
         def count = @xs.length
 

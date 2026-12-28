@@ -90,7 +90,7 @@ RSpec.describe('set documents', :aggregate_failures) do
   # (a set with such a knob saved, and then didn't load)
   it 'loads a knob whose range is two notes' do
     s = session
-    doc = MB::Sound::GraphIO.load("graph 53, kind: :set\nknob :cut, (C2..C4).at(200.hz)\n", session: s)
+    doc = MB::Sound::GraphIO.load("graph 54, kind: :set\nknob :cut, (C2..C4).at(200.hz)\n", session: s)
     expect(doc).not_to be_nil
     expect(s.knob_named(:cut).spec.range.begin).to be_within(1e-9).of(MB::Sound::C2.frequency)
   end
@@ -198,7 +198,7 @@ RSpec.describe('set documents', :aggregate_failures) do
   # (a set with such a knob saved, and then didn't load)
   it 'loads a knob whose range is two notes' do
     s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
-    doc = MB::Sound::GraphIO.load("graph 53, kind: :set\nknob :cut, (C2..C4).at(200.hz)\n", session: s)
+    doc = MB::Sound::GraphIO.load("graph 54, kind: :set\nknob :cut, (C2..C4).at(200.hz)\n", session: s)
     expect(doc).not_to be_nil
     expect(s.knob_named(:cut).spec.range.begin).to be_within(1e-9).of(MB::Sound::C2.frequency)
   ensure
@@ -940,18 +940,18 @@ RSpec.describe('set documents', :aggregate_failures) do
   end
 
   it 'loads only set commands and assignments' do
-    expect { io.load(%(graph 53, kind: :set\n220.hz.saw), session: session) }.to raise_error(io::LoadError, /:2: a set document holds set commands/)
-    expect { io.load(%(graph 53, kind: :set\nscene(:a) { |t| 1 }), session: session) }.to raise_error(io::LoadError, /:2: a scene block holds assignments and the commands meter, tempo, turn/)
-    expect { io.load(%(graph 53, kind: :set\nscene(:a) { play 220.hz }), session: session) }.to raise_error(io::LoadError, /a scene block holds/)
-    expect { io.load(%(graph 53, kind: :set\nscene(:a) { bg(:x, 1.constant) { 2 } }), session: session) }.to raise_error(io::LoadError, /without blocks/)
-    expect { io.load(%(graph 53, kind: :set\nmutes(:a, :b) { 2 }), session: session) }.to raise_error(io::LoadError, /mutes takes no block/)
-    expect { io.load(%(graph 53, kind: :set\nmeter 7.5, 8), session: session) }.to raise_error(io::LoadError, /meter takes beats and a note unit/)
-    expect { io.load(%(graph 53, kind: :set\nflow do\n  verse\nend), session: session) }.to raise_error(io::LoadError, /:3: verse: undefined section 'verse'/)
-    expect { io.load(%(graph 53, kind: :set\nflow do\n  instance_exec 2\nend), session: session) }.to raise_error(io::LoadError, /never allowed/)
-    expect { io.load(%(graph 53, kind: :set\nflow do\n  __form__ 2\nend), session: session) }.to raise_error(io::LoadError, /can't be a section name/)
-    expect { io.load(%(graph 53, kind: :set\nflow do\n  goto ->(f) { :x }\nend), session: session) }.to raise_error(io::LoadError, /goto Procs are code/)
+    expect { io.load(%(graph 54, kind: :set\n220.hz.saw), session: session) }.to raise_error(io::LoadError, /:2: a set document holds set commands/)
+    expect { io.load(%(graph 54, kind: :set\nscene(:a) { |t| 1 }), session: session) }.to raise_error(io::LoadError, /:2: a scene block holds assignments and the commands meter, tempo, turn/)
+    expect { io.load(%(graph 54, kind: :set\nscene(:a) { play 220.hz }), session: session) }.to raise_error(io::LoadError, /a scene block holds/)
+    expect { io.load(%(graph 54, kind: :set\nscene(:a) { bg(:x, 1.constant) { 2 } }), session: session) }.to raise_error(io::LoadError, /without blocks/)
+    expect { io.load(%(graph 54, kind: :set\nmutes(:a, :b) { 2 }), session: session) }.to raise_error(io::LoadError, /mutes takes no block/)
+    expect { io.load(%(graph 54, kind: :set\nmeter 7.5, 8), session: session) }.to raise_error(io::LoadError, /meter takes beats and a note unit/)
+    expect { io.load(%(graph 54, kind: :set\nflow do\n  verse\nend), session: session) }.to raise_error(io::LoadError, /:3: verse: undefined section 'verse'/)
+    expect { io.load(%(graph 54, kind: :set\nflow do\n  instance_exec 2\nend), session: session) }.to raise_error(io::LoadError, /never allowed/)
+    expect { io.load(%(graph 54, kind: :set\nflow do\n  __form__ 2\nend), session: session) }.to raise_error(io::LoadError, /can't be a section name/)
+    expect { io.load(%(graph 54, kind: :set\nflow do\n  goto ->(f) { :x }\nend), session: session) }.to raise_error(io::LoadError, /goto Procs are code/)
     s = session
-    doc = io.load(%(graph 53, kind: :set\nmeter 7, 8\nquant 2\nmutes :g, :a), session: s)
+    doc = io.load(%(graph 54, kind: :set\nmeter 7, 8\nquant 2\nmutes :g, :a), session: s)
     expect(s.transport.bar_length).to eq(7/8r)
     expect(s.arrangement.quant).to eq(2)
     expect(s.mute_groups).to eq({ g: [:a] })

@@ -225,6 +225,27 @@ and `track :bass, L.inst.my_bass` plays it anywhere.  Effects print as the
 settings (`ruby L.kit.tr909`).  A comment says what can't be written out:
 a recording, or a voice that is one word.
 
+A preset that plays on a track already can turn into your own code where it
+is.  `expand: true` prints the track with its instrument written out: your
+clip, effects, and level on its line, the values you turned in its code:
+
+<!-- check: bars=2 -->
+```ruby
+track :pad, seq([A3, C4, E4], [F3, A3, C4]).n1.loop, L.inst.bamboo_flute, level: -12.db
+bg :pad
+turn :"pad/breath", 0.8
+ruby :pad, expand: true
+```
+
+Paste what it prints while the track plays: a held note goes on, and the
+knobs and cables stay.  Change a number in the middle, paste it again, and
+`undo` steps back, to the preset in the end.
+
+<!-- check: quiet -->
+```ruby
+stop :pad, fade: 0
+```
+
 `help :library` and `help :presets` have the details: shelves, library
 files, and saving whole sets.
 

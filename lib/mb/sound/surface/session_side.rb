@@ -94,7 +94,7 @@ module MB
 
         # True while track +name+ is in the set or playing (one the
         # inspector can show).
-        def track?(name) = UI::Inspect.track_names(session).include?(name&.to_sym)
+        def track?(name) = !name.nil? && UI::Inspect.track_names(session).include?(Session::Name[name].symbol)
 
         # { section => [Binding, ...] } of track +track+'s params the
         # inspector shows (UI::Inspect::SECTIONS): those on its pages, in
@@ -575,6 +575,11 @@ module MB
         def pan_knob(track) = session.pan_fader!(track)&.name
         def key_knob(track) = session.key_fader!(track)&.name
 
+        # Its legato knob, made where its clip's notes are (a page of the
+        # user's own mapping, `encoders :legato`: once there it goes for every
+        # clip of the track, so no page made by default asks for it).
+        def legato_knob(track) = session.legato_fader!(track)&.name
+
         # Its send knob to the +i+th bus (0-based, the buses' order), or
         # nil (no such bus, or the track does not feed it: `feed` first).
         def send_knob(track, i)
@@ -584,7 +589,7 @@ module MB
         end
 
         # Leaves of a track's strip knobs (not its sound's).
-        STRIP_LEAVES = %i[level pan auto key live cue].freeze
+        STRIP_LEAVES = %i[level pan auto key live cue legato].freeze
 
         # The +i+th knob of the track's own sound (0-based; its knobs in the
         # order the patch made them): its "macros" until a patch names its
@@ -594,7 +599,7 @@ module MB
         # Not the sound's inner numbers (cells of its nodes: every track's
         # since live knobs M3b), so macro N stays the panel's Nth knob.
         def macro_knob(track, i)
-          t = track.to_sym
+          t = Session::Name[track].symbol
           n = -1
           session.heard_view { session.knobs }.each do |k, knob|
             nm = Session::Name[k]

@@ -1,6 +1,6 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 53,
+graph 54,
   name: "notch_reese",
   kind: :synth,
   saved: "2026-12-02T07:18:54Z",
@@ -15,6 +15,6 @@ param :cutoff, (100.0..8000.0).at(800.0), description: "lp4 cutoff in Hz (after 
 param :drive, (0.5..20.0).at(5.0), description: "Gain into the softclipper"
 
 (synth(midi, voices: 1) { |v|
-  f = v.hz.glide(60.ms)
+  f = v.hz.glide(60.ms, retrigger: 0)
   (f.transpose(-0.09).saw + f.transpose(0.09).saw + f.transpose(12.04).saw * 0.3) * v.amp_env(0.06, 0.2, 0.9, 0.2)
 } * drive).softclip(0.25, 0.8).lp4(cutoff, resonance: 0.18).filter(:highpass, cutoff: 120).filter(:highpass, cutoff: 120).filter(:notch, cutoff: 3.bars.hz.lfo.at(500..1400), quality: 1.6).at(0.8.db)

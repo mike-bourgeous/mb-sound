@@ -631,8 +631,10 @@ module MB
           nodes.each { |n| source.register(n) } if source && one_shot?
           out = nodes.length == 1 ? nodes[0] : MB::Sound.channels(*nodes)
           if source && @envelope
+            # (every note starts a recording, perhaps another one, so its
+            # envelopes and LFOs start over too, unless it says otherwise)
             opts = mask ? { mask: mask } : {}
-            env = @envelope.is_a?(Hash) ? source.env(**per_note(@envelope, source, local), **opts) : source.env(*@envelope, **opts)
+            env = @envelope.is_a?(Hash) ? source.env(legato: false, **per_note(@envelope, source, local), **opts) : source.env(*@envelope, legato: false, **opts)
             out = out * env
             if before
               made = source.envelopes.reject { |e| e.equal?(env) || nodes.any? { |n| n.equal?(e) } || before.any? { |b| b.equal?(e) } }
@@ -982,9 +984,11 @@ module MB
             shared[[:source, spec, own ? object_id : nil]] ||= begin
               s = per_note(spec, source, own ? local : shared)
               if s[:env]
-                source.env(**{ sensitivity: nil, gm: false }.merge(s[:env]), **(mask ? { mask: mask } : {}))
+                source.env(**{ sensitivity: nil, gm: false, legato: false }.merge(s[:env]), **(mask ? { mask: mask } : {}))
               else
-                source.lfo(s[:lfo], depth: s[:depth] || 1.0, delay: s[:delay] || 0, wheel: s[:wheel], pressure: s[:pressure])
+                # (each layer strikes at every note it plays, and may have slept
+                # through the last: its LFO starts over too)
+                source.lfo(s[:lfo], depth: s[:depth] || 1.0, delay: s[:delay] || 0, wheel: s[:wheel], pressure: s[:pressure], legato: false)
               end
             end
           }

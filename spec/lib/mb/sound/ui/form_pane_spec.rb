@@ -35,6 +35,21 @@ RSpec.describe('UI form pane keys', :aggregate_failures) do
     expect(paint(snap, st, h: 3)[1..]).to eq(['→ break 4 bars  at 21:1', '  outro 4 bars'])
   end
 
+  # The maintainer, 2026-12-27, on a module whose patterns start on beat 4:
+  # "The form progress bar jumps back and forth like it's rounding wrong".
+  it 'fills steadily through a section that starts inside a bar' do
+    base = snap_with
+    form = base.slow.form.with(from: 39 + 3/4r, to: 43 + 3/4r)
+    levels = (0..32).map { |i|
+      pos = form.from + i / 8r
+      seen = nil
+      allow_any_instance_of(ui::Canvas).to receive(:meter).and_wrap_original { |m, v, **o| seen = v; m.call(v, **o) }
+      paint(base.with(slow: base.slow.with(form: form), pos: pos, bar: pos.floor + 1, beat: (pos % 1) * 4 + 1, bar_length: 1r), {})
+      seen
+    }
+    expect(levels).to eq((0..32).map { |i| i / 32.0 })
+  end
+
   it 'picks a section and runs goto, loop!, practice, onward, skip, finish; Space is the transport' do
     run = ui::PaneKeys::Run
     st = { mode: true }

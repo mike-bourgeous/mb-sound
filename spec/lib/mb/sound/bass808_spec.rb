@@ -57,7 +57,7 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
     end
     expect(s.find('808').first(4).map(&:name)).to match_array(names)
     expect { s.bass808(s::E1, :trap808) }.to raise_error(ArgumentError, /Unknown melodic 808 preset :trap808.*Did you mean\?.*:trap_808/m)
-    expect { s.bass808(s::E1, retrigger: :sometimes) }.to raise_error(ArgumentError, /retrigger :sometimes.*:legato, :always/)
+    expect { s.bass808(s::E1, legato: :sometimes) }.to raise_error(ArgumentError, /legato.*true.*false.*:sometimes/i)
     expect { s.bass808(s::E1, shaper: :tape) }.to raise_error(ArgumentError, /shaper :tape.*:soft, :triode, :fold, :fuzz/)
   end
 
@@ -108,15 +108,45 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
     expect(released).to be_within(20).of(-200) # (60 dB in 0.3 s)
   end
 
-  it 'glides into slides without a new strike, or strikes them with retrigger: :always' do
+  it 'glides into slides without a new strike, or strikes them with legato: false' do
     clip = s.seq((~s::E1).n4, s::A1.n2) # (E1 slides into A1 at 0.5 s)
-    legato = samples(s.bass808(clip, **plain, glide: 0.1), 60)
-    always = samples(s.bass808(clip, **plain, glide: 0.1, retrigger: :always), 60)
+    legato = samples(s.bass808(clip, **plain, glide: 0.1, legato: true), 60)
+    always = samples(s.bass808(clip, **plain, glide: 0.1, legato: false), 60)
     before = level(legato, 0.47, 0.49)
     expect(level(legato, 0.51, 0.53)).to be_within(1).of(before) # (rings on)
     expect(level(always, 0.51, 0.53)).to be > before + 3 # (struck again)
     [legato, always].each { |x| expect(frequency(x, s::A1.frequency, 0.7, 0.95)).to be_within(0.05).of(s::A1.frequency) }
     expect(frequency(legato, 47, 0.53, 0.58)).to be_between(s::E1.frequency + 1, s::A1.frequency - 1) # (on the way)
+  end
+
+  # (the maintainer, 2026-12-27, of the trap 808: "slides and strikes" is good)
+  it 'strikes the joined notes of :trap_808 and :dirty_808, and rings on through those of the others' do
+    said = described_class.presets.to_h { |n| [n, described_class.settings(n)[:legato]] }
+    expect(said).to include(trap_808: false, dirty_808: false, jungle_808: true, clean_808: true)
+    clip = s.seq(s::E1, s::E1, s::E1, s::E1).n8.legato(1)
+    struck = samples(s.bass808(clip, **plain, glide: 0.1, legato: false), 60)
+    long = samples(s.bass808(clip, **plain, glide: 0.1, legato: true), 60)
+    expect(level(struck, 0.76, 0.85)).to be_within(1.5).of(level(struck, 0.01, 0.1))
+    expect(level(long, 0.76, 0.85)).to be < level(long, 0.01, 0.1) - 6
+  end
+
+  # (`with` made a knob of each setting given, and a choice has no number: it
+  # raised on a track, `shaper:` too)
+  it 'takes a choice from the library on a track, and a set keeps it' do
+    session = -> { s::Session.new(output: s::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800, channels: 2, raise_errors: true) }
+    level = ->(x) { Numo::SFloat.hstack(Array.new(240) { x.process_buffer[0].dup })[-24_000..].abs.max }
+    a, b = session.call, session.call
+    line = ->(with) { "track :b, seq(E1, E1, E1, E1).n8.legato(1).loop, L.inst.jungle_808#{with}; bg :b" }
+    s::Session.with_context(session: a) { s.module_eval(line.('.with(legato: false, shaper: :fold)')) }
+    s::Session.with_context(session: b) { s.module_eval(line.('')) }
+    text = s::GraphIO.dump(a.arrangement, name: 'set')
+    expect(level.(a)).to be > 1.5 * level.(b)
+    expect(text).to include('jungle_808.with(legato: false, shaper: :fold)')
+    s::GraphIO.load(text, session: (c = session.call))
+    expect(s::GraphIO.dump(c.arrangement, name: 'set')).to include('jungle_808.with(legato: false, shaper: :fold)')
+  ensure
+    [a, b, c].compact.each(&:close)
+    s.rewind
   end
 
   # A strike while the last note rings plays on the other ring and chokes
@@ -180,7 +210,7 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
     expect(peak.(s::E3, -3) - peak.(s::E3, 0)).to be_within(0.1).of(-3)
     expect(peak.(s::E2, -3) - peak.(s::E2, 0)).to be_within(0.01).of(0)
     # (a slide keeps the level it was struck at: E1's +6 dB, not E3's -6)
-    slid = [-6, 0].map { |k| samples(s.bass808(s.seq((~s::E1).n4, s::E3.n2), **plain, keytrack: k, glide: 0.05), 60) }
+    slid = [-6, 0].map { |k| samples(s.bass808(s.seq((~s::E1).n4, s::E3.n2), **plain, keytrack: k, glide: 0.05, legato: true), 60) }
     expect(level(slid[0], 0.6, 0.62) - level(slid[1], 0.6, 0.62)).to be_within(0.5).of(6)
 
     x = samples(s.bass808(s::E2, **plain, punch: 20), 10)
@@ -311,7 +341,7 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
   it 'comes from library files' do
     Dir.mktmpdir do |dir|
       File.write(File.join(dir, 'basses.rb'), <<~RUBY)
-        library 11
+        library 12
         bass808 :long_808, decay: 8, glide: 0.2, tags: %i[long]
       RUBY
       old = ENV['MB_SOUND_PRESETS']

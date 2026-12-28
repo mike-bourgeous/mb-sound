@@ -86,12 +86,12 @@ module MB::Sound
         glide: [0.05, 0.0..0.4, 'Glide between touching notes in seconds'],
       },
       build: ->(midi, k) {
-        synth(midi, voices: 1, legato: :touching) { |v|
-          f = v.hz.glide(k[:glide], legato: true)
+        synth(midi, voices: 1) { |v|
+          f = v.hz.glide(k[:glide])
           # (free: a note during the last one's release would click with a new phase)
           fall = v.env(0.003, k[:sweep], 0, 0.08, gm: false).sensitivity(0.3..1)
           index = k[:warp] * (k[:hold] + (1 - k[:hold]) * fall) + club_hand(v) * 3
-          amp = v.env(0.004, 0.5, 0.8, 0.06, gm: false).sensitivity(0.6..1).legato
+          amp = v.env(0.004, 0.5, 0.8, 0.06, gm: false).sensitivity(0.6..1)
           warped = ->(bend) {
             low = f.sine.free.pm((f.transpose(12 + bend).sine.free * index).radians)
             high = f.transpose(12).sine.free.pm((f.transpose(24 - bend).sine.free * index * 0.5).radians)
@@ -238,11 +238,11 @@ module MB::Sound
       },
       build: ->(midi, k) {
         waves = wavetable_of(:sine, [1, 0.06, 0.3, 0, 0.12, 0, 0.05], [1, 0.12, 0.45, 0, 0.28, 0, 0.2, 0, 0.15, 0, 0.12, 0, 0.1], normalize: nil)
-        synth(midi, voices: 1, legato: :touching) { |v|
-          f = v.hz.glide(k[:glide], legato: true).vibrato(5.6, depth: club_hand(v) * 0.6)
-          drop = v.env(0.0, 0.05, 0, 0.01, gm: false).no_velocity.legato
-          shape = (k[:tone] * v.env(0.001, 1.5, 0.6, 0.1, gm: false).sensitivity(0.4..1.2).legato).aclip(0, 1)
-          amp = v.env(0.002, k[:decay], k[:hold], 0.06, gm: false).sensitivity(0.4..1).legato
+        synth(midi, voices: 1) { |v|
+          f = v.hz.glide(k[:glide]).vibrato(5.6, depth: club_hand(v) * 0.6)
+          drop = v.env(0.0, 0.05, 0, 0.01, gm: false).no_velocity
+          shape = (k[:tone] * v.env(0.001, 1.5, 0.6, 0.1, gm: false).sensitivity(0.4..1.2)).aclip(0, 1)
+          amp = v.env(0.002, k[:decay], k[:hold], 0.06, gm: false).sensitivity(0.4..1)
           f.transpose(drop * k[:blip]).wavetable(waves, scan: shape).free * amp * 0.8
         }.ping_pong(3.n16, feedback: k[:echo] * 0.7, wet: k[:echo] * 0.8, spread: 0.7, low_cut: 300, high_cut: 4500)
       },

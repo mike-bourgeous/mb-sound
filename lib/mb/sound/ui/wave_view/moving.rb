@@ -100,7 +100,8 @@ module MB
         # the side of zero it goes further on, rising at once and falling
         # FALL_DB a second.  The curve is the shaper's own (its kernel,
         # without antialiasing) over an input range wide enough for its bend
-        # and for the signal.  The title gives the input there, what the shaper
+        # and for the signal; both axes hold still while it is turned (HeldEnd).
+        # The title gives the input there, what the shaper
         # does to it in decibels, and the output.
         class ShaperDisplay < MovingDisplay
           POINTS = 257
@@ -110,17 +111,15 @@ module MB
           # Bends above this shape numbers, not levels: no decibels.
           LEVELS = 8
 
-          # Frames the input stays under 45 % of the range before the range
-          # halves.
-          RANGE_FRAMES = 60
-
           def initialize(rate)
             super
             @low = @high = 0.0
             @frames = nil
             @below = false # (the mark is on the negative side)
             @span = nil
-            @quiet = 0
+            @across = HeldEnd.new
+            @down = HeldEnd.new
+            @up = HeldEnd.new
             @curve = Numo::SFloat.zeros(POINTS)
             @one = Numo::SFloat.zeros(1)
             @plain = [0.0, 0.0, 0.0, 0] # (the kernel's state argument, unused without antialiasing)
@@ -184,34 +183,30 @@ module MB
           end
 
           # Redraws the curve when the shaper was turned, or when input +peak+
-          # needs a wider (at once) or a narrower range.
+          # needs a wider or a narrower range.
           def follow(n, peak)
-            unless n.mode == @mode && n.p1 == @p1 && n.p2 == @p2
+            turned = !(n.mode == @mode && n.p1 == @p1 && n.p2 == @p2)
+            if turned
               @mode = n.mode
               @p1 = n.p1
               @p2 = n.p2
               @least = bend(n)
               @least = 1.0 unless @least > 0
-              @span = @least
-              @drawn = nil
             end
-            @span *= 2 while peak > @span
-            @quiet = peak < @span * 0.45 && @span > @least ? @quiet + 1 : 0
-            if @quiet >= RANGE_FRAMES
-              @span /= 2
-              @quiet = 0
+            @span = @across.hold(peak > @least ? peak : @least, turned)
+            if turned || @drawn != @span
+              @drawn = @span
+              i = 0
+              while i < POINTS
+                @curve[i] = @span * (2.0 * i / (POINTS - 1) - 1)
+                i += 1
+              end
+              Kernels.shape(@curve.inplace!, @mode, @p1, @p2, false, @plain).not_inplace!
+              Kernels.min_max(@curve, @mm)
             end
-            return if @drawn == @span
-            @drawn = @span
-            i = 0
-            while i < POINTS
-              @curve[i] = @span * (2.0 * i / (POINTS - 1) - 1)
-              i += 1
-            end
-            Kernels.shape(@curve.inplace!, @mode, @p1, @p2, false, @plain).not_inplace!
-            Kernels.min_max(@curve, @mm)
-            @picture.lo = @mm[0]
-            @picture.hi = @mm[1] > @mm[0] ? @mm[1] : @mm[0] + 1.0
+            @picture.lo = -@down.hold(-@mm[0], turned)
+            hi = @up.hold(@mm[1], turned)
+            @picture.hi = hi > @picture.lo ? hi : @picture.lo + 1.0
           end
         end
 

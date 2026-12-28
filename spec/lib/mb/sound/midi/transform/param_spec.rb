@@ -195,12 +195,12 @@ RSpec.describe('MIDI transforms with moving parameters (MIDI::Param)', :midi_tra
     it 'legato by the fraction at each event, per cycle, keeping slides (omnibus15)' do
       bass = MB::Sound.seq(MB::Sound::C2, MB::Sound::F1, ~MB::Sound::A1, MB::Sound::G1).n1.loop
       c = bass.legato(4.bars.lfo.triangle.at(0.25..1))
-      lengths = c.events_for(0).map(&:length)
-      expect(lengths[2]).to eq(bass.events[2].length) # (the slide keeps its overlap)
+      lengths = c.events_for(0).map(&:sounds)
+      expect(lengths[2]).to eq(bass.events[2].sounds) # (the slide keeps its overlap)
       expect(lengths.values_at(0, 1, 3).uniq.length).to eq(3)
-      expect(c.events_for(1).map(&:length)).to eq(lengths)
+      expect(c.events_for(1).map(&:sounds)).to eq(lengths)
       expect(c.to_ruby).to eq('seq(C2, F1, ~A1, G1, key: :c).n1.loop.legato(4.bars.hz.lfo.triangle.at(0.25..1))')
-      expect(MB::Sound.seq(60).n4.legato(MB::Sound.seq(0.5).n1.loop).events_for(0).map(&:length)).to eq([1/8r])
+      expect(MB::Sound.seq(60).n4.legato(MB::Sound.seq(0.5).n1.loop).events_for(0).map(&:sounds)).to eq([1/8r])
     end
 
     it 'every reads n at each cycle start' do

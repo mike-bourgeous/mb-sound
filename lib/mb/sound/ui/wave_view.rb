@@ -541,6 +541,7 @@ module MB
             @cycle = nil
             @real = nil
             @peak = 1.0
+            @turned = false
             @mm = [0.0, 0.0]
             @tk = nil
             return if @why
@@ -587,6 +588,7 @@ module MB
             kw = width && width.finite? ? (width * 10_000).round : nil
             ks = scan && scan.finite? ? (scan * 10_000).round : nil
             return @cycle if @cycle && kf == @kf && kw == @kw && ks == @ks
+            @turned = true unless kw == @kw && ks == @ks # (not for a note)
             @kf = kf
             @kw = kw
             @ks = ks
@@ -613,6 +615,12 @@ module MB
 
           # The largest absolute value of the last #cycle.
           attr_reader :peak
+
+          # The picture's half height this frame, 1 at least (HeldEnd).
+          def reach
+            @end ||= HeldEnd.new(base: 1.0, step: 0.25)
+            @end.hold(@peak, @turned).tap { @turned = false }
+          end
 
           private
 
@@ -738,6 +746,8 @@ module MB
               raise ArgumentError, "no live response for #{node.class}"
             end
             @hi = @top
+            @end = HeldEnd.new(base: @top, step: 6.0)
+            @peak = @top
           rescue StandardError => e
             @why = "#{e.class}: #{e.message}"
           end
@@ -751,7 +761,7 @@ module MB
           # preview's), recomputed when the cutoff moves by more than a 96th
           # of an octave or a setting by about 0.2 %.  Sets #hi to the
           # preview's top, raised in 6 dB steps if the curve passes it
-          # (Panels.db_range).
+          # (Panels.db_range), and down again once the hand is still (HeldEnd).
           def curve(cutoff, second, third = Float::NAN)
             cutoff = @d[:cutoff] unless cutoff.is_a?(Float) && cutoff.finite?
             k1 = (Math.log2(cutoff > 1.0 ? cutoff : 1.0) * 96).round
@@ -765,7 +775,10 @@ module MB
               third = nil unless @kind == :svf && third.is_a?(Float) && third.finite? && third > 0
               k3 = third ? (Math.log2(third) * 500).round : 0
             end
-            return @db if k1 == @k1 && k2 == @k2 && k3 == @k3
+            if k1 == @k1 && k2 == @k2 && k3 == @k3
+              @hi = @end.hold(@peak, false)
+              return @db
+            end
             @k1 = k1
             @k2 = k2
             @k3 = k3
@@ -784,9 +797,57 @@ module MB
             @filter.z_polynomials(@b, @a)
             Plot::Response.db(@db, @b, @a, @rate, 20.0, @rate * 0.4995, -60.0)
             Kernels.min_max(@db, @mm)
-            peak = @mm[1]
-            @hi = peak.finite? && peak > @top ? ((peak / 6.0).ceil * 6).to_f : @top
+            @peak = @mm[1].finite? ? @mm[1] : @top
+            @hi = @end.hold(@peak, true)
             @db
+          end
+        end
+
+        # One end of a picture's axis that holds still while a hand turns a knob
+        # (the maintainer, 2026-12-27: "turning the threshold made the live graph
+        # jump back and forth like it was rescaling or something"): it grows at
+        # once to a round size, and comes down only when less was enough for
+        # FRAMES frames without a turn.
+        class HeldEnd
+          FRAMES = 60
+
+          # The size now.
+          attr_reader :size
+
+          # Sizes are +base+ doubled or halved, or +step+ apart from +base+ up.
+          def initialize(base: 1.0, step: nil)
+            @base = base
+            @step = step
+            @size = nil
+            @quiet = 0
+          end
+
+          # The size for +need+ this frame; +turned+: a setting moved since the
+          # last one.
+          def hold(need, turned)
+            to = round(need)
+            if @size.nil? || to > @size
+              @size = to
+              @quiet = 0
+            elsif turned || round(need * 1.1) >= @size # (one just under it would bounce)
+              @quiet = 0
+            elsif (@quiet += 1) >= FRAMES
+              @size = to
+              @quiet = 0
+            end
+            @size
+          end
+
+          private
+
+          def round(need)
+            return need > @base ? @base + ((need - @base) / @step - 1e-6).ceil * @step : @base if @step
+            return 0.0 unless need > 0
+
+            s = @base
+            s *= 2 while need > s * 1.000001
+            s /= 2 while need * 2 <= s && s > 1e-9
+            s
           end
         end
 
@@ -1073,7 +1134,7 @@ module MB
           when :lfo
             f, wd, sc, ph = vals[0], vals[1], vals[2], vals[3]
             d = v.cycle(v.rate / LFO_POINTS, wd, sc) or return nil
-            peak = v.peak > 1.0 ? v.peak : 1.0
+            peak = v.reach
             pic.data = d
             pic.lo = -peak
             pic.hi = peak
@@ -1085,8 +1146,7 @@ module MB
           when :tone
             f, wd, sc = vals[0], vals[1], vals[2]
             d = v.cycle(f, wd, sc) or return nil
-            peak = v.peak > 1.0 ? v.peak : 1.0
-            peak = (peak * 4).ceil / 4.0 if peak > 1.0
+            peak = v.reach
             pic.data = d
             pic.lo = -peak
             pic.hi = peak
