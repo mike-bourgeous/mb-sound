@@ -350,7 +350,8 @@ module MB
         glide jumps (`retrigger: 0`: it slides).  Each is a knob: `turn :"bass/env/retrigger", 1`.
         So a joined line on an envelope that decays to zero (sustain 0) is
         one note that dies away: give it some sustain, or `.legato(false)`
-        to strike every note.  `synth(voices: 1, legato: false)` says it
+        to strike every note.  One whose strikes add (`retrigger: :add`, a
+        synth's `:string` or `:ring`) always strikes.  `synth(voices: 1, legato: false)` says it
         for all of a voice's envelopes, and is one knob: `turn
         :"bass/synth/legato", true` joins a house bass.
 

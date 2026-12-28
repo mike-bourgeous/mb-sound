@@ -155,6 +155,11 @@ every note.  `c.synth(voices: 1, legato: false)` says it for all of them,
 as the library's house bass does, and is one knob:
 `turn :"bass/synth/legato", true`.
 
+An echo is a note too, and in one voice it runs into the next ones, so
+a pluck dies away under it.  `.legato(false)` on its envelope, or
+`synth(voices: 1, retrigger: :string)`, whose strikes always sound,
+brings the echoes out.
+
 Go far past 1 and each note is still held when the next ones start.
 Give that to an arpeggiator, and the line plays its own chords:
 

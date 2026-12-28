@@ -181,6 +181,7 @@ module MB
         @copy_failed = {} # (BuildCopies: a copy's player name => the build revision its rebuild failed at)
         @copy_players = {} # (BuildCopies: player names a copy was noted for => true)
         @patch_checked = nil # (PatchCheck: patch => clips checked)
+        @slurs_said = {} # (SlurHint: the tracks that said it)
         @failed_tracks = {} # track name => why its last definition failed (see #track, #scene)
         @last_patch_error = nil # (PatchCheck#report_patch_error)
         @demo_document = nil
@@ -760,6 +761,7 @@ module MB
         # (its own names only: a knob another thread made meanwhile, a learn
         # or the next scene's, isn't the swap's)
         fresh = had&.patch? && patch ? (@session.knobs.keys - knobs_before).select { |kn| kn.is_a?(Symbol) && Session::Name.under?(kn.name, name) } : []
+        seen = checked_build&.graph || @checked_graph
         @checked_graph = nil
         begin
           unless @session.names.claim(name, :track)
@@ -855,6 +857,7 @@ module MB
         ready(tr)
         # (its `bg` takes the build the check made)
         keep_build(name, for_play) if for_play && !@session.playing_after_queue?(name)
+        slur_hint(name, tr.clip, seen) if tr.patch?
         name
       ensure
         @session.stop_ahead(specs) if specs

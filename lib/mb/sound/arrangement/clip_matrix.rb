@@ -153,6 +153,7 @@ module MB
         # knob is what its notes go by: Session::Faders#legato_fader).
         def play_tweak(tr, new_clip, label, point, fade, legato: nil)
           name = tr.name
+          slur_hint(name, new_clip)
           k = legato && @session.legato_fader(name)
           unless clip_playing?(name)
             # A stopped track (clip-editor-2; the maintainer's pick,

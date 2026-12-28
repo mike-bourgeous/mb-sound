@@ -308,6 +308,7 @@ require_relative 'sound/arrangement/build_knobs'
 require_relative 'sound/arrangement/build_copies'
 require_relative 'sound/arrangement/keys'
 require_relative 'sound/arrangement/one_synth'
+require_relative 'sound/arrangement/slur_hint'
 require_relative 'sound/form'
 require_relative 'sound/midi/export' # (MIDI files of clips, songs, and takes; after Take, Form, Drums)
 
