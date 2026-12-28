@@ -17,7 +17,6 @@ RSpec.describe('what voices read that is not theirs') do
     'all of them, as the line is typed again under held notes' => [%i[delayed all], [:again, [:voices, 0.7], :again], 367],
   }.each do |what, (kind, steps, size)|
     it "is as it is after them: #{what}" do
-      skip 'until voices own what crosses their edge'
       f = VoicePortFuzz.try(steps, kind, sizes: [size])
       expect(f).to be_nil, f.to_s
     end
@@ -36,7 +35,6 @@ RSpec.describe('what voices read that is not theirs') do
 
   it "is as it is after them in #{seeds.length} random histories#{' (FUZZ=N for more)' unless ENV['FUZZ']}",
      render_budget: { seconds: 60 + seeds.length * 100, reason: 'eight lines of 1.3 s or more each, in two sessions, at three buffer sizes' } do
-    skip 'until voices own what crosses their edge' unless all
     counts = Hash.new(0)
     failures = seeds.each_with_index.filter_map { |s, i| VoicePortFuzz.run_seed(s, counts: counts, sizes: all ? VoicePortFuzz::SIZES : [VoicePortFuzz::SIZES[i % 3]]) }
     failures.map! { |f| VoicePortFuzz.shrink(f) } if ENV['FUZZ_SEED']

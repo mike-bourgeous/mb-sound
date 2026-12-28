@@ -760,7 +760,7 @@ module MB
         def direct_source(op)
           tees = op.handles.map { |h| h.is_a?(GraphNode::Tee::Branch) ? h.owner_tee : nil }.uniq
           return nil unless tees.length == 1 && tees[0]
-          return nil if op.handles.any?(&:resampled?) # (a resampler stands between)
+          return nil if op.handles.any?(&:ported?) # (a port stands between)
 
           tee = tees[0]
           src = tee.sources[:input]

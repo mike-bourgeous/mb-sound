@@ -534,7 +534,6 @@ module MB
               inner = l.map.base
               inner = @knob.get_sampler unless cable_map?(inner)
               kept = Tee.keeping_destroyed { Plan.changes_as(:follow, l.node) { rewire(l, at, inner) } }
-              hand_over(l, kept)
               retiring << [l, kept] unless kept.empty?
             end
             retire(retiring)
@@ -673,30 +672,6 @@ module MB
           # (its sound is stopped, or has yet to start: nothing fades)
           def unheard? = !@knob.session.nil? && !@knob.session.knob_heard?(@knob)
 
-          # Has lane +l+'s Synth keep the branches of controllers that its
-          # node read (+kept+) and those it reads instead in step until a
-          # plan is rebuilt (Synth#follow_handover).
-          def hand_over(l, kept)
-            old = kept.select { |b| GraphNode.climb_tee_tree(b).is_a?(MB::Sound::Notes::Node) }
-            return if l.synth.nil? || old.empty?
-
-            l.synth.follow_handover(l.index, l.root[0], old, branches_of(l.root[0], old.map(&:owner_tee)))
-          end
-
-          # The branches of +tees+ that +node+ reads through what scales
-          # its parameters (NoteEnvelope#gm_time).
-          def branches_of(node, tees)
-            found = []
-            list = node.sources.values
-            4.times do
-              list = list.flat_map { |n|
-                found << n if n.is_a?(Tee::Branch) && tees.any? { |t| t.equal?(n.owner_tee) }
-                n.is_a?(Tee::Branch) ? [n.owner_tee] : (n.respond_to?(:sources) && !n.is_a?(MB::Sound::Notes::Node) ? n.sources.values : [])
-              }
-            end
-            found
-          end
-
           # (every lane's new nodes, one fresh Notes per lane; not those of
           # the lanes in +except+)
           def prepare_all(fade_in, except: [])
@@ -798,8 +773,15 @@ module MB
             reader.equal?(@knob) ? inner_reader(node) || reader : reader
           end
 
-          # (a lane's new nodes; nil for a node that doesn't read the knob)
+          # (a lane's new nodes, made for its voice; nil for a node that doesn't
+          # read the knob)
           def prepare_lane(node, pname, stream, rate, notes, fade_in, synth = nil)
+            return make_lane(node, pname, stream, rate, notes, fade_in, synth) unless synth.is_a?(MB::Sound::Synth)
+
+            synth.building_voice(stream) { make_lane(node, pname, stream, rate, notes, fade_in, synth) }
+          end
+
+          def make_lane(node, pname, stream, rate, notes, fade_in, synth)
             l = Lane.new(nil, nil, nil, nil, nil, stream, rate, synth)
             l.root = [node, pname]
             at = place(l) or return nil
@@ -900,7 +882,6 @@ module MB
               end
               l.old.follow!(l.map)
               l.kept = Tee.keeping_destroyed { Plan.changes_as(:follow, l.node, &put) }
-              hand_over(l, l.kept)
               l.kept = nil if l.kept.empty?
             else
               put.call

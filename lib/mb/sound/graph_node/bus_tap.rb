@@ -53,6 +53,9 @@ module MB
             @unread = 0 # (frames of spans kept by #catch_up since the last read)
           end
 
+          # What it hears: [the bus or player, the node in it or nil, the channel].
+          def heard = [@owner.source_name, @owner.only, @index]
+
           # The next +count+ samples of this channel of the source: frames
           # BusTap#read_ahead before the graph's own (0 for most graphs: in
           # step with the read the Session is rendering, see

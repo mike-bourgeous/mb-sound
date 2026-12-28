@@ -23,6 +23,7 @@ module ChannelFramesSweep
   OWN_WAY = {
     'MB::Sound::GraphNode::Tee::Branch' => 'each reads the Tee from its own place',
     'MB::Sound::GraphNode::Port' => 'one output, of one source',
+    'MB::Sound::Synth::Port' => 'one output, of one source',
     'MB::Sound::GraphNode::InputChannelSplit::InputChannelNode' => 'a CircularBuffer for each channel of the file',
     'MB::Sound::GraphNode::MixSource::Channel' => 'a FIFO for each channel of the mix (MixSource#channel_data)',
     'MB::Sound::GraphNode::BusTap::Channel' => 'each counts its own frames of the bus',

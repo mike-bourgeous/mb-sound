@@ -120,9 +120,9 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, 'on an envelope time tha
     rounds.(50)
     # (two voices, a map node each a round: 100 when all were held)
     expect(alive.() - before).to be < 20
-    # (nor does the build of the track that never plays hold the branches)
-    open = s.container_track(:held).synths.flat_map { |syn| syn.voice_list.filter_map(&:handovers).map(&:length) }
-    expect(open.max || 0).to be <= 2
+    # (nor do the voices hold a port for each)
+    open = s.container_track(:held).synths.flat_map { |syn| syn.voice_list.map { |v| v.ports.length } }
+    expect(open.max).to be <= 10
   ensure
     s&.close
   end

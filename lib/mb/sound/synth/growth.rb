@@ -72,7 +72,8 @@ module MB
         # Voices built aside for +target+ of them: the new ones (+fresh+, { place
         # => Voice }), their Tee branches (a Tee::Parking), the Notes nodes and
         # timeline nodes in them, and what #current? compares.
-        Batch = Data.define(:target, :fresh, :parking, :notes, :timeline, :made, :peers, :cables, :serial)
+        # (+makers+: Synth#place_ports.)
+        Batch = Data.define(:target, :fresh, :parking, :notes, :timeline, :made, :peers, :cables, :serial, :makers)
 
         # The count asked for (a knob's, before its voices are there), or
         # #voices.
@@ -191,12 +192,12 @@ module MB
           serial = @joins
           cables = cables_now
           places = missing(count)
-          fresh = made = notes = timeline = peers = nil
+          fresh = made = notes = timeline = peers = makers = nil
           parking = GraphNode::Tee.parked {
             GraphNode::Tee.collect_branches {
               made = GraphNode::Tee.collecting
               building {
-                fresh = places.to_h { |i| [i, Voice.new(MIDI::Allocator::Lane.new(@allocator, i))] }
+                fresh = places.to_h { |i| [i, Voice.new(MIDI::Allocator::Lane.new(@allocator, i), @outer)] }
                 list = fresh.values
                 comes(list, made)
                 # (the block inside a call, as the first voices' ran inside the one
@@ -210,15 +211,16 @@ module MB
                   raise ArgumentError, "voice #{odd.index + 1} has #{odd.outputs.length} channels, the others #{@channels}"
                 end
                 @home&.adopt_voices(self, list)
-                peers = prepare_voices(list)
+                peers, makers = prepare_voices(list)
                 nodes = list.flat_map(&:graph).uniq(&:__id__).reject { |n| @voice_list.any? { |v| v.node_ids.key?(n.__id__) } }
                 notes = nodes.grep(Notes::Node)
                 timeline = nodes.grep(Sequence::TimelineNode)
               }
             }
           }
-          Batch.new(target: target, fresh: fresh, parking: parking, notes: notes, timeline: timeline, made: made, peers: peers, cables: cables, serial: serial)
+          Batch.new(target: target, fresh: fresh, parking: parking, notes: notes, timeline: timeline, made: made, peers: peers, cables: cables, serial: serial, makers: makers)
         rescue StandardError, ScriptError => e
+          fresh&.each_value { |v| v.ports.each { |p| p.inlet.unclaim } }
           came(made)
           e
         end
@@ -248,15 +250,18 @@ module MB
         def prepare_voices(list)
           list.each do |voice|
             voice.roots = nil
-            prepare_skipping(voice.outputs, voice.notes) if @skip_idle
+            voice.building { prepare_skipping(voice.outputs, voice.notes) } if @skip_idle
           end
+          makers = place_ports(list, coming: [])
           list.each { |voice| read_graph(voice) }
           # (branches read by another of the new ones: until they are all in)
           peers = list.dup
           unread = unread_beside(peers)
           list.each do |voice|
-            attach_parts(voice, unread)
-            voice.plan = install_plan(voice, unread)
+            voice.building {
+              attach_parts(voice, unread)
+              voice.plan = install_plan(voice, unread)
+            }
           end
           all = @voice_list + list
           shared = shared_ids(all)
@@ -269,7 +274,7 @@ module MB
           end
           list.each { |voice| voice.through = {} }
           list.each { |voice| keep_boundary(voice, find_boundary(voice, all)) }
-          peers
+          [peers, makers]
         end
 
         # Says of a branch whether nothing reads it, the new voices +peers+
@@ -380,18 +385,17 @@ module MB
           fresh.each { |v|
             v.run.reset(@skip_position)
             v.made = batch.made
+            join_ports(v)
           }
           past.each { |v| v.retired = true if v.index < batch.target }
           @retired = past.any?(&:retired)
           @built_branches = [*@built_branches, batch.made].freeze
           @allocator.arrange((list + past).map(&:lane), fresh.map(&:lane))
-          single = @voice_list.length == 1 ? @voice_list[0] : nil
           have(list + past)
           let_go(gone) unless gone.empty?
           batch.peers.clear
           came(batch.made)
-          # (what a lone voice read by itself, a controller or an LFO, it shares now)
-          single && resettle(single)
+          resettle(batch.makers)
           start_timeline(batch.timeline)
           @joins += 1
         end
@@ -415,13 +419,21 @@ module MB
           GraphNode.structure_changed(self, only: true)
         end
 
-        # The only voice there was isn't any more: finds again what it reads by
-        # itself.
-        def resettle(voice)
+        # Voices +makers+ made something that a new voice reads too (`x ||= dust(3)`
+        # in the block): it is the synth's from here on, and they read it through
+        # Ports.
+        def resettle(makers)
+          makers = makers.select { |v| @voice_list.include?(v) }
+          return if makers.empty?
+
+          place_ports(@voice_list)
           shared = shared_ids(@voice_list)
-          note_idle_nodes(voice, shared, slept: voice.slept)
-          voice.through = {}
-          keep_boundary(voice, find_boundary(voice, @voice_list))
+          makers.each do |voice|
+            read_graph(voice)
+            note_idle_nodes(voice, shared, slept: voice.slept)
+            voice.through = {}
+            keep_boundary(voice, find_boundary(voice, @voice_list))
+          end
         end
 
         # Has the timeline nodes +nodes+ of new voices go on with those that
@@ -497,7 +509,8 @@ module MB
                 plan.uninstall
                 plan.shared = plan.batch = nil # (what it shared with the others leads to every voice since)
               end
-              rest_graph(voice).each { |n| n.destroy if n.is_a?(GraphNode::Tee::Branch) && n.reader && read_elsewhere?(voice, n) }
+              rest_graph(voice).each { |n| n.destroy if n.is_a?(GraphNode::Tee::Branch) && n.reader && read_elsewhere?(voice, n) && !voice.outside?(n) }
+              voice.close_ports
             end
           }
           # (what follows a cable on a node that all voices read goes on with the others)
@@ -517,6 +530,7 @@ module MB
         def drop_batch(batch)
           @home&.forget_lanes(batch.fresh.values.map(&:lane))
           batch.parking.branches.each(&:destroy)
+          batch.fresh.each_value { |v| v.ports.each { |p| p.inlet.unclaim } }
           came(batch.made)
         end
       end

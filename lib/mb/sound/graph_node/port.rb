@@ -139,8 +139,14 @@ module MB
           end
 
           # True for what no container takes, whoever reads it: `.oversample`
-          # speeds up the sound, not its LFOs.
-          def outside?(node) = node.is_a?(MB::Sound::Tone) && node.lfo?
+          # speeds up the sound, not its LFOs.  Nor what a voice reads from outside
+          # itself, where only a part of the voice is in the container (+seen+ has the
+          # nodes that are, or are read there).
+          def outside?(node, seen = {})
+            return !seen[node.synth] if node.is_a?(MB::Sound::Synth::Port)
+
+            node.is_a?(MB::Sound::Tone) && node.lfo?
+          end
 
           # True while #bring sets rates: from inside a container, which its nodes
           # follow (Tee::Branch#sample_rate=).
@@ -210,7 +216,7 @@ module MB
               all = ->(tee) { tee.branches.all? { |b| reached[b] } }
               tees = reached.each_key.map(&:owner_tee).uniq.select { |tee|
                 source = tee.sources[:input]
-                next if inside[tee] || !all.(tee) || outside?(source)
+                next if inside[tee] || !all.(tee) || outside?(source, seen)
 
                 # (a node of several channels has one rate for them)
                 (Tee.channels(source) || []).all? { |o| (t = o.instance_variable_get(:@internal_tee)).nil? || all.(t) }
@@ -303,6 +309,9 @@ module MB
         # (GraphNode::Held).
         def held_value = @held
 
+        # The voice that was being built, or changed, as it was made, or nil.
+        attr_reader :made_in
+
         # The Oversampling it is of, or nil.
         attr_accessor :container
 
@@ -327,6 +336,12 @@ module MB
           @mode = mode
           @resampler = nil
         end
+
+        # True: its readers have a rate of their own.
+        def resamples? = true
+
+        # For internal use by Tee#remove_branch: nothing reads it any more.
+        def left_unread = @branch.destroy
 
         # How far past what it gives it reads, at any buffer size
         # (GraphNode::ReadAhead).

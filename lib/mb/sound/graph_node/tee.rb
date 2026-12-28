@@ -94,7 +94,13 @@ module MB
         class << self
           # Runs the block, which builds +container+ (a Synth::Voice): the nodes
           # made in it, on this thread, are that one's (#owner).
-          def building(container, &) = Internal.with_local(:mb_sound_building, container, &)
+          #
+          # Without a block, the one that is being built on this thread, or nil.
+          def building(*container, &block)
+            return Thread.current[:mb_sound_building] if block.nil?
+
+            Internal.with_local(:mb_sound_building, container[0], &block)
+          end
 
           # The outputs of the node that +node+ is one channel of, or nil.
           def channels(node)
@@ -312,6 +318,7 @@ module MB
             @sources = { tee: @tee }
             @ear = nil
             @port = nil
+            @inlet = nil
             @own_copy = nil
             @held_window = nil
             @replay_held = nil
@@ -328,6 +335,9 @@ module MB
 
           # The Port that reads it, or nil.
           attr_accessor :port
+
+          # The Synth::Inlet whose place at the source it is, or nil.
+          attr_accessor :inlet
 
           # Reads from +tee+ on from here, wherever that is, in place of its own:
           # the node it was made for goes on reading it.
@@ -466,9 +476,11 @@ module MB
 
           # True if a Port, or what a container keeps (#ear), stands between this
           # branch and the node behind it.
-          def resampled?
-            !@ear.nil? || @tee.sources[:input].is_a?(Port)
-          end
+          def ported? = !@ear.nil? || @tee.sources[:input].is_a?(Port)
+
+          # True if what it reads may be at another rate than the node behind it, or
+          # read at other sizes: #ported?, but for a voice's Port (Synth::Port).
+          def resampled? = !@ear.nil? || ((port = @tee.sources[:input]).is_a?(Port) && port.resamples?)
 
           # Moves this branch forward to the furthest-ahead other branch of
           # its Tee, discarding the frames it skips (exactly: its next read
@@ -494,8 +506,8 @@ module MB
           end
 
           # The source's frames its Tee has read from what is heard of this branch
-          # on: those unread, and those its Port has taken ahead.
-          def lag = unread + (@port ? @port.ahead : 0)
+          # on: those unread, and those its Port (or Synth::Inlet) has taken ahead.
+          def lag = unread + ((@port || @inlet)&.ahead || 0)
 
           # The frames of the node behind it (through a Port too) that have been
           # read from what this branch gives next on.
@@ -561,7 +573,8 @@ module MB
         # A Port to the source for its readers +branches+, at +rate+: the first
         # one's place becomes the port's.  One that is there already is shared.
         def port(branches, rate, mode: Resample::EDGE_MODE, container: nil)
-          port = @branches.find { |b| b.port && b.port.sample_rate == rate.to_f && b.port.container.equal?(container) && !branches.include?(b) }&.port
+          by = Tee.building # (a voice shares none with another)
+          port = @branches.find { |b| b.port && b.port.sample_rate == rate.to_f && b.port.container.equal?(container) && b.port.made_in.equal?(by) && !branches.include?(b) }&.port
           if port.nil?
             mine = Branch.new(self, nil, IdleReader.new)
             swap(branches[0], mine)
@@ -695,6 +708,10 @@ module MB
           if (made = Thread.current[:mb_sound_tee_new_branches])
             made[branch] = true
           end
+          if (o = owner)
+            by = Tee.building
+            o.lend unless by && o.made?(by)
+          end
           # (a new reader: plans that only read this Tee at their boundary
           # needn't rebuild; see Plan::Installation#branch_added)
           Plan.changed(self, structure: :branch)
@@ -747,7 +764,7 @@ module MB
         def start_with_others(branch)
           return if branch.index.nil? # (parked: #take_in comes here)
           return ChannelFrames.of(@source)&.join(@source) if @branches.length == 1
-          return unless @branches.any? { |b| !b.equal?(branch) && b.port }
+          return unless @branches.any? { |b| !b.equal?(branch) && (b.port || b.inlet) }
 
           lag = @branches.filter_map { |b| b.lag if !b.equal?(branch) && !b.reader.overflowed? }.min
           return if lag.nil? || lag > @cbuf_size
@@ -775,6 +792,10 @@ module MB
         # The frames #source_sample keeps: more than any filter here reads ahead.
         TAIL = 256
         private_constant :TAIL
+
+        # Has #source_sample keep what a reader that comes later may begin with: one
+        # here reads ahead.
+        def keep_tail = @ported = true
 
         # The source's next +count+ frames.  With a reader that hears them later (a
         # Port: it reads ahead) the last of them are kept, for one that comes.
@@ -830,7 +851,7 @@ module MB
           branches_changed
           Plan.changed(self)
           Plan.changed(@source)
-          @source.branch.destroy if @branches.empty? && @source.is_a?(Port)
+          @source.left_unread if @branches.empty? && @source.is_a?(Port)
         end
 
         # For internal use by Branch#listen: +b+ reads elsewhere from now on,

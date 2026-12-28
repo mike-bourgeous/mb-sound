@@ -1127,7 +1127,7 @@ module MB
         # its own plan.
         def fusable_edge?(consumer, handle)
           return false unless consumer.is_a?(Describing)
-          return false if handle.is_a?(GraphNode::Tee::Branch) && handle.resampled?
+          return false if handle.is_a?(GraphNode::Tee::Branch) && handle.ported?
 
           inputs, boundary = edge_inputs(consumer)
           inputs.any? { |h| h.equal?(handle) } && boundary.none? { |h| h.equal?(handle) }

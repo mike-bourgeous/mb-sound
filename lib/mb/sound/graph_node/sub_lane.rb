@@ -158,7 +158,7 @@ module MB
         # The nodes among +nodes+ that a sleeping sub-lane (or skipped lane)
         # advances: Notes nodes and knob readers not read through others.
         def self.advanced_nodes(nodes)
-          own = nodes.select { |n| n.is_a?(MB::Sound::Notes::Node) || n.is_a?(Knob::Reader) }
+          own = nodes.select { |n| n.is_a?(MB::Sound::Notes::Node) || n.is_a?(Knob::Reader) || n.is_a?(MB::Sound::Synth::Port) }
           upstream = {}.compare_by_identity
           own.each { |n| n.graph(include_tees: true).each { |u| upstream[u] = true unless u.equal?(n) } }
           own.reject { |n| upstream[n] }
@@ -423,8 +423,10 @@ module MB
 
           excl = {}.compare_by_identity
           excl[self] = true
-          GraphNode.graph(self, include_tees: true).each do |n|
-            next if n.equal?(self) || !n.respond_to?(:sources)
+          all = GraphNode.graph(self, include_tees: true)
+          ports = all.grep(MB::Sound::Synth::Port) # (what is behind them is nobody's here)
+          all.each do |n|
+            next if n.equal?(self) || !n.respond_to?(:sources) || ports.any? { |p| p.inlet.behind.key?(n.__id__) }
             ok = if n.is_a?(Tee)
                    live = n.branches.reject { |b| unread.call(b) }
                    !live.empty? && live.all? { |b| excl[b] }
@@ -467,7 +469,6 @@ module MB
               next if wake.nil?
 
               @asleep = false
-              @synth.catch_up_handovers(@lane.index, pos + o, self)
               @sleep_run.reset(pos + o)
               @wakes += 1
             end

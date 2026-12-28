@@ -1,0 +1,519 @@
+module MB
+  module Sound
+    class Synth
+      # What a voice reads of what isn't its own: `$l`, a bus, a sound written
+      # before the synth, a controller that all voices follow.
+      #
+      #     $l = 2.hz.lfo
+      #     bg :a, seq(C3).loop.synth(voices: 8) { |v| v.hz.saw * $l * v.amp_env }
+      #
+      # The Synth reads each such source once a block (Inlet), whatever its voices
+      # do.  Each voice has a Port to it, which looks into that by frame: one that
+      # was asleep, or joined in the middle of a note, reads the frame the others
+      # are at, and nobody has to find out who else reads the source.
+      #
+      # What is a voice's own is what was made as it was built (Tee.building), that
+      # no other voice reads (Inlets#place_ports).
+      class Port < GraphNode::Port
+        node_traits memory: :none, wiring: true
+
+        attr_reader :inlet
+
+        # The inlet's frame it reads next.
+        attr_reader :next_frame
+
+        # How far it read ahead of what was heard, as it was read last: what reads
+        # it may be before a filter (`.oversample`).
+        attr_reader :lead
+
+        # Has +voice+ read +inlet+ from +lead+ frames into its next block on.
+        def initialize(inlet, voice, lead) # rubocop:disable Lint/MissingSuper
+          @voice = voice
+          @inlet = inlet
+          @branch = inlet.branch
+          @kind = :hold
+          @node_type_name = 'Port'
+          @sources = { input: @branch }.freeze
+          @lead = lead
+          @next_frame = inlet.frame + @lead
+          @seen = inlet.frame # (the end of the block it was read in last)
+          @in_step = false
+        end
+
+        attr_reader :sources
+
+        # The Synth whose voice has it.
+        def synth = @inlet.synth
+
+        def sample_rate = @branch.sample_rate
+
+        def sample_rate=(rate)
+          @branch.sample_rate = rate unless @branch.sample_rate.to_f == rate.to_f
+        end
+
+        def at_rate(rate)
+          self.sample_rate = rate
+          self
+        end
+
+        # The next +count+ frames (fewer, or nil, where the source has ended).
+        #
+        # Nothing may have read it for a while, with the voice awake: a plan went on
+        # with what a wire has replaced.  It goes on where the voice is.
+        def sample(count)
+          return nil if count == 0
+
+          at = @next_frame
+          here = @inlet.heard_at
+          if at < here
+            if !sized? then at = here + @lead
+            elsif at < here - KEPT then at += MB::M.max(@inlet.base - @seen, 0)
+            end
+          end
+          @lead = at > here ? at - here : 0
+          @seen = @inlet.frame
+          @next_frame = at + count
+          @in_step = @inlet.whole?(at, count)
+          @inlet.take(at, count)
+        end
+
+        # How far behind what is heard one that is read at sizes of its own may be
+        # (a filter that reads nothing ahead lags a few frames).
+        KEPT = 32
+
+        # True if what reads it does at sizes of its own (a resampler, a buffer of
+        # some length), so that it may have some of a block left.
+        def sized?
+          list = outlet.branches
+          list.length == 1 ? !list[0].sized_by.nil? : list.any?(&:sized_by)
+        end
+
+        # Moves on over +count+ frames that nothing in the voice hears, returning
+        # nil once the source has ended.
+        def advance(count)
+          at = @next_frame
+          @next_frame = at + count
+          @seen = @inlet.frame
+          @inlet.over?(at) ? nil : self
+        end
+
+        # For internal use by Tee#remove_branch: nothing in the voice reads it now.
+        def left_unread
+          @inlet.ports.delete(self)
+          @voice.close_port(self)
+        end
+
+        # Goes on from the inlet's next block.
+        def start = @next_frame = (@seen = @inlet.frame) + @lead
+
+        # The number the source held for the block last read (GraphNode::Held).
+        def held_value = @in_step ? @inlet.held : nil
+
+        def resamples? = false
+
+        # (it reads ahead of nothing by itself, and has no filter)
+        def ahead = 0
+        def waiting = 0
+        def read_ahead = 0
+        def mode_given? = true
+
+        def to_s = 'Port of a voice'
+      end
+
+      # A source outside the voices, read once a block for all of them.
+      class Inlet
+        # Blocks after the last read that wasn't of the block at hand, until what
+        # was before isn't kept any more.
+        KEPT_BLOCKS = 64
+
+        # The most frames kept for a voice that reads at sizes of its own (as a Tee
+        # keeps).
+        KEEP = 48_000
+
+        # The synth's one place at the source, and that source's Tee as the voices
+        # were built.
+        attr_reader :branch, :tee
+
+        # The voices' Ports to it.
+        attr_reader :ports
+
+        # Where the next block starts, in frames counted here.
+        attr_reader :frame
+
+        # The Synth that reads the source.
+        attr_reader :synth
+
+        # Where the block at hand starts.  (What was read of it, @data, may start
+        # later: a voice had read the beginning already.)
+        attr_reader :base
+
+        # The number the source held for the whole of the block at hand, or nil.
+        attr_reader :held
+
+        def initialize(tee, synth)
+          @synth = synth
+          @tee = tee
+          @branch = tee.add_branch
+          @branch.inlet = self
+          @frame = @base = @read = @data_from = 0
+          @data = @held = nil
+          @views = GraphNode::FrozenView.new
+          @bufs = [nil, nil]
+          @slot = 0
+          @ports = []
+          @over_from = nil
+          @claims = 0 # (voices being built that will read it)
+          @closed = false
+          @lock = Mutex.new
+          @behind = nil
+          @past = nil      # (kept while voices read other frames than the block's: #keep)
+          @past_from = @past_length = 0
+          @asked_apart = 0
+        end
+
+        # The frame at which what a voice reads now is heard.
+        def heard_at = @base + @synth.heard_at
+
+        # The frames read from the source and not heard yet (between two blocks).
+        def ahead = MB::M.max(@read - @frame, 0)
+
+        # Reads the source for the synth's next +count+ frames.
+        def begin_block(count)
+          if @past.nil?
+            keep if behind?
+          elsif (@asked_apart -= 1) <= 0 && !behind?
+            @past = nil
+          end
+          @base = @frame
+          @frame += count
+          n = @frame - @read
+          @data = nil
+          @held = nil
+          return if n <= 0 # (a voice read as far already)
+
+          @data_from = @read
+          data = read(n)&.then { |buf| own(buf) }
+          @held = @branch.held_value if n == count && data && data.length == n
+          @over_from = data.nil? || data.length < n ? @data_from + (data&.length || 0) : nil
+          @data = data
+          append(data) unless @past.nil?
+        end
+
+        # True if frames +at+ and +count+ on are the block at hand.
+        def whole?(at, count) = at == @data_from && !@data.nil? && count == @data.length
+
+        # +count+ frames from frame +at+.
+        def take(at, count)
+          i = at - @data_from
+          data = @data
+          stop = i + count
+          if i >= 0 && stop <= @frame - @data_from && (@past.nil? || (data && stop <= data.length))
+            return nil if data.nil? || i >= data.length
+            return data if i == 0 && count == data.length
+
+            return data[i...MB::M.min(stop, data.length)].freeze
+          end
+
+          take_apart(at, count)
+        end
+
+        # True if the source had nothing left for frame +at+ of the block at hand.
+        def over?(at) = !@over_from.nil? && at >= @over_from
+
+        # Has #behind look again (a sound's numbers became knobs since, or a wire
+        # landed there).
+        def changed_behind = @behind = nil
+
+        # { id => true } of what is behind it, up from the synth's place there.
+        def behind = @behind ||= [@branch, *@branch.graph(include_tees: true)].to_h { |n| [n.__id__, true] }
+
+        # Keeps it for a voice that is being built, which reads it once it has
+        # joined.  False if it is closed already.
+        def claim = @lock.synchronize { !@closed && (@claims += 1) && true }
+
+        # That voice has joined, or never will.
+        def unclaim = @lock.synchronize { @claims -= 1 }
+
+        # Lets go of the source if nothing reads it.  True if so.
+        def close_idle
+          @lock.synchronize {
+            return false unless @claims == 0 && @ports.empty?
+
+            @closed = true
+          }
+          @branch.destroy
+          @data = @past = nil
+          true
+        end
+
+        private
+
+        # The source's next +count+ frames: fewer only if it ended in them.
+        def read(count)
+          @read += count
+          buf = @branch.sample(count)
+          return nil if buf.nil? || buf.empty?
+
+          if buf.length < count
+            parts = [buf.dup]
+            n = buf.length
+            while n < count && (more = @branch.sample(count - n)) && !more.empty?
+              parts << more.dup
+              n += more.length
+            end
+            buf = parts.length == 1 ? parts[0] : parts[0].concatenate(*parts[1..])
+          end
+          buf
+        end
+
+        # +buf+ where the source's next frames don't overwrite it: some voices may
+        # still be at this block when one reads ahead (a lane group's first block
+        # with a new voice in it).
+        def own(buf)
+          return buf if buf.frozen? && GraphNode::FrozenView.generation(buf) == 0 # (one that stays: a note's number)
+
+          @slot = 1 - @slot
+          mine = @bufs[@slot]
+          mine = @bufs[@slot] = buf.class.zeros(buf.length) unless mine && mine.length == buf.length && mine.class == buf.class
+          mine[true] = buf unless Kernels.copy_range(mine, 0, buf, 0, buf.length)
+          @views.of(mine)
+        end
+
+        # What isn't in the block at hand: a part that reads ahead for its filter
+        # (`.oversample`), or a buffer at a time (`.with_buffer`).
+        def take_apart(at, count)
+          keep if @past.nil?
+          @asked_apart = KEPT_BLOCKS
+          if at + count > @read
+            @branch.owner_tee.keep_tail
+            append(read(at + count - @read))
+          end
+          i = at - @past_from
+          raise GraphNode::Tee::BranchBufferOverflow, "a voice reads frame #{at}, which isn't kept any more (from #{@past_from})" if i < 0
+
+          stop = MB::M.min(i + count, @past_length)
+          stop > i ? @past[i...stop].dup.freeze : nil
+        end
+
+        # True if a voice that read in the last block has some of it left.
+        def behind?
+          i = 0
+          while i < @ports.length
+            port = @ports[i]
+            return true if port.next_frame < @frame && port.sized? && port.next_frame >= @base
+            i += 1
+          end
+          false
+        end
+
+        # Keeps what is read from here on, the block at hand first.
+        def keep
+          @asked_apart = KEPT_BLOCKS
+          @past = (@data || Numo::SFloat[]).class.zeros(KEEP * 2)
+          @past_from = @data_from
+          @past_length = 0
+          put(@data) if @data
+        end
+
+        # The source's latest frames, +data+ (nil: it had none), after those kept.
+        def append(data)
+          return if data.nil?
+
+          at = @read - data.length
+          if at != @past_from + @past_length # (it was over, and came back)
+            @past_from = at
+            @past_length = 0
+          end
+          put(data)
+        end
+
+        def put(data)
+          n = data.length
+          if @past_length + n > @past.length
+            kept = MB::M.min(KEEP, @past_length)
+            was = @past
+            @past = was.class.zeros(MB::M.max(KEEP * 2, kept + n * 2))
+            @past[0...kept] = was[(@past_length - kept)...@past_length]
+            @past_from += @past_length - kept
+            @past_length = kept
+          end
+          @past = data.class.cast(@past) if data.is_a?(Numo::SComplex) && !@past.is_a?(Numo::SComplex)
+          @past[@past_length...(@past_length + n)] = data
+          @past_length += n
+        end
+      end
+
+      # The Synth's side: which sources are outside its voices, and their Ports.
+      module Inlets
+        # The sources read once a block for all voices.
+        attr_reader :inlets
+
+        private
+
+        # Gives each of +voices+ (all there are, or new ones that join later: with
+        # +coming+, an Array for the inlets they need) a Port to everything its nodes
+        # read that isn't its own.  Returns the voices that play and made something
+        # that a new one reads too: that is the synth's from then on
+        # (Growth#resettle).
+        def place_ports(voices, coming: nil)
+          @inlets.each(&:changed_behind)
+          # (Tees that more than one voice reads, and those of what is behind them)
+          shared = shared_tees
+          behind = {}.compare_by_identity
+          crossings = nil
+          loop do
+            readers = {}.compare_by_identity
+            crossings = voices.map { |v| crossings_of(v, v.outputs, shared, readers) }
+            again = readers.select { |tee, vs| !shared[tee] && (vs.length > 1 || behind[tee]) && vs.each_key.any? { |v| v.own?(tee) } }
+            break if again.empty?
+
+            again.each_key { |tee|
+              shared[tee] = true
+              tee.graph(include_tees: true).each { |n| behind[n] = true }
+            }
+          end
+          voices.zip(crossings) { |v, list| cross(v, list, coming) }
+          return [] if coming.nil?
+
+          makers = coming.filter_map { |i| i.tee.owner }
+          @voice_list.select { |v| makers.any? { |o| v.made?(o) } }
+        end
+
+        # { Tee => true } of the sources that have an Inlet.
+        def shared_tees = @inlets.to_h { |i| [i.tee, true] }.compare_by_identity
+
+        # [Tee branch, whether +voice+'s Notes nodes read it, the Tee to read] for
+        # each place where the nodes above +roots+ read something outside it: a source
+        # that wasn't made as it was built, or one of +shared+.  Notes in +readers+ which voices
+        # reach which Tee.  Nodes +known+ (by id) were looked at before.
+        def crossings_of(voice, roots, shared, readers = nil, known: nil)
+          found = []
+          seen = {}.compare_by_identity
+          stack = roots.dup
+          later = [] # (what a Glide's time reads is read by it while the voice sleeps)
+          through = false
+          loop do
+            node = stack.pop
+            if node.nil?
+              break if through || later.empty?
+
+              through = true
+              stack = later
+              next
+            end
+            next if seen[node] || known&.key?(node.__id__)
+
+            seen[node] = true
+            if node.is_a?(GraphNode::Tee::Branch)
+              tee = node.owner_tee
+              source = tee.sources[:input]
+              next if node.ear || source.is_a?(Port)
+
+              # (an `.oversample` in the voice reads by a port of its own: what that
+              # reads is outside)
+              next stack << source if source.is_a?(GraphNode::Port) && !tee.way_out?
+
+              (readers[tee] ||= {}.compare_by_identity)[voice] = true if readers
+              if (bus = bus_of(tee))
+                found << [node, through, bus]
+              elsif shared[tee] || !voice.own?(tee)
+                found << [node, through, tee]
+              else
+                stack << tee
+              end
+              next
+            end
+            next unless node.respond_to?(:sources) && node.sources.respond_to?(:each_value)
+
+            to = node.is_a?(Notes::Node) && node.notes.equal?(voice.notes) ? later : stack
+            node.sources.each_value { |s| s.is_a?(Array) ? to.concat(s.select { |x| x.respond_to?(:sources) }) : (to << s if s.respond_to?(:sources)) }
+          end
+          found
+        end
+
+        # The Tee by which the synth hears the bus or track that +tee+ is of
+        # (`bus(:k)`), or nil if it is of something else.  A bus is no voice's,
+        # wherever it is written: `bus(:k)` in the voice block makes a node for each
+        # voice, and those of voices that joined later were bound to no Session.
+        def bus_of(tee)
+          tap = tee.sources[:input]
+          return nil unless tap.is_a?(GraphNode::BusTap::Channel)
+
+          @bus_lock.synchronize { @buses[tap.heard] ||= tee }
+        end
+
+        # { Tee => Port#lead } of what +node+ of +voice+ reads through Ports.
+        def leads_of(voice, node)
+          return nil if voice.nil? || voice.ports.none? { |p| p.lead > 0 }
+
+          found = nil
+          seen = {}.compare_by_identity
+          stack = [node]
+          while (n = stack.pop)
+            next if seen[n]
+
+            seen[n] = true
+            if n.is_a?(Port)
+              (found ||= {}.compare_by_identity)[n.inlet.tee] = MB::M.max(found&.[](n.inlet.tee) || 0, n.lead)
+            else
+              upstream(n) { |s| stack << s }
+            end
+          end
+          found
+        end
+
+        # Has +voice+ read +list+ (#crossings_of) through Ports; +leads+ (#leads_of)
+        # are of what it takes the place of.
+        def cross(voice, list, coming = nil, leads: nil)
+          list.each do |branch, through, tee|
+            branch.move_to(open_port(voice, branch, tee, through, coming, leads).outlet)
+          end
+        end
+
+        def open_port(voice, branch, tee, through, coming, leads)
+          inlet = @inlets.find { |i| i.tee.equal?(tee) }
+          inlet = nil if inlet && coming && !inlet.claim
+          inlet ||= coming&.find { |i| i.tee.equal?(tee) }&.tap(&:claim)
+          if inlet.nil?
+            inlet = GraphNode::Tee.building(@outer) { Inlet.new(tee, self) }
+            if coming then coming << inlet.tap(&:claim)
+            else @inlets = [*@inlets, inlet].freeze
+            end
+          end
+          # (where what it takes the place of was, before a filter; one that an
+          # `.oversample` made for itself has read ahead already)
+          port = Port.new(inlet, voice, branch.port ? branch.port.ahead : leads&.[](tee) || 0)
+          inlet.ports << port unless coming
+          voice.open_port(port, through)
+          port
+        end
+
+        # Voice +voice+, built aside with inlets +coming+, joins: it reads from the
+        # next block on.
+        def join_ports(voice)
+          voice.ports.each { |p|
+            @inlets = [*@inlets, p.inlet].freeze unless @inlets.include?(p.inlet)
+            p.inlet.ports << p
+            p.start
+            p.inlet.unclaim
+          }
+        end
+
+        # The block's +count+ frames of every source.
+        def read_inlets(count)
+          list = @inlets
+          i = 0
+          while i < list.length
+            inlet = list[i]
+            i += 1
+            if inlet.ports.empty? && inlet.close_idle
+              @inlets = (@inlets - [inlet]).freeze
+              next
+            end
+            inlet.begin_block(count)
+          end
+        end
+      end
+    end
+  end
+end

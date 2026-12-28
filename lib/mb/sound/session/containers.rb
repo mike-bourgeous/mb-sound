@@ -890,7 +890,10 @@ module MB
             # (what the first voice found holds for the others: SharedLane)
             shared = SharedLane.new unless overriding?
             made = GraphNode::Tee.collect_branches {
-              lanes.orders(synth).each_with_index { |order, idx| adopt_lane(synth, order, synth.voice_list[idx], lane0, shared, routes: idx == 0 ? lanes.first_routes(synth) : nil) }
+              lanes.orders(synth).each_with_index { |order, idx|
+                v = synth.voice_list[idx]
+                v.building { adopt_lane(synth, order, v, lane0, shared, routes: idx == 0 ? lanes.first_routes(synth) : nil) }
+              }
             }
             synth.built_branches(made)
           end
@@ -914,7 +917,7 @@ module MB
         def adopt_voices(synth, voices)
           lane0 = @lane_keys[synth] or return
           theirs = synth.voice_list.map(&:node_ids)
-          voices.each { |v| adopt_lane(synth, Container.walk(v.roots), v, lane0) { |n| theirs.any? { |ids| ids.key?(n.__id__) } } }
+          voices.each { |v| v.building { adopt_lane(synth, Container.walk(v.roots), v, lane0) { |n| theirs.any? { |ids| ids.key?(n.__id__) } } } }
         end
 
         # Lets go of what the cables on this sound's knobs hold in the voices on

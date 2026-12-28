@@ -107,11 +107,6 @@ module MB
             self
           end
 
-          def follow_handover(_idx, node, old, new)
-            @synth.follow_handover(lanes[0], node, old, new) if @lanes
-            self
-          end
-
           # (every voice that reads the node has what it keeps in step looked
           # at again)
           def rewire_lane(_idx, node, &)
