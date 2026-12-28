@@ -230,14 +230,7 @@ module MB
           transport = Transport.new(bpm: current.bpm, bar_length: current.bar_length)
 
           unless @loop
-            whole, share = Clip.bare(@events, fx)
-            src = @variations.empty? && share != false ? with_events(whole) : self
-            share = false if src.equal?(self)
-            notes, = Clip.bake_notes(src, apply, transport)
-            events = notes.map { |start, length, value, velocity, slid| Event.new(start: start, length: length, value: value, velocity: velocity, slid: slid, legato: slid ? nil : share) }
-            # (it ends where its last note's written length does)
-            part = share == false && (l = @events.map(&:legato).uniq).length == 1 && l[0].is_a?(Rational) && l[0] < 1 ? l[0] : 1
-            return Clip.new(events, length: [@length, *events.map { |e| e.start + e.length / part }].max, seed: @seed, performed: @performed)
+            return baked_once(fx, apply, transport)[0]
           end
 
           # Find how many cycles the transform's tail spans, then play enough
@@ -406,6 +399,21 @@ module MB
         end
         private :bake_varying
 
+        # This clip (which doesn't loop) played through +fx+ (as for #bake) once,
+        # its transforms continuing from +counters+: [the clip, the counters
+        # after it] (see .bake_notes).
+        def baked_once(fx, apply, transport, counters: nil)
+          whole, share = Clip.bare(@events, fx)
+          src = @variations.empty? && share != false ? with_events(whole) : self
+          share = false if src.equal?(self)
+          notes, _, after = Clip.bake_notes(src, apply, transport, counters: counters)
+          events = notes.map { |start, length, value, velocity, slid| Event.new(start: start, length: length, value: value, velocity: velocity, slid: slid, legato: slid ? nil : share) }
+          # (it ends where its last note's written length does)
+          part = share == false && (l = @events.map(&:legato).uniq).length == 1 && l[0].is_a?(Rational) && l[0] < 1 ? l[0] : 1
+          [Clip.new(events, length: [@length, *events.map { |e| e.start + e.length / part }].max, seed: @seed, performed: @performed), after]
+        end
+        private :baked_once
+
         # This clip (which doesn't loop) baked through +spec+, an `:alternate`
         # strum, as #bake does.  With an odd number of chords the result
         # keeps the other stroke too, the same chords starting up, so that
@@ -416,15 +424,14 @@ module MB
           current = Sequence.current_transport
           transport = Transport.new(bpm: current.bpm, bar_length: current.bar_length)
           # (the other stroke takes no seed from the session: it draws nothing)
-          notes, _, after = MB::Sound.with_seed(0) {
+          other, after = MB::Sound.with_seed(0) {
             first = Clip.counters_of(Clip.bake_probe(spec.method(:apply), @length, transport))
-            Clip.bake_notes(self, spec.method(:apply), transport, counters: first.map { |c| c && [*c[0..1], 1] })
+            baked_once(spec, spec.method(:apply), transport, counters: first.map { |c| c && [*c[0..1], 1] })
           }
           bake(spec).tap { |c|
             next unless after.compact.first.last.even? # (from 1: an odd number of strokes)
 
-            events = notes.map { |start, length, value, velocity| Event.new(start: start, length: length, value: value, velocity: velocity) }
-            c.other_stroke = Clip.new(events, length: [@length, *events.map(&:end_time)].max, seed: @seed, performed: @performed)
+            c.other_stroke = other
           }
         end
         private :bake_alternating

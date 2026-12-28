@@ -533,6 +533,13 @@ RSpec.describe(MB::Sound::Sequence::Clip, :midi_transforms) do
           expect(u.events.map(&:end_time).max).to be <= u.length
         end
 
+        # (its other stroke had lengths already cut to 0.99, and no share)
+        it 'joins both strokes alike' do
+          c = chord.strum(1.n32, :alternate).loop
+          expect(c.events.map(&:legato).uniq.length).to eq(1)
+          expect(c.legato(1).events.map(&:sounds).uniq).to eq([1/4r])
+        end
+
         it 'does with a count, keeps its notes and the session\'s seeds, and leaves the other directions alone' do
           c = chord.strum(1.n32, :alternate).loop(3)
           expect(c).not_to be_looping
