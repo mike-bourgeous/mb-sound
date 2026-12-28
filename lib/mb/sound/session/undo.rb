@@ -385,11 +385,16 @@ module MB
         # has, or nil.  What an `every` did has the place where the `every` was typed,
         # so it can be stopped while it plays; what a block with one bar did is as new
         # as its bar, so in a song pasted into the console `undo` takes back what was
-        # heard last, not the bars to come.  In a scheduled block, none is.
+        # heard last, not the bars to come.  Where the newest step is an `every`'s that still runs, it
+        # is that `every`.  In a scheduled block, none is.
         def last_typed_line
           return nil if Session.context&.source == :schedule
           l = (later_lines + typed_blocks).max_by(&:seq) or return nil
-          l if @undo_lock.synchronize { @undo_stack.all? { |st| st.typed ? st.typed <= l.seq : (st.order || 0) < l.seq } }
+          newest = @undo_lock.synchronize do
+            return l if @undo_stack.all? { |st| st.typed ? st.typed <= l.seq : (st.order || 0) < l.seq }
+            @undo_stack.last.typed
+          end
+          newest && typed_blocks.find { |b| b.seq == newest }
         end
 
         # The blocks that wait and that somebody typed (`every`, `at_bar`, `after`,

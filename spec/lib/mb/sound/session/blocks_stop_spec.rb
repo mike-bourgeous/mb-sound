@@ -143,6 +143,16 @@ RSpec.describe('Stopping an every', :aggregate_failures) do
       expect(muted?).to be(false)
     end
 
+    { 'typed' => -> { type(song) }, 'a file' => -> { play_file } }.each do |how, start|
+      it "stops his own every that plays on after a bar of the song, #{how}" do
+        instance_exec(&start)
+        type('every(1.beat) { turn :k, 0.5 }')
+        run(2.8)
+        expect(undone).to include('every 1.beat')
+        expect(waits).not_to include('every 1.beat')
+      end
+    end
+
     it 'takes back his own block, not one of the file or of a block' do
       play_file
       type('at_bar(2) { at_bar(30) { } }')
