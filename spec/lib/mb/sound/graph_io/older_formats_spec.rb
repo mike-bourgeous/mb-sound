@@ -63,16 +63,21 @@ RSpec.describe('files of older formats', :aggregate_failures) do
     # (a set that the older mb-sound forgave, and this one doesn't load)
     gone = File.join(File.dirname(path), 'gone.mbg.rb')
     File.write(gone, "graph 47, name: \"gone\", kind: :set\n\nkey :c, :major\na = seq(C2, key: :c).n4.loop\ntrack :a, a, L.inst.clean_808.with(env: { sustain: 0.0 })\n")
+    # (a fit that somebody tuned: without `tuned:`, `tune` writes over it)
+    File.write(File.join(File.dirname(path), 'fit.mbg.rb'), "# mine, by ear\ngraph 9,\n  name: \"fit\",\n  kind: :graph,\n  tuned: \"2026-11-08T01:45:15Z\"\n\nparam :cut, (100.0..900.0).at(300.0), description: \"\u00b5\"\n\n220.hz.saw.at(0.1).filter(:lowpass, cutoff: cut, quality: 0.7)\n")
     to = File.dirname(tmp_path('new/x'))
     env = { 'MB_SOUND_CHECKOUT_TMP' => ENV['MB_SOUND_CHECKOUT_TMP'] || File.dirname(tmp_path('reader/x')) }
     out, status = Open3.capture2e(env, File.join(root, 'bin/convert_saved.rb'), File.dirname(path), chdir: root)
-    expect([status.success?, out]).to match([true, /graph 37: 1 file\ngraph 47: 1 file$/])
+    expect([status.success?, out]).to match([true, /graph 9: 1 file\ngraph 37: 1 file\ngraph 47: 1 file$/])
     out, status = Open3.capture2e(env, File.join(root, 'bin/convert_saved.rb'), '--seconds', '1', '--to', to, File.dirname(path), chdir: root)
     expect([status.success?, out]).to match([false, /gone\.mbg\.rb \(set 47\): NOT CONVERTED: today's mb-sound doesn't load it: .*names env: \{ sustain: \}.*hall\.mbg\.rb \(graph 37\): converted, /m])
     expect(File.exist?(File.join(to, 'gone.mbg.rb'))).to eq(false)
     text = File.read(File.join(to, 'hall.mbg.rb'))
     expect(text).to include("graph #{io::FORMAT},", 'drive: 2, drive_mode: :input', 'feedback: 0.4, dry: 0', 'level: -18.6068.db')
     expect(File.read(path)).to start_with('graph 37')
+    fit = File.read(File.join(to, 'fit.mbg.rb'))
+    expect(fit).to include("# mine, by ear\ngraph #{io::FORMAT},").and include('.at(300.0)')
+    expect(MB::Sound::FitPatch.tuned_at(fit)).to eq('2026-11-08T01:45:15Z')
     expect(io.load(text, inputs: { input: 220.hz.saw })).to be_a(MB::Sound::GraphNode)
   end
 end

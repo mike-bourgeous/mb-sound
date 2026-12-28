@@ -40,7 +40,9 @@ module MB
             said = job[:files].each_with_index.map do |path, i|
               if job[:do] == 'convert'
                 r = c.convert(path)
-                { converted: r.converted, problem: r.problem }
+                # (what its `graph` line said that a save there doesn't: a fit's `tuned:`)
+                heads = r.converted && r.kind != :library ? [File.read(path), r.converted].map { |x| MB::Sound::GraphIO.parse(x).header } : [{}, {}]
+                { converted: r.converted, problem: r.problem, lost: heads[0].except(*heads[1].keys).select { |k, v| k != :reverbs && (v.is_a?(String) || v.is_a?(Numeric)) } }
               else
                 sound = c.sound_of(File.read(path), path)
                 sound.each_with_index { |s, ch| File.binwrite("#{ARGV[1]}.#{i}.#{ch}", s.to_binary) }
@@ -63,7 +65,8 @@ module MB
             @dir ||= File.join(@tmp, "reader-#{@commit}").tap { |d| make(d) unless File.file?(File.join(d, 'compiled')) }
           end
 
-          # The files' texts by its own converter: { converted:, problem: } each.
+          # The files' texts by its own converter: { converted:, problem:, lost: }
+          # each (+lost+: what is missing of the `graph` line).
           def convert(files, **options) = run('convert', files, options)
 
           # The files as it plays them: arrays of channels, or why not (a
@@ -195,9 +198,22 @@ module MB
             kind, format = self.class.kind_of(texts[f])
             result = Result.new(path: f, kind: kind, format: format, converted: nil, apart: nil, problem: said.dig(f, :problem))
             next yield(result) if result.problem
-            text = Step.bring(said.dig(f, :converted) || texts[f], kind, said[f] ? Step.first(kind) : format)
+            before = said[f] ? with_head(said[f][:converted], texts[f], said[f][:lost]) : texts[f]
+            text = Step.bring(before, kind, said[f] ? Step.first(kind) : format)
             yield check(result.with(converted: text), was[f])
           end
+        end
+
+        # +text+, a document saved again, with what the file +was+ said above its
+        # `graph` line, and what the line said (+lost+: { tuned: '2026-...' }).
+        def with_head(text, was, lost)
+          call = Prism.parse(text).value.statements.body.find { |n| n.is_a?(Prism::CallNode) && n.name == :graph } or return text
+          top = ->(t) { t.lines.take_while { |l| l.strip.empty? || l.start_with?('#') } }
+          notes = top.(was).reject { |l| l.strip.empty? } - top.(text)
+          bytes = text.b
+          bytes.insert(call.arguments.location.end_offset, lost.map { |k, v| ",\n  #{k}: #{v.inspect}" }.join.b)
+          bytes.insert(call.location.start_offset, notes.join.b)
+          bytes.force_encoding(text.encoding)
         end
 
         # +result+ with how its text sounds beside +was+, once this mb-sound has
