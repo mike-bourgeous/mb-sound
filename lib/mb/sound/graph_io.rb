@@ -110,6 +110,9 @@ module MB
         end
       end
 
+      # A file of a format that mb-sound doesn't read any more (.too_old).
+      class TooOld < LoadError; end
+
       # A graph that can't be saved (yet): +problems+ are the writer's
       # FIXMEs, +code+ what it printed.
       class DumpError < StandardError
