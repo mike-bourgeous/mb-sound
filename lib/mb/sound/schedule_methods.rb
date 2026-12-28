@@ -96,7 +96,7 @@ module MB
         end
 
         raise ArgumentError, 'Give a number of bars or at:/in:, not both (on: aligns from the bars)' if point.at || point.offset
-        label = "after #{bars.inspect}"
+        label = "after #{length_text(bars)}"
         given = bars
         bars = Sequence::Duration.bars(bars, t.bar_length, transport: t)
         unless bars.is_a?(Numeric) && bars >= 1
@@ -116,9 +116,11 @@ module MB
 
       # Runs the block every +bars+ bars, on bar +:offset+ + 1 of each group
       # (e.g. `every 4, offset: 3` runs on bars 4, 8, 12, ... for fills),
-      # starting with the next such bar.  Returns a handle: `.cancel` stops
-      # the repeats (`ticks = every(1) { ... }; ticks.cancel`); see #cancel
-      # (`cancel` alone stops every scheduled block) and #reset_scheduler.
+      # starting with the next such bar.  Returns a handle, which prints how to
+      # stop it: `cancel 2`, by its number (#scheduled lists them), `cancel`
+      # alone (every scheduled block), or `undo` right after it was typed.  In
+      # code, `ticks = every(1) { ... }; ticks.cancel`.  A block that raises three
+      # times in a row stops.  See #cancel and #reset_scheduler.
       #
       # +bars+ and +:offset+ may also be Durations (e.g. `every 2.beats`).
       # A launch point instead of +:offset+ sets the first time (`every
@@ -128,7 +130,7 @@ module MB
         point = LaunchPoint.of(binding) or return nil
         session = Session.current
         t = session.transport
-        label = "every #{bars.inspect}"
+        label = "every #{length_text(bars)}"
         bars = Sequence::Duration.bars(bars, t.bar_length, transport: t)
         offset = Sequence::Duration.bars(offset, t.bar_length, transport: t)
         raise ArgumentError, "Bars must be a positive number (got #{bars.inspect})" unless bars.is_a?(Numeric) && bars > 0
@@ -216,6 +218,9 @@ module MB
       end
 
       private
+
+      # A length as it is typed (`1.beat`), for a label.
+      def length_text(v) = v.is_a?(Length) || v.is_a?(Sequence::Duration) ? RubyValue.text(v) || v.to_s : v.inspect
 
       # A launch point as a schedule label shows it: `in: 3 beats, on: :bar`.
       def point_text(point)

@@ -609,9 +609,10 @@ module MB
                 raise error(node, "the document is format #{version}, newer than this mb-sound reads (#{GraphIO::FORMAT}); update mb-sound")
               end
               @document.format = version
+              # (a `reverbs:` of 2026-12-25 to 27 needs the oldest reader)
+              raise error(node, GraphIO.too_old('has reverbs of graph format 49 (its reverbs: says so)', @path)) if version >= Step.first(:graph) && kwargs.key?(:reverbs)
               raise error(node, GraphIO.too_old("is graph format #{version}", @path, reader: Step.reader(:graph, version))) if version < Step.oldest(:graph)
               @document.read_graph_line(kwargs, offsets: @header_offsets || {})
-              raise error(node, GraphIO.too_old('has reverbs of graph format 49 (its reverbs: says so)', @path)) if kwargs.key?(:reverbs)
             when :inputs
               bad = args.reject { |a| a.is_a?(Symbol) }
               raise error(node, "inputs takes Symbols (inputs :midi), not #{bad.map(&:inspect).join(', ')}") unless bad.empty?

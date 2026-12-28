@@ -230,7 +230,7 @@ RSpec.describe('UI round 4 panes', :aggregate_failures) do
       expect(out[1]).to eq(pk::Turn['turn :"bass/dub/tone", 2400', 'bass/dub/tone 2400'])
       pane.lines_ran(st)
       key(:racks, st, :pick, 5) # (clamped)
-      expect(key(:racks, st, :turn, 1.0)).to eq([pk::Preview[:"bass/dub/tone", 8000.0]])
+      expect(key(:racks, st, :turn, 1.0)).to eq([pk::Preview[:"bass/dub/tone", 8000.0, 'bass/dub/tone 8000, the end of its range']])
       expect(key(:racks, st, :pick, -1)).to eq([pk::Commit[:"bass/dub/tone", 'bass/dub/tone 8000']])
       expect(key(:racks, { snap: ui_fake_snapshot }, :turn, 0.1)).to include('no knob')
     ensure

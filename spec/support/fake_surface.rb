@@ -33,6 +33,9 @@ class FakeSurface
   # Line indexes the surface answers with an error (index => code).
   attr_reader :errors
 
+  # Line indexes lost on the way, with how often (index => times).
+  attr_reader :lost
+
   # How it answers a preset request (see the class comment).
   attr_accessor :dump_lines, :dump_pace, :dump_stop_after, :dump_silent
 
@@ -51,6 +54,7 @@ class FakeSurface
     @received = []
     @frames = []
     @errors = {}
+    @lost = {}
     @faders = Array.new(8, 0)
     @nrpn = {}
     @selected = {}
@@ -226,6 +230,8 @@ class FakeSurface
         end
       when MB::Sound::BControl::LINE
         l = MB::Sound::BControl.line(bytes)
+        return @lost[l.index] -= 1 if @lost.fetch(l.index, 0) > 0
+
         code = @errors.fetch(l.index, 0)
         @lock.synchronize do
           @lines = [] if l.index == 0

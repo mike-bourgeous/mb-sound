@@ -357,10 +357,11 @@ module GraphSweep
       }],
       # Values with times, from the start and on the timeline (Sequence::TweenKeys)
       ['tween in seconds, on a clock, and drawn', ->(c) {
-        c.sig * c.s.tween([0.0, 1.0, 0.25], 0.01.seconds, curve: :linear) + c.sig * c.s.tween([0.0, 0.5], 1.n64, loop: true).clocked(5/4r) + c.sig * c.s.tween(MB::Sound::Curve[0 => 0.1, 0.02 => 0.5])
+        c.sig * c.s.tween([0.0, 1.0, 0.25], 0.01.seconds, curve: :linear) + c.sig * c.s.tween([0.0, 0.5], 1.n64, loop: 2.n64).clocked(5/4r) + c.sig * c.s.tween(MB::Sound::Curve[0 => 0.1, 0.02 => 0.5])
       }],
       ['tween with times and bar numbers', ->(c) {
-        c.sig * c.s.tween(0 => 0.0, 1.n64 => 1.0, 3.n64 => 0.25) + c.sig * c.s.tween(c.s.bar(1.02) => 0.0, c.s.bar(1.05) => 0.5)
+        c.sig * c.s.tween(0 => 0.0, 1.n64 => 1.0, 3.n64 => 0.25) + c.sig * c.s.tween(c.s.bar(1.02) => 0.0, c.s.bar(1.05) => 0.5) +
+          c.sig * c.s.tween(0 => 0.1, 1.n64.before => 0.8, 1.n64 => [0.3, :fast], 2.n64 => 0.5, loop: 3.n64)
       }],
       # A curve per step (Glide curve lists, Chase#index; tween-curves-1)
       ['tween with a curve per step', ->(c) {
@@ -885,6 +886,10 @@ module GraphSweep
         c.sig.transients(attack: 6.db, sustain: -6.db) + c.stereo_sig.transients(attack: c.mod(0.5, 4), sustain: 3.db, link: false).mixdown +
           (c.sig * c.trigger).transients(attack: -9.db, sustain: c.mod(1, 3), attack_time: 2.ms)
       }],
+      ['envelope (EnvelopeFollower: each detector, live times, linked and unlinked, dB)', ->(c) {
+        c.sig * c.trigger.envelope(release: c.mod(0.001, 0.1)) + c.stereo_sig.envelope(detector: :hilbert, attack: c.mod(0.0, 0.02), link: false).mixdown +
+          c.stereo_sig.envelope(detector: :rms, rms: c.mod(0.001, 0.05), db: true) * 0.01
+      }],
       ['compress, expand, duck with live threshold, ratio, mix (delays-2)', ->(c) {
         c.stereo_sig.compress(threshold: c.mod(0.02, 0.3), ratio: c.mod(1, 8), mix: c.mod(0, 1), makeup: :auto).mixdown.expand(threshold: c.mod(0.001, 0.05), ratio: c.mod(1, 4)).duck(c.trigger, threshold: c.mod(0.01, 0.2))
       }],
@@ -1027,8 +1032,8 @@ module GraphSweep
       # a tween as a machine voice's knob and inside a named hit's block
       ['drums kit builder with console commands', ->(c) {
         c.s.kit(c.s.grid(32, kick: 'x.x.', snare: '.x.x')) {
-          tr909 :snare, snare: { tone: tween([0.2, 0.9], 1.n32, loop: true) }
-          voice(:kick) { |h| h.body(tween([60.0, 45.0], 1.n32, loop: true), decay: 0.1) + h.click }
+          tr909 :snare, snare: { tone: tween([0.2, 0.9], 1.n32, loop: 2.n32) }
+          voice(:kick) { |h| h.body(tween([60.0, 45.0], 1.n32, loop: 2.n32), decay: 0.1) + h.click }
         }
       }],
       # Live kit knobs (kit-live-1): voice settings given as knobs that move

@@ -85,6 +85,7 @@ module MB
             'MIDI::Transform::Place' => 'MIDI', # (a synth's own place in what others may read)
             'Synth' => 'synth wiring', 'Synth::Output' => 'synth wiring', 'GraphNode::ChannelMixer::Output' => 'multi-output wiring',
             'GraphNode::Reverb::ReverbOutput' => 'multi-output wiring', 'GraphNode::Dynamics::Output' => 'multi-output wiring',
+            'GraphNode::Dynamics::EnvelopeFollower::Output' => 'multi-output wiring',
             'GraphNode::FilterBank::Output' => 'multi-output wiring',
             'GraphNode::Chorus::Tail' => 'multi-output wiring', 'GraphNode::Grains::Output' => 'multi-output wiring', 'GraphNode::MultitapDelay::DelayTap' => 'multi-output wiring',
             'GraphNode::FeedbackLoop::Variable' => 'multi-output wiring', 'Drums::Voice::Tap' => 'multi-output wiring',
@@ -109,7 +110,7 @@ module MB
           SHAPERS = %w[GraphNode::Shaper GraphNode::CurveShaper GraphNode::DbShaper].freeze
           EFFECTS = %w[
             GraphNode::Reverb GraphNode::Chorus GraphNode::MultitapDelay GraphNode::FeedbackLoop GraphNode::Dynamics
-            GraphNode::Dynamics::Limiter GraphNode::Dynamics::TransientShaper
+            GraphNode::Dynamics::Limiter GraphNode::Dynamics::TransientShaper GraphNode::Dynamics::EnvelopeFollower
             GraphNode::Dynamics::Crossover::Band GraphNode::Decimator GraphNode::Sounding GraphNode::DelayNetwork
           ].freeze
           ARITHMETIC = %w[GraphNode::Multiplier GraphNode::Mixer GraphNode::Strip GraphNode::ProcNode GraphNode::BinaryOperation GraphNode::MapNode].freeze
@@ -130,6 +131,7 @@ module MB
             'GraphNode::ChannelMixer::Pan' => 'pan', 'GraphNode::Drift' => 'drift', 'GraphNode::SampleHold' => 'sample_hold',
             'GraphNode::Dust' => 'dust', 'GraphNode::MultitapDelay' => 'multitap', 'GraphNode::FeedbackLoop' => 'feedback',
             'GraphNode::Sounding' => 'sounding', 'GraphNode::Quantize' => 'quantize', 'GraphNode::Dynamics::Limiter' => 'limit',
+            'GraphNode::Dynamics::EnvelopeFollower' => 'envelope',
             'GraphNode::Dynamics::Crossover::Band' => 'bands', 'Drums::Repeats' => 'bursts', 'Drums::ChokeGate' => 'choke', 'Drums::NoteLevel' => 'note level',
           }.freeze
 

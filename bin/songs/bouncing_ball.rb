@@ -150,7 +150,7 @@ module MB::Sound
     # Pan paths: each ball rolls across the field over its own time, from
     # its launch like the ball itself (align: :launch; a timeline-aligned
     # tween would start wherever the timeline is in its loop)
-    roll = ->(length, from, to) { tween([from, to], length, curve: :sine, align: :launch, loop: true) }
+    roll = ->(length, from, to) { tween([from, to], length, curve: :sine, align: :launch, loop: length * 2) }
 
     master { |mix|
       mix = mix.reverb(:room, wet: -21.1.db) if room

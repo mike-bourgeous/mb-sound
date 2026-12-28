@@ -346,7 +346,12 @@ module MB
           unless switched.empty?
             kept += "; #{switched[0].inspect} stays an edit, kept as a knob line, because written into #{entry.name} it would change the sound's other numbers too"
           end
-          return "update! #{name.inspect}: #{switched.empty? ? 'nothing new (it plays as defined)' : 'nothing written'}#{kept}" if written.empty?
+          if written.empty?
+            return "update! #{name.inspect}: nothing written#{kept}" unless switched.empty? && following.empty?
+            # (his take, 2026-12-27: three times `update! :pad` on a preset, to
+            # get its code)
+            return "update! #{name.inspect}: nothing turned: update! makes turned values the sound's own#{"; `ruby #{c.name.inspect}, expand: true` prints its code" if @arrangement&.tracks&.key?(c.name)}"
+          end
           "update! #{name.inspect}: #{written.length} #{written.length == 1 ? 'parameter' : 'parameters'} written into the definition#{kept}"
         end
 

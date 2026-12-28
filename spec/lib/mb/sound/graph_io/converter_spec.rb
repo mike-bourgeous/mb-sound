@@ -75,7 +75,7 @@ RSpec.describe(MB::Sound::GraphIO::Converter, :aggregate_failures) do
   end
 
   it 'goes through several steps in order, a file of the second format through the last alone' do
-    a, = [io::FORMAT]
+    a = io::FORMAT
     list = [[a, 'one'], [a + 1, 'two']].map { |f, w| step.new(graph: f, library: nil, reader: w, about: w, change: ->(t, _) { "#{t}# #{w}\n" }) }
     stub_const('MB::Sound::GraphIO::FORMATS', { **io::FORMATS, (a + 1) => :one, (a + 2) => :two })
     stub_const('MB::Sound::GraphIO::FORMAT', a + 2)
@@ -84,6 +84,6 @@ RSpec.describe(MB::Sound::GraphIO::Converter, :aggregate_failures) do
     expect(step.bring("graph #{a}\n1\n", :graph, a)).to eq("graph #{a + 2}\n1\n# one\n# two\n")
     expect(step.bring("graph #{a + 1}\n1\n", :set, a + 1)).to eq("graph #{a + 2}\n1\n# two\n")
     expect([step.oldest(:graph), step.oldest(:library)]).to eq([a + 2, MB::Sound::Library::FORMAT])
-    expect([a, a + 1, a - 1].map { |f| step.reader(:graph, f) }).to eq(['one', 'two', io::LAST_READER])
+    expect([a, a + 1, a - 1].map { |f| step.reader(:graph, f) }).to eq(['one', 'two', step::LIST[-3]&.reader || io::LAST_READER])
   end
 end

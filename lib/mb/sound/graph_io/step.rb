@@ -36,8 +36,8 @@ module MB
           # The oldest format that loads: what the last step with a change
           # gives.
           def oldest(kind)
-            last = of(kind).rindex(&:change) or return first(kind)
-            after(kind, last)
+            step = of(kind).reverse.find(&:change) or return first(kind)
+            kind == :library ? step.library + 1 : FORMATS.keys.select { |f| f > step.graph }.min
           end
 
           # The commit that still reads format +format+ of +kind+.
@@ -67,8 +67,6 @@ module MB
           private
 
           def of(kind) = LIST.select { |s| s.from(kind) }
-
-          def after(kind, i) = of(kind)[i + 1]&.from(kind) || current(kind)
         end
       end
     end

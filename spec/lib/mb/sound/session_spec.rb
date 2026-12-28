@@ -757,6 +757,17 @@ RSpec.describe(MB::Sound::Session) do
       16.times { session.process_buffer }
     end
 
+    # (his take, 2026-12-27: "Player :pad is taking 531% of its audio buffer
+    # time" at `tempo 90, on: :bar`, which lands on a frame of its own)
+    it 'counts a span of one frame by its time, not its share' do
+      rate = session.output.sample_rate
+      record = Struct.new(:loads).new
+      spans = [[0.003, 400]] * 20 + [[0.003, 1], [0.003, 399]] + [[0.003, 400]] * 12
+      expect(spans.map { |t, n| session.send(:sustained_load, record, t * 0.5, n) }.compact).to eq([])
+      slow = Array.new(12) { session.send(:sustained_load, record, 0.9 * 400 / rate, 400) }
+      expect(slow.last).to be_within(1e-6).of(0.9)
+    end
+
     # ux-fix-1 item 21: GC pauses landed in whichever player allocated
     it 'leaves garbage collection out of a player\'s load' do
       session.add(sleepy(0.02) { true })

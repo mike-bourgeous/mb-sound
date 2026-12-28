@@ -66,7 +66,7 @@ module MB
           v.origin || !v.value.is_a?(Numeric) ? nil : unit(v.value, 'samples')
         when MB::Sound::Length::Seconds
           v.origin || !v.value.is_a?(Numeric) ? nil : seconds(v.value)
-        when MB::Sound::Length::Attack, MB::Sound::Tempo, MB::Sound::Clock then v.to_ruby
+        when MB::Sound::Length::Attack, MB::Sound::Length::Before, MB::Sound::Tempo, MB::Sound::Clock then v.to_ruby
         when MB::Sound::Interval then interval(v)
         when MB::Sound::LaunchPoint::Bar then v.to_s # (bar(9), a tween's times)
         when MB::Sound::Sequence::Duration then duration(v)

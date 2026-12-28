@@ -294,8 +294,8 @@ module MB
         end
         alias stereo_delay dual_delay
 
-        # A Haas (precedence effect) widener: one side delayed a few
-        # milliseconds.  A mono sound spreads out while it still seems to come
+        # A Haas widener: one side a few milliseconds late.  This is the
+        # precedence effect.  A mono sound spreads out while it still seems to come
         # from the undelayed side.  Returns a stereo bundle (a stereo input
         # keeps its other side as it is).
         #

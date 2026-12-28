@@ -108,6 +108,20 @@ RSpec.describe(MB::Sound::Surface::Link) do
     expect(@surface.received.length).to eq(4)
   end
 
+  # (his take, 2026-12-27: `learn` switched the latency while the unit was set
+  # up, the output reopened, and message 113 of 235 got no reply)
+  it 'sends the base preset once more where a message got lost on the way, and only once' do
+    @surface.lost[112] = 1
+    line = @profile.setup(@link)
+    expect(line).to match(/\Asysex: sent 235 messages .* \(sent twice: message 113 got no reply the first time\)\z/)
+    expect(@surface.received.length).to be > 235 + 113
+    expect(@profile.differences(@surface.uploaded)).to eq([])
+
+    @surface.lost[112] = 5
+    expect(@profile.upload(@link)).to match(/\Asysex: failed after 113 of 235 .*surface\.reload to try again/)
+    expect(@surface.lost[112]).to eq(3)
+  end
+
   it 'turns what the unit sends into surface events, and feedback into its messages' do
     @surface.send_nrpn(131, 8192)
     @surface.send_note(33, true)

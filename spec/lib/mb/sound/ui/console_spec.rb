@@ -112,6 +112,64 @@ RSpec.describe(MB::Sound::UI::UIMethods, :aggregate_failures) do
       expect(c.names_for('fo', 'fo', session)).to be_nil
     end
 
+    # (his note, 2026-12-27, after `turn :'lead/` and Tab: "let's add tab
+    # completion for knobs")
+    describe 'knob paths' do
+      before do
+        %w[lead/cutoff lead/env/attack lead/env/decay lead/diode/cutoff lead/diode/cutoff/env/attack bass/wavetable/wave/1 bass/wavetable/wave/2 bass/wavetable/wave/2/x pace].each { |n|
+          session.knob(n.to_sym, 0.5)
+        }
+      end
+
+      let(:c) { described_class }
+
+      it 'complete in quotes a section at a time, by short names too' do
+        {
+          "turn :'" => %w[bass/ lead/ pace], "turn :'le" => %w[lead/cutoff lead/diode/ lead/env/], "learn :\"lead/" => %w[lead/cutoff lead/diode/ lead/env/],
+          "turn(:'lead/env/a" => %w[lead/env/attack], "knob :'lead/env/" => %w[lead/env/attack lead/env/decay], "wire :'lead/diode/c" => %w[lead/diode/cutoff lead/diode/cutoff/],
+          "x = :'bass/wave/" => %w[bass/wave/1 bass/wave/2 bass/wave/2/], "turn :\"bass/wave/2/" => %w[bass/wave/2/x], "turn 'lead/e" => %w[lead/env/attack lead/env/decay],
+          "turn :pace, 0.5; turn :'lead/env/d" => %w[lead/env/decay],
+        }.each { |line, want|
+          expect(c.quoted_paths(line[/[^'"]*\z/], line, session)).to match_array(want), "#{line}: #{c.quoted_paths(line[/[^'"]*\z/], line, session)}"
+        }
+        ["turn :'nope", "puts 'lead/", "turn :'lead/cutoff', "].each { |line| expect(c.quoted_paths(line[/[^'"]*\z/], line, session)).to be_nil, line }
+      end
+
+      it 'get their quotes from Tab where they were typed without' do
+        expect(c.names_for(':l', 'turn :l', session)).to eq([':lead/'])
+        expect(c.names_for('', 'turn ', session)).to include(':bass/', ':lead/', ':pace')
+        expect(c.quote_path(':lead/', session)).to eq(':"lead/')
+        expect(c.quote_path(':lead/en', session)).to eq(':"lead/env/')
+        expect(c.quote_path(':lead/env/a', session)).to eq(':"lead/env/attack"')
+        expect(c.quote_path(':nope/a', session)).to be_nil
+        expect(c.quote_path(':pace', session)).to be_nil
+      end
+
+      it 'complete as typed keys in the line editor' do
+        c.install_pry
+        allow(MB::Sound::Session).to receive(:existing).and_return(session)
+        { "turn :lead/\t" => 'turn :"lead/', "turn :le\t\te\t\ta\t, 1" => 'turn :"lead/env/attack", 1', "turn :'lead/env/a\t" => "turn :'lead/env/attack'", "turn :'bass/wa\t" => "turn :'bass/wavetable/wave/" }.each do |keys, want|
+          expect(typed(keys)).to eq(want), "#{keys.inspect}: #{typed(keys)}"
+        end
+      end
+
+      # The line after +keys+ in a Reline line editor with the console's completer.
+      def typed(keys)
+        completer = Pry::InputCompleter.new(Reline, Pry.new(target: binding))
+        editor = Reline.core.line_editor
+        editor.reset('> ')
+        editor.completion_proc = ->(target, *) { completer.call(target) }
+        keys.each_char do |ch|
+          next editor.send(:complete, nil) if ch == "\t"
+          editor.instance_variable_set(:@completion_state, Reline::LineEditor::CompletionState::NORMAL) # (as any other key does)
+          editor.insert_text(ch)
+        end
+        editor.whole_buffer
+      ensure
+        editor&.finalize
+      end
+    end
+
     # (the maintainer's UI note, 2026-11-21, after typing an sf2 path by
     # hand: "Would like tab completion and/or a filesystem navigator for
     # loading fonts")

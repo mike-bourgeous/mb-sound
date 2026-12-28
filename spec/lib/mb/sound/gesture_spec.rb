@@ -157,6 +157,7 @@ RSpec.describe(MB::Sound::Gesture, :aggregate_failures) do
       named = described_class.new([[0, 0.1], [100, 0.5], [200, 0.6]], shapes: [:spline, :through, nil])
       (0..200).step(7) { |f| expect(named.value_at(f, spec)).to be_within(1e-12).of(plain.value_at(f, spec)) }
       expect(plain.shapes).to be_nil
+      expect { described_class.from_hash({ 0 => 1, 4.bars.before => 2 }, per_sample: 1, rate: 1) }.to raise_error(ArgumentError, /can't jump.*tween\(0 => 200, 4\.bars\.before => 5000, 4\.bars => 200\)/)
       expect { described_class.from_hash({ 0 => [0, 1] }, per_sample: 1, rate: 1) }.to raise_error(ArgumentError, /point of a turn is a value, or a value with the shape/)
     end
 

@@ -831,6 +831,7 @@ module MB
           if figure.nil? || figure == false
             @plot_close&.call
             @plot_close = nil
+            @panes[:plot].show(nil) if @panes[:plot].respond_to?(:show) && !@tiler.layout.panes.include?(:plot) # (what it followed is let go)
             @full = true
             return self
           end

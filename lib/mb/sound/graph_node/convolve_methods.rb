@@ -5,7 +5,7 @@ module MB
       # run per channel (see ChannelDispatch::EXCLUDED): a stereo input goes
       # through one convolver, so true-stereo impulses can cross the sides.
       module ConvolveMethods
-        # Convolves this signal with an impulse response (convolution reverb).
+        # Convolves with an impulse response (convolution reverb).
         #
         # +impulse+ is a Sample, a sound file's path (read as a Sample, so
         # graph documents may only name files beside them), an NArray (1D,

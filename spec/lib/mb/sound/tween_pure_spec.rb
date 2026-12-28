@@ -141,12 +141,14 @@ RSpec.describe 'A tween is a pure function of its clock' do
   {
     'in a planned graph' => ['bg :x, 1.constant * $pure, on: :now, fade: 0', points],
     'that starts inside a block' => ['at_bar(1.137) { bg :x, $pure * 1, on: :now, fade: 0 }', points],
-    'that loops' => ['bg :x, $pure * 1, on: :now, fade: 0', "#{points}, loop: true"],
-    'that loops from its launch' => ['at_bar(1.6) { bg :x, $pure * 1, on: :now, fade: 0 }', "#{points}, loop: true, align: :launch"],
+    'that loops' => ['bg :x, $pure * 1, on: :now, fade: 0', "#{points}, loop: 3.bars"],
+    'that loops from its launch' => ['at_bar(1.6) { bg :x, $pure * 1, on: :now, fade: 0 }', "#{points}, loop: 3.bars, align: :launch"],
+    'that loops with a jump in the middle' => ['bg :x, $pure * 1, on: :now, fade: 0', '0 => 0.1, 0.75.bars.before => 0.8, 0.75.bars => [0.3, :fast], 1.5.bars => [0.6, :hold], loop: 2.bars'],
+    'that starts over at its last value' => ['bg :x, $pure * 1, on: :now, fade: 0', "#{points}, loop: true"],
     'between bar numbers' => ['bg :x, $pure * 1, on: :now, fade: 0', 'bar(1) => 0.1, bar(2, beat: 3) => 0.8, bar(4) => 0.3'],
     'in seconds' => ['bg :x, $pure * 1, on: :now, fade: 0', '[0.1, 0.8, 0.2], 1.5.seconds'],
     'read from a drawn curve' => ['bg :x, $pure * 1, on: :now, fade: 0', 'Curve[0 => 0.1, 1 => 0.7, 2.5 => 0.3, curve: :elastic]'],
-    'on a clock whose speed is a knob' => ['bg :x, $pure * 1, on: :now, fade: 0', "#{points}, loop: true).clocked(:tide"],
+    'on a clock whose speed is a knob' => ['bg :x, $pure * 1, on: :now, fade: 0', "#{points}, loop: 3.bars).clocked(:tide"],
     'on a ratio of the tempo' => ['bg :x, $pure * 1, on: :now, fade: 0', "#{points}).clocked(3/2r"],
     'in a bus' => ['bus(:fx) { |b| b * 0 + $pure }; bg :x, 0.001.constant, on: :now, fade: 0, to: :fx', points],
     'that a knob follows' => ['knob :k, 0.0, range: 0.0..1.0, smooth: 0; turn :k, $pure; bg :x, knob(:k) * 1 + tween([0.0], 1.bar), on: :now, fade: 0', points],
@@ -217,7 +219,7 @@ RSpec.describe 'A tween is a pure function of its clock' do
   end
 
   it 'has the same samples in and out of a plan, in a take, and in a render' do
-    code = "#{KNOBS}$pure = tween([200.hz, 4000.hz, 300.hz], 0.75.bars, loop: true); bg :x, 55.hz.saw.lp4($pure, resonance: 0.4) * tween([0.1, 0.5], 2.bars), on: :now, fade: 0"
+    code = "#{KNOBS}$pure = tween([200.hz, 4000.hz, 300.hz], 0.75.bars, loop: 2.25.bars); bg :x, 55.hz.saw.lp4($pure, resonance: 0.4) * tween([0.1, 0.5], 2.bars), on: :now, fade: 0"
     old = MB::Sound::Plan.enabled
     lines = history(Random.new(3), FRAMES)
     fused, plain = [true, false].map { |plans|
@@ -311,7 +313,7 @@ RSpec.describe 'A tween is a pure function of its clock' do
         r = Random.new(seed)
         lines = history(r, FRAMES)
         s = session
-        run(s, "#{KNOBS}$pure = tween(#{points}, loop: true); bg :x, ($pure * 1)#{read}, on: :now, fade: 0")
+        run(s, "#{KNOBS}$pure = tween(#{points}, loop: 3.bars); bg :x, ($pure * 1)#{read}, on: :now, fade: 0")
         reads = []
         $pure.define_singleton_method(:values) { |from, count| super(from, count).tap { |v| reads << [from, count, v.is_a?(Numeric) ? v : v.dup, sample_rate] } }
         play(s, lines, FRAMES, 800)

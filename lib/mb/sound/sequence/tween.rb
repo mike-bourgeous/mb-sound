@@ -104,6 +104,15 @@ module MB
         # The whole notes of a loop on the song's own timeline (Session#clip_grid), or nil.
         def loop_length = (@loop * @pace if @loop && @align != :launch && @unit == :whole_notes && @clocking.nil?)
 
+        # What `plot` draws #curve's x times: bars, or seconds.
+        def shown_scale = @unit == :whole_notes ? (@pace / transport.bar_length).to_f : 1.0
+
+        # What `plot` says over it.
+        def shown_title
+          over = ", over again at #{MB::M.sigfigs((@loop * shown_scale).to_f, 4)}" if @loop
+          "#{graph_node_name} (#{@unit == :seconds ? 'seconds' : 'bars'}#{over})"
+        end
+
         # A tween like this one on +clock+ (GraphNode#clocked), nil for the song.
         def on_clock(clock)
           unless clock.nil?

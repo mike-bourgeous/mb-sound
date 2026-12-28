@@ -820,17 +820,24 @@ module MB
       # written out, `ruby L.fx.hall` an `fx :mine` with every setting
       # (Library::Source).
       #
+      # `ruby :pad, expand: true` prints track :pad with its library
+      # instrument written out as the track's own block, at the values its
+      # knobs have now, with its clip, effects, and level: pasted, it plays on
+      # as it did, and every number in it is yours to change
+      # (GraphIO::SetWriter::Expanded).
+      #
       # Example (bin/sound.rb):
       #     s = 220.hz.saw.filter(:lowpass, cutoff: 800).softclip
       #     ruby s
       #     bg :a, s
       #     ruby :a
-      def ruby(graph, inputs: {}, seeds: false)
+      def ruby(graph, inputs: {}, seeds: false, expand: false)
         # (code to keep: the edits, also while COMPARE plays without them)
-        GraphNode::Knob.as_edited { print_ruby(graph, inputs, seeds) }
+        GraphNode::Knob.as_edited { print_ruby(graph, inputs, seeds, expand) }
       end
 
-      private def print_ruby(graph, inputs, seeds)
+      private def print_ruby(graph, inputs, seeds, expand)
+        return puts(Named.expanded(graph, Session.existing)) if expand && !graph.is_a?(Library::Entry)
         return puts(Library::Source.text(graph)) if graph.is_a?(Library::Entry) || graph.is_a?(Library::Composed)
         if graph.is_a?(Library::Heads::Query)
           one = graph.entries.first
@@ -876,6 +883,20 @@ module MB
                                "#{GraphIO.suggest(sym.inspect, near.uniq.map(&:inspect))}; ruby x prints a graph x (ruby set: the whole set)"
         end
 
+        # The Ruby of track +name+ in +session+ with its instrument written out
+        # (`ruby :pad, expand: true`).
+        def expanded(name, session)
+          sym = name.is_a?(Session::PlayerLine) ? name.player : name
+          sym = sym.name if sym.is_a?(Arrangement::Track)
+          tracks = session ? session.arrangement.tracks.keys : []
+          unless (sym.is_a?(Symbol) || sym.is_a?(String)) && tracks.include?(sym.to_sym)
+            what = sym.is_a?(Symbol) || sym.is_a?(String) ? sym.to_sym.inspect : 'this'
+            raise ArgumentError, "expand: true writes out a track's instrument, and #{what} is no track" \
+                                 "#{GraphIO.suggest(what, tracks.map(&:inspect))}: ruby :pad, expand: true"
+          end
+          set_piece(session.arrangement, sym.to_sym, expand: true)
+        end
+
         # The Ruby for +sym+ in +session+, or nil.
         def found_text(sym, session, inputs, seeds)
           arr = session.arrangement
@@ -889,6 +910,9 @@ module MB
           # (and a track of your own code, designed or not: its params stay
           # `param` lines inside its block, as you wrote them; ux-test of
           # live knobs M1b, friction 13)
+          # (its effects on its line, as a set has them: the built graph has
+          # them in the block, their knobs as params of the instrument)
+          return set_piece(arr, sym, expand: true) if arr.tracks[sym]&.fx && own_code_track?(arr, sym)
           if arr.tracks.key?(sym) && (c = session.container_track(sym)) && (session.designed_track?(sym) || own_code_track?(arr, sym)) && !kit_track?(arr, sym) && (code = c.to_ruby)
             return code
           end
@@ -933,8 +957,8 @@ module MB
 
         # +name+'s lines in the set document (GraphIO::SetWriter#piece), or
         # nil; what a save would refuse still prints, with why.
-        def set_piece(arr, name)
-          GraphIO::SetWriter.new(arr).piece(name)
+        def set_piece(arr, name, expand: false)
+          GraphIO::SetWriter.new(arr).piece(name, expand: expand)
         rescue GraphIO::DumpError => e
           [e.code, "# FIXME(graph-io): #{e.message}"].compact.join("\n")
         end
