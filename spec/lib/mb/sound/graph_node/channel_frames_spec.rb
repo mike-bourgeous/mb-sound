@@ -106,6 +106,14 @@ RSpec.describe(MB::Sound::GraphNode::ChannelFrames, :aggregate_failures) do
     expect(n.outputs[0].sample(100)).to eq(run(57_000, 100, 0))
   end
 
+  # (it went on forever: what it had was let go before there was enough)
+  it 'gives a channel more than KEEP at once' do
+    n = Counting.new(2)
+    5.times { n.outputs[0].sample(100) }
+    expect(n.outputs[1].sample(100_000)).to eq(run(0, 100_000, 1))
+    expect(n.outputs[0].sample(100)[0]).to be >= 500
+  end
+
   it 'keeps little for a channel that nothing reads, and soon nothing' do
     n = Counting.new(12)
     l = n.outputs[3].get_sampler
@@ -145,6 +153,15 @@ RSpec.describe(MB::Sound::GraphNode::ChannelFrames, :aggregate_failures) do
     mono = MB::Sound.seq(60).synth(voices: 1) { |v| v.hz.sine }
     b = mono.get_sampler
     expect(b.owner_tee.readers).to eq([b])
+  end
+
+  it 'is up to date for a cable that starts again where another channel is read' do
+    y = 110.hz.sine.pan(0.2)
+    l, r = y.outputs.map(&:get_sampler)
+    above = y.outputs[0].original_source.sources[:input_1]
+    expect(above).to be_a(MB::Sound::GraphNode::Tee::Branch)
+    expect(above).not_to receive(:catch_up)
+    MB::Sound::GraphNode::Knob.catch_up(r, { l.__id__ => 1 })
   end
 
   it 'forgets what was made with #clear' do

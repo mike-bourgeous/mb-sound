@@ -212,7 +212,7 @@ module MB
             node.catch_up
             node = node.owner_tee
             # (what it is made from is up to date)
-            return if node.branches.any? { |b| read.key?(b.__id__) }
+            return if node.readers.any? { |b| read.key?(b.__id__) }
           end
           node.sources.each_value { |s| (s.is_a?(Array) ? s : [s]).each { |n| catch_up(n, read, seen) } }
         end

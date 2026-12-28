@@ -213,7 +213,7 @@ module MB
             @level = 0 if kept?
             made = piece_of(yield(count - have))
             i = -1
-            keep(i, made[i]) while (i += 1) < made.length
+            keep(i, made[i], i == index ? count : 0) while (i += 1) < made.length
             b = @kept[index]
             break if (b ? b.length : 0) == have # (ended)
           end
@@ -249,12 +249,13 @@ module MB
           false
         end
 
-        def keep(index, data)
+        # (+asked+: how many frames the channel is being read for, all of them kept)
+        def keep(index, data, asked = 0)
           return if data.nil? || data.empty?
 
           b = @kept[index]
           have = b ? b.length : 0
-          if have > 0 && (@lost[index] || have + data.length > (@read[index] || readers(index) ? KEEP : ROOM))
+          if have > 0 && (@lost[index] || have + data.length > MB::M.max(@read[index] || readers(index) ? KEEP : ROOM, asked))
             b.buffer_size > ROOM && !@lost[index] ? b = @kept[index] = nil : b.discard(have)
             @lost[index] = true
             have = 0

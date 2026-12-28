@@ -2794,6 +2794,21 @@ module MB
         lcm
       end
 
+      # Renders player +p+'s part of a span into +mix+ (see #play_player).  Its
+      # graph has then read every frame of the span, whatever kept it silent for
+      # some or all of them (Strip#read_on_to).
+      def render_player(p, mix, from, to, per_sample, count, stem: nil)
+        play_player(p, mix, from, to, per_sample, count, stem: stem)
+        # (one not started yet: Strip#catch_up_waiting; one that has left the
+        # players: Strip#read_kept_graphs)
+        read_on_to(p, @frame + count) if p.started && @players.key?(p.serial)
+      rescue => e
+        p.read_to = nil # not kept in step (see Strip#read_kept_graphs)
+        retire(p)
+        raise if @raise_errors
+        player_failed(p, e)
+      end
+
       # Renders one player into +mix+, starting it partway through the buffer
       # if its launch time falls there, stopping it partway through if it is
       # being replaced, and removing it when it ends or raises an error.
@@ -2806,7 +2821,7 @@ module MB
       #
       # +stem+ (stems with routing; see Buses#render_routed) gets the
       # player's main out wherever it goes.
-      def render_player(p, mix, from, to, per_sample, count, stem: nil)
+      def play_player(p, mix, from, to, per_sample, count, stem: nil)
         if p.start >= to && !live_while_paused?(p, from)
           # (a started graph waiting for its start again after a backward
           # seek: clocks keep running meanwhile; see Clocks)
@@ -2916,7 +2931,6 @@ module MB
           if frames <= 0
             p.gain = 0.0
             p.ramp = nil
-            p.read_to = base + offset
             return finish_player(p, false, base + offset)
           end
         end
@@ -2965,8 +2979,6 @@ module MB
           if wake.nil? || wake >= offset + frames
             p.asleep = true
             fade_ramp(p, base + offset, frames) # keeps fades moving while asleep
-            read_while_asleep(p, frames)
-            p.read_to = base + offset + frames
             return finish_player(p, false, base + offset + frames)
           end
 
@@ -2975,7 +2987,6 @@ module MB
             p.timeline_nodes.each { |n| n.start_at(wake_pos, origin: p.start, launch: p.launch, transport: @transport) }
             p.asleep = false
           end
-          read_while_asleep(p, wake - offset)
           frames -= wake - offset
           offset = wake
         end
@@ -2992,8 +3003,6 @@ module MB
             p.strip_ramp = nil
             p.asleep = true
             fade_ramp(p, base + offset, frames)
-            read_while_asleep(p, frames)
-            p.read_to = base + offset + frames
             return finish_player(p, false, base + offset + frames)
           end
           if silent_from
@@ -3010,8 +3019,6 @@ module MB
           if silent_from && silent_from <= base + offset
             p.pause_level = 0.0
             p.pause_ramp = nil
-            read_while_asleep(p, frames)
-            p.read_to = base + offset + frames
             return
           elsif silent_from && silent_from < base + offset + frames
             asleep_after = base + offset + frames - silent_from
@@ -3054,6 +3061,7 @@ module MB
           end
           last = frames == total
 
+          read_on_to(p, base + offset)
           begin_bus_read(offset, p.name) if routed
           # Knob readers and MIDI input taps in the graph read from this
           # player's first frame (see GraphNode::Knob#clock_frame and
@@ -3073,8 +3081,8 @@ module MB
           elapsed = MB::U.clock_now - t
           p.cpu = (p.cpu || 0.0) + elapsed if @ui_feed
           check_speed(p, Session.without_gc(elapsed, gc), frames)
-          read_while_asleep(p, asleep_after) if last # the rest of the buffer after a mute ramp
-          p.read_to = base + offset + frames + (last ? asleep_after : 0)
+          p.read_to = base + offset + frames
+          read_on_to(p, p.read_to + asleep_after) if last # the rest of the buffer after a mute ramp
 
           if data.nil? || data.empty? || data.all? { |d| d.nil? || d.empty? }
             retire(p, at: base + offset)
@@ -3174,12 +3182,6 @@ module MB
           offset += frames
           total -= frames
         end
-
-      rescue => e
-        p.read_to = nil # not kept in step (see Strip#read_kept_graphs)
-        retire(p)
-        raise if @raise_errors
-        player_failed(p, e)
       end
 
       # Carries Carry::Plan +carry+ into player +name+'s rebuilt graph
@@ -3247,6 +3249,8 @@ module MB
       # +end_frame+: where a graph that ended stopped (the frame after its
       # last sample).
       def finish_player(p, ended, frame, to: nil, end_frame: nil)
+        read_on_to(p, frame) # (one that slept)
+
         # A replaced graph ends at its replacement's start unless it is
         # fading; a fade out ends at silence
         cut = to && p.stop_at && p.stop_at < to && !p.fade_out && !p.ring&.active
