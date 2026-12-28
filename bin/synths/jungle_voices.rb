@@ -320,15 +320,15 @@ module MB::Sound
     },
 
     fretless_bass: {
-      about: 'A round fretless bass: a saw and a triangle through a four-pole that plucks, closes, and then opens ' \
-             'again a moment later (the mwah of a fretless), over a clean sine at the note that keeps the low end ' \
+      about: 'A round fretless bass: a saw and a triangle through a four-pole that opens with the pluck and closes ' \
+             'slowly (the mwah of a fretless), over a clean sine at the note that keeps the low end ' \
              'steady; one mono voice that slides between overlapping notes, the mod wheel a slow finger vibrato',
       tags: %i[bass mono round fretless warm],
       voices: 1,
       level: 0.3737, # (3 dB down since every note of a plain line plucks)
       knobs: {
         cutoff: [600.0, 60.0..5000.0, 'Lowpass cutoff in Hz at C4 before the pluck and the mwah'],
-        mwah: [0.6, 0.0..1.0, 'The second opening: how far (0: a plain plucked bass)'],
+        mwah: [0.6, 0.0..1.0, 'How far it opens for the slow close (0: a plain plucked bass)'],
         sub: [0.5, 0.0..1.0, 'Level of the sine at the note, which the filter leaves alone'],
         glide: [0.06, 0.0..0.6, 'Slide between overlapping notes in seconds'],
         decay: [2.5, 0.05..10.0, 'Seconds a held note takes to settle to half'],
@@ -337,7 +337,7 @@ module MB::Sound
       build: ->(v, k) {
         f = v.hz.glide(k[:glide]).vibrato(4.6, depth: v.mod * 0.35)
         pluck = v.env(0.001, 0.08, 0, 0.05, gm: false).no_velocity
-        mwah = v.env(0.17, 0.55, 0.1, k[:release], gm: false, curve: [-24, 24, 24]).no_velocity # (a slow start: the pluck closes first)
+        mwah = v.env(0.02, 0.7, 0.1, k[:release], gm: false, curve: [-24, 24, 24]).no_velocity
         cut = mwah.around(pluck.around(played_cutoff(v, k[:cutoff], keys: 0.5, wheel: 0), 2.5.oct), k[:mwah] * 2.4, curve: :pitch)
         # (free: a note taking over a sounding one keeps the phase, no click)
         strings = (f.saw.free * 0.6 + f.triangle.free * 0.5).lp4(cut, resonance: k[:mwah] * 0.15)

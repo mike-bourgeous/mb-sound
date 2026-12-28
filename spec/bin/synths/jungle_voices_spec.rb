@@ -107,18 +107,20 @@ RSpec.describe('bin/synths/jungle_voices.rb') do
 
   # (a cable whose amount has no unit moves its base by Hz, not octaves: it
   # turns without error and does nothing audible)
-  it 'moves as described: the mwah opens after the pluck, the pad opens while held, a roll keeps the pan sounding' do
+  it 'moves as described: the mwah closes slowly, the pad opens while held, a roll keeps the pan sounding' do
     from = ->(data, a, b) { data.map { |c| seconds(c, a, b) } }
     # (the share over twelve times the note: how far the filter is open)
     top = ->(mwah) {
       bass = render(:fretless_bass, source: held(:fretless_bass), mwah: mwah)
       [[0.0, 0.05], [0.12, 0.2], [0.45, 0.55]].map { |a, b| share_over(from.(bass, a, b), 65.4 * 12) }
     }
-    _pluck, mwah, later = top.(0.6)
+    # (it opened slowly on every note: "opens slowly instead of closing slowly")
+    pluck, mwah, later = top.(0.6)
+    expect([pluck, mwah, later]).to eq([pluck, mwah, later].sort.reverse)
     expect(mwah).to be > later + 10
     plain = top.(0)
     expect(plain[1]).to be < plain[0] # (no mwah: closed after the pluck)
-    expect(mwah).to be > plain[1] + 10
+    expect(mwah).to be > plain[1] + 5
 
     pad = render(:dawn_pad, 1.0, source: held(:dawn_pad), rise: 0.8, attack: 0.005)
     expect(brightness(from.(pad, 0.7, 0.9))).to be > brightness(from.(pad, 0.0, 0.2)) * 1.2

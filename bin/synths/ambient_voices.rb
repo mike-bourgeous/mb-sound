@@ -445,12 +445,16 @@ module MB::Sound
         vibrato: [0.2, 0.0..1.0, 'Depth of the shake in semitones, once a note has been held'],
         attack: [0.09, 0.005..2.0, 'Attack in seconds'],
         release: [0.35, 0.02..4.0, 'Release in seconds'],
-        glide: [0.09, 0.0..1.0, 'Slide between connected notes in seconds'],
+        # (as long as the air takes to settle on the new note: a flute's keys
+        # move in 10 to 16 ms, the pitch follows them within 2, and a new
+        # standing wave takes about four periods; Almeida, Chow, Smith, and
+        # Wolfe, JASA 126 (2009), 1521)
+        glide: [0.02, 0.0..1.0, 'Slide between connected notes in seconds'],
       },
       level: 0.95,
       build: ->(v, k) {
         shake = (k[:vibrato] + ambient_lean(v) * 0.7) * v.env(1.1, 0, 1, 0.2, gm: false, curve: :swell).no_velocity
-        find = v.env(0, 0.13, 0, 0.05, gm: false).no_velocity.legato
+        find = v.env(0, 0.13, 0, 0.05, gm: false).no_velocity
         pitch = v.hz.glide(k[:glide]).transpose(find * k[:scoop] * -1).vibrato(4.6 - k[:blend] * 0.3, depth: shake)
         f = pitch.freq
         blow = v.env(k[:attack], 0.5, 0.8, k[:release], gm: false).no_velocity
