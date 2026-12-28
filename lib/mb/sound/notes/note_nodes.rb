@@ -382,6 +382,15 @@ module MB
         end
       end
 
+      # An Accent held from strike to strike: a joined note leaves it as it is
+      # (see Notes#accent, +struck:+).  What turns is the accent's threshold.
+      class StruckAccent < GraphNode::SampleHold
+        def initialize(accent, strikes, sample_rate: 48000)
+          super
+          @node_type_name = 'Notes Struck Accent'
+        end
+      end
+
       # The release velocity (0..1) of the latest note-off (see Notes#lift).
       class Lift < NoteNode
         def initialize(stream, notes: nil, sample_rate: 48000)

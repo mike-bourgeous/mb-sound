@@ -167,9 +167,12 @@ module MB
             pitch = v.hz.glide(glide)
             acc = v.accent # 1 on accented notes (!A2)
             meg = v.acid_env.retrigger # opens the filter, from zero on each note, faster on accents
+            # an accent opens it half as far and pushes with the sweep instead;
+            # one joined to the last note only pushes, so the fall goes on
+            struck = v.accent(struck: true)
             # accents in a row push the filter higher each time
             sweep = v.accent_sweep(meg, resonance: reso.respond_to?(:sample) ? 0.6 : reso)
-            octaves = meg * (1 - acc * 0.5) * env_mod + sweep * (0.8 * 5.25)
+            octaves = meg * (1 - struck * 0.5) * env_mod + sweep * (0.8 * 5.25)
             cut = ((2 ** octaves) * cutoff).clip(20, 16000)
             # the level: a slow fall to half, held through slides and joined
             # notes, so a joined line goes on (the start of a 303's fall to

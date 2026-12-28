@@ -79,8 +79,9 @@ module MB::Sound
     knob = reso.respond_to?(:sample) ? 0.6 : reso.to_f
     sw = sweep ? n.accent_sweep(meg, resonance: knob) : meg * acc
 
-    # Accented notes trade some envelope depth for the sweep, as on the 303
-    octaves = meg * (1 - acc * 0.5) * env_mod + sw * (accent * ACID_SWEEP_OCTAVES)
+    # Accented notes trade some envelope depth for the sweep, as on the 303;
+    # one joined to the last note only pushes, so the fall goes on
+    octaves = meg * (1 - n.accent(struck: true) * 0.5) * env_mod + sw * (accent * ACID_SWEEP_OCTAVES)
     cut = ((2 ** octaves) * cutoff * n.brightness).clip(20, 16000)
 
     # The resonance opens with the note and shuts with its gate, in 2 ms

@@ -861,8 +861,13 @@ module MB
       # else 0, held per note (a Notes::Accent).  Accents come from note
       # marks (`!A1`, Seq#acid) or played velocity.
       #
+      # With +struck: true+ it is the accent of the note struck last, which a
+      # joined note (see #trigger) leaves as it is: for what belongs to a
+      # strike, as how fast its envelope falls.
+      #
       #     amp = v.amp_env * (0.6 + 0.4 * v.accent)
-      def accent(threshold = ACCENT_THRESHOLD)
+      def accent(threshold = ACCENT_THRESHOLD, struck: false)
+        return memo([:struck_accent, threshold.to_f]) { StruckAccent.new(accent(threshold), trigger(legato: true), sample_rate: @sample_rate) } if struck
         memo([:accent, threshold.to_f]) { Accent.new(note_stream, threshold: threshold, notes: self, sample_rate: @sample_rate) }
       end
 
@@ -908,10 +913,11 @@ module MB
 
       # The TB-303's filter envelope (MEG): an instant attack and a decay
       # to 0 over +decay+ seconds (a number, Length, or node), or
-      # +accent_decay+ (the shortest) on accented notes (#accent with
-      # +threshold+).  Velocity doesn't scale it (use #accent or
-      # #accent_sweep).  Slid notes don't restart it (Envelope#legato).  The fall
-      # is exponential (+curve:+ ACID_ENV_CURVE, 30; takes Envelope
+      # +accent_decay+ (the shortest) where an accented note (#accent with
+      # +threshold+) strikes it.  Velocity doesn't scale it (use #accent or
+      # #accent_sweep).  Slid and joined notes don't restart it
+      # (Envelope#legato), nor do they change how fast it falls.  The fall is
+      # exponential (+curve:+ ACID_ENV_CURVE, 30; takes Envelope
       # curves), with times ACID_ENV_TIME_SCALE (2.6) times a linear
       # fall's that passes half-way at the same moment: defaults 1.56 s
       # and 0.52 s (0.6 and 0.2 linear; the 303's DECAY knob spans 0.2 to
@@ -924,10 +930,12 @@ module MB
       def acid_env(decay: ACID_ENV_DECAY, accent_decay: ACID_ENV_ACCENT_DECAY, attack: 0.003, release: 0.02, threshold: ACCENT_THRESHOLD, curve: ACID_ENV_CURVE, gm: false)
         decay = Length.seconds(decay) unless decay.respond_to?(:sample)
         accent_decay = Length.seconds(accent_decay)
+        # (a joined accent doesn't cut the fall under way to a third)
+        struck = accent(threshold, struck: true)
         time = if decay.respond_to?(:sample)
-                 decay + accent(threshold) * (decay * -1 + accent_decay)
+                 decay + struck * (decay * -1 + accent_decay)
                else
-                 accent(threshold) * (accent_decay - decay) + decay
+                 struck * (accent_decay - decay) + decay
                end
         env(attack, time, 0.0, release, sensitivity: 1.0..1.0, curve: curve, gm: gm)
       end

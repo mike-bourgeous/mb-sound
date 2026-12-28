@@ -78,6 +78,14 @@ RSpec.describe('Plan: Notes nodes and envelopes') do
       expect(r.regions.first.members.grep(MB::Sound::Notes::FlamMark).length).to eq(1)
     end
 
+    it 'matches the accent of the last strike, also through a seek' do
+      compare { |v| v.accent(0.3, struck: true) * 0.5 + v.accent(0.3) }
+      compare { |v, c|
+        c.before_block(30) { v.stream.seek(2.0) }
+        v.acid_env(threshold: 0.3) + v.gate
+      }
+    end
+
     it 'matches note nodes on a file with the sustain pedal' do
       compare('spec/test_data/c2_sustain.mid') { |v| v.gate + v.number * 0.01 + v.trigger }
     end

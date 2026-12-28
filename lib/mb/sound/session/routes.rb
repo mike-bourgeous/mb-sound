@@ -77,6 +77,7 @@ module MB
             when GraphNode::Strip, MB::Sound::Envelope, MB::Sound::Tone, MB::Sound::Notes::Glide then true
             when GraphNode::Mixer, GraphNode::Multiplier, GraphNode::BinaryOperation then false
             when GraphNode::MapNode then !n.derived?
+            when MB::Sound::Notes::StruckAccent then false # (its accent's are the settings)
             else n.respond_to?(:sources) && (Container.holder(n).is_a?(GraphNode::Declared) || !n.class.name.to_s.match?(PLUMBING))
             end
           end
