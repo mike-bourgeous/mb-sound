@@ -116,10 +116,10 @@ module MB::Sound
     return sig.and_then(silence(decay * 2)) if space.is_a?(Numeric) && space == 0
 
     room = { room_size: room_size, decay: decay, damping: 0.55, predelay: 0.03, dry: 0, wet: 1 }
-    # (the level every +space+ was tuned at; outside the reverb, whose own
-    # level stays the 1 that snapshots of these sounds hold)
-    wet = sig.reverb(**room).at(GraphNode::Reverb.own_level(nil, **room))
-    sig.and_then(silence(decay * 2)) + wet * space
+    # (+space+ was tuned with the reverb at this level; it isn't the reverb's
+    # own `level:`, which snapshots of these sounds hold as 1)
+    level = GraphNode::Reverb.own_level(nil, **room)
+    sig.and_then(silence(decay * 2)) + sig.reverb(**room) * (space * level)
   end
 
   # Tape wear (+wear+ 0..1, a number or a node; 0.6 by default since
