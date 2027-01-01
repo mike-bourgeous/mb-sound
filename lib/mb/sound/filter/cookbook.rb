@@ -57,7 +57,7 @@ module MB
         # Another gain, from the next block on.
         def gain=(gain)
           return if gain == self.gain
-          set_parameters(@filter_type, @sample_rate, @center_frequency, db_gain: 20.0 * Math.log10([gain, 1e-10].max), **shape)
+          set_parameters(@filter_type, @sample_rate, @center_frequency, db_gain: 20.0 * Math.log10([gain, 1e-10].max), quality: kept_quality, bandwidth_oct: kept_bandwidth)
         end
 
         # The types it can turn to while it plays (Filter::SVF#type_choices).
@@ -112,7 +112,7 @@ module MB
           end
 
           return if @center_frequency&.round(3) == freq.round(3)
-          set_parameters(@filter_type, @sample_rate, freq, db_gain: @db_gain, **shape)
+          set_parameters(@filter_type, @sample_rate, freq, db_gain: @db_gain, quality: kept_quality, bandwidth_oct: kept_bandwidth)
         end
 
         # Sets the quality factor of the filter.
@@ -141,7 +141,7 @@ module MB
           return if @sample_rate.round(3) == rate.round(3)
           @center_frequency = 0.5 * rate if @center_frequency > 0.5 * rate
           @cutoff = @center_frequency
-          set_parameters(@filter_type, rate, @center_frequency, db_gain: @db_gain, **shape)
+          set_parameters(@filter_type, rate, @center_frequency, db_gain: @db_gain, quality: kept_quality, bandwidth_oct: kept_bandwidth)
           self
         end
         alias at_rate sample_rate=
@@ -149,13 +149,13 @@ module MB
         # Sets the filter type.
         def filter_type=(type)
           return if @filter_type == type
-          set_parameters(type, @sample_rate, @center_frequency, db_gain: @db_gain, **shape)
+          set_parameters(type, @sample_rate, @center_frequency, db_gain: @db_gain, quality: kept_quality, bandwidth_oct: kept_bandwidth)
         end
 
         # +db_gain+ is a number of dB, as its name says, or a Decibels value
         # read as its exact dB (`db_gain: 6.db` is 6 dB).  The first of
         # +quality+, +bandwidth_oct+, and +shelf_slope+ given counts (see
-        # #shape for what the filter keeps when another setting changes).
+        # #kept_quality for what stays when another setting changes).
         def set_parameters(filter_type, f_samp, f_center, db_gain: nil, quality: nil, bandwidth_oct: nil, shelf_slope: nil)
           db_gain = db_gain.db_value if db_gain.is_a?(Decibels)
           @by_bandwidth = !quality && !bandwidth_oct.nil?
@@ -332,10 +332,9 @@ module MB
         # shelf's slope makes the same quality at every frequency).  Never
         # both: #calc_quality works each out from the other at the present
         # frequency, and a bandwidth from 23.9 kHz made a quality of 0.7 into
-        # 37 at 400 Hz.
-        private def shape
-          @by_bandwidth ? { bandwidth_oct: @bandwidth_oct } : { quality: @quality }
-        end
+        # 37 at 400 Hz.  (Two methods, for no Hash at every turn.)
+        private def kept_quality = @by_bandwidth ? nil : @quality
+        private def kept_bandwidth = @by_bandwidth ? @bandwidth_oct : nil
 
         # Updates @quality/@bandwidth_oct/@shelf_slope from each other
         private def calc_quality
