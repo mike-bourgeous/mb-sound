@@ -42,8 +42,8 @@ Gem::Specification.new do |spec|
   spec.add_runtime_dependency 'logger', '~> 1.7.0'
 
   spec.add_runtime_dependency 'cmath', '~> 1.0.0'
-  spec.add_runtime_dependency 'numo-narray-alt', '~> 0.10.5'
-  spec.add_runtime_dependency 'numo-pocketfft', '~> 0.6.0'
+  spec.add_runtime_dependency 'numo-narray-alt', '~> 0.12.1'
+  spec.add_runtime_dependency 'numo-pocketfft', '~> 0.8.0'
 
   spec.add_runtime_dependency 'midilib', '~> 4.0.0'
 

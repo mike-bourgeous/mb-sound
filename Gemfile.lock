@@ -1,14 +1,14 @@
 GIT
   remote: https://github.com/mike-bourgeous/mb-math.git
-  revision: 48b9b692e7d60c9c67fff04aa574377c6322e826
+  revision: b9f94a2cad810353bc3327b1129fd11a83ec9dae
   specs:
-    mb-math (0.5.0.usegit)
+    mb-math (0.5.1.usegit)
       bigdecimal (~> 3.1.8)
       cmath (~> 1.0.0)
       matrix (~> 0.4.2)
       mb-util (>= 0.1.29.usegit)
-      numo-narray-alt (~> 0.10.5)
-      numo-pocketfft (~> 0.6.0)
+      numo-narray-alt (~> 0.12.1)
+      numo-pocketfft (~> 0.8.0)
       prime (~> 0.1.3)
 
 GIT
@@ -29,8 +29,8 @@ PATH
       mb-term (~> 0.1.0)
       mb-util (>= 0.1.29.usegit)
       midilib (~> 4.0.0)
-      numo-narray-alt (~> 0.10.5)
-      numo-pocketfft (~> 0.6.0)
+      numo-narray-alt (~> 0.12.1)
+      numo-pocketfft (~> 0.8.0)
       ostruct (~> 0.6.3)
       pry (~> 0.16.0)
       psych (~> 5.2.3)
@@ -73,9 +73,9 @@ GEM
       racc (~> 1.4)
     nokogiri (1.20.0-x86_64-linux-gnu)
       racc (~> 1.4)
-    numo-narray-alt (0.10.7)
-    numo-pocketfft (0.6.0)
-      numo-narray-alt (>= 0.9.9, < 0.11.0)
+    numo-narray-alt (0.12.1)
+    numo-pocketfft (0.8.0)
+      numo-narray-alt (>= 0.9.9, < 0.13.0)
     ostruct (0.6.3)
     pp (0.6.4)
       prettyprint
