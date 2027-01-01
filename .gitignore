@@ -6,8 +6,7 @@
 /pkg/
 /spec/reports/
 /tmp/
-# Agent briefs, persona sheets, audits, page sources (workbench/README.md); its own repo later
-/workbench/
+
 .*.swp
 .*.swo
 /*.flac
@@ -24,6 +23,10 @@
 /*.c
 /a.out
 /bench.csv
+
+# Agent briefs, persona sheets, audits, page sources (workbench/README.md); its own repo later
+/workbench/
+/workbench
 
 # Claude Code local files
 .claude/settings.local.json
