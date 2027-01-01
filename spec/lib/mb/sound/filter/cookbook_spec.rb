@@ -519,10 +519,42 @@ RSpec.describe(MB::Sound::Filter::Cookbook, :aggregate_failures) do
         expect_as_made(f, type, 1000, rate: 96_000, **settings)
 
         if settings[:db_gain]
+          # (a shelf made with a slope has that slope's quality at every gain)
+          kept = settings[:shelf_slope] ? { quality: f.quality } : settings.except(:db_gain)
           [-9, 3].each { |db| f.gain = 10.0 ** (db / 20.0) }
           f.center_frequency = 5000
-          expect_as_made(f, type, 5000, rate: 96_000, **settings, db_gain: 3)
+          expect_as_made(f, type, 5000, rate: 96_000, **kept, db_gain: 3)
         end
+      end
+    end
+
+    it 'takes any gain on a steep shelf' do
+      f = MB::Sound::Filter::Cookbook.new(:lowshelf, 48_000, 200, shelf_slope: 2, db_gain: 3)
+      [24, -40].each { |db| f.gain = 10.0 ** (db / 20.0) }
+      expect(f.coefficients.all?(&:finite?)).to eq(true)
+    end
+
+    it 'takes a quality, bandwidth, or slope that it has worked out already as given' do
+      f = MB::Sound::Filter::Cookbook.new(:peak, 48_000, 1000, bandwidth_oct: 1, db_gain: 6)
+      f.quality = q = f.quality.round(4)
+      f.center_frequency = 10_000
+      expect_as_made(f, :peak, 10_000, quality: q, db_gain: 6)
+      f.bandwidth_oct = w = f.bandwidth_oct.round(4)
+      f.center_frequency = 1000
+      expect_as_made(f, :peak, 1000, bandwidth_oct: w, db_gain: 6)
+    end
+
+    it 'keeps what it was given through cutoffs and qualities per sample, in C and Ruby alike' do
+      [{ bandwidth_oct: 1 }, { shelf_slope: 0.8 }, { quality: 2 }].each do |given|
+        c, ruby = %i[dynamic_process_c dynamic_process_ruby].map { |m|
+          f = MB::Sound::Filter::Cookbook.new(given[:shelf_slope] ? :lowshelf : :peak, 48_000, 1000, **given, db_gain: 6)
+          f.public_send(m, Numo::SFloat.ones(8), cutoff: Numo::SFloat.new(8).fill(9000), quality: Numo::SFloat.new(8).fill(8))
+          f.center_frequency = 500
+          f.gain = 0.1
+          f
+        }
+        expect(Numo::DFloat.cast(ruby.coefficients)).to all_be_within(1e-9).of_array(Numo::DFloat.cast(c.coefficients))
+        expect(c.quality).to be_within(1e-6).of(given[:bandwidth_oct] ? MB::Sound::Filter::Cookbook.new(:peak, 48_000, 500, **given, db_gain: 6).quality : 8)
       end
     end
 

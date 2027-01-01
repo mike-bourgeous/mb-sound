@@ -88,7 +88,8 @@ module MB
           # processing sets its buffers lazily; 8 shape variations made a
           # performance warning in a spec process, sampler-reach-2)
           @filter_type = @sample_rate = @center_frequency = @cutoff = @db_gain = @amp = @omega = nil
-          @quality = @bandwidth_oct = @shelf_slope = @shape_by = @f0_max = nil
+          @quality = @bandwidth_oct = @shelf_slope = @f0_max = nil
+          @by_bandwidth = false
           @b0 = @b1 = @b2 = @a1 = @a2 = nil
           @dynamic_out = @dynamic_copy = @dynamic_coeffs = @dynamic_state = nil
           set_parameters(filter_type, f_samp, f_center, db_gain: db_gain, quality: quality, bandwidth_oct: bandwidth_oct, shelf_slope: shelf_slope)
@@ -116,14 +117,14 @@ module MB
 
         # Sets the quality factor of the filter.
         def quality=(q)
-          return if @quality&.round(3) == q.round(3)
+          return if !@by_bandwidth && @quality&.round(3) == q.round(3)
           set_parameters(@filter_type, @sample_rate, @center_frequency, db_gain: @db_gain, quality: q)
         end
 
         # Sets the bandwidth in octaves of the filter, if this is a peaking or
         # bandpass filter.
         def bandwidth_oct=(oct)
-          return if @bandwidth_oct&.round(3) == oct.round(3)
+          return if @by_bandwidth && @bandwidth_oct&.round(3) == oct.round(3)
           set_parameters(@filter_type, @sample_rate, @center_frequency, db_gain: @db_gain, bandwidth_oct: oct)
         end
         alias width= bandwidth_oct=
@@ -131,7 +132,7 @@ module MB
         # Sets the shelf slope in dB/octave of the filter, if this is a
         # shelving filter.
         def shelf_slope=(dboct)
-          return if @shelf_slope&.round(3) == dboct.round(3)
+          return if !@by_bandwidth && @shelf_slope&.round(3) == dboct.round(3)
           set_parameters(@filter_type, @sample_rate, @center_frequency, db_gain: @db_gain, shelf_slope: dboct)
         end
 
@@ -153,13 +154,11 @@ module MB
 
         # +db_gain+ is a number of dB, as its name says, or a Decibels value
         # read as its exact dB (`db_gain: 6.db` is 6 dB).  The first of
-        # +quality+, +bandwidth_oct+, and +shelf_slope+ given is what the
-        # filter keeps when another setting changes (see #shape).
+        # +quality+, +bandwidth_oct+, and +shelf_slope+ given counts (see
+        # #shape for what the filter keeps when another setting changes).
         def set_parameters(filter_type, f_samp, f_center, db_gain: nil, quality: nil, bandwidth_oct: nil, shelf_slope: nil)
           db_gain = db_gain.db_value if db_gain.is_a?(Decibels)
-          @shape_by = if quality then :quality elsif bandwidth_oct then :bandwidth_oct elsif shelf_slope then :shelf_slope end
-          bandwidth_oct = nil if @shape_by == :quality
-          shelf_slope = nil unless @shape_by == :shelf_slope
+          @by_bandwidth = !quality && !bandwidth_oct.nil?
           set_coefficients(filter_type, f_samp, f_center, db_gain: db_gain, quality: quality, bandwidth_oct: bandwidth_oct, shelf_slope: shelf_slope)
           self
         end
@@ -328,17 +327,14 @@ module MB
           nil
         end
 
-        # The one of quality, bandwidth, and slope the filter was given, for
-        # #set_parameters when another setting changes.  #calc_quality works
-        # the other two out at the present frequency, type, and gain, so at
-        # another they are wrong: passed on, a bandwidth worked out at 23.9 kHz
-        # made a quality of 0.7 into 37 at 400 Hz.
+        # What keeps the filter's shape in #set_parameters when another setting
+        # changes: the bandwidth, if it was given one, else the quality (a
+        # shelf's slope makes the same quality at every frequency).  Never
+        # both: #calc_quality works each out from the other at the present
+        # frequency, and a bandwidth from 23.9 kHz made a quality of 0.7 into
+        # 37 at 400 Hz.
         private def shape
-          case @shape_by
-          when :bandwidth_oct then { bandwidth_oct: @bandwidth_oct }
-          when :shelf_slope then { shelf_slope: @shelf_slope }
-          else { quality: @quality }
-          end
+          @by_bandwidth ? { bandwidth_oct: @bandwidth_oct } : { quality: @quality }
         end
 
         # Updates @quality/@bandwidth_oct/@shelf_slope from each other
@@ -432,7 +428,7 @@ module MB
         end
 
         # The Ruby mirror of #dynamic_process_c: per sample, the cookbook
-        # coefficients (#set_parameters) and one biquad step (Kernels.biquad),
+        # coefficients (#set_coefficients) and one biquad step (Kernels.biquad),
         # filtering an inplace SFloat in place like the C kernel.
         def dynamic_process_ruby(samples, cutoff:, quality:)
           raise 'Missing cutoff array' if cutoff.nil?
@@ -449,6 +445,7 @@ module MB
           x1 = Finite.value(@x1)
           x2 = Finite.value(@x2)
 
+          given = [@bandwidth_oct, @shelf_slope] # (kept, as in C)
           out = samples.is_a?(Numo::SFloat) && samples.inplace? ? samples : Numo::SFloat.cast(samples).dup
           out.length.times do |idx|
             x0 = out[idx]
@@ -465,6 +462,7 @@ module MB
             x2 = x1
             x1 = x0
           end
+          @bandwidth_oct, @shelf_slope = given
           @x1 = x1
           @x2 = x2
           @y1 = y1
