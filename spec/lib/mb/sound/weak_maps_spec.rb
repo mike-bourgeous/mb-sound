@@ -29,7 +29,6 @@ RSpec.describe('weak maps in lib/') do
     'notes.rb SHARED' => 'per control stream, keys to WeakRefs of the shared nodes',
     'sequence/grid.rb ROW_NAMES' => 'row names (Symbols)',
     'reference.rb @pairs' => 'per Session, track names to Reference::Pairs: symbols, numbers, and a Sample, none of which hold a Session',
-    'graph_node/recipe.rb @block_iseqs' => 'true or false per block iseq',
     'library/generators.rb ORIGINS' => "a clip's entry and keyword arguments (a knob passed as an argument would hold its Session, which holds the clip: not done by the library; noted in fixes-18)",
     'library/generators.rb BLOCKS' => "an entry's generator block, defined in its library file, not in the entry's scope",
     'library/generators.rb @steering' => 'an entry to the param names that steer it (symbols)',

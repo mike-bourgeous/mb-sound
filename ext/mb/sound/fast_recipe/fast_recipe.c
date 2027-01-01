@@ -25,6 +25,24 @@ struct mb_fr_find {
 	VALUE result;
 };
 
+static VALUE iseq_class; // RubyVM::InstructionSequence
+
+// The code a RubyVM::InstructionSequence stands for, or NULL if +iseq+ isn't
+// one.  Ruby 4.0 gives the same object each time a block's is asked for, 4.1
+// a new one, equal to no other, so the objects can't be compared.  Ruby has
+// no public way from the object to its code: this reads the one pointer it
+// holds (iseqw_new in Ruby's iseq.c, alike in 4.0 and 4.1).  The pointer is
+// good until the next allocation (compaction moves code).
+static const void *mb_fr_code(VALUE iseq)
+{
+	if (!RB_TYPE_P(iseq, T_DATA) || !RTYPEDDATA_P(iseq) || rb_obj_class(iseq) != iseq_class) {
+		return NULL;
+	}
+
+	void *const *held = RTYPEDDATA_GET_DATA(iseq);
+	return held == NULL ? NULL : *held;
+}
+
 static VALUE mb_fr_inspect(const rb_debug_inspector_t *dc, void *data)
 {
 	struct mb_fr_find *f = data;
@@ -33,7 +51,8 @@ static VALUE mb_fr_inspect(const rb_debug_inspector_t *dc, void *data)
 
 	for (long i = 0; i < count; i++) {
 		VALUE iseq = rb_debug_inspector_frame_iseq_get(dc, i);
-		if (iseq == f->iseq) {
+		const void *code = mb_fr_code(iseq);
+		if (code != NULL && code == mb_fr_code(f->iseq)) {
 			f->result = rb_debug_inspector_frame_binding_get(dc, i);
 			break;
 		}
@@ -59,6 +78,9 @@ static VALUE ruby_frame_binding(VALUE self, VALUE iseq)
 
 void Init_fast_recipe(void)
 {
+	iseq_class = rb_path2class("RubyVM::InstructionSequence");
+	rb_gc_register_mark_object(iseq_class);
+
 	VALUE mb = rb_define_module("MB");
 	VALUE sound = rb_define_module_under(mb, "Sound");
 	VALUE fast_recipe = rb_define_module_under(sound, "FastRecipe");

@@ -160,7 +160,6 @@ module MB
         }.freeze
 
         @enabled = ENV['MB_SOUND_RECIPES'] != '0'
-        @block_iseqs = ObjectSpace::WeakKeyMap.new
         @other_bundles = ObjectSpace::WeakMap.new # (see .bundle_of)
         @seq = 0
         @wrapped = Hash.new { |h, k| h[k] = Set.new }
@@ -697,14 +696,12 @@ module MB
           end
 
           # The RubyVM::InstructionSequence of +block+ if it is a block
-          # written in Ruby (not a Method or Symbol proc), else nil
-          # (cached per block body).
+          # written in Ruby (not a Method or Symbol proc), else nil.  A
+          # block's label says what it is in ("block in voice"), a method's
+          # is its name.
           def block_iseq(block)
             iseq = RubyVM::InstructionSequence.of(block) rescue nil
-            return nil unless iseq
-            kind = @block_iseqs[iseq]
-            @block_iseqs[iseq] = kind = (iseq.to_a[9] == :block) if kind.nil?
-            kind ? iseq : nil
+            iseq if iseq && iseq.label != iseq.base_label
           end
 
           # The official name of method +name+ of +target+: the method it

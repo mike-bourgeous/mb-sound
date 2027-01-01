@@ -36,6 +36,28 @@ RSpec.describe('MB::Sound::FastRecipe', :aggregate_failures) do
       expect(found.local_variable_get(:mine)).to eq(2)
     end
 
+    # (Ruby 4.1 makes a new InstructionSequence each time one is asked for)
+    it 'finds the block it was asked for and no other, by any of its InstructionSequences' do
+      found = nil
+      outer = nil
+      inner = proc {
+        in_inner = 1
+        found = [inner, outer].map { |b| fast.frame_binding(RubyVM::InstructionSequence.of(b)) }
+        in_inner
+      }
+      outer = proc {
+        in_outer = 2
+        inner.call
+        in_outer
+      }
+      outer.call
+      expect(found.map(&:local_variables).map { |v| v & [:in_inner, :in_outer] }).to eq([[:in_inner], [:in_outer]])
+    end
+
+    it 'returns nil for anything but an InstructionSequence' do
+      expect([nil, 5, 'x', proc { 1 }, Object.new, binding].map { |v| fast.frame_binding(v) }).to all(be_nil)
+    end
+
     it 'returns nil when no frame runs the code' do
       blk = proc { 1 }
       expect(fast.frame_binding(RubyVM::InstructionSequence.of(blk))).to be_nil
