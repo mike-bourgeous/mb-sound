@@ -493,6 +493,54 @@ RSpec.describe(MB::Sound::Filter::Cookbook, :aggregate_failures) do
     end
   end
 
+  # (the maintainer, 2027-01-01, a plot of filters: turned down from 23.9 kHz, a
+  # lowpass had a resonance that nobody gave it)
+  describe 'a filter whose other settings change' do
+    made = {
+      lowpass: { quality: 0.5 ** 0.5 }, highpass: { quality: 3 }, bandpass: { bandwidth_oct: 1.5 }, notch: { bandwidth_oct: 0.5 },
+      peak: { bandwidth_oct: 1, db_gain: 6 }, lowshelf: { shelf_slope: 0.8, db_gain: 6 }, highshelf: { quality: 0.9, db_gain: -6 }
+    }
+
+    def expect_as_made(f, type, hz, rate: 48_000, **settings)
+      expected = MB::Sound::Filter::Cookbook.new(type, rate, hz, **settings)
+      expect(Numo::DFloat.cast(f.coefficients)).to all_be_within(1e-12).of_array(Numo::DFloat.cast(expected.coefficients))
+      %i[quality bandwidth_oct shelf_slope].each { |n| expect(f.public_send(n)).to(be_within(1e-9).of(settings[n]), n.to_s) if settings[n] }
+    end
+
+    made.each do |type, settings|
+      it "stays as it was asked for: #{type}, #{settings.keys.first}" do
+        f = MB::Sound::Filter::Cookbook.new(type, 48_000, 23_400, **settings)
+        [4000, 400, 401, 9000].each { |hz|
+          f.center_frequency = hz
+          expect_as_made(f, type, hz, **settings)
+        }
+        f.sample_rate = 96_000
+        f.center_frequency = 1000
+        expect_as_made(f, type, 1000, rate: 96_000, **settings)
+
+        if settings[:db_gain]
+          [-9, 3].each { |db| f.gain = 10.0 ** (db / 20.0) }
+          f.center_frequency = 5000
+          expect_as_made(f, type, 5000, rate: 96_000, **settings, db_gain: 3)
+        end
+      end
+    end
+
+    it 'keeps its quality from type to type, and takes what it was given last' do
+      f = 23_900.hz.lowpass(quality: 0.5 ** 0.5)
+      f.center_frequency = 400
+      f.filter_type = :highpass
+      f.center_frequency = 800
+      expect_as_made(f, :highpass, 800, quality: 0.5 ** 0.5)
+      f.bandwidth_oct = 2
+      f.center_frequency = 8000
+      expect_as_made(f, :highpass, 8000, bandwidth_oct: 2)
+      f.quality = 5
+      f.center_frequency = 80
+      expect_as_made(f, :highpass, 80, quality: 5)
+    end
+  end
+
   describe '#omega' do
     it 'returns the angular frequency of the filter' do
       f = MB::Sound::Filter::Cookbook.new(:lowpass, 48000, 1200, quality: 0.7)

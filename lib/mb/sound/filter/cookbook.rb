@@ -57,7 +57,7 @@ module MB
         # Another gain, from the next block on.
         def gain=(gain)
           return if gain == self.gain
-          set_parameters(@filter_type, @sample_rate, @center_frequency, db_gain: 20.0 * Math.log10([gain, 1e-10].max), quality: @quality)
+          set_parameters(@filter_type, @sample_rate, @center_frequency, db_gain: 20.0 * Math.log10([gain, 1e-10].max), **shape)
         end
 
         # The types it can turn to while it plays (Filter::SVF#type_choices).
@@ -88,7 +88,7 @@ module MB
           # processing sets its buffers lazily; 8 shape variations made a
           # performance warning in a spec process, sampler-reach-2)
           @filter_type = @sample_rate = @center_frequency = @cutoff = @db_gain = @amp = @omega = nil
-          @quality = @bandwidth_oct = @shelf_slope = @f0_max = nil
+          @quality = @bandwidth_oct = @shelf_slope = @shape_by = @f0_max = nil
           @b0 = @b1 = @b2 = @a1 = @a2 = nil
           @dynamic_out = @dynamic_copy = @dynamic_coeffs = @dynamic_state = nil
           set_parameters(filter_type, f_samp, f_center, db_gain: db_gain, quality: quality, bandwidth_oct: bandwidth_oct, shelf_slope: shelf_slope)
@@ -111,7 +111,7 @@ module MB
           end
 
           return if @center_frequency&.round(3) == freq.round(3)
-          set_parameters(@filter_type, @sample_rate, freq, db_gain: @db_gain, quality: @quality, bandwidth_oct: @bandwidth_oct, shelf_slope: @shelf_slope)
+          set_parameters(@filter_type, @sample_rate, freq, db_gain: @db_gain, **shape)
         end
 
         # Sets the quality factor of the filter.
@@ -140,7 +140,7 @@ module MB
           return if @sample_rate.round(3) == rate.round(3)
           @center_frequency = 0.5 * rate if @center_frequency > 0.5 * rate
           @cutoff = @center_frequency
-          set_parameters(@filter_type, rate, @center_frequency, db_gain: @db_gain, quality: @quality, bandwidth_oct: @bandwidth_oct, shelf_slope: @shelf_slope)
+          set_parameters(@filter_type, rate, @center_frequency, db_gain: @db_gain, **shape)
           self
         end
         alias at_rate sample_rate=
@@ -148,13 +148,18 @@ module MB
         # Sets the filter type.
         def filter_type=(type)
           return if @filter_type == type
-          set_parameters(type, @sample_rate, @center_frequency, db_gain: @db_gain, quality: @quality, bandwidth_oct: @bandwidth_oct, shelf_slope: @shelf_slope)
+          set_parameters(type, @sample_rate, @center_frequency, db_gain: @db_gain, **shape)
         end
 
         # +db_gain+ is a number of dB, as its name says, or a Decibels value
-        # read as its exact dB (`db_gain: 6.db` is 6 dB).
+        # read as its exact dB (`db_gain: 6.db` is 6 dB).  The first of
+        # +quality+, +bandwidth_oct+, and +shelf_slope+ given is what the
+        # filter keeps when another setting changes (see #shape).
         def set_parameters(filter_type, f_samp, f_center, db_gain: nil, quality: nil, bandwidth_oct: nil, shelf_slope: nil)
           db_gain = db_gain.db_value if db_gain.is_a?(Decibels)
+          @shape_by = if quality then :quality elsif bandwidth_oct then :bandwidth_oct elsif shelf_slope then :shelf_slope end
+          bandwidth_oct = nil if @shape_by == :quality
+          shelf_slope = nil unless @shape_by == :shelf_slope
           set_coefficients(filter_type, f_samp, f_center, db_gain: db_gain, quality: quality, bandwidth_oct: bandwidth_oct, shelf_slope: shelf_slope)
           self
         end
@@ -323,6 +328,19 @@ module MB
           nil
         end
 
+        # The one of quality, bandwidth, and slope the filter was given, for
+        # #set_parameters when another setting changes.  #calc_quality works
+        # the other two out at the present frequency, type, and gain, so at
+        # another they are wrong: passed on, a bandwidth worked out at 23.9 kHz
+        # made a quality of 0.7 into 37 at 400 Hz.
+        private def shape
+          case @shape_by
+          when :bandwidth_oct then { bandwidth_oct: @bandwidth_oct }
+          when :shelf_slope then { shelf_slope: @shelf_slope }
+          else { quality: @quality }
+          end
+        end
+
         # Updates @quality/@bandwidth_oct/@shelf_slope from each other
         private def calc_quality
           if @shelf_slope
@@ -439,7 +457,7 @@ module MB
             f0 = @f0_max if f0 > @f0_max
             q = quality[idx]
             q = 1e-10 unless q >= 1e-10 # (NaN too, as C's fmax)
-            set_parameters(@filter_type, @sample_rate, f0, db_gain: @db_gain, quality: q)
+            set_coefficients(@filter_type, @sample_rate, f0, db_gain: @db_gain, quality: q)
             y0 = Kernels.biquad(@b0, @b1, @b2, @a1, @a2, x0, x1, x2, y1, y2)
             out[idx] = y0
             y2 = y1
