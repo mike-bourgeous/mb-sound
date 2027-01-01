@@ -104,7 +104,8 @@ hl()
 	printf "\033[0m\n\n"
 }
 
-# True if the container is running, or with -a, if it exists at all.
+# True if the container is running, or with -a, if it exists at all.  By its
+# whole name: others can have $APPNAME in theirs, or in their image's.
 exists()
 {
 	docker ps "$@" --format '{{.Names}}' 2>/dev/null | grep -qx "$APPNAME"
@@ -238,21 +239,21 @@ if [[ $build = 1 ]]; then
 	recreate=1
 fi
 
-if [[ $recreate = 1 ]] && docker ps -a 2>&1 | grep -q $APPNAME; then
+if [[ $recreate = 1 ]] && exists -a; then
 	hl "Removing old container"
 	docker rm -f $APPNAME
 fi
 
-if docker ps -a 2>&1 | grep -q $APPNAME && [[ ${#extra_mounts[@]} -gt 0 || ${#run_args[@]} -gt 0 ]]; then
+if exists -a && [[ ${#extra_mounts[@]} -gt 0 || ${#run_args[@]} -gt 0 ]]; then
 	echo "The container exists, so --ro/--mount/-- arguments don't apply; add --recreate."
 	exit 1
 fi
 
-if docker ps 2>&1 | grep -q $APPNAME; then
+if exists; then
 	hl "Attaching"
 	docker exec -it $APPNAME /bin/bash
 
-elif docker ps -a 2>&1 | grep -q $APPNAME; then
+elif exists -a; then
 	hl "Resuming"
 	docker restart $APPNAME
 	docker attach $APPNAME
