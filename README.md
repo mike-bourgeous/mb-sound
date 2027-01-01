@@ -675,7 +675,7 @@ mkdir sound_code_series
 cd sound_code_series
 
 # Install Ruby
-rvm install 4.0
+rvm install 4.1
 
 # Install OS dependencies (Ubuntu/Debian; see above for macOS)
 sudo apt install ffmpeg libsamplerate0-dev libasound2-dev libjack-jackd2-dev jackd2
@@ -706,7 +706,7 @@ See the Examples section for some things to try.
 mb-sound isn't on rubygems.org yet, but a directory of `.gem` files (mb-sound
 and the gems it needs; a checkout makes one with `bundle exec rake
 release:build DIR=some/dir`) installs without Bundler or a checkout.  With the
-OS packages and Ruby 4.0 from above:
+OS packages and Ruby from above:
 
 ```bash
 cd some/dir/gems

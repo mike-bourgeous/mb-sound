@@ -15,7 +15,7 @@ jobs:
       SLOW: '1' # the :slow tier too (plain rspec skips it; see SPEC_SLOW in spec/spec_helper.rb)
     strategy:
       matrix:
-        ruby-version: ['4.0']
+        ruby-version: ['4.0', '4.1']
     steps:
       - uses: actions/checkout@v3
       - name: Install Ruby
@@ -47,7 +47,7 @@ jobs:
       - name: Install Ruby
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: '4.1'
       - name: Install apt deps
         run: |
           sudo apt-get update
