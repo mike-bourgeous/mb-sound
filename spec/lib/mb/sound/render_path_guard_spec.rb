@@ -22,7 +22,7 @@ RSpec.describe('render path code guards') do
   def parsed(f) = (RenderPathGuard::TREES[f] ||= Prism.parse_file(f).value)
 
   # Methods that run every buffer.
-  RenderPathGuard::RENDER_METHODS = /\A(sample|internal_sample|sample_c|sample_ruby|sample_internal|render\w*|process\w*|next_frame|read)\z/
+  RenderPathGuard::RENDER_METHODS = /\A(sample|internal_sample|read_for|sample_c|sample_ruby|sample_internal|render\w*|process\w*|next_frame|read)\z/
 
   # Yields [file, method name, node] for every node in a method body, with
   # the method's locals assigned from a #sample call.

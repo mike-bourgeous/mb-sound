@@ -97,7 +97,9 @@ module MB
         # program and an #error_printer is set, prints it that way instead
         # of Ruby's backtrace (the status is still 1).
         def close_all
-          e = $! # (read first: on Ruby 4.1 closing something empties it)
+          # (read first: what closes empties it by raising and rescuing inside,
+          # on Ruby 4.1 also by an early `return` from a method with a rescue)
+          e = $!
           ending = nil
           objects.each do |o|
             o.close
