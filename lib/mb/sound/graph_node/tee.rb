@@ -943,6 +943,17 @@ module MB
         end
 
         def internal_sample(branch, count)
+          read_for(branch, count)
+        rescue BranchBufferOverflow
+          raise
+        rescue MB::Sound::CircularBuffer::BufferOverflow
+          raise_overflow(branch)
+        end
+
+        # #internal_sample without its rescue: on Ruby 4.1 a `return` before
+        # the end of a method with a rescue makes an object each time, and
+        # every read of every Tee ends in one.
+        private def read_for(branch, count)
           return source_sample(count) if @branches.count == 1
           return buffered_sample(branch, count) if @buffered || !Tee.shared || branch.reader.overflowed?
 
@@ -971,12 +982,6 @@ module MB
           branch.frame = @frame
           branch.held_window = nil
           frame_data_for_branch
-
-        rescue BranchBufferOverflow
-          raise
-
-        rescue MB::Sound::CircularBuffer::BufferOverflow
-          raise_overflow(branch)
         end
 
         # For internal use by Branch#catch_up: moves +branch+ to the
