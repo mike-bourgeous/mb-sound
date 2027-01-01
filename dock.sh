@@ -12,6 +12,8 @@
 #                        mount a host folder read-write (repeatable)
 #   -h, --help           this help
 # Arguments after `--` go to `docker run` as they are (only when creating).
+# Folders this machine always mounts go in ~/.mb-sound-mounts, a line each
+# (see LOCAL_MOUNTS below); --ro and --mount add to them.
 # Containers run in Mountain Time (TZ=America/Denver); switch an existing one
 # without recreating it: ln -sfn /usr/share/zoneinfo/America/Denver /etc/localtime && echo America/Denver > /etc/timezone
 # CPU weight: a new container is created with --cpu-shares $CPU_SHARES (default
@@ -55,9 +57,17 @@ SHARED_DIRS="memory:projects/-app/memory skills:skills plans:plans rules:rules c
 # every machine sharing /app); a new LOCAL_GH starts as a copy of it.
 LOCAL_GH="${LOCAL_GH:-$HOME/.mb-sound-gh}"
 
+# Folders of this machine to mount besides the ones above, read whenever a
+# container is created; no file is fine.  Columns with spaces or tabs between
+# them, no spaces in paths, # for comments:
+#   ~/devel/my-notes   /notes     rw
+#   /mnt/disk/samples  /samples   ro
+# A --ro or --mount with the same container path replaces a line.
+LOCAL_MOUNTS="${LOCAL_MOUNTS:-$HOME/.mb-sound-mounts}"
+
 usage()
 {
-	sed -n '4,14p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '4,16p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 build=0
@@ -93,6 +103,65 @@ hl()
 	printf "=%.0s" `seq 1 ${#msg}`
 	printf "\033[0m\n\n"
 }
+
+# True if the container is running, or with -a, if it exists at all.
+exists()
+{
+	docker ps "$@" --format '{{.Names}}' 2>/dev/null | grep -qx "$APPNAME"
+}
+
+# Prints HOST:CONTAINER:MODE for each line of $LOCAL_MOUNTS that isn't replaced
+# by a command line option.
+listed_mounts()
+{
+	local host ctr mode rest spec number=0
+	[[ -f "$LOCAL_MOUNTS" ]] || return 0
+	while read -r host ctr mode rest || [[ -n "$host" ]]; do
+		number=$((number + 1))
+		[[ -z "$host" || "$host" = \#* ]] && continue
+		if [[ "$host" != [/~]* || "$ctr" != /* || ( "$mode" != ro && "$mode" != rw ) || ( -n "$rest" && "$rest" != \#* ) ]]; then
+			echo "$LOCAL_MOUNTS line $number should be: HOST_FOLDER CONTAINER_PATH ro|rw" >&2
+			return 1
+		fi
+		for spec in ${extra_mounts[@]+"${extra_mounts[@]}"}; do
+			spec="${spec#*:}"
+			[[ "${spec%%:*}" = "$ctr" ]] && continue 2
+		done
+		echo "${host/#\~/$HOME}:$ctr:$mode"
+	done < "$LOCAL_MOUNTS"
+}
+
+# Checks the folders to mount before anything is built or removed.  A missing
+# one would be created empty, and a disk that isn't mounted looks empty.
+if [[ $build = 1 || $recreate = 1 ]] || ! exists -a; then
+	all_mounts=(${extra_mounts[@]+"${extra_mounts[@]}"})
+	listed="$(listed_mounts)" || exit 1
+	while IFS= read -r spec; do
+		[[ -n "$spec" ]] && all_mounts+=("$spec")
+	done <<< "$listed"
+
+	for spec in ${all_mounts[@]+"${all_mounts[@]}"}; do
+		src="${spec%%:*}"
+		ctr="${spec#*:}"
+		ctr="${ctr%%:*}"
+		case "${ctr%/}" in
+			""|/app|/claude|/gh)
+				echo "$ctr in the container is taken: mount $src somewhere else.  Nothing was changed."
+				exit 1 ;;
+		esac
+		if [[ ! -d "$src" ]]; then
+			echo "$src is not a directory (is the disk mounted?).  Nothing was changed."
+			exit 1
+		fi
+		if [[ -z "$(ls -A "$src")" ]]; then
+			if [[ "$spec" = *:ro ]]; then
+				echo "$src is empty (is the disk mounted?).  Nothing was changed."
+				exit 1
+			fi
+			echo "Note: $src is empty."
+		fi
+	done
+fi
 
 if [[ $build = 1 ]]; then
 	hl "Building"
@@ -154,14 +223,9 @@ else
 		mkdir -p "$src" "$LOCAL_CLAUDE/$dst"
 		mounts+=(-v "$src":"/claude/$dst")
 	done
-	# --ro/--mount folders: a missing host folder stops here (an unmounted
-	# disk would otherwise mount as an empty directory)
-	for spec in ${extra_mounts[@]+"${extra_mounts[@]}"}; do
-		src="${spec%%:*}"
-		if [[ ! -d "$src" ]]; then
-			echo "$src is not a directory (is the disk mounted?)"
-			exit 1
-		fi
+	# (looked at above, before anything was removed)
+	for spec in ${all_mounts[@]+"${all_mounts[@]}"}; do
+		echo "Mounting $spec"
 		mounts+=(-v "$spec")
 	done
 
