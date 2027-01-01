@@ -15,7 +15,7 @@
 # Folders this machine always mounts go in ~/.mb-sound-mounts, a line each
 # (read when a container is created; # starts a comment):
 #   ~/devel/my-notes   /notes     rw
-#   /mnt/disk/samples  /samples   ro
+#   "~/My Samples"     /samples   ro
 # --ro and --mount add to them, or replace the line with the same container path.
 # Containers run in Mountain Time (TZ=America/Denver); switch an existing one
 # without recreating it: ln -sfn /usr/share/zoneinfo/America/Denver /etc/localtime && echo America/Denver > /etc/timezone
@@ -62,7 +62,7 @@ LOCAL_GH="${LOCAL_GH:-$HOME/.mb-sound-gh}"
 
 # Folders of this machine to mount besides the ones above, read whenever a
 # container is created; no file is fine.  Columns with spaces or tabs between
-# them, no spaces in paths (the help at the top has an example).
+# them, quotes around a path with spaces (the help at the top has an example).
 LOCAL_MOUNTS="${LOCAL_MOUNTS:-$HOME/.mb-sound-mounts}"
 
 usage()
@@ -110,17 +110,37 @@ exists()
 	docker ps "$@" --format '{{.Names}}' 2>/dev/null | grep -qx "$APPNAME"
 }
 
+# Prints a string without the quotes around it, if there are any.
+unquote()
+{
+	if [[ "$1" = [\"\']* ]]; then
+		printf '%s' "${1:1:${#1}-2}"
+	else
+		printf '%s' "$1"
+	fi
+}
+
 # Prints HOST:CONTAINER:MODE for each line of $LOCAL_MOUNTS that isn't replaced
 # by a command line option.
 listed_mounts()
 {
-	local host ctr mode rest spec number=0
+	local line host ctr mode spec number=0
+	local path="(\"[^\"]*\"|'[^']*'|[^[:space:]\"']+)"
+	local format="^${path}[[:space:]]+${path}[[:space:]]+(ro|rw)([[:space:]]+#.*)?\$"
 	[[ -f "$LOCAL_MOUNTS" ]] || return 0
-	while read -r host ctr mode rest || [[ -n "$host" ]]; do
+	while read -r line || [[ -n "$line" ]]; do
 		number=$((number + 1))
-		[[ -z "$host" || "$host" = \#* ]] && continue
-		if [[ "$host" != [/~]* || "$ctr" != /* || ( "$mode" != ro && "$mode" != rw ) || ( -n "$rest" && "$rest" != \#* ) ]]; then
+		host='' ctr='' mode=''
+		[[ -z "$line" || "$line" = \#* ]] && continue
+		if [[ "$line" =~ $format ]]; then
+			host="$(unquote "${BASH_REMATCH[1]}")"
+			ctr="$(unquote "${BASH_REMATCH[2]}")"
+			mode="${BASH_REMATCH[3]}"
+		fi
+		# Colons separate the parts of a mount, so they can't be in a path
+		if [[ "$host" != [/~]* || "$ctr" != /* || "$host$ctr" = *:* ]]; then
 			echo "$LOCAL_MOUNTS line $number should be: HOST_FOLDER CONTAINER_PATH ro|rw" >&2
+			echo "(with quotes around paths that have spaces, and no colons)" >&2
 			return 1
 		fi
 		for spec in ${extra_mounts[@]+"${extra_mounts[@]}"}; do
