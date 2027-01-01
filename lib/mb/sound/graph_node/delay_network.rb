@@ -271,8 +271,7 @@ module MB
         # next block on, their states kept.
         def retune(list, hz)
           return if list.all? { |f| f.center_frequency == hz }
-          # (the quality it was made with: a filter's own drifts when its rate
-          # changes, 0.7071 to 0.752 at 5 kHz)
+          # (the quality it was made with)
           list.each { |f| f.set_parameters(f.filter_type, f.sample_rate, hz.to_f, quality: @qualities.fetch(f)) }
           build_filter_entries
         end
