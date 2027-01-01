@@ -13,7 +13,10 @@
 #   -h, --help           this help
 # Arguments after `--` go to `docker run` as they are (only when creating).
 # Folders this machine always mounts go in ~/.mb-sound-mounts, a line each
-# (see LOCAL_MOUNTS below); --ro and --mount add to them.
+# (read when a container is created; # starts a comment):
+#   ~/devel/my-notes   /notes     rw
+#   /mnt/disk/samples  /samples   ro
+# --ro and --mount add to them, or replace the line with the same container path.
 # Containers run in Mountain Time (TZ=America/Denver); switch an existing one
 # without recreating it: ln -sfn /usr/share/zoneinfo/America/Denver /etc/localtime && echo America/Denver > /etc/timezone
 # CPU weight: a new container is created with --cpu-shares $CPU_SHARES (default
@@ -59,15 +62,12 @@ LOCAL_GH="${LOCAL_GH:-$HOME/.mb-sound-gh}"
 
 # Folders of this machine to mount besides the ones above, read whenever a
 # container is created; no file is fine.  Columns with spaces or tabs between
-# them, no spaces in paths, # for comments:
-#   ~/devel/my-notes   /notes     rw
-#   /mnt/disk/samples  /samples   ro
-# A --ro or --mount with the same container path replaces a line.
+# them, no spaces in paths (the help at the top has an example).
 LOCAL_MOUNTS="${LOCAL_MOUNTS:-$HOME/.mb-sound-mounts}"
 
 usage()
 {
-	sed -n '4,16p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '4,19p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 build=0
@@ -125,41 +125,59 @@ listed_mounts()
 		fi
 		for spec in ${extra_mounts[@]+"${extra_mounts[@]}"}; do
 			spec="${spec#*:}"
-			[[ "${spec%%:*}" = "$ctr" ]] && continue 2
+			spec="${spec%%:*}"
+			[[ "${spec%/}" = "${ctr%/}" ]] && continue 2
 		done
 		echo "${host/#\~/$HOME}:$ctr:$mode"
 	done < "$LOCAL_MOUNTS"
 }
 
-# Checks the folders to mount before anything is built or removed.  A missing
-# one would be created empty, and a disk that isn't mounted looks empty.
+stop()
+{
+	echo "$*  Nothing was changed."
+	exit 1
+}
+
+# Checks the folders to mount before anything is built or removed: what
+# `docker run` would refuse, it refuses after the old container is gone.  A
+# missing folder would be created empty, and a disk that isn't mounted looks
+# empty.  Leaves HOST:CONTAINER:MODE for each in all_mounts.
 if [[ $build = 1 || $recreate = 1 ]] || ! exists -a; then
-	all_mounts=(${extra_mounts[@]+"${extra_mounts[@]}"})
+	all_mounts=()
+	taken=" /app /claude /gh "
+	for pair in $SHARED_DIRS; do taken="$taken/claude/${pair#*:} "; done
+	read_only=()
 	listed="$(listed_mounts)" || exit 1
 	while IFS= read -r spec; do
-		[[ -n "$spec" ]] && all_mounts+=("$spec")
-	done <<< "$listed"
-
-	for spec in ${all_mounts[@]+"${all_mounts[@]}"}; do
-		src="${spec%%:*}"
-		ctr="${spec#*:}"
-		ctr="${ctr%%:*}"
-		case "${ctr%/}" in
-			""|/app|/claude|/gh)
-				echo "$ctr in the container is taken: mount $src somewhere else.  Nothing was changed."
-				exit 1 ;;
-		esac
-		if [[ ! -d "$src" ]]; then
-			echo "$src is not a directory (is the disk mounted?).  Nothing was changed."
-			exit 1
+		[[ -n "$spec" ]] || continue
+		IFS=: read -r src ctr mode rest <<< "$spec"
+		ctr="${ctr%/}"
+		mode="${mode:-rw}"
+		if [[ -z "$src" || "$ctr" != /* || -n "$rest" || "$ctr/" = *//* || "$ctr/" = */./* || "$ctr/" = */../* ]]; then
+			stop "$spec should be HOST_FOLDER:/CONTAINER/PATH."
 		fi
+		[[ -d "$src" ]] || stop "$src is not a directory (is the disk mounted?)."
+		[[ -r "$src" && -x "$src" ]] || stop "$src can't be read by this user."
+		src="$(cd "$src" && pwd)" # (docker takes a relative one for a volume's name)
 		if [[ -z "$(ls -A "$src")" ]]; then
-			if [[ "$spec" = *:ro ]]; then
-				echo "$src is empty (is the disk mounted?).  Nothing was changed."
-				exit 1
-			fi
+			[[ "$mode" = ro ]] && stop "$src is empty (is the disk mounted?)."
 			echo "Note: $src is empty."
 		fi
+		[[ "$taken" != *" $ctr "* ]] || stop "$ctr in the container is taken: mount $src somewhere else."
+		for arg in ${run_args[@]+"${run_args[@]}"}; do
+			[[ "$arg:" != *":$ctr:"* && "$arg:" != *":$ctr/:"* ]] || stop "$ctr is also in the arguments after --: give it once."
+		done
+		taken="$taken$ctr "
+		[[ "$mode" = ro ]] && read_only+=("$ctr")
+		all_mounts+=("$src:$ctr:$mode")
+	done <<< "$(printf '%s\n' ${extra_mounts[@]+"${extra_mounts[@]}"}; echo "$listed")"
+
+	# (no mount point can be made inside a read-only folder)
+	for spec in ${all_mounts[@]+"${all_mounts[@]}"}; do
+		ctr="${spec#*:}"
+		for over in ${read_only[@]+"${read_only[@]}"}; do
+			[[ "${ctr%%:*}" != "$over"/* ]] || stop "${ctr%%:*} is inside $over, which is read-only: mount it somewhere else."
+		done
 	done
 fi
 
