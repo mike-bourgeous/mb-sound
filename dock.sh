@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # MB - Claude code container environment
 # Used with Podman on Ubuntu Linux
 #
