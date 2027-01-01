@@ -665,7 +665,9 @@ module MB
       # [the git directory, the common git directory] of the repository
       # +dir+ is in, found as git does (walking up to a .git directory, or a
       # worktree's .git file naming its git directory, whose commondir file
-      # names the common one), or nil.  No process is started.
+      # names the common one), or nil.  A worktree's are real paths, as git
+      # gives them, when its .git file names them through a link (/app, where
+      # containers had the repo before).  No process is started.
       def git_dirs(dir)
         d = File.expand_path(dir.to_s)
         loop do
@@ -678,7 +680,7 @@ module MB
             g = File.expand_path(g, d)
             common_file = File.join(g, 'commondir')
             common = File.file?(common_file) ? File.expand_path(File.read(common_file).strip, g) : g
-            return [g, common]
+            return [g, common].map { |x| File.exist?(x) ? File.realpath(x) : x }
           end
           up = File.dirname(d)
           return nil if up == d

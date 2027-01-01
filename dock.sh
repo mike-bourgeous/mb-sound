@@ -138,16 +138,30 @@ stop()
 	exit 1
 }
 
-# The repo was at /app in the container before.  Looked at while the old
-# container is still there, since that one works.
+# True if Claude Code has conversations for a project, whose folder is named
+# after its path in the container (-app, -mb-sound).
+conversations()
+{
+	compgen -G "$LOCAL_CLAUDE/projects/$1/*.jsonl" > /dev/null
+}
+
+# The repo was at /app in the container before.  A container and Claude's
+# folder that don't agree would start Claude without its conversations, and
+# without saying so.  Looked at while the old container is still there.
 if [[ $build = 1 || $recreate = 1 ]] || ! exists -a; then
-	# Claude Code names a project's folder after its path.
-	if compgen -G "$LOCAL_CLAUDE/projects/-app/*.jsonl" > /dev/null; then
-		stop "$LOCAL_CLAUDE/projects/-app has conversations from when the repo was at /app: with the container stopped, rename it to -mb-sound first, or Claude Code starts without them."
+	if conversations -app; then
+		stop "$LOCAL_CLAUDE/projects/-app has conversations from when the repo was at /app.  With the container stopped, move them with rename_app.rb (in the shared notes, scripts/rename-app), not by hand."
 	fi
 	# An image from before has a copy of the repo at /app and starts there.
 	if [[ $build = 0 && "$(docker image inspect --format '{{.Config.WorkingDir}}' "$APPNAME" 2>/dev/null)" != /mb-sound ]]; then
 		stop "There is no image with the repo at /mb-sound yet: add --build."
+	fi
+else
+	at="$(docker inspect --format '{{.Config.WorkingDir}}' "$APPNAME" 2>/dev/null || true)"
+	if [[ "$at" = /app ]] && conversations -mb-sound && ! conversations -app; then
+		stop "This container has the repo at /app, and Claude's conversations have moved to /mb-sound's folder.  Make a new one with --build, or move them back with rename_app.rb --undo."
+	elif [[ "$at" = /mb-sound ]] && conversations -app && ! conversations -mb-sound; then
+		stop "This container has the repo at /mb-sound, and Claude's conversations are still in /app's folder.  Stop it and move them with rename_app.rb."
 	fi
 fi
 

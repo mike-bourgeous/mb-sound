@@ -133,6 +133,18 @@ RSpec.describe(MB::Sound::UI::NoteLog, :aggregate_failures) do
     expect(internal.git_head('/')).to be_nil
   end
 
+  it 'finds the real main checkout of a worktree that names it through a link' do
+    Dir.mktmpdir do |dir|
+      dir = File.realpath(dir)
+      FileUtils.mkdir_p(File.join(dir, 'repo/.git/worktrees/w'))
+      FileUtils.mkdir_p(File.join(dir, 'w'))
+      File.write(File.join(dir, 'repo/.git/worktrees/w/commondir'), "../..\n")
+      File.symlink('repo', File.join(dir, 'old'))
+      File.write(File.join(dir, 'w/.git'), "gitdir: #{dir}/old/.git/worktrees/w\n")
+      expect(MB::Sound::Internal.main_checkout(File.join(dir, 'w'))).to eq(File.join(dir, 'repo'))
+    end
+  end
+
   it 'reads what plays from the UI snapshot while a screen is up (no render lock)' do
     slow = ui::Slow.new(
       tracks: [ui::TrackInfo.new(name: :bass, q: '1/4r', clip: 'bass_a', armed: false), ui::TrackInfo.new(name: :pad, q: '1r', clip: 'graph', armed: false)].freeze,
