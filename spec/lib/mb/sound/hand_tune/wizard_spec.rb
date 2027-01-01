@@ -23,7 +23,7 @@ RSpec.describe(MB::Sound::HandTune::Wizard, :aggregate_failures) do
   # A queue item as the queue writes them (the reference relative to the
   # directory above the queue, a play clip, a level line after).
   QUEUE_ITEM = <<~RUBY.freeze
-    # Hand-tune queue 1: synthetic kick (a test item): paste into bin/sound.rb (run from /app)
+    # Hand-tune queue 1: synthetic kick (a test item): paste into bin/sound.rb (run from /mb-sound)
     # ok (peak 0.5): fit patch kick_fit: 2 knobs (tune, decay)
     tune :kick, "synth(midi, voices: 1) { |v| v.hz.sine * v.amp_env(0.0015, 0.2345, 0.0, 0.05) * 0.875 }",
       ref: "refs/kick_sine.wav", play: seq(A1).n4.loop,
@@ -33,7 +33,7 @@ RSpec.describe(MB::Sound::HandTune::Wizard, :aggregate_failures) do
   RUBY
 
   FAILING_ITEM = <<~RUBY.freeze
-    # Hand-tune queue 2: a clap that fails (a test item): paste into bin/sound.rb (run from /app)
+    # Hand-tune queue 2: a clap that fails (a test item): paste into bin/sound.rb (run from /mb-sound)
     # FAILS: MB::Sound::FitPatch::Error: fit_patch clap_fit: the document doesn't load or play
     tune :clap, "kit(grid(16, clap: 'X...'), seed: 1) { voice(:clap) { |h| h.noise(decay: 0.2) } }",
       ref: "refs/snare_noise.wav", play: seq(Ds2).n4.loop,

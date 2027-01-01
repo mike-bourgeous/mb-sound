@@ -39,7 +39,7 @@ APPNAME=mb-sound
 
 set -eu
 
-# Claude Code's config is split in two so two machines can share one /app
+# Claude Code's config is split in two so two machines can share one repo
 # (e.g. the Mac's checkout, sshfs-mounted on Linux):
 # - LOCAL_CLAUDE (per machine, never shared): credentials, .claude.json,
 #   sessions, daemon sockets and PIDs, history, transcripts, caches.  Mounted
@@ -53,11 +53,11 @@ set -eu
 REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
 LOCAL_CLAUDE="${LOCAL_CLAUDE:-$HOME/.mb-sound-claude}"
 SHARED_CLAUDE="${SHARED_CLAUDE:-$REPO_DIR/.claude-shared}"
-SHARED_DIRS="memory:projects/-app/memory skills:skills plans:plans rules:rules commands:commands agents:agents output-styles:output-styles workflows:workflows"
+SHARED_DIRS="memory:projects/-mb-sound/memory skills:skills plans:plans rules:rules commands:commands agents:agents output-styles:output-styles workflows:workflows"
 # GitHub CLI config (gh's login token and settings), per machine and never
 # shared, like LOCAL_CLAUDE: mounted at /gh, which is GH_CONFIG_DIR in the
 # container.  It used to live in the repo's gitignored .gh-user (visible to
-# every machine sharing /app); a new LOCAL_GH starts as a copy of it.
+# every machine sharing the repo); a new LOCAL_GH starts as a copy of it.
 LOCAL_GH="${LOCAL_GH:-$HOME/.mb-sound-gh}"
 
 # Folders of this machine to mount besides the ones above, read whenever a
@@ -138,13 +138,26 @@ stop()
 	exit 1
 }
 
+# The repo was at /app in the container before.  Looked at while the old
+# container is still there, since that one works.
+if [[ $build = 1 || $recreate = 1 ]] || ! exists -a; then
+	# Claude Code names a project's folder after its path.
+	if compgen -G "$LOCAL_CLAUDE/projects/-app/*.jsonl" > /dev/null; then
+		stop "$LOCAL_CLAUDE/projects/-app has conversations from when the repo was at /app: with the container stopped, rename it to -mb-sound first, or Claude Code starts without them."
+	fi
+	# An image from before has a copy of the repo at /app and starts there.
+	if [[ $build = 0 && "$(docker image inspect --format '{{.Config.WorkingDir}}' "$APPNAME" 2>/dev/null)" != /mb-sound ]]; then
+		stop "There is no image with the repo at /mb-sound yet: add --build."
+	fi
+fi
+
 # Checks the folders to mount before anything is built or removed: what
 # `docker run` would refuse, it refuses after the old container is gone.  A
 # missing folder would be created empty, and a disk that isn't mounted looks
 # empty.  Leaves HOST:CONTAINER:MODE for each in all_mounts.
 if [[ $build = 1 || $recreate = 1 ]] || ! exists -a; then
 	all_mounts=()
-	taken=" /app /claude /gh "
+	taken=" /mb-sound /app /claude /gh "
 	for pair in $SHARED_DIRS; do taken="$taken/claude/${pair#*:} "; done
 	read_only=()
 	listed="$(listed_mounts)" || exit 1
@@ -234,7 +247,7 @@ else
 	# Create the mount points ourselves so they belong to this user, not
 	# root.  Nested bind mounts: the shared folders cover their mount points
 	# inside the local config.
-	mounts=(-v "$REPO_DIR":/app -v "$LOCAL_CLAUDE":/claude -v "$LOCAL_GH":/gh)
+	mounts=(-v "$REPO_DIR":/mb-sound -v "$LOCAL_CLAUDE":/claude -v "$LOCAL_GH":/gh)
 	for pair in $SHARED_DIRS; do
 		src="$SHARED_CLAUDE/${pair%%:*}"
 		dst="${pair#*:}"
@@ -290,7 +303,7 @@ else
 		-e CLAUDE_CONFIG_DIR=/claude \
 		-e GH_CONFIG_DIR=/gh \
 		-e TZ=America/Denver \
-		-e MB_SOUND_GOLDEN_DIR=/app/workbench/data/sound-design/sound-guards \
+		-e MB_SOUND_GOLDEN_DIR=/mb-sound/workbench/data/sound-design/sound-guards \
 		${run_args[@]+"${run_args[@]}"} \
 		$APPNAME /bin/bash
 fi

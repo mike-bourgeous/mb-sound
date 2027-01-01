@@ -351,7 +351,7 @@ module MB
         # Entries for the shelves' graph documents (headers read once per
         # file version).  A scan stats every document (a network round
         # trip each where the library lives on sshfs: the Linux desktop's
-        # /app), so a live thread (the UI's painter: Thread#[:mb_sound_live];
+        # /mb-sound), so a live thread (the UI's painter: Thread#[:mb_sound_live];
         # ui-perf-1 measured the sound screen's library picker scanning on
         # it 1.5 times a second, 310 file calls a second) gets the last
         # scan's list, and a list older than DOCUMENT_STALE starts a rescan

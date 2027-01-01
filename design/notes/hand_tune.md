@@ -127,7 +127,7 @@ His knobs live in the fit's file, not only in the take, and a later `tune` start
 
 ### Walk-through: a queue item with a noise layer, refined
 
-In bin/sound.rb from /app (the `tune` line starts the worker in the background):
+In bin/sound.rb from /mb-sound (the `tune` line starts the worker in the background):
 
 ```ruby
 # 1. A queue item: paste its tune line (tmp/hand-tune-queue/, private) or any fit's
@@ -155,7 +155,7 @@ Expected: the retune line says "added noise_decay, noise_hp, noise_level; kept 2
 
 ### Walk-through: the tuner
 
-In bin/sound.rb from /app:
+In bin/sound.rb from /mb-sound:
 
 ```ruby
 tuner                     # step 1: the queue's references, tmp/refs/, loaded samples (NAV h does the same)
@@ -163,7 +163,7 @@ tuner                     # step 1: the queue's references, tmp/refs/, loaded sa
 # a listens on its note, b A/B with the reference, e puts its tune line on the console, Enter tunes
 # step 3: the sound screen with the strip; turn knobs; b flips; R refines (R again: A/B the proposal), A applies
 # w: back to the synths (try another), W: the references; Esc in the lists goes a step back
-tuner '/app/workbench/data/samples/cc0'   # another folder (remembered)
+tuner '/mb-sound/workbench/data/samples/cc0'   # another folder (remembered)
 take.save :tmp, 'tuned with the tuner'
 puts take.turns           # the tune line's knobs, his turns
 tuner off                 # the screen before

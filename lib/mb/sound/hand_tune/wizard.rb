@@ -235,7 +235,7 @@ module MB
             status = second.start_with?('FAILS') ? :fails : :ok
             problem = status == :fails ? second.sub(/\AFAILS:\s*/, '') : nil
             # (the reference as found on disk, when the item names it from
-            # another directory: "run from /app")
+            # another directory: "run from /mb-sound")
             lines = stmts[i..].map { |st| st.slice }
             if ref_path && ref_path != ref && !File.exist?(ref)
               loc = opts[:ref].location

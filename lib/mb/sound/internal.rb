@@ -714,7 +714,7 @@ module MB
 
       # The tmp/ directory of the main checkout mb-sound runs from, when it
       # runs from a git checkout (a worktree's main checkout, so the files
-      # outlive the worktree and the containers sharing /app see them), or
+      # outlive the worktree and the containers sharing /mb-sound see them), or
       # nil for an installed gem.  Looked up once.
       #
       # $MB_SOUND_CHECKOUT_TMP (#checkout_tmp_override) takes its place for
@@ -722,7 +722,7 @@ module MB
       # history/, refine/), the tuner's tuner.json, tuner/,
       # hand-tune-queue/, and refs/, ui-notes/, and the Bench's listening/
       # (sd-ux-fixes-1: a review agent's tuner runs from a worktree wrote
-      # the maintainer's /app/tmp and replaced one of his fits).  The
+      # the maintainer's /mb-sound/tmp and replaced one of his fits).  The
       # specific overrides ($MB_SOUND_FITS, $MB_SOUND_UI_NOTES, ...) still
       # win over it.
       def checkout_tmp_dir

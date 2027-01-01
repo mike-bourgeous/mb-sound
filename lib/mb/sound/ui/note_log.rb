@@ -71,7 +71,7 @@ module MB
         # checkout too: Internal.checkout_tmp_dir; the maintainer,
         # 2026-10-31: "The ui.note feature should save somewhere the
         # container can see", since the Mac's user data directory is outside
-        # the /app volume), else the user data directory (an installed gem).
+        # the /mb-sound volume), else the user data directory (an installed gem).
         def dir
           env = ENV['MB_SOUND_UI_NOTES']
           return File.expand_path(env) unless env.to_s.empty?

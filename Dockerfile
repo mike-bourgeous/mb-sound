@@ -12,11 +12,13 @@ COPY .bash_aliases /root/.bash_aliases
 COPY .bashrc /root/.bashrc
 
 # TODO: Don't copy in tmp/
-RUN mkdir /app
-COPY . /app
-RUN cd /app && bundle install && bundle exec rake clean compile
+# The repo has the path that other projects' containers know it by, so a path
+# in shared notes means one thing everywhere; /app, its path before, leads there.
+RUN mkdir /mb-sound && ln -s /mb-sound /app
+COPY . /mb-sound
+RUN cd /mb-sound && bundle install && bundle exec rake clean compile
 
-VOLUME /app
+VOLUME /mb-sound
 WORKDIR /
 
 # mb-sound: no audio devices in the container
@@ -51,5 +53,5 @@ ARG GIT_USER_EMAIL=
 RUN if [ -n "$GIT_USER_NAME" ]; then git config --system user.name "$GIT_USER_NAME"; fi && \
 	if [ -n "$GIT_USER_EMAIL" ]; then git config --system user.email "$GIT_USER_EMAIL"; fi
 
-WORKDIR /app
+WORKDIR /mb-sound
 CMD /bin/bash

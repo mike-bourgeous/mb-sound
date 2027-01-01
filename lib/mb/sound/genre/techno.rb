@@ -19,7 +19,7 @@ module MB
 
     # Detroit / peak-time techno for DJs, from Charlie "Munro" Munro's
     # template data (persona panel round 2 sheet, section 7b,
-    # /app/workbench/briefs/persona2/munro.md; genre-fixes, 2026-10-18),
+    # /mb-sound/workbench/briefs/persona2/munro.md; genre-fixes, 2026-10-18),
     # replacing the general-knowledge stub of genre-1 (its roller and stab
     # patches and the club master stay: the maintainer's Bench picks).
     Genre.define :techno, 'Techno (Detroit / peak time)' do

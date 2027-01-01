@@ -11,7 +11,7 @@ Every named thing (presets at every scale: effects, instruments, kits, clips, ge
 - `help :library`; its code: `ruby L.inst.acid`, `ruby :pad, expand: true` (below).  DSL methods on effects: `fx :drums, L.fx.room_smash.limit` (`Library::Composed`; below).  On a track its params are knobs (`:"pad/fx/mix"`).  Curated knobs: the synth scripts' `*_KNOBS` (bin/save_presets.rb).  Instruments never humanize or swing their input.
 - Struck instruments: `struck(clip, :bar)`, `L.inst.bar` (each resonator preset), `L.fx.bar.ping(C5)`; booms `boom(G1, :trailer)`; 808 bass `bass808(clip)`; auditions: `play L.fx.bar` / `play L.inst.x` / `play L.fx.hall` (`Library::Audition`; effects on the 4-bar audition mix).
 - Params over time: give a node (`preset :dnb_reese, midi: clip, lfo_depth: 0, cutoff: tween([300.hz, 3000.hz], 4.bars)`, `knob(:cut)`); on a track `turn :"bass/cutoff", 0 => 400, 2.bars => 3000`; choice params are given, not knobs (`slope: 12`; below, The Reese's LFO params, slope and low cut).
-- Bench sets: `bin/preset_bench.rb reverb -d /app/tmp/listening` (or `L.fx.reverb.bench`), `--vs master-ai`, `--notes export.json SET_ID`; `L.fx.hall.audition(:break)`, `.auditions` (below).  A playing track given another instrument rebuilds at its launch point, one undo step (arrangement.md, Library instruments).
+- Bench sets: `bin/preset_bench.rb reverb -d /mb-sound/tmp/listening` (or `L.fx.reverb.bench`), `--vs master-ai`, `--notes export.json SET_ID`; `L.fx.hall.audition(:break)`, `.auditions` (below).  A playing track given another instrument rebuilds at its launch point, one undo step (arrangement.md, Library instruments).
 
 ## Intent
 
@@ -254,10 +254,10 @@ L.inst.dnb_reese.auditions                 # [:bass_riff, :bass_long, :template]
 ```
 
 ```
-bin/preset_bench.rb reverb -d /app/tmp/listening        # the same from a shell
+bin/preset_bench.rb reverb -d /mb-sound/tmp/listening        # the same from a shell
 bin/preset_bench.rb L.inst.dnb --find 'dark bass' --mp3
 bin/preset_bench.rb delay --vs master-ai                 # before = a master-ai worktree
-bin/preset_bench.rb --notes notes.json presets-reverb-DATE -d /app/tmp/listening
+bin/preset_bench.rb --notes notes.json presets-reverb-DATE -d /mb-sound/tmp/listening
 ```
 
 - **Selection** (`Bench.select`): a family (`reverb`), a kind (`effect`, `instrument`, `kit`, `clip`), a head path (`L.fx.reverb`, `inst.dnb`), `family.name`, an entry name, an Entry or Query, and `find:` queries; deduplicated.  Kinds without material (masters, sets, envelopes, sample edits) are skipped with a reason, and SQ-80 entries unless named (`feedback-no-sq80-in-demos`); an entry left without material by `--materials` is skipped with its materials listed.  Errors are `Bench::Error` (one line from the script, did-you-mean from the heads).  `Bench.entry` falls back to the family's entries, since `Index#lookup(:preset, :dnb_reese)` is nil (graph documents load through `preset`).

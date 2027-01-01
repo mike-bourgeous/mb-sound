@@ -170,7 +170,7 @@ Swaps never keep a content's state (no `keep: :state`): a new content starts fre
 - Multi-output nodes list `:out_1`, `:out_2`, ...; nodes with side outputs (`GraphNode::Ports`: Tone `wraps`/`increment`, TempoNode `jumps`) add them after the main output as `:control` ports with descriptions and `in_use`.
 - `#sources` and `#inputs` keep their return values.  `port_info_spec` checks every node of every graph sweep factory.
 - `params` (generic, for graph code on the build thread): a node's `:param` inputs by name, constants as numbers, other nodes as given (through Tees to the node itself).  ChannelMixer keeps its own `params` and adds declared ranges.  Dynamics' and Limiter's kernel setting vectors are `kernel_params`, so `params` means one thing.
-- For painters and other threads (the UI contract, `/app/workbench/briefs/ui-rack-contract.md`): `param_info` is a frozen Hash `{ name => ParamValue }` and `param_snapshot` one deep-frozen (Ractor-shareable) `Params`; both read settings only (no sampling, no render lock), so UI::Poll can take them about 4 times a second.  Shapes:
+- For painters and other threads (the UI contract, `/mb-sound/workbench/briefs/ui-rack-contract.md`): `param_info` is a frozen Hash `{ name => ParamValue }` and `param_snapshot` one deep-frozen (Ractor-shareable) `Params`; both read settings only (no sampling, no render lock), so UI::Poll can take them about 4 times a second.  Shapes:
 
   ```ruby
   GraphNode::Traversable::ParamValue = Data.define(:value, :type, :unit, :range, :label, :detail)

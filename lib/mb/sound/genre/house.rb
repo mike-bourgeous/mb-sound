@@ -16,7 +16,7 @@ module MB
 
     # Deep house for DJs (Detroit/Chicago-leaning), from Charlie "Munro"
     # Munro's template data (persona panel round 2 sheet, section 7b,
-    # /app/workbench/briefs/persona2/munro.md; genre-fixes, 2026-10-18),
+    # /mb-sound/workbench/briefs/persona2/munro.md; genre-fixes, 2026-10-18),
     # replacing the general-knowledge stub of genre-1.  Drums on the
     # tr909 (drums-2/3), the master the club preset (mastering-2, the
     # maintainer's Bench pick).

@@ -12,16 +12,16 @@
 # Into a container (podman or docker; dock.sh names its container
 # mb-sound, which --container auto finds):
 #
-#   bin/midi/midi_bridge.rb --api alsa BCF2000 -- podman exec -i -w /app CONTAINER bin/midi/midi_bridge.rb --hub
+#   bin/midi/midi_bridge.rb --api alsa BCF2000 -- podman exec -i -w /mb-sound CONTAINER bin/midi/midi_bridge.rb --hub
 #   bin/midi/midi_bridge.rb --api alsa --container auto BCF2000
 #
 # With --container, the hub runs from a checkout on the container's own
 # disk when there is one (/claude/worktrees/bridge-hub: it
-# starts at once and uses its own builds), else from /app (a note says it
-# starts slowly over the shared tree and uses /app's builds); --workdir
+# starts at once and uses its own builds), else from /mb-sound (a note says it
+# starts slowly over the shared tree and uses /mb-sound's builds); --workdir
 # names another.  Inside the container, make or refresh it at master-ai
-# (a detached worktree of /app's repository, compiled there; never a
-# compile in /app):
+# (a detached worktree of /mb-sound's repository, compiled there; never a
+# compile in /mb-sound):
 #
 #   bin/midi/midi_bridge.rb --hub-checkout
 #
@@ -65,7 +65,7 @@ BRIDGE_PARAMS = {
   allow: [nil, String, 'host: more to allow (a comma list): upload, store, recall, global, select, system, hex:F0...'],
   container: [nil, String, "host: run the hub in this container (\"auto\": dock.sh's name)"],
   engine: [nil, String, 'host: podman or docker for --container (default: podman if installed)'],
-  workdir: [nil, String, "host: the mb-sound checkout inside the container (--container; default: /claude/worktrees/bridge-hub when it's there, else /app)"],
+  workdir: [nil, String, "host: the mb-sound checkout inside the container (--container; default: /claude/worktrees/bridge-hub when it's there, else /mb-sound)"],
   hub_checkout: [false, "in the container: make or refresh /claude/worktrees/bridge-hub (or --workdir) at master-ai and compile it there"],
   save: [nil, String, 'hub: also keep the link in this event log (.jsonl)'],
   status: [true, 'host: a table of counts by kind of message on a terminal (--no-status: none)'],

@@ -12,7 +12,7 @@ RSpec.describe('bin/midi/midi_bridge.rb') do
   it 'prints its help with the rules and the container line' do
     text, status = fork_script(script, '--help')
     expect(status).to be_success
-    expect(text).to include('-- podman exec -i -w /app CONTAINER bin/midi/midi_bridge.rb --hub', 'firmware messages', '--allow')
+    expect(text).to include('-- podman exec -i -w /mb-sound CONTAINER bin/midi/midi_bridge.rb --hub', 'firmware messages', '--allow')
   end
 
   it 'refuses what it cannot do, before anything opens' do

@@ -87,7 +87,7 @@ GC.compact (or `GC.auto_compact = true`, which a console user may set; mb-sound 
 
 ### AddressSanitizer (crash hunts)
 
-For a crash Valgrind can't reproduce: ASan runs near native speed, so whole suites and their thread timings fit.  In a scratch worktree on local disk, never `/app`:
+For a crash Valgrind can't reproduce: ASan runs near native speed, so whole suites and their thread timings fit.  In a scratch worktree on local disk, never `/mb-sound`:
 
 - Build: `EXTRACFLAGS="-fsanitize=address -fno-omit-frame-pointer" bundle exec rake -f Rakefile clobber compile` (extconf flags are read only when `tmp/` is empty, as for `memcheck:debug`).  Every C extension's extconf appends `EXTRACFLAGS`; fast_midi's C++ (bundled RtMidi and its C wrapper) takes only `$CXXFLAGS`, so it stays uninstrumented.
 - Run: `LD_PRELOAD="/usr/lib/x86_64-linux-gnu/libasan.so.8 /usr/lib/x86_64-linux-gnu/libstdc++.so.6" ASAN_OPTIONS=detect_leaks=0:use_sigaltstack=0 bundle exec rspec ...` (Ruby itself isn't built with ASan, so the runtime is preloaded).  Without `use_sigaltstack=0` every Ruby thread exit aborts: Ruby replaces the alternate signal stack ASan unmaps.  Without libstdc++ preloaded, RtMidi's C++ exceptions trip ASan's `__cxa_throw` check.  `detect_leaks=0`: Ruby's own allocations at exit would drown real reports.

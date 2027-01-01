@@ -33,12 +33,12 @@
 # that sound good.
 #
 # Examples:
-#     $0 reverb -d /app/tmp/listening          # every reverb preset
+#     $0 reverb -d /mb-sound/tmp/listening          # every reverb preset
 #     $0 L.inst.dnb --materials template       # the dnb patches on their song phrases
 #     $0 --find 'dark bass' --mp3              # smaller files
 #     $0 delay --vs master-ai                  # before/after, a master-ai worktree
 #     $0 reverb --list                         # what would render
-#     $0 --notes notes.json presets-reverb-2026-10-30 -d /app/tmp/listening
+#     $0 --notes notes.json presets-reverb-2026-10-30 -d /mb-sound/tmp/listening
 #
 # In the console (bin/sound.rb): L.fx.reverb.bench, L.fx.reverb.hall.bench,
 # and play L.fx.reverb.hall.audition(:break) plays one render's graph.

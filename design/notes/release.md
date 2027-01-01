@@ -19,7 +19,7 @@ A musician installs mb-sound as a package into an empty folder and plays it, wit
 
 ## Current design
 
-The install is from .gem files, with no checkout and no bundle.  The prerequisite came from the persona rounds, run outside /app with mb-sound installed as a gem (workbench/research/panel2-retro/retro.md, "Mechanisms for future panels").
+The install is from .gem files, with no checkout and no bundle.  The prerequisite came from the persona rounds, run outside /mb-sound with mb-sound installed as a gem (workbench/research/panel2-retro/retro.md, "Mechanisms for future panels").
 
 ### Building and installing
 

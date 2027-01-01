@@ -24,7 +24,7 @@ module MB
       #
       #     L.fx.reverb.bench                      # console: every reverb
       #     L.inst.dnb.bench(materials: [:template])
-      #     bin/preset_bench.rb reverb -d /app/tmp/listening
+      #     bin/preset_bench.rb reverb -d /mb-sound/tmp/listening
       #
       # Each render is built and played inside its own render (the
       # material's tempo, a fresh seed 0), so a preset sounds the same in

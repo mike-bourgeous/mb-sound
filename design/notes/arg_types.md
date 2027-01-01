@@ -16,7 +16,7 @@ A value should say what it is by how it was written, so a musician can hand a me
 
 ## Current design
 
-Values say what they are by their Ruby type (`138.75.bpm`, `5/4r`, `250.ms`, `v.freq`), so `rain.peq(h, midi.freq)` knows `h` is a partial series and `midi.freq` a frequency, and one name (`at`, `over`) can mean the right thing for what it is given.  Errors and help print from the classifier's tables.  The toolkit ideas behind it are in `/app/workbench/research/au5-color-bass/toolkit-ideas.md`.
+Values say what they are by their Ruby type (`138.75.bpm`, `5/4r`, `250.ms`, `v.freq`), so `rain.peq(h, midi.freq)` knows `h` is a partial series and `midi.freq` a frequency, and one name (`at`, `over`) can mean the right thing for what it is given.  Errors and help print from the classifier's tables.  The toolkit ideas behind it are in `/mb-sound/workbench/research/au5-color-bass/toolkit-ideas.md`.
 
 ### The classifier
 
